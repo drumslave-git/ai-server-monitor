@@ -153,6 +153,129 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/benchmarks/backends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Backends
+         * @description The endpoints of the main and the worker model with the models each offers.
+         */
+        get: operations["backends_api_benchmarks_backends_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/benchmarks/models/{model_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Model
+         * @description One model of a run with every scenario it played: checks, judge rating, transcript.
+         */
+        get: operations["get_model_api_benchmarks_models__model_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/benchmarks/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Runs
+         * @description Every run, the newest first, with its models (their scores, speed and verdicts).
+         */
+        get: operations["list_runs_api_benchmarks_runs_get"];
+        put?: never;
+        /**
+         * Start Run
+         * @description Start a run over the picked models (one after another). It takes the benchmark lock:
+         *     jobs, chat and Telegram are held back until it ends.
+         */
+        post: operations["start_run_api_benchmarks_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/benchmarks/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Run */
+        get: operations["get_run_api_benchmarks_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Run */
+        delete: operations["delete_run_api_benchmarks_runs__run_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/benchmarks/runs/{run_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop Run
+         * @description Stop the run in flight; the models that had not finished are stored as stopped.
+         */
+        post: operations["stop_run_api_benchmarks_runs__run_id__stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/benchmarks/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Setup
+         * @description What the page needs: the judge, the pass score, the categories and the role table.
+         */
+        get: operations["setup_api_benchmarks_setup_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat": {
         parameters: {
             query?: never;
@@ -1130,10 +1253,80 @@ export interface components {
             /** Items */
             items: components["schemas"]["AuditEntry"][];
         };
+        /** Backend */
+        Backend: {
+            /** Base Url */
+            base_url: string;
+            /**
+             * Error
+             * @description Why the models could not be listed.
+             */
+            error?: string | null;
+            /** Models */
+            models: string[];
+            /**
+             * Used By
+             * @description Which of the app's models use this endpoint.
+             */
+            used_by: string[];
+        };
+        /** BackendList */
+        BackendList: {
+            /** Items */
+            items: components["schemas"]["Backend"][];
+        };
+        /**
+         * BenchmarkSettings
+         * @description The Benchmarks page: which model rates the answers, and when a model counts as a fit.
+         */
+        BenchmarkSettings: {
+            /**
+             * Judge Api Key
+             * Format: password
+             * @description API key of the judge endpoint. Empty = the main model's key.
+             * @default
+             */
+            judge_api_key: string;
+            /**
+             * Judge Base Url
+             * @description OpenAI-compatible API base URL of the judge model, which rates the quality of the answers
+             *     in the dialog scenarios. Empty = the main model's URL.
+             * @default
+             */
+            judge_base_url: string;
+            /**
+             * Judge Model
+             * @description Model name of the judge as its endpoint knows it, e.g. qwen2.5:32b. Empty = no judge:
+             *     a benchmark cannot be started. Pick a model at least as capable as the ones it rates.
+             * @default
+             */
+            judge_model: string;
+            /**
+             * Pass Score
+             * @description The score a category needs for a model to count as a fit for a role (0-100). A model
+             *     fits as main, worker or decision when every category the role needs reaches it.
+             * @default 80
+             */
+            pass_score: number;
+        };
         /** CardAnswer */
         CardAnswer: {
             /** Answers */
             answers: components["schemas"]["Answer"][];
+        };
+        /** Category */
+        Category: {
+            /** Id */
+            id: string;
+            /**
+             * Judged
+             * @description The judge model rates the answers of this category.
+             */
+            judged: boolean;
+            /** Label */
+            label: string;
+            /** Scenarios */
+            scenarios: number;
         };
         /**
          * ChangeShellStatus
@@ -1310,6 +1503,15 @@ export interface components {
              */
             worker_max_steps: number;
         };
+        /** CheckResult */
+        CheckResult: {
+            /** Detail */
+            detail: string;
+            /** Label */
+            label: string;
+            /** Passed */
+            passed: boolean;
+        };
         /** ClassifyRequest */
         ClassifyRequest: {
             /** Prompt */
@@ -1387,6 +1589,16 @@ export interface components {
             title: string;
             /** Verified */
             verified?: boolean | null;
+        };
+        /** Fit */
+        Fit: {
+            /**
+             * Fits
+             * @description None: not rated (a category had no scenarios).
+             */
+            fits: boolean | null;
+            /** Reason */
+            reason: string;
         };
         /** GeneralSettings */
         GeneralSettings: {
@@ -2390,6 +2602,52 @@ export interface components {
             /** Tools */
             tools: components["schemas"]["McpTool"][];
         };
+        /** ModelDetail */
+        ModelDetail: {
+            /** Base Url */
+            base_url: string;
+            /** Error */
+            error?: string | null;
+            /** Finished At */
+            finished_at?: number | null;
+            /** Id */
+            id: number;
+            /** Model */
+            model: string;
+            /**
+             * Phase
+             * @description What it is doing now (while running).
+             */
+            phase: string;
+            /** Position */
+            position: number;
+            /** Run Id */
+            run_id: number;
+            /** Scenarios */
+            scenarios: components["schemas"]["ScenarioResult"][];
+            /**
+             * Scores
+             * @description 0-100 per category.
+             */
+            scores?: {
+                [key: string]: number;
+            } | null;
+            speed?: components["schemas"]["Speed"] | null;
+            /** Started At */
+            started_at?: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "judging" | "done" | "failed" | "stopped";
+            /**
+             * Verdict
+             * @description Per role.
+             */
+            verdict?: {
+                [key: string]: components["schemas"]["Fit"];
+            } | null;
+        };
         /**
          * ModelInfoResult
          * @description What the selected LLM model says about itself (Ollama only), for Settings → Main model.
@@ -2405,6 +2663,50 @@ export interface components {
             parameters?: {
                 [key: string]: number;
             };
+        };
+        /** ModelRun */
+        ModelRun: {
+            /** Base Url */
+            base_url: string;
+            /** Error */
+            error?: string | null;
+            /** Finished At */
+            finished_at?: number | null;
+            /** Id */
+            id: number;
+            /** Model */
+            model: string;
+            /**
+             * Phase
+             * @description What it is doing now (while running).
+             */
+            phase: string;
+            /** Position */
+            position: number;
+            /** Run Id */
+            run_id: number;
+            /**
+             * Scores
+             * @description 0-100 per category.
+             */
+            scores?: {
+                [key: string]: number;
+            } | null;
+            speed?: components["schemas"]["Speed"] | null;
+            /** Started At */
+            started_at?: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "judging" | "done" | "failed" | "stopped";
+            /**
+             * Verdict
+             * @description Per role.
+             */
+            verdict?: {
+                [key: string]: components["schemas"]["Fit"];
+            } | null;
         };
         /** Note */
         Note: {
@@ -2500,12 +2802,71 @@ export interface components {
             /** Summaries */
             summaries: components["schemas"]["SummaryState"][];
         };
+        /** Pick */
+        Pick: {
+            /** Base Url */
+            base_url: string;
+            /** Model */
+            model: string;
+        };
         /** PurposeCount */
         PurposeCount: {
             /** Count */
             count: number;
             /** Purpose */
             purpose: string;
+        };
+        /** Rating */
+        Rating: {
+            /** Reason */
+            reason: string;
+            /**
+             * Score
+             * @description 0-1
+             */
+            score: number;
+        };
+        /** Role */
+        Role: {
+            /**
+             * Categories
+             * @description The categories that must reach the pass score.
+             */
+            categories: string[];
+            /**
+             * Id
+             * @enum {string}
+             */
+            id: "worker" | "main" | "decision";
+            /** Text */
+            text: string;
+        };
+        /** Run */
+        Run: {
+            /** Error */
+            error?: string | null;
+            /** Finished At */
+            finished_at?: number | null;
+            /** Id */
+            id: number;
+            /** Judge */
+            judge: string;
+            /** Models */
+            models: components["schemas"]["ModelRun"][];
+            /** Pass Score */
+            pass_score: number;
+            /** Started At */
+            started_at: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "done" | "stopped" | "interrupted" | "error";
+        };
+        /** RunList */
+        RunList: {
+            /** Items */
+            items: components["schemas"]["Run"][];
         };
         /** RunRequest */
         RunRequest: {
@@ -2516,6 +2877,31 @@ export interface components {
         RunStarted: {
             /** Run Id */
             run_id: number;
+        };
+        /** ScenarioResult */
+        ScenarioResult: {
+            /** Category */
+            category: string;
+            /** Checks */
+            checks: components["schemas"]["CheckResult"][];
+            /** Duration S */
+            duration_s: number;
+            /** Error */
+            error?: string | null;
+            /** Id */
+            id: number;
+            judge?: components["schemas"]["Rating"] | null;
+            /** Scenario Id */
+            scenario_id: string;
+            /**
+             * Score
+             * @description 0-100
+             */
+            score: number;
+            /** Title */
+            title: string;
+            /** Transcript */
+            transcript: string;
         };
         /**
          * Settings
@@ -2529,6 +2915,15 @@ export interface components {
              *     }
              */
             approvals: components["schemas"]["ApprovalsSettings"];
+            /**
+             * @default {
+             *       "judge_api_key": "",
+             *       "judge_base_url": "",
+             *       "judge_model": "",
+             *       "pass_score": 80
+             *     }
+             */
+            benchmark: components["schemas"]["BenchmarkSettings"];
             /**
              * @default {
              *       "command_timeout": "5m",
@@ -2649,6 +3044,24 @@ export interface components {
         SettingsValues: {
             values: components["schemas"]["Settings"];
         };
+        /** Setup */
+        Setup: {
+            /** Categories */
+            categories: components["schemas"]["Category"][];
+            /** Judge Base Url */
+            judge_base_url: string;
+            /**
+             * Judge Model
+             * @description Empty: no judge picked, a run cannot start.
+             */
+            judge_model: string;
+            /** Pass Score */
+            pass_score: number;
+            /** Roles */
+            roles: components["schemas"]["Role"][];
+            /** Running Run Id */
+            running_run_id: number | null;
+        };
         /** SortRequest */
         SortRequest: {
             /**
@@ -2673,6 +3086,27 @@ export interface components {
             unreachable: {
                 [key: string]: string;
             };
+        };
+        /** Speed */
+        Speed: {
+            /** Completion Tokens */
+            completion_tokens: number;
+            /** Requests */
+            requests: number;
+            /** Tokens Per S */
+            tokens_per_s?: number | null;
+            /** Ttft Ms */
+            ttft_ms?: number | null;
+            /** Wall S */
+            wall_s: number;
+        };
+        /** StartRequest */
+        StartRequest: {
+            /**
+             * Models
+             * @description Run one after another, in this order.
+             */
+            models: components["schemas"]["Pick"][];
         };
         /** StatusResponse */
         StatusResponse: {
@@ -3316,6 +3750,221 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    backends_api_benchmarks_backends_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackendList"];
+                };
+            };
+        };
+    };
+    get_model_api_benchmarks_models__model_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_runs_api_benchmarks_runs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunList"];
+                };
+            };
+        };
+    };
+    start_run_api_benchmarks_runs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_api_benchmarks_runs__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_run_api_benchmarks_runs__run_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_run_api_benchmarks_runs__run_id__stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    setup_api_benchmarks_setup_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Setup"];
                 };
             };
         };

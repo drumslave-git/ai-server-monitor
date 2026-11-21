@@ -6,6 +6,9 @@ type Listener = (event: StreamEvent) => void;
 
 const EVENT_TYPES = [
   "automation.changed",
+  "benchmark.lock",
+  "benchmark.run",
+  "benchmark.progress",
   "llm.call",
   "action.suggested",
   "action.result",

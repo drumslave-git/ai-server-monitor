@@ -292,6 +292,24 @@ before the timeout).
   Nothing limits how many notes there are or how long they are, and retention does not remove
   them. `GET /api/memory`, `PUT /api/memory/{id}`, `DELETE /api/memory/{id}` (migration `0025`).
   Notes are kept in the database; the tool calls are in the chat audit.
+- **Benchmarks** — tries models on the same scenarios against a fake server with invented data
+  (never your server's) and tells which role each one fits. **New run**: tick models of the
+  backends the main and worker model use (the order you tick them is the run order) and start;
+  the judge model is picked in Settings → Benchmarks. Models run one after another; between two
+  models the one just used is unloaded and the app waits until the backend no longer lists it
+  (Ollama `keep_alive: 0` and `/api/ps`; llama-server router `/models/unload`). Per model the
+  page shows a score per category (hard checks on commands, tool calls, cards and decisions, plus
+  the judge's rating of the answers in the dialogs), speed (tokens/s, time to first token, wall
+  time, requests) and a verdict **worker / main / decision** with its reason: a role fits when
+  every category it needs reaches the pass score (`benchmark.pass_score`); speed is not part
+  of the verdict. A model opens to every scenario with its checks, the judge's reason and the
+  transcript. While a run goes, scheduled and manual runs, detached jobs, the web chat and
+  Telegram are held back and pause/resume are off; the kill switch is restored when the run
+  ends, also after a crash or restart. **Stop** ends a run at once, **Delete** removes it.
+  The scenarios are YAML files in the repo (`backend/ai_server_monitor/benchmarks/`), not
+  editable in the app. `GET /api/benchmarks/setup`, `/backends`, `/runs`, `/runs/{id}`,
+  `/models/{id}`, `POST /api/benchmarks/runs` (answers 202; 409 while a run, a chat or a job is
+  in flight), `POST /runs/{id}/stop`, `DELETE /runs/{id}` (migration `0027`).
 - **Approvals** — what waits for your decision, and the permanent audit log of every action
   (`GET /api/approvals`, `GET /api/actions`, one action at `GET /api/actions/{id}`).
 - **Logs** — every request to a model exactly as sent and received (messages, tool definitions,

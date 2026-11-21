@@ -13,6 +13,7 @@ const SECTION_ICONS: Record<string, IconName> = {
   jobs: "jobs",
   storage: "storage",
   logs: "logs",
+  benchmark: "benchmarks",
   approvals: "approvals",
   outputs: "outputs",
   mcp: "mcp",

@@ -11,6 +11,7 @@ import { DashboardPage } from "./pages/Dashboard";
 import { JobsPage } from "./pages/Jobs";
 import { LogsPage } from "./pages/Logs";
 import { McpToolsPage } from "./pages/McpTools";
+import { BenchmarksPage } from "./pages/Benchmarks";
 import { MemoryPage } from "./pages/Memory";
 import { SettingsPage } from "./pages/Settings";
 
@@ -21,6 +22,7 @@ const PAGES: { key: string & IconName; title: string; label: string }[] = [
   { key: "chat", title: "Chat", label: "chat" },
   { key: "mcp", title: "MCP tools", label: "mcp tools" },
   { key: "memory", title: "Memory", label: "memory" },
+  { key: "benchmarks", title: "Benchmarks", label: "benchmarks" },
   { key: "logs", title: "Logs", label: "logs" },
   { key: "settings", title: "Settings", label: "settings" },
 ];
@@ -112,6 +114,8 @@ export function App() {
             <McpToolsPage />
           ) : page === "memory" ? (
             <MemoryPage params={params} />
+          ) : page === "benchmarks" ? (
+            <BenchmarksPage params={params} />
           ) : page === "logs" ? (
             <LogsPage params={params} />
           ) : page === "settings" ? (

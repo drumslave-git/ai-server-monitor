@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ago, bytes, clock, duration, until } from "../../src/fmt";
+import { ago, bytes, clock, duration, seconds, until } from "../../src/fmt";
 
 describe("bytes", () => {
   it.each([
@@ -65,4 +65,15 @@ describe("clock", () => {
     expect(text).toMatch(/May/);
     expect(text).toMatch(/0?5/);
   });
+});
+
+describe("seconds", () => {
+  it.each([
+    [4.25, "4.3 s"],
+    [42.4, "42 s"],
+    [60, "1 min 0 s"],
+    [312.4, "5 min 12 s"],
+  ])("%s → %s", (s, text) => expect(seconds(s)).toBe(text));
+
+  it.each([null, undefined])("%s → dash", (s) => expect(seconds(s)).toBe("—"));
 });

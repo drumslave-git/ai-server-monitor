@@ -9,8 +9,8 @@ import { FakeEventSource, installFakeEventSource } from "./fake-event-source";
 
 installFakeEventSource();
 
-const running: AutomationState = { paused: false, since: null, by: null, queued_actions: 0 };
-const paused = (over: Partial<AutomationState> = {}): AutomationState => ({ paused: true, since: Date.now() / 1000 - 600, by: "ui", queued_actions: 0, ...over });
+const running: AutomationState = { paused: false, since: null, by: null, queued_actions: 0, benchmark: { active: false, run_id: null, since: null } };
+const paused = (over: Partial<AutomationState> = {}): AutomationState => ({ paused: true, since: Date.now() / 1000 - 600, by: "ui", queued_actions: 0, benchmark: running.benchmark, ...over });
 
 /** The real wait: the timers of a test may be fake, the answers of the mock server are not. */
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
@@ -103,6 +103,36 @@ describe("while automation runs", () => {
     await user.click(screen.getByRole("button", { name: "pause automation" }));
     expect(await screen.findByText("automation paused")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+describe("while a benchmark runs", () => {
+  const benchmarking = (over: Partial<AutomationState> = {}): AutomationState => ({
+    ...running,
+    benchmark: { active: true, run_id: 7, since: Date.now() / 1000 - 300 },
+    ...over,
+  });
+
+  it("says so with a link to the run, and switches the pause button off", async () => {
+    serve(benchmarking());
+    renderAutomation();
+    expect(await screen.findByRole("status")).toHaveTextContent("A benchmark is running since");
+    expect(screen.getByRole("link", { name: "open the run" })).toHaveAttribute("href", "#/benchmarks/7");
+    expect(screen.getByRole("button", { name: "pause automation" })).toBeDisabled();
+  });
+
+  it("switches the resume button off too when automation is paused as well", async () => {
+    serve(benchmarking({ paused: true, since: Date.now() / 1000 - 600, by: "ui" }));
+    renderAutomation();
+    await screen.findByRole("status");
+    expect(screen.getByRole("button", { name: "resume automation" })).toBeDisabled();
+  });
+
+  it("has no link when the run is unknown", async () => {
+    serve(benchmarking({ benchmark: { active: true, run_id: null, since: null } }));
+    renderAutomation();
+    expect(await screen.findByRole("status")).toHaveTextContent("A benchmark is running");
+    expect(screen.queryByRole("link", { name: "open the run" })).not.toBeInTheDocument();
   });
 });
 

@@ -8,6 +8,7 @@ import {
   Calendar,
   Catalog,
   Chat,
+  Chemistry,
   Checkbox,
   CheckboxChecked,
   Checkmark,
@@ -53,6 +54,7 @@ export const GLYPHS = {
   chat: Chat,
   mcp: Tools,
   memory: Notebook,
+  benchmarks: Chemistry,
   logs: Catalog,
   settings: Settings,
   // sections of the settings page (the ones that are also pages use those pages' icons)

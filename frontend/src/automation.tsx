@@ -2,7 +2,7 @@
 // while paused, and the hook.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "./api";
-import { Button, ErrorText, Notice, Status } from "./kit";
+import { Button, ErrorText, LinkButton, Notice, Status } from "./kit";
 import { useStream } from "./live";
 
 export type AutomationState = {
@@ -12,6 +12,8 @@ export type AutomationState = {
   by: string | null;
   /** Approved actions waiting for the hourly limit: they run again after the resume. */
   queued_actions: number;
+  /** A benchmark run holds the lock: jobs, chat and Telegram wait, and pause and resume are refused. */
+  benchmark: { active: boolean; run_id: number | null; since: number | null };
 };
 
 type Value = { state: AutomationState | null; busy: boolean; error: string | null; pause: () => void; resume: () => void };
@@ -76,11 +78,11 @@ export function AutomationSwitch() {
         {state.paused ? "automation paused" : "automation running"}
       </Status>
       {state.paused ? (
-        <Button block disabled={busy} onClick={resume}>
+        <Button block disabled={busy || state.benchmark.active} onClick={resume}>
           resume automation
         </Button>
       ) : (
-        <Button block disabled={busy} onClick={pause} title="Stop every scheduled job and automation">
+        <Button block disabled={busy || state.benchmark.active} onClick={pause} title="Stop every scheduled job and automation">
           pause automation
         </Button>
       )}
@@ -92,6 +94,16 @@ export function AutomationSwitch() {
 export function AutomationNotice() {
   const { state, busy, error, resume } = useAutomation();
   if (!state) return null;
+  if (state.benchmark.active) {
+    return (
+      <Notice
+        title={`A benchmark is running${state.benchmark.since ? ` since ${sinceText(state.benchmark.since)}` : ""}`}
+        action={state.benchmark.run_id === null ? undefined : <LinkButton href={`#/benchmarks/${state.benchmark.run_id}`}>open the run</LinkButton>}
+      >
+        The models are in use by the benchmark: scheduled jobs, manual runs, chat and the Telegram bot are held back until it ends. Pause and resume are off meanwhile.
+      </Notice>
+    );
+  }
   if (!state.paused) return error ? <ErrorText>{error}</ErrorText> : null;
   return (
     <Notice

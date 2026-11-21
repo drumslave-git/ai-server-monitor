@@ -40,6 +40,14 @@ export function duration(s: number | null | undefined): string {
   return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
 }
 
+/** "42 s", "3 min 5 s": a span of seconds, as the benchmark reports wall times. */
+export function seconds(s: number | null | undefined): string {
+  if (s === null || s === undefined) return "—";
+  if (s < 60) return `${s < 10 ? s.toFixed(1) : Math.round(s)} s`;
+  const m = Math.floor(s / 60);
+  return `${m} min ${Math.round(s - m * 60)} s`;
+}
+
 export function clock(ts: number): string {
   return new Date(ts * 1000).toLocaleString(undefined, {
     month: "short",

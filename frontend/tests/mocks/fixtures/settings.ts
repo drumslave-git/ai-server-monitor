@@ -97,6 +97,7 @@ export const settingsValues: Schemas["Settings"] = {
     dry_run: false,
   },
   approvals: { approval_ttl: "1d", shell_changes: "approve" },
+  benchmark: { judge_base_url: "", judge_api_key: "", judge_model: "test-judge", pass_score: 80 },
 };
 
 export const sectionTitles: Record<string, string> = {
@@ -110,6 +111,7 @@ export const sectionTitles: Record<string, string> = {
   approvals: "Approvals",
   outputs: "Outputs",
   mcp: "MCP servers",
+  benchmark: "Benchmarks",
 };
 
 const DURATION_PATTERN = "^\\s*(\\d+(\\.\\d+)?\\s*(ms|s|m|h|d|w)\\s*)+$|^\\s*\\d+(\\.\\d+)?\\s*$";
@@ -169,6 +171,16 @@ const defs: Record<string, JsonSchema> = {
     properties: {
       approval_ttl: duration("1d", "Pending approvals expire after this."),
       shell_changes: choice(["off", "approve", "auto"], "approve", "What happens to commands that change the host."),
+    },
+  },
+  BenchmarkSettings: {
+    type: "object",
+    description: "Which model rates the answers of a benchmark, and when a model counts as a fit.",
+    properties: {
+      judge_base_url: { type: "string", default: "", description: "API base URL of the judge model. Empty = the main model's." },
+      judge_api_key: secret("API key of the judge endpoint. Empty = the main model's key."),
+      judge_model: { type: "string", default: "", description: "Model name of the judge. Empty = no judge: a benchmark cannot be started." },
+      pass_score: int(80, "The score a category needs for a model to count as a fit for a role (0-100).", 1, 100),
     },
   },
   LLMSettings: {
@@ -291,6 +303,7 @@ export const settingsSchema: JsonSchema = {
       ["outputs", "OutputsSettings"],
       ["mcp", "McpSettings"],
       ["approvals", "ApprovalsSettings"],
+      ["benchmark", "BenchmarkSettings"],
     ].map(([key, def]) => [key, { $ref: `#/$defs/${def}` }]),
   ),
   $defs: defs,

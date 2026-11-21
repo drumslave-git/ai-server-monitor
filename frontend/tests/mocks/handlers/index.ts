@@ -2,6 +2,7 @@
 // Each area of the app has its own file; a test that needs another answer uses `server.use(...)`
 // (Vitest) or `network.use(...)` (Playwright).
 import { approvalsHandlers } from "./approvals";
+import { benchmarksHandlers } from "./benchmarks";
 import { chatHandlers } from "./chat";
 import { dashboardHandlers } from "./dashboard";
 import { jobsHandlers } from "./jobs";
@@ -16,6 +17,7 @@ export const handlers = [
   ...settingsHandlers,
   ...shellHandlers,
   ...approvalsHandlers,
+  ...benchmarksHandlers,
   ...chatHandlers,
   ...dashboardHandlers,
   ...jobsHandlers,

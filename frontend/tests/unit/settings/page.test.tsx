@@ -136,7 +136,7 @@ describe("sections", () => {
     await open();
     const nav = within(screen.getByRole("navigation", { name: "Settings sections" }));
     expect(nav.getAllByRole("link").map((a) => a.textContent)).toEqual([
-      "general", "main model", "worker model", "chat", "jobs", "data retention", "logs", "approvals", "outputs", "mcp servers",
+      "general", "main model", "worker model", "chat", "jobs", "data retention", "logs", "approvals", "outputs", "mcp servers", "benchmarks",
     ]);
     expect(nav.getByRole("link", { name: "main model" })).toHaveAttribute("href", "#/settings/llm");
     expect(nav.getByRole("link", { name: "mcp servers" })).toHaveAttribute("href", "#/settings/mcp");
@@ -369,7 +369,7 @@ describe("edit, discard, save", () => {
     expect(await screen.findByText("Saved and applied.")).toBeInTheDocument();
     expect(api.puts).toHaveLength(1);
     const body = api.puts[0] as JsonObject;
-    expect(Object.keys(body).sort()).toEqual(["approvals", "chat", "general", "jobs", "llm", "logs", "mcp", "outputs", "storage", "worker"]);
+    expect(Object.keys(body).sort()).toEqual(["approvals", "benchmark", "chat", "general", "jobs", "llm", "logs", "mcp", "outputs", "storage", "worker"]);
     expect((body.llm as JsonObject).model).toBe("test-main-v2");
     expect((body.chat as JsonObject).max_steps).toBe(30);
     expect((body.worker as JsonObject).model).toBe("test-worker");

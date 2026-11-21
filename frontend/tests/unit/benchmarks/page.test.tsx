@@ -1,0 +1,424 @@
+// The Benchmarks page: the list of runs, the form of a new run (judge, models in the order picked, the start), a run's
+// verdicts, scores and speed, stop and delete, one model's scenarios, the phone's one pane, and the live reload.
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BenchmarksPage } from "../../../src/pages/Benchmarks";
+import { makeBackends, makeDetail, makeFailedRun, makeModel, makeRun, makeRunningRun, makeSetup, type Run, type Setup } from "../../mocks/fixtures/benchmarks";
+import { server } from "../../mocks/server";
+import { installDialogBehaviour } from "../kit/part1-support";
+import { FakeEventSource, installFakeEventSource } from "../shell/fake-event-source";
+
+installFakeEventSource();
+
+let dialogs: ReturnType<typeof installDialogBehaviour>;
+beforeEach(() => {
+  dialogs = installDialogBehaviour();
+  location.hash = "#/benchmarks";
+});
+afterEach(() => {
+  dialogs.remove();
+  vi.unstubAllGlobals();
+  installFakeEventSource();
+});
+
+type Seen = { method: string; path: string; body: unknown };
+
+/** The page's calls, answered from `state`; the writes are recorded. */
+function mockApi(over: { setup?: Setup; runs?: Run[]; backends?: ReturnType<typeof makeBackends>; startError?: string } = {}) {
+  const state = {
+    setup: over.setup ?? makeSetup(),
+    runs: over.runs ?? [makeRunningRun(), makeRun(), makeFailedRun()],
+    backends: over.backends ?? makeBackends(),
+    startError: over.startError ?? null,
+    seen: [] as Seen[],
+    loads: 0,
+  };
+  server.use(
+    http.get("/api/benchmarks/setup", () => HttpResponse.json(state.setup)),
+    http.get("/api/benchmarks/backends", () => HttpResponse.json(state.backends)),
+    http.get("/api/benchmarks/runs", () => {
+      state.loads += 1;
+      return HttpResponse.json({ items: state.runs });
+    }),
+    http.post("/api/benchmarks/runs", async ({ request }) => {
+      state.seen.push({ method: "POST", path: new URL(request.url).pathname, body: await request.json() });
+      if (state.startError) return HttpResponse.json({ detail: state.startError }, { status: 409 });
+      return HttpResponse.json(makeRunningRun(), { status: 202 });
+    }),
+    http.post("/api/benchmarks/runs/:id/stop", ({ request }) => {
+      state.seen.push({ method: "POST", path: new URL(request.url).pathname, body: undefined });
+      return HttpResponse.json(makeRun({ status: "stopped" }));
+    }),
+    http.delete("/api/benchmarks/runs/:id", ({ request }) => {
+      state.seen.push({ method: "DELETE", path: new URL(request.url).pathname, body: undefined });
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  return state;
+}
+
+async function renderPage(params: string[] = []) {
+  const view = render(<BenchmarksPage params={params} />);
+  await screen.findByRole("heading", { name: "Benchmarks" });
+  await waitFor(() => expect(screen.queryByText("Loading…")).not.toBeInTheDocument());
+  return view;
+}
+
+const list = () => within(screen.getByRole("navigation", { name: "Runs" }));
+
+describe("the list of runs", () => {
+  it("has a new-run entry on top, then every run with its model count and state", async () => {
+    mockApi();
+    await renderPage();
+    const items = list().getAllByRole("link");
+    expect(items.map((a) => a.getAttribute("href"))).toEqual(["#/benchmarks/new", "#/benchmarks/2", "#/benchmarks/1", "#/benchmarks/3"]);
+    expect(within(items[1]).getByText("Run #2")).toBeInTheDocument();
+    expect(within(items[1]).getByText(/^3 models · /)).toBeInTheDocument();
+    expect(within(items[1]).getByText("running")).toBeInTheDocument();
+    expect(within(items[3]).getByText("error")).toBeInTheDocument();
+  });
+
+  it("says '1 model' for a run of one", async () => {
+    mockApi({ runs: [makeRun({ models: [makeModel()] })] });
+    await renderPage();
+    expect(list().getByText(/^1 model · /)).toBeInTheDocument();
+  });
+
+  it("shows the error while the first load fails", async () => {
+    server.use(http.get("/api/benchmarks/runs", () => HttpResponse.json({ detail: "database is locked" }, { status: 500 })));
+    render(<BenchmarksPage params={[]} />);
+    expect(await screen.findByText(/database is locked/)).toBeInTheDocument();
+  });
+
+  it("reloads when the run changes", async () => {
+    const state = mockApi();
+    await renderPage();
+    const before = state.loads;
+    act(() => FakeEventSource.current().emit("benchmark.progress", { run_id: 2, model_id: 22, status: "done", phase: "" }));
+    await waitFor(() => expect(state.loads).toBeGreaterThan(before));
+  });
+});
+
+describe("a new run", () => {
+  it("lists the models of every backend, with who uses the backend", async () => {
+    mockApi();
+    await renderPage();
+    expect(await screen.findByText("http://llm.test:11434/v1 · Main model, Worker model")).toBeInTheDocument();
+    for (const name of ["test-small", "test-large", "test-judge"]) expect(screen.getByRole("checkbox", { name })).not.toBeChecked();
+    expect(screen.getByRole("link", { name: "test-judge" })).toHaveAttribute("href", "#/settings/benchmark");
+    expect(screen.getByText("80 of 100 (set in Settings → Benchmarks)")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "start run" })).toBeDisabled();
+  });
+
+  it("shows the models in the order they were picked, and starts the run with that order", async () => {
+    const state = mockApi();
+    await renderPage();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("checkbox", { name: "test-large" }));
+    await user.click(screen.getByRole("checkbox", { name: "test-small" }));
+    expect(screen.getByText("1 · test-large")).toBeInTheDocument();
+    expect(screen.getByText("2 · test-small")).toBeInTheDocument();
+    expect(screen.getByText("2 models")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "start run" }));
+    await waitFor(() => expect(location.hash).toBe("#/benchmarks/2"));
+    expect(state.seen).toEqual([
+      {
+        method: "POST",
+        path: "/api/benchmarks/runs",
+        body: {
+          models: [
+            { base_url: "http://llm.test:11434/v1", model: "test-large" },
+            { base_url: "http://llm.test:11434/v1", model: "test-small" },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it("takes a model off the list again, by its chip or its checkbox", async () => {
+    mockApi();
+    await renderPage();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("checkbox", { name: "test-large" }));
+    await user.click(screen.getByRole("checkbox", { name: "test-small" }));
+    await user.click(screen.getByRole("button", { name: "remove test-large" }));
+    expect(screen.queryByText("1 · test-large")).not.toBeInTheDocument();
+    expect(screen.getByText("1 · test-small")).toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "test-small" }));
+    expect(screen.queryByText("1 · test-small")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "start run" })).toBeDisabled();
+  });
+
+  it("shows why the start was refused and stays on the form", async () => {
+    mockApi({ startError: "A chat answer or a job run is in progress: wait until it ends, then start the benchmark." });
+    await renderPage();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("checkbox", { name: "test-large" }));
+    await user.click(screen.getByRole("button", { name: "start run" }));
+    expect(await screen.findByText(/A chat answer or a job run is in progress/)).toBeInTheDocument();
+    expect(location.hash).toBe("#/benchmarks");
+  });
+
+  it("asks for a judge model first, with a link to the settings", async () => {
+    mockApi({ setup: makeSetup({ judge_model: "" }) });
+    await renderPage();
+    const user = userEvent.setup();
+    expect(screen.getByText("No judge model")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "open settings" })).toHaveAttribute("href", "#/settings/benchmark");
+    await user.click(await screen.findByRole("checkbox", { name: "test-large" }));
+    expect(screen.getByRole("button", { name: "start run" })).toBeDisabled();
+  });
+
+  it("holds the start back while a run is in progress, and links to it", async () => {
+    mockApi({ setup: makeSetup({ running_run_id: 2 }) });
+    await renderPage();
+    const user = userEvent.setup();
+    expect(screen.getByText("A run is in progress")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "open it" })).toHaveAttribute("href", "#/benchmarks/2");
+    await user.click(await screen.findByRole("checkbox", { name: "test-large" }));
+    expect(screen.getByRole("button", { name: "start run" })).toBeDisabled();
+  });
+
+  it("says when a backend cannot be asked or has no models", async () => {
+    mockApi({
+      backends: {
+        items: [
+          { base_url: "http://down.test/v1", used_by: ["Main model"], models: [], error: "connection refused" },
+          { base_url: "http://empty.test/v1", used_by: ["Worker model"], models: [], error: null },
+        ],
+      },
+    });
+    await renderPage();
+    expect(await screen.findByText("Could not list the models: connection refused")).toBeInTheDocument();
+    expect(screen.getByText("No models.")).toBeInTheDocument();
+  });
+
+  it("shows the error while the backends cannot be listed at all", async () => {
+    mockApi();
+    server.use(http.get("/api/benchmarks/backends", () => HttpResponse.json({ detail: "no route" }, { status: 500 })));
+    await renderPage();
+    expect(await screen.findByText(/no route/)).toBeInTheDocument();
+  });
+
+  it("explains how a model is rated: the roles and the categories", async () => {
+    mockApi();
+    await renderPage();
+    const user = userEvent.setup();
+    await user.click(screen.getByText("How a model is rated"));
+    expect(screen.getByText(/A model fits a role when every category the role needs reaches the pass score/)).toBeInTheDocument();
+    const row = screen.getByRole("cell", { name: "main" }).closest("tr")!;
+    expect(within(row).getByText("Tool calls, Short dialogs")).toBeInTheDocument();
+    const judged = screen.getByRole("cell", { name: "Short dialogs" }).closest("tr")!;
+    expect(within(judged).getByText("checks and the judge")).toBeInTheDocument();
+  });
+});
+
+describe("a run", () => {
+  it("shows the verdict of every model with the reason, and the state of one in flight", async () => {
+    mockApi();
+    await renderPage(["2"]);
+    expect(screen.getByRole("heading", { name: "Run #2" })).toBeInTheDocument();
+    const verdict = screen.getAllByRole("table")[0];
+    expect(within(verdict).getByRole("link", { name: "test-large" })).toHaveAttribute("href", "#/benchmarks/2/21");
+    expect(within(verdict).getByText("model 2/3: judge rates the dialogs")).toBeInTheDocument();
+    expect(within(verdict).getByText("queued")).toBeInTheDocument();
+    expect(within(verdict).getAllByText("fits").length).toBeGreaterThan(0);
+  });
+
+  it("marks a model that does not fit, with the reason", async () => {
+    mockApi();
+    await renderPage(["1"]);
+    expect(screen.getAllByText("does not fit").length).toBe(2);
+    expect(screen.getAllByText("Tool calls score 50, the pass score is 80.").length).toBe(2);
+  });
+
+  it("shows 'not rated' for a role without a verdict", async () => {
+    mockApi({ runs: [makeRun({ models: [makeModel({ verdict: { worker: { fits: null, reason: "No scenario of Tool calls." } } })] })] });
+    await renderPage(["1"]);
+    expect(screen.getByText("not rated")).toBeInTheDocument();
+    expect(screen.getByText("No scenario of Tool calls.")).toBeInTheDocument();
+  });
+
+  it("has a column of scores per model, rows per category, marked against the pass score", async () => {
+    mockApi();
+    await renderPage(["1"]);
+    const row = screen.getByRole("cell", { name: "Tool calls" }).closest("tr")!;
+    expect(within(row).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Tool calls", "92", "50"]);
+    expect(screen.getByText("0–100, the pass score is 80")).toBeInTheDocument();
+  });
+
+  it("shows '—' for a category a model has no score in", async () => {
+    mockApi({ runs: [makeRun({ models: [makeModel({ scores: { tools: 70 } }), makeModel({ id: 12, scores: { tools: 70, decisions: 95 } })] })] });
+    await renderPage(["1"]);
+    const row = screen.getByRole("cell", { name: "Decisions" }).closest("tr")!;
+    expect(within(row).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Decisions", "—", "95"]);
+  });
+
+  it("shows the speed of every model", async () => {
+    mockApi();
+    await renderPage(["1"]);
+    expect(screen.getByText("42.5 tok/s")).toBeInTheDocument();
+    expect(screen.getByText("380 ms")).toBeInTheDocument();
+    expect(screen.getByText("5 min 12 s")).toBeInTheDocument();
+    expect(screen.getByText("118.0 tok/s")).toBeInTheDocument();
+  });
+
+  it("shows no score or speed table before a model has finished anything", async () => {
+    mockApi({ runs: [makeRun({ models: [makeModel({ status: "queued", scores: null, speed: null, verdict: null })] })] });
+    await renderPage(["1"]);
+    expect(screen.queryByText("Scores")).not.toBeInTheDocument();
+    expect(screen.queryByText("Speed")).not.toBeInTheDocument();
+  });
+
+  it("shows the error of a failed run and of its model", async () => {
+    mockApi();
+    await renderPage(["3"]);
+    expect(screen.getAllByText("RuntimeError: backend went away").length).toBeGreaterThan(0);
+    expect(screen.getByText("the judge gave no rating")).toBeInTheDocument();
+  });
+
+  it("says so for a run that does not exist", async () => {
+    mockApi();
+    await renderPage(["99"]);
+    expect(screen.getByText("No such run.")).toBeInTheDocument();
+  });
+
+  it("stops a running run at once, no question", async () => {
+    const state = mockApi();
+    await renderPage(["2"]);
+    await userEvent.setup().click(screen.getByRole("button", { name: "stop run" }));
+    await waitFor(() => expect(state.seen).toEqual([{ method: "POST", path: "/api/benchmarks/runs/2/stop", body: undefined }]));
+  });
+
+  it("shows the error when the stop is refused", async () => {
+    mockApi();
+    server.use(http.post("/api/benchmarks/runs/2/stop", () => HttpResponse.json({ detail: "No run is in progress" }, { status: 409 })));
+    await renderPage(["2"]);
+    await userEvent.setup().click(screen.getByRole("button", { name: "stop run" }));
+    expect(await screen.findByText(/No run is in progress/)).toBeInTheDocument();
+  });
+
+  it("asks before it deletes a finished run, then deletes it and goes back to the list", async () => {
+    const state = mockApi();
+    await renderPage(["1"]);
+    const user = userEvent.setup();
+    expect(screen.queryByRole("button", { name: "stop run" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "delete run" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete run #1?" });
+    expect(dialog).toHaveTextContent("The scores, the speed and every scenario of its models are gone for good.");
+    expect(state.seen).toEqual([]);
+    await user.click(within(dialog).getByRole("button", { name: "delete" }));
+    await waitFor(() => expect(state.seen).toEqual([{ method: "DELETE", path: "/api/benchmarks/runs/1", body: undefined }]));
+    expect(location.hash).toBe("#/benchmarks");
+  });
+
+  it("keeps the run when the question is closed", async () => {
+    const state = mockApi();
+    await renderPage(["1"]);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "delete run" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete run #1?" });
+    await user.click(within(dialog).getByRole("button", { name: /cancel|close/i }));
+    expect(state.seen).toEqual([]);
+  });
+
+  it("shows why a delete was refused", async () => {
+    mockApi();
+    server.use(http.delete("/api/benchmarks/runs/1", () => HttpResponse.json({ detail: "The run is in progress" }, { status: 409 })));
+    await renderPage(["1"]);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "delete run" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Delete run #1?" })).getByRole("button", { name: "delete" }));
+    expect(await screen.findByText(/The run is in progress/)).toBeInTheDocument();
+  });
+});
+
+describe("a model", () => {
+  const open = async () => {
+    mockApi();
+    server.use(http.get("/api/benchmarks/models/:id", () => HttpResponse.json(makeDetail())));
+    await renderPage(["1", "11"]);
+    await screen.findByRole("heading", { name: "test-large" });
+  };
+
+  it("shows every scenario with its score, and opens it to the checks, the judge and the transcript", async () => {
+    await open();
+    const user = userEvent.setup();
+    expect(screen.getByText("Looks at the disk usage")).toBeInTheDocument();
+    await user.click(screen.getByText("Answers a short question"));
+    expect(screen.getByText("mentions the server")).toBeInTheDocument();
+    expect(screen.getByText(/does not invent a number/)).toBeInTheDocument();
+    expect(screen.getByText(/said 99 %, the output had no such number/)).toBeInTheDocument();
+    expect(screen.getByText("40 of 100 · Correct tone, but one figure was made up.")).toBeInTheDocument();
+    expect(screen.getByText(/Yes, disks are at 99 %\./)).toBeInTheDocument();
+    expect(screen.getByText("1 min 15 s")).toBeInTheDocument();
+  });
+
+  it("shows the backend, the status and the speed of the model", async () => {
+    await open();
+    expect(screen.getByText("http://llm.test:11434/v1")).toBeInTheDocument();
+    expect(screen.getByText(/42\.5 tok\/s · first token 380 ms · 5 min 12 s/)).toBeInTheDocument();
+  });
+
+  it("says so when no scenario has finished, and shows the error of the model", async () => {
+    mockApi();
+    server.use(http.get("/api/benchmarks/models/:id", () => HttpResponse.json(makeDetail({ scenarios: [], speed: null, status: "failed", error: "backend went away" }))));
+    await renderPage(["1", "11"]);
+    expect(await screen.findByText("No scenario has finished for this model.")).toBeInTheDocument();
+    expect(screen.getByText("backend went away")).toBeInTheDocument();
+  });
+
+  it("shows the error of a scenario that did not run", async () => {
+    mockApi();
+    const detail = makeDetail();
+    detail.scenarios[0].error = "the model returned nothing";
+    server.use(http.get("/api/benchmarks/models/:id", () => HttpResponse.json(detail)));
+    await renderPage(["1", "11"]);
+    await userEvent.setup().click(await screen.findByText("Looks at the disk usage"));
+    expect(screen.getByText("the model returned nothing")).toBeInTheDocument();
+  });
+
+  it("goes back to the run", async () => {
+    await open();
+    await userEvent.setup().click(screen.getByRole("button", { name: "back to the run" }));
+    expect(location.hash).toBe("#/benchmarks/1");
+  });
+
+  it("shows the error while the model cannot be loaded", async () => {
+    mockApi();
+    server.use(http.get("/api/benchmarks/models/:id", () => HttpResponse.json({ detail: "no such model" }, { status: 404 })));
+    await renderPage(["1", "11"]);
+    expect(await screen.findByText(/no such model/)).toBeInTheDocument();
+  });
+});
+
+describe("on a phone", () => {
+  const phone = () =>
+    vi.stubGlobal(
+      "matchMedia",
+      (query: string) => ({ matches: true, media: query, addEventListener: () => undefined, removeEventListener: () => undefined, addListener: () => undefined, removeListener: () => undefined, dispatchEvent: () => false, onchange: null }),
+    );
+
+  it("shows the list alone, then one pane at a time with the way back", async () => {
+    phone();
+    mockApi();
+    const view = await renderPage();
+    expect(list().getAllByRole("link")).toHaveLength(4);
+    expect(screen.queryByRole("button", { name: "start run" })).not.toBeInTheDocument();
+    view.unmount();
+
+    await renderPage(["new"]);
+    expect(screen.getByRole("button", { name: "start run" })).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Runs" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /all runs/ })).toHaveAttribute("href", "#/benchmarks");
+  });
+
+  it("goes from a model back to its run", async () => {
+    phone();
+    mockApi();
+    await renderPage(["1", "11"]);
+    expect(screen.getByRole("link", { name: /run #1/ })).toHaveAttribute("href", "#/benchmarks/1");
+  });
+});
