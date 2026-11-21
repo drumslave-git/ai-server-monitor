@@ -29,7 +29,9 @@
 .fd-nav-item { display: flex; align-items: center; gap: 14px; min-height: var(--control); padding: 0 var(--space-3); color: var(--dim); text-decoration: none; font: 500 0.9286rem var(--font-mono); white-space: nowrap; }
 .fd-nav-item:hover { color: var(--text); background: var(--raised); }
 .fd-nav-item[aria-current="page"] { color: var(--on-fill); background: var(--ok); }
-.fd-auto { margin-top: auto; display: flex; flex-direction: column; gap: var(--space-3); padding: 14px var(--space-3); border: 1px solid var(--line); }
+.fd-auto { margin-top: auto; display: flex; flex-direction: column; gap: var(--space-3); padding: 14px var(--space-2); border: 1px solid var(--line); }
+/* the buttons of the box are the small size: the rail is 212 px, "resume automation" needs the room */
+.fd-auto .fd-btn { padding: 0 var(--space-2); font-size: 0.8571rem; }
 /* Gauges: readings now, at the foot of the rail above the automation box */
 .fd-gauges { margin-top: auto; display: flex; flex-direction: column; gap: var(--space-3); padding: 0 var(--space-3); }
 .fd-gauges:empty { display: none; }
@@ -403,8 +405,9 @@ a.fd-seg-item { display: inline-flex; align-items: center; justify-content: cent
   .fd-rail .fd-brand { flex: 1; flex-direction: row; align-items: center; gap: var(--space-3); padding: 0; }
   .fd-rail .fd-brand-mark { font-size: 2.125rem; }
   .fd-rail .fd-brand .fd-meta { display: none; }
-  .fd-rail .fd-auto { margin: 0; flex-direction: row; align-items: center; padding: 0; border: 0; }
+  .fd-rail .fd-auto { margin: 0; flex-direction: row; flex-wrap: wrap; align-items: center; min-width: 0; max-width: 100%; padding: 0; border: 0; }
   .fd-rail .fd-auto .fd-status { display: none; }
+  .fd-rail .fd-auto .fd-btn-block { width: auto; flex: 1 1 auto; }
   .fd-rail .fd-gauges { order: 2; flex: 1 0 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--space-2) var(--space-4); margin: 0; padding: 0; }
   .fd-rail .fd-nav { order: 3; flex: 1 1 100%; min-width: 0; flex-direction: row; overflow-x: auto; scrollbar-width: none; margin: 0 calc(var(--space-4) * -1); padding: 0 var(--space-4); }
   .fd-main { --fd-main-y: var(--space-4); --fd-main-x: var(--space-4); }
@@ -431,7 +434,8 @@ a.fd-seg-item { display: inline-flex; align-items: center; justify-content: cent
 
 /* Notice tones */
 .fd-notice-warn { border-color: var(--warn-text); }
-.fd-notice-crit { border-color: var(--crit-text); }
+.fd-notice-crit { border-color: var(--crit); box-shadow: inset 4px 0 0 var(--crit); }
+.fd-notice-crit strong { color: var(--crit-text); }
 
 /* Segmented as a radio group */
 .fd-seg-item[aria-checked="true"] { background: var(--ok); color: var(--on-fill); }
@@ -623,6 +627,9 @@ dialog.fd-dialog-wide { width: min(560px, calc(100vw - 32px)); }
 @media (min-width: 761px) {
   .fd { height: 100dvh; overflow: hidden; flex-wrap: nowrap; }
   .fd-rail { flex-grow: 0; overflow-y: auto; }
+  /* the list of pages scrolls inside the rail and the gauges and the automation box below it stay in view (the rail itself scrolls only when even those do not fit) */
+  .fd-rail .fd-nav { flex: 1 1 auto; min-height: calc(3 * var(--control)); overflow-y: auto; }
+  .fd-rail .fd-gauges, .fd-rail .fd-auto { flex: none; }
   .fd-main { overflow-y: auto; scroll-timeline: --fd-page block; }
   .fd-main > :not(.fd-panes) { flex-shrink: 0; }
   .fd-main:has(> .fd-panes) { overflow: hidden; scroll-timeline: none; timeline-scope: --fd-page; }

@@ -55,6 +55,38 @@ test.describe("while nothing is stopped", () => {
   });
 });
 
+test.describe("the foot of the rail stays in view", () => {
+  test.beforeEach(({ network }) => network.use(answers(automationRunning)));
+
+  for (const height of [800, 1024]) {
+    test(`both buttons are inside a 1280 x ${height} window without scrolling the rail, the list of pages scrolls instead`, async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height });
+      await page.goto("/#/");
+      const pause = rail(page).getByRole("button", { name: "pause automation" });
+      await expect(pause).toBeVisible();
+      for (const name of ["pause automation", "emergency stop"]) {
+        const box = (await rail(page).getByRole("button", { name }).boundingBox())!;
+        expect(box.y, `${name} starts in the window`).toBeGreaterThanOrEqual(0);
+        expect(box.y + box.height, `${name} ends in the window`).toBeLessThanOrEqual(height);
+      }
+      const nav = await rail(page).locator("nav.fd-nav").evaluate((el) => ({ scrolls: getComputedStyle(el).overflowY, shown: el.clientHeight }));
+      expect(nav.scrolls).toBe("auto");
+      expect(nav.shown, "the list keeps room for a few pages").toBeGreaterThan(0);
+    });
+  }
+
+  test("the box fits a 320 px window: nothing sideways, both buttons inside", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.goto("/#/");
+    for (const name of ["pause automation", "emergency stop"]) {
+      const box = (await rail(page).getByRole("button", { name }).boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(320);
+    }
+    await expectNoSidewaysScroll(page);
+  });
+});
+
 test.describe("while the emergency stop is on", () => {
   test.beforeEach(({ network }) => network.use(answers({ ...stopped, paused: true, since: Math.floor(Date.now() / 1000) - 900, by: "ui" })));
 
