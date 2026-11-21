@@ -444,11 +444,14 @@ a.fd-seg-item { display: inline-flex; align-items: center; justify-content: cent
 .fd-col { min-width: 0; display: flex; flex-direction: column; gap: var(--space-4); }
 
 /* Tail: a window of --tail-lines lines onto the end of a growing text. Nothing scrolls (overflow hidden); the content
-   stands at the bottom, so what does not fit is cut at the top. The frame (8px and 1px) matches a Code block. The bottom
-   edge fades out, the top edge too once the content is cut (.fd-tail-cut: set by the component). */
-.fd-tail { --fade: 2lh; display: flex; flex-direction: column; justify-content: flex-end; min-width: 0; overflow: hidden; max-height: calc(var(--tail-lines) * 1lh + 2 * var(--space-2) + 2px); font: 400 0.9286rem/1.5 var(--font-sans); color: var(--dim); mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade)), transparent); }
-.fd-tail-cut { mask-image: linear-gradient(to bottom, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent); }
+   stands at the bottom, so what does not fit is cut at the top. The height is that of a Code block of the same lines
+   (8px padding and 1px border at both ends). It reads as secondary: all of it in the dim colour (bold, code and links
+   too), with a 2px rule at its left. The bottom edge fades out over half a line, so the newest line stays readable;
+   the top edge fades over two lines once the content is cut (.fd-tail-cut: set by the component). */
+.fd-tail { --fade-top: 2lh; --fade-bottom: 0.5lh; display: flex; flex-direction: column; justify-content: flex-end; min-width: 0; overflow: hidden; max-height: calc(var(--tail-lines) * 1lh + 2 * var(--space-2) + 2px); padding-left: var(--space-3); border-left: 2px solid var(--line-strong); font: 400 0.9286rem/1.5 var(--font-sans); color: var(--dim); mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade-bottom)), transparent); }
+.fd-tail-cut { mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent); }
 .fd-tail-body { flex: none; min-width: 0; padding-block: calc(var(--space-2) + 1px); }
+.fd-tail strong, .fd-tail a, .fd-tail h1, .fd-tail h2, .fd-tail h3, .fd-tail h4, .fd-tail code { color: inherit; }
 
 /* Code that scrolls inside a height limit */
 .fd-code-scroll { overflow: auto; }
