@@ -56,6 +56,7 @@ from telegramify_markdown.converter import STANDARD_OPTIONS
 
 from ..actions import ActionError, Conflict, NotFound
 from ..actions.service import outcome_text
+from ..benchmarks.lock import BenchmarkRunning
 from ..chat import explain as explaining
 from ..chat.cards import Answer, answer_line
 from ..chat.engine import WAITING_FOR_CARD, CardClosed
@@ -752,7 +753,11 @@ class TelegramBot:
         limit = float(job.get("timeout_s") or self.app.settings.jobs.timeout.total_seconds())
         sub = self.app.events.subscribe("job.finished")
         try:
-            run_id = await runner.start(job["slug"], "manual")
+            try:
+                run_id = await runner.start(job["slug"], "manual")
+            except BenchmarkRunning as exc:
+                await self.send(chat_id, str(exc), markdown=False)
+                return
             self._own_runs[run_id] = chat_id
             try:
                 async with asyncio.timeout(limit * 2 + 60):
@@ -1480,7 +1485,7 @@ class TelegramBot:
         raw = [answers.get(n, Answer()).model_dump() for n in range(len(card["questions"]))]
         try:
             await self.app.chat.answer_card(int(card["id"]), raw, via="telegram")
-        except ValueError as exc:  # e.g. "question 2 is not answered"
+        except (ValueError, BenchmarkRunning) as exc:  # e.g. "question 2 is not answered"
             return str(exc)
         except (CardClosed, KeyError):
             return "This question was answered already."

@@ -49,6 +49,7 @@ from ..agent.tools import (
     file_for_approval,
     mcp_approval_tool,
 )
+from ..benchmarks.lock import BenchmarkRunning
 from ..jobs.tools import job_tools
 from ..llm.text import strip_reasoning
 from ..mcp_client import turn as mcp_turn
@@ -121,6 +122,11 @@ class ChatEngine:
         keeps it (no LLM title). `user_meta` is stored with the question; `limit` cuts it
         (None: a message the app composed, e.g. an explain request, is kept whole).
         `require_look`: the answer must follow a look at the host (see `LookFirst`)."""
+        try:
+            self.app.benchmark_lock.guard()
+        except BenchmarkRunning as exc:
+            yield {"type": "error", "message": str(exc)}
+            return
         message = message.strip()[:limit] if limit else message.strip()
         is_new = session_id is None and title is None
         if session_id is None:
@@ -702,7 +708,8 @@ class ChatEngine:
     ) -> dict[str, Any]:
         """The owner answers a card (`via`: web | telegram): it closes everywhere and the run
         goes on when nothing else holds it. KeyError: no such card; ValueError: the answers do
-        not fit; CardClosed: answered already."""
+        not fit; CardClosed: answered already; BenchmarkRunning: the models are in use."""
+        self.app.benchmark_lock.guard()
         card = await self.cards.get(card_id)
         if card is None:
             raise KeyError(card_id)

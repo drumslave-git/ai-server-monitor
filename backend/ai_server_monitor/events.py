@@ -3,6 +3,7 @@
 Event types published today (exposed to browsers by GET /api/stream):
 
     automation.changed   the pause switch was flipped
+    benchmark.lock       a benchmark took or released the lock (active, run_id, since)
     llm.call             an LLM request was recorded by the trace
 
 Published by the action layer through `outputs/action_events.ActionEventBridge`:

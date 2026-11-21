@@ -21,6 +21,7 @@ from .agent.models import ModelHub
 from .agent.safety import Scrubber
 from .automation import KV_KEY as AUTOMATION_KEY
 from .automation import AutomationState
+from .benchmarks.lock import BenchmarkLock
 from .chat import ChatEngine
 from .chat.audit import audit_hook
 from .config import Bootstrap, Settings
@@ -79,6 +80,10 @@ class AppContext:
         """The LLM trace and the app log; survives settings changes like the event bus."""
         self.automation = AutomationState()
         """The global pause switch (persisted); a new schedule is built to match it."""
+        self.benchmark_lock = BenchmarkLock(self)
+        """Held while a benchmark runs: nothing else uses the models (benchmarks/lock.py)."""
+        self.interrupted_benchmark: int | None = None
+        """The benchmark run the last stop interrupted (its lock was found at start)."""
         self.schedule = Schedule()
         """APScheduler: the LLM jobs and the housekeeping jobs (pruning, approval sweeps)."""
         self._cancelled: list[str] = []
@@ -117,6 +122,8 @@ class AppContext:
             await self.store.save(self._seed)
         self.settings = await self.store.load()
         self.automation = AutomationState.from_stored(await self.db.kv_get(AUTOMATION_KEY))
+        # Before the scheduler is built: a lock the last stop left puts the switch back.
+        self.interrupted_benchmark = await self.benchmark_lock.recover()
         if self.automation.paused:
             log.warning("automation is paused: nothing runs by itself until it is resumed")
         status = await self.change_shell.probe()
@@ -266,6 +273,7 @@ class AppContext:
             "queued_actions": int(row["n"]) if row else 0,
             "jobs": len(self.schedule.status()),
             "jobs_cancelled": self._cancelled,
+            "benchmark": self.benchmark_lock.to_dict(),
         }
 
     async def pause_automation(self, by: str = "ui") -> list[str]:

@@ -257,7 +257,9 @@ class JobRunner:
     # ------------------------------------------------------------------ entry points
 
     async def run(self, slug: str, trigger: Trigger) -> dict[str, Any]:
-        """Run `slug` now and wait for it; returns the finished run."""
+        """Run `slug` now and wait for it; returns the finished run. BenchmarkRunning: a
+        benchmark holds the models."""
+        self.app.benchmark_lock.guard()
         job = await self.store.require(slug)
         run_id = await self._open(job, trigger)
         task = asyncio.create_task(self._execute(job, run_id, trigger), name=f"job:{slug}")
@@ -269,7 +271,9 @@ class JobRunner:
         return await self.store.get_run(run_id) or {"id": run_id}
 
     async def start(self, slug: str, trigger: Trigger) -> int:
-        """Run `slug` in the background; returns the run id at once."""
+        """Run `slug` in the background; returns the run id at once. BenchmarkRunning: a
+        benchmark holds the models."""
+        self.app.benchmark_lock.guard()
         job = await self.store.require(slug)
         run_id = await self._open(job, trigger)
         task = asyncio.create_task(self._execute(job, run_id, trigger), name=f"job:{slug}")

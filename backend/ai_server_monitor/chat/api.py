@@ -137,6 +137,7 @@ async def chat(body: ChatRequest, request: Request) -> StreamingResponse:
     `title` {session_id, title}, the LLM-written session title (the stream closes right after;
     without it the session keeps the title cut from the first message)."""
     ctx = _ctx(request)
+    ctx.benchmark_lock.guard()
     if not ctx.settings.llm.configured:
         raise HTTPException(
             status_code=409, detail="The LLM is not configured (Settings → Main model)."
@@ -168,6 +169,7 @@ async def explain(body: ExplainRequest, request: Request) -> StreamingResponse:
     stored first message carries `meta.explain` {label, run_id, job, finding} and the session is
     titled with the label."""
     ctx = _ctx(request)
+    ctx.benchmark_lock.guard()
     try:
         prepared = await explaining.build(ctx, body.run_id, body.finding)
     except explaining.ExplainNotFound as exc:
@@ -251,6 +253,7 @@ async def run_command(session_id: str, body: RunRequest, request: Request) -> St
     `output` says why), truncated, output}, then the model's answer to it with the events of
     `/api/chat` (session, tool_call, token, done | error)."""
     ctx = _ctx(request)
+    ctx.benchmark_lock.guard()
     if not await ctx.chat.store.session_exists(session_id):
         raise HTTPException(status_code=404, detail=f"no session {session_id}")
     if not body.command.strip():

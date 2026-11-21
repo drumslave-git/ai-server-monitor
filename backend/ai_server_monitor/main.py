@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from . import __version__, api_models
 from .actions.api import router as actions_router
 from .agent.models import worker_config
+from .benchmarks.lock import BenchmarkRunning
 from .chat.api import router as chat_router
 from .chat.engine import change_shell_offered
 from .config import (
@@ -121,6 +122,11 @@ def create_app(
             await ctx.stop()
 
     app = FastAPI(title="AI Server Monitor", version=__version__, lifespan=lifespan)
+
+    @app.exception_handler(BenchmarkRunning)
+    async def benchmark_running(request: Request, exc: BenchmarkRunning) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
+
     app.include_router(actions_router)
     app.include_router(chat_router)
     app.include_router(jobs_router)
@@ -163,6 +169,7 @@ def create_app(
     async def pause_automation(request: Request) -> dict[str, Any]:
         """Stop every scheduled job and cancel the runs in flight. Survives a restart."""
         ctx = get_ctx(request)
+        ctx.benchmark_lock.guard()
         cancelled = await ctx.pause_automation("ui")
         return {**await ctx.automation_status(), "cancelled": cancelled}
 
@@ -170,6 +177,7 @@ def create_app(
     async def resume_automation(request: Request) -> dict[str, Any]:
         """Let the jobs run again, on their normal schedule (the overdue ones staggered)."""
         ctx = get_ctx(request)
+        ctx.benchmark_lock.guard()
         await ctx.resume_automation("ui")
         return await ctx.automation_status()
 
