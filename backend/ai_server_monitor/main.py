@@ -17,7 +17,9 @@ from pydantic import ValidationError
 from . import __version__, api_models
 from .actions.api import router as actions_router
 from .agent.models import worker_config
+from .benchmarks.api import router as benchmarks_router
 from .benchmarks.lock import BenchmarkRunning
+from .benchmarks.service import BenchmarkService
 from .chat.api import router as chat_router
 from .chat.engine import change_shell_offered
 from .config import (
@@ -117,9 +119,13 @@ def create_app(
         app.state.ctx = ctx
         app.state.tracing = ctx.tracing
         await ctx.start()
+        benchmarks = BenchmarkService(ctx)
+        app.state.benchmarks = benchmarks
+        await benchmarks.start()
         try:
             yield
         finally:
+            await benchmarks.close()
             await ctx.stop()
 
     app = FastAPI(title="AI Server Monitor", version=__version__, lifespan=lifespan)
@@ -129,6 +135,7 @@ def create_app(
         return JSONResponse(status_code=409, content={"detail": str(exc)})
 
     app.include_router(actions_router)
+    app.include_router(benchmarks_router)
     app.include_router(chat_router)
     app.include_router(jobs_router)
     app.include_router(logs_router)

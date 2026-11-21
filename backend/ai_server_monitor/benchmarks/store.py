@@ -94,15 +94,23 @@ class BenchmarkStore:
             (*values, model_id, scenario_id),
         )
 
-    async def mark_interrupted(self, run_id: int) -> None:
-        """The app stopped during this run: it and its unfinished models are marked so."""
+    async def close_run(self, run_id: int, status: str, error: str | None = None) -> None:
+        """End a run: its models that did not finish are stored as stopped (with the reason),
+        and the run gets `status`."""
         await self.db.write(
             "UPDATE benchmark_models SET status = 'stopped', phase = '', finished_at = ?, "
-            "error = 'the app stopped during the run' "
-            "WHERE run_id = ? AND status IN ('queued', 'running', 'judging')",
-            (time.time(), run_id),
+            "error = ? WHERE run_id = ? AND status IN ('queued', 'running', 'judging')",
+            (time.time(), error, run_id),
         )
-        await self.finish_run(run_id, "interrupted", "the app stopped during the run")
+        await self.finish_run(run_id, status, error)
+
+    async def mark_interrupted(self, run_id: int) -> None:
+        """The app stopped during this run: it and its unfinished models are marked so."""
+        await self.close_run(run_id, "interrupted", "the app stopped during the run")
+
+    async def running_ids(self) -> list[int]:
+        rows = await self.db.fetchall("SELECT id FROM benchmark_runs WHERE status = 'running'")
+        return [int(r["id"]) for r in rows]
 
     async def delete_run(self, run_id: int) -> bool:
         row = await self.db.fetchone("SELECT status FROM benchmark_runs WHERE id = ?", (run_id,))

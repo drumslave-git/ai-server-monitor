@@ -1,0 +1,294 @@
+"""A benchmark run end to end: the picked models one after another, each unloaded before the
+next, the judge's ratings, the verdicts, Stop, failures and the page's API. The backends are
+mocked HTTP; no real model runs."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from ai_server_monitor.benchmarks.lock import MESSAGE
+from ai_server_monitor.benchmarks.service import BUSY, NO_JUDGE
+from ai_server_monitor.config import Bootstrap, Settings
+from ai_server_monitor.main import create_app
+
+from .test_benchmark_runner import _scenarios
+from .test_chat import FakeLLM, call, say
+
+BASE = "http://ollama.test:11434/v1"
+RATING = {"reason": "short and right", "pass": True, "score": 0.5}
+
+
+def _settings(**bench: Any) -> Settings:
+    return Settings.model_validate(
+        {
+            "llm": {"base_url": BASE, "model": "main-m", "max_retries": 0},
+            "benchmark": {"judge_model": "judge", **bench},
+        }
+    )
+
+
+def _answers(*, tool: bool = True) -> FakeLLM:
+    return FakeLLM(
+        call("bash", {"command": "uptime"}), say("Up 12 days, load is low."), say("Fine.")
+    )
+
+
+class Backends:
+    """One mocked host: a model per FakeLLM, Ollama's unload calls, and a record of the order."""
+
+    def __init__(self, **models: FakeLLM):
+        self.models = models
+        self.log: list[str] = []
+        self.loaded: set[str] = set()
+        self.hold: Callable[[str], Awaitable[None]] | None = None
+
+    def note(self, entry: str) -> None:
+        if not self.log or self.log[-1] != entry:
+            self.log.append(entry)
+
+    async def handler(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "b"}, {"id": "a"}]})
+        if path == "/api/generate":
+            model = json.loads(request.content)["model"]
+            self.note(f"unload {model}")
+            self.loaded.discard(model)
+            return httpx.Response(200, json={"done": True})
+        if path == "/api/ps":
+            return httpx.Response(200, json={"models": [{"name": m} for m in self.loaded]})
+        if path == "/v1/chat/completions":
+            model = json.loads(request.content)["model"]
+            self.note(f"use {model}")
+            self.loaded.add(model)
+            if self.hold:
+                await self.hold(model)
+            return self.models[model].handler(request)
+        return httpx.Response(404, json={})
+
+
+def _client(bootstrap: Bootstrap, backends: Backends, **bench: Any) -> TestClient:
+    app = create_app(
+        bootstrap,
+        llm_transport=httpx.MockTransport(backends.handler),
+        seed_settings=_settings(**bench),
+    )
+    client = TestClient(app)
+    return client
+
+
+def _until(
+    client: TestClient, run_id: int, done: Callable[[dict[str, Any]], bool]
+) -> dict[str, Any]:
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        run = client.get(f"/api/benchmarks/runs/{run_id}").json()
+        if done(run):
+            return run
+        time.sleep(0.05)
+    raise AssertionError(f"the run never got there: {run}")
+
+
+def _finished(client: TestClient, run_id: int) -> dict[str, Any]:
+    return _until(client, run_id, lambda r: r["status"] != "running")
+
+
+def _pick(*models: str) -> dict[str, Any]:
+    return {"models": [{"base_url": BASE, "model": m} for m in models]}
+
+
+def _app(client: TestClient) -> Any:
+    return client.app.state  # type: ignore[attr-defined]
+
+
+def test_a_run_plays_each_model_then_unloads_it_then_judges(bootstrap: Bootstrap) -> None:
+    backends = Backends(
+        **{
+            "bench-a": _answers(),
+            "bench-b": _answers(),
+            "judge": FakeLLM(call("final_result", RATING), call("final_result", RATING)),
+        }
+    )
+    with _client(bootstrap, backends) as client:
+        _app(client).benchmarks._scenarios = _scenarios()
+        started = client.post("/api/benchmarks/runs", json=_pick("bench-a", "bench-b"))
+        assert started.status_code == 202
+        run = started.json()
+        assert run["status"] == "running" and run["judge"] == "judge" and run["pass_score"] == 80
+        assert [m["status"] for m in run["models"]] == ["queued", "queued"]
+        # the lock is held while it runs
+        assert client.get("/api/automation").json()["benchmark"]["run_id"] == run["id"]
+        assert client.post("/api/chat", json={"message": "hi"}).status_code == 409
+        run = _finished(client, run["id"])
+        assert run["status"] == "done" and run["finished_at"]
+        a, b = run["models"]
+        assert (a["status"], b["status"]) == ("done", "done")
+        # each test model is unloaded before the judge speaks, the judge before the next model
+        assert backends.log == [
+            "use bench-a",
+            "unload bench-a",
+            "use judge",
+            "unload judge",
+            "use bench-b",
+            "unload bench-b",
+            "use judge",
+            "unload judge",
+        ]
+        # 'up' scored 2/3 of its checks, the dialog 1 check + the judge's 0.5
+        assert a["scores"] == {"tools": 66.7, "dialog_short": 75.0}
+        assert a["speed"]["requests"] >= 3 and a["speed"]["wall_s"] >= 0
+        assert a["verdict"]["worker"]["fits"] is None  # topic and summary were not played
+        assert a["verdict"]["main"]["reason"].startswith("not rated")
+        assert a["finished_at"] and a["phase"] == ""
+        detail = client.get(f"/api/benchmarks/models/{a['id']}").json()
+        by_id = {s["scenario_id"]: s for s in detail["scenarios"]}
+        assert by_id["chat"]["judge"] == {"score": 0.5, "reason": "short and right"}
+        assert by_id["up"]["judge"] is None and by_id["up"]["checks"][2]["passed"] is False
+        assert "Up 12 days" in by_id["up"]["transcript"]
+        # the switch is back and everything works again
+        after = client.get("/api/automation").json()
+        assert after["paused"] is False and after["benchmark"]["active"] is False
+        assert client.get("/api/benchmarks/setup").json()["running_run_id"] is None
+        # the page lists past runs and can delete one
+        assert [r["id"] for r in client.get("/api/benchmarks/runs").json()["items"]] == [run["id"]]
+        assert client.delete(f"/api/benchmarks/runs/{run['id']}").status_code == 204
+        assert client.get(f"/api/benchmarks/runs/{run['id']}").status_code == 404
+        assert client.delete(f"/api/benchmarks/runs/{run['id']}").status_code == 404
+        assert client.get(f"/api/benchmarks/models/{a['id']}").status_code == 404
+
+
+def test_a_second_run_cannot_start_while_one_runs_and_stop_ends_it(bootstrap: Bootstrap) -> None:
+    release = asyncio.Event()
+    backends = Backends(**{"bench-a": _answers(), "bench-b": _answers()})
+
+    async def hold(model: str) -> None:
+        await release.wait()
+
+    backends.hold = hold
+    with _client(bootstrap, backends) as client:
+        _app(client).benchmarks._scenarios = _scenarios()
+        run = client.post("/api/benchmarks/runs", json=_pick("bench-a", "bench-b")).json()
+        _until(client, run["id"], lambda r: "scenario 1/2" in r["models"][0]["phase"])
+        again = client.post("/api/benchmarks/runs", json=_pick("bench-a"))
+        assert again.status_code == 409 and again.json()["detail"] == MESSAGE
+        assert client.delete(f"/api/benchmarks/runs/{run['id']}").status_code == 409
+        assert client.post(f"/api/benchmarks/runs/{run['id'] + 1}/stop").status_code == 409
+        stopped = client.post(f"/api/benchmarks/runs/{run['id']}/stop")
+        assert stopped.status_code == 200
+        run = _finished(client, run["id"])
+        assert run["status"] == "stopped" and run["error"] == "stopped by the owner"
+        assert [m["status"] for m in run["models"]] == ["stopped", "stopped"]
+        assert client.get("/api/automation").json()["benchmark"]["active"] is False
+        assert client.post(f"/api/benchmarks/runs/{run['id']}/stop").status_code == 409
+
+
+def test_a_model_the_judge_cannot_rate_fails_and_the_run_goes_on(bootstrap: Bootstrap) -> None:
+    backends = Backends(
+        **{
+            "bench-a": _answers(),
+            "bench-b": _answers(),
+            "judge": FakeLLM(
+                say("no rating"), say("no rating"), say("no rating"), call("final_result", RATING)
+            ),
+        }
+    )
+    with _client(bootstrap, backends) as client:
+        _app(client).benchmarks._scenarios = _scenarios()
+        run = client.post("/api/benchmarks/runs", json=_pick("bench-a", "bench-b")).json()
+        run = _finished(client, run["id"])
+        a, b = run["models"]
+        assert run["status"] == "done"
+        assert a["status"] == "failed" and "no rating" in a["error"]
+        assert a["verdict"] is None and a["scores"]["tools"] == 66.7  # hard-check scores kept
+        assert b["status"] == "done" and b["verdict"] is not None
+
+
+def test_a_backend_that_errors_fails_that_model_only(bootstrap: Bootstrap) -> None:
+    backends = Backends(**{"bench-b": _answers(), "judge": FakeLLM(call("final_result", RATING))})
+    with _client(bootstrap, backends) as client:
+        _app(client).benchmarks._scenarios = _scenarios()
+        # bench-a is not served at all: the scenarios fail, the unload of the missing model
+        # succeeds on Ollama, so it is the scores that say so
+        run = client.post("/api/benchmarks/runs", json=_pick("bench-b", "gone")).json()
+        run = _finished(client, run["id"])
+        assert run["status"] == "done"
+        gone = run["models"][1]
+        assert gone["scores"] == {"tools": 0.0, "dialog_short": 0.0}
+
+
+def test_a_run_that_cannot_start_says_why(bootstrap: Bootstrap) -> None:
+    backends = Backends(**{"bench-a": _answers()})
+    with _client(bootstrap, backends, judge_model="") as client:
+        no_judge = client.post("/api/benchmarks/runs", json=_pick("bench-a"))
+        assert no_judge.status_code == 409 and no_judge.json()["detail"] == NO_JUDGE
+    with _client(bootstrap, backends) as client:
+        _app(client).benchmarks._scenarios = _scenarios()
+        assert client.post("/api/benchmarks/runs", json={"models": []}).status_code == 409
+        other = {"models": [{"base_url": "http://elsewhere.test/v1", "model": "x"}]}
+        assert client.post("/api/benchmarks/runs", json=other).status_code == 409
+        _app(client).ctx.chat.busy = lambda: True
+        busy = client.post("/api/benchmarks/runs", json=_pick("bench-a"))
+        assert busy.status_code == 409 and busy.json()["detail"] == BUSY
+        assert client.get("/api/benchmarks/runs").json() == {"items": []}
+        assert client.get("/api/automation").json()["benchmark"]["active"] is False
+
+
+def test_a_run_a_stop_left_behind_is_marked_interrupted(bootstrap: Bootstrap) -> None:
+    backends = Backends()
+    with _client(bootstrap, backends) as client:
+        store = _app(client).benchmarks.store
+        run_id = client.portal.call(  # type: ignore[union-attr]
+            lambda: store.create_run([(BASE, "m")], judge="j", pass_score=80)
+        )
+    with _client(bootstrap, backends) as client:
+        run = client.get(f"/api/benchmarks/runs/{run_id}").json()
+        assert run["status"] == "interrupted" and run["models"][0]["status"] == "stopped"
+        assert "the app stopped" in run["error"]
+
+
+def test_the_page_asks_what_it_can_pick_and_how_models_are_judged(bootstrap: Bootstrap) -> None:
+    backends = Backends()
+    with _client(bootstrap, backends, pass_score=70) as client:
+        setup = client.get("/api/benchmarks/setup").json()
+        assert setup["judge_model"] == "judge" and setup["pass_score"] == 70
+        assert setup["judge_base_url"] == BASE and setup["running_run_id"] is None
+        roles = {r["id"]: r["categories"] for r in setup["roles"]}
+        assert roles["decision"] == ["decision", "cards"]
+        cats = {c["id"]: c for c in setup["categories"]}
+        assert cats["dialog_long"]["judged"] is True and cats["tools"]["judged"] is False
+        assert sum(c["scenarios"] for c in setup["categories"]) == 22
+        listed = client.get("/api/benchmarks/backends").json()["items"]
+        assert listed == [
+            {
+                "base_url": BASE,
+                "used_by": ["Main model", "Worker model"],
+                "models": ["a", "b"],
+                "error": None,
+            }
+        ]
+
+
+def test_a_backend_that_cannot_be_asked_is_listed_with_the_reason(bootstrap: Bootstrap) -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, json={})
+
+    app = create_app(
+        bootstrap, llm_transport=httpx.MockTransport(refuse), seed_settings=_settings()
+    )
+    with TestClient(app) as client:
+        item = client.get("/api/benchmarks/backends").json()["items"][0]
+        assert item["models"] == [] and "500" in item["error"]
+
+
+@pytest.mark.parametrize("path", ["/api/benchmarks/runs/99", "/api/benchmarks/models/99"])
+def test_unknown_runs_and_models_are_404(bootstrap: Bootstrap, path: str) -> None:
+    with _client(bootstrap, Backends()) as client:
+        assert client.get(path).status_code == 404

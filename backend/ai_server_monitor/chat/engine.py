@@ -101,6 +101,10 @@ class ChatEngine:
         self._locks: dict[str, asyncio.Lock] = {}
         self._background: set[asyncio.Task[Any]] = set()
 
+    def busy(self) -> bool:
+        """A conversation is being answered right now."""
+        return any(lock.locked() for lock in self._locks.values())
+
     # ------------------------------------------------------------------ entry point
 
     async def run(
