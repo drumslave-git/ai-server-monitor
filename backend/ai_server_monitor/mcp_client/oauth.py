@@ -55,9 +55,11 @@ class McpOAuthError(Exception):
 
 def _no_metadata(name: str, url: str) -> str:
     return (
-        f"{urlparse(url).netloc} (the server {name}) does not publish OAuth sign-in information "
-        "(no authorization server metadata), so it cannot be connected this way. "
-        "Check the URL, or set Auth to token."
+        f"{urlparse(url).netloc} (the server {name}) did not publish usable OAuth sign-in "
+        "information: its authorization server metadata is missing or not valid (for example "
+        "relative addresses or no issuer). Home Assistant does this when its Home Assistant URL "
+        "(Settings → System → Network) does not match the address used here. "
+        "Check that, or the URL, or set Auth to token."
     )
 
 

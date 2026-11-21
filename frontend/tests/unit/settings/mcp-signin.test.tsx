@@ -97,10 +97,10 @@ describe("the sign-in line of an OAuth server", () => {
 
   it("shows why Connect failed, in the server's words, and does not leave the page", async () => {
     const { answer } = mockOauth([{ name: "second-server", connected: false, error: null }]);
-    answer.connect = () => HttpResponse.json({ detail: "second-server does not publish OAuth sign-in information. Set Auth to token." }, { status: 400 });
+    answer.connect = () => HttpResponse.json({ detail: "second-server did not publish usable OAuth sign-in information. Set Auth to token." }, { status: 400 });
     const user = await open();
     await user.click(await screen.findByRole("button", { name: "connect" }));
-    expect(await screen.findByText(/does not publish OAuth sign-in information/)).toBeInTheDocument();
+    expect(await screen.findByText(/did not publish usable OAuth sign-in information/)).toBeInTheDocument();
     expect(where).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "connect" })).not.toBeDisabled();
   });

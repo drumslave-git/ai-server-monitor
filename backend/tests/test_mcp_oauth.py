@@ -300,7 +300,7 @@ async def test_a_server_that_publishes_no_oauth_information(tmp_path: Path) -> N
             async with client(app) as http:
                 answer = await http.post("/api/mcp/oauth/home/connect")
                 assert answer.status_code == 400
-                assert "does not publish OAuth sign-in information" in answer.json()["detail"]
+                assert "did not publish usable OAuth sign-in information" in answer.json()["detail"]
                 assert "set Auth to token" in (await states(http))["error"]
     finally:
         await fake.stop()
