@@ -237,7 +237,8 @@ class Reachable(WrapperToolset[Any]):
     cfg: McpServerSettings | None = None
     seen: HttpSeen = field(default_factory=HttpSeen)
     down: str | None = None
-    seen: dict[str, ToolDefinition] = field(default_factory=dict)
+    tools: dict[str, ToolDefinition] = field(default_factory=dict)
+    """The server's tools as `get_tools` last listed them (empty before that)."""
     view: Any = None
     """What the agent gets: the chosen tools, prefixed, writes guarded."""
     _depth: int = 0
@@ -277,7 +278,7 @@ class Reachable(WrapperToolset[Any]):
             assert self.cfg is not None
             self.down = failure_text(exc, self.cfg, self.seen)
             return {}
-        self.seen = {name: tool.tool_def for name, tool in tools.items()}
+        self.tools = {name: tool.tool_def for name, tool in tools.items()}
         return tools
 
 
@@ -295,8 +296,8 @@ class McpRun:
     def kind(self, name: str) -> Kind | None:
         server, tool = split_name(name)
         for reach in self.servers:
-            if reach.cfg is not None and reach.cfg.name == server and tool in reach.seen:
-                return def_kind(reach.cfg, reach.seen[tool])
+            if reach.cfg is not None and reach.cfg.name == server and tool in reach.tools:
+                return def_kind(reach.cfg, reach.tools[tool])
         return None
 
     def unavailable(self) -> list[str]:
