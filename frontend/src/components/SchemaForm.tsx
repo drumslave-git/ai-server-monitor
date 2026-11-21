@@ -61,6 +61,8 @@ export type FormContext = {
   notes?: Record<string, string>;
   /** What an empty text field shows, by its path (e.g. whose value an empty field takes). */
   placeholders?: Record<string, string>;
+  /** The label of a field, by its path, where the name the schema gives it is not the one to show (e.g. one with the backend's own parameter in brackets). */
+  labels?: Record<string, string>;
   /** Paths of rows that do not apply and are left out. */
   hidden?: string[];
   /** A row that does not apply, decided from the values of the object that holds it (e.g. the token of a server that signs in with OAuth). */
@@ -416,7 +418,7 @@ function Cell({
   const id = useId();
   const error = ctx.errors[path];
   return (
-    <KitField label={fieldLabel(name)} help={description} error={error} group={group} htmlFor={group ? undefined : id} span={wide ? "all" : undefined}>
+    <KitField label={ctx.labels?.[path] ?? fieldLabel(name)} help={description} error={error} group={group} htmlFor={group ? undefined : id} span={wide ? "all" : undefined}>
       {children(id, Boolean(error))}
     </KitField>
   );

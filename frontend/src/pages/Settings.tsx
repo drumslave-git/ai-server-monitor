@@ -28,17 +28,38 @@ function modelDefaultsLine(info: ModelInfo): string {
   return parts.filter(Boolean).join(" · ");
 }
 
-/** What the model of a profile reports about itself (Ollama only), re-read when its endpoint or
-    model changes. The worker is asked about as the agents use it: with the main model's endpoint
-    when its own is empty, and the main model when it has none. */
+/** What the backend has loaded of a model right now, in one line; null when it does not say. Ollama: the loaded
+    context (and the variant the requests go to) or that the model is not loaded; llama-server: the context it was
+    launched with, read-only. A backend that is neither says nothing about the context. */
+function loadedContextLine(info: ModelInfo): string | null {
+  const tokens = (n: number) => `${n.toLocaleString()} tokens`;
+  if (info.backend === "llama-server") {
+    return info.loaded_context ? `Loaded by llama-server (read-only): ${tokens(info.loaded_context)}` : null;
+  }
+  if (info.backend !== "ollama") return null;
+  if (info.loaded_context) return `Loaded context: ${tokens(info.loaded_context)}${info.variant ? ` (variant ${info.served_model})` : ""}`;
+  return ["Not loaded now", ...(info.context_length ? [`Model's trained maximum: ${tokens(info.context_length)}`] : [])].join(" · ");
+}
+
+/** What the model of a profile reports about itself (Ollama only) and what its backend has loaded, re-read when its
+    endpoint or model changes, and when its context size or draft tokens do (they decide the variant). The worker is
+    asked about as the agents use it: with the main model's endpoint when its own is empty, and the main model when it has none. */
 function useModelInfo(profile: "main" | "worker", model: JsonObject): ModelInfo | null {
   const [info, setInfo] = useState<ModelInfo | null>(null);
   const latest = useRef(model);
   latest.current = model;
   const baseUrl = String(model.base_url ?? "");
   const name = String(model.model ?? "");
+  const context = String(model.context_size ?? "");
+  const draft = String(model.draft_tokens ?? "");
+  // another model is another answer; the same model with another context size keeps its line until the new one comes
+  const identity = `${profile}|${baseUrl}|${name}`;
+  const asked = useRef(identity);
   useEffect(() => {
-    setInfo(null);
+    if (asked.current !== identity) {
+      asked.current = identity;
+      setInfo(null);
+    }
     if (profile === "main" && (!baseUrl.trim() || !name.trim())) return;
     let stale = false;
     const timer = setTimeout(() => {
@@ -48,13 +69,14 @@ function useModelInfo(profile: "main" | "worker", model: JsonObject): ModelInfo 
       );
     }, 500);
     return () => { stale = true; clearTimeout(timer); };
-  }, [profile, baseUrl, name]);
+  }, [profile, baseUrl, name, context, draft]);
   return info;
 }
 
 /** The groups of a model's fields, the same for the main and the worker model. */
 function modelGroups(profile: "main" | "worker", info: ModelInfo | null): FieldGroup[] {
   const inherits = profile === "worker" ? ["Empty base URL and API key = the main model's. Empty model = the main model does the sub-tasks too."] : [];
+  const loaded = info && loadedContextLine(info);
   return [
     {
       title: "Connection",
@@ -66,7 +88,14 @@ function modelGroups(profile: "main" | "worker", info: ModelInfo | null): FieldG
         "Test connection checks the endpoint and model, then runs one tool call and one structured answer with the values above (saved or not).",
       ],
     },
-    { title: "Output", fields: ["max_output_tokens", "reasoning_effort"] },
+    {
+      title: "Output",
+      fields: ["max_output_tokens", "context_size", "draft_tokens", "reasoning_effort"],
+      notes: [
+        "llama-server: both are launch parameters (-c, --spec-draft-n-max) and cannot be applied from here; the app only shows what the server loaded.",
+        ...(loaded ? [loaded] : []),
+      ],
+    },
     { title: "Sampling", fields: ["temperature", "top_p", "top_k"] },
     { title: "Requests", fields: ["timeout", "max_retries"] },
     { title: "Advanced", fields: ["structured_output", "extra_body"], wide: ["extra_body"] },
@@ -118,6 +147,8 @@ function ModelForm({ profile, schema, value, onChange, ctx, onModels }: {
     ...ctx,
     groups: { ...ctx.groups, [section]: modelGroups(profile, info) },
     placeholders: profile === "worker" ? { "worker.base_url": "main model's endpoint" } : undefined,
+    // the owner's names of the two settings that are the backend's own parameters
+    labels: { [`${section}.context_size`]: "context size (num_ctx)", [`${section}.draft_tokens`]: "draft tokens (draft_num_predict)" },
     // a model that does not report "thinking" has no reasoning to set
     hidden: info?.available && !info.capabilities.includes("thinking") ? [`${section}.reasoning_effort`] : [],
   };
