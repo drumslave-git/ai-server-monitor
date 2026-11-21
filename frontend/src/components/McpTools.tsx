@@ -15,6 +15,11 @@ type ToolRow = {
 
 const POLICIES = ["inherit", "suggest", "approve", "auto"];
 const KINDS = ["auto", "read", "write"];
+/* A select as wide as its longest option in this mono type (one character is 1ch), plus its padding, border and arrow:
+   what the browser makes of an auto-width select in a table cell is a few pixels short of that. */
+const wide = (labels: string[]) => `calc(${Math.max(...labels.map((l) => l.length))}ch + 50px)`;
+const KIND_WIDTH = wide(["auto (write)", ...KINDS]);
+const POLICY_WIDTH = wide(["policy: server's", ...POLICIES]);
 
 export function mcpTools(result: ConnectionTestResult | null): ToolRow[] | null {
   const tools = result?.ok ? (result.details?.tools as ToolRow[] | undefined) : undefined;
@@ -95,13 +100,13 @@ export function McpToolPicker({ tools, value, onChange }: {
                     <Clamp>{t.description}</Clamp>
                   </Td>
                   <Td>
-                    <Select width="130px" aria-label={`Treat ${t.name} as`} value={String(o?.kind ?? "auto")} onChange={(e) => setOverride(t.name, "kind", e.target.value)}>
+                    <Select width={KIND_WIDTH} aria-label={`Treat ${t.name} as`} value={String(o?.kind ?? "auto")} onChange={(e) => setOverride(t.name, "kind", e.target.value)}>
                       {KINDS.map((k) => <option key={k} value={k}>{k === "auto" ? `auto (${t.read_only === true ? "read" : "write"})` : k}</option>)}
                     </Select>
                   </Td>
                   <Td>
                     {kind === "write" && (
-                      <Select width="160px" aria-label={`Policy of ${t.name}`} disabled={!used} value={String(o?.policy ?? "inherit")} onChange={(e) => setOverride(t.name, "policy", e.target.value)}>
+                      <Select width={POLICY_WIDTH} aria-label={`Policy of ${t.name}`} disabled={!used} value={String(o?.policy ?? "inherit")} onChange={(e) => setOverride(t.name, "policy", e.target.value)}>
                         {POLICIES.map((p) => <option key={p} value={p}>{p === "inherit" ? "policy: server's" : p}</option>)}
                       </Select>
                     )}
