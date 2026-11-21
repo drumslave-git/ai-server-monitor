@@ -110,10 +110,10 @@ describe("errorText", () => {
   it("writes a validation error list as sentences: the field in words, the message without its prefix", () => {
     const detail = [
       { loc: ["body", "interval_s"], msg: "Value error, must be at least 60" },
-      { loc: ["body", "max_steps"], msg: "must be positive" },
+      { loc: ["body", "cron"], msg: "must be positive" },
       { loc: ["body"], msg: "Value error, something general" },
     ];
-    expect(errorText(new ApiError(422, detail))).toBe("Interval: must be at least 60. Max steps: must be positive. something general");
+    expect(errorText(new ApiError(422, detail))).toBe("Interval: must be at least 60. Cron: must be positive. something general");
   });
 
   it("falls back to the status, the message of any error, or the text of anything else", () => {

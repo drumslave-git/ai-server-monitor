@@ -459,8 +459,6 @@ function JobForm({ job, kind, all, notice, onReset }: { job: Job | null; kind: K
   const [model, setModel] = useState<Job["model"]>(job?.model ?? (isSummary ? "main" : "worker"));
   const [notify, setNotify] = useState<Job["notify"]>(job?.notify ?? (isSummary ? "changed" : "warn_crit"));
   const [enabled, setEnabled] = useState(job?.enabled ?? true);
-  const [timeout, setTimeoutMin] = useState(job?.timeout_s ? String(job.timeout_s / 60) : "");
-  const [steps, setSteps] = useState(job?.max_steps ? String(job.max_steps) : "");
   const [domains, setDomains] = useState<string[]>(job?.domains ?? []);
   const [members, setMembers] = useState<string[]>(job?.members ?? []);
   const [summaries, setSummaries] = useState<string[]>(job?.summaries ?? []);
@@ -496,8 +494,6 @@ function JobForm({ job, kind, all, notice, onReset }: { job: Job | null; kind: K
       prompt,
       model,
       enabled,
-      timeout_s: timeout ? Math.round(Number(timeout) * 60) : null,
-      max_steps: steps ? Number(steps) : null,
       domains,
     };
     if (!inSummary) {
@@ -726,12 +722,6 @@ function JobForm({ job, kind, all, notice, onReset }: { job: Job | null; kind: K
           <Inline align="start" gap={4}>
             <Field label="enabled" group flex="0 0 76px">
               <Switch checked={enabled} onChange={setEnabled} label="Enabled" />
-            </Field>
-            <Field label="time limit" flex="1 1 140px" help="Minutes. Empty: the default from Settings → Jobs.">
-              <Input id="job-timeout" type="number" min={1} step="any" value={timeout} onChange={(e) => setTimeoutMin(e.target.value)} placeholder="Default" />
-            </Field>
-            <Field label="step limit" flex="1 1 140px" help="Most tool-use rounds per run. Empty: the default from Settings → Jobs.">
-              <Input id="job-steps" type="number" min={1} max={60} step={1} value={steps} onChange={(e) => setSteps(e.target.value)} placeholder="Default" />
             </Field>
           </Inline>
 

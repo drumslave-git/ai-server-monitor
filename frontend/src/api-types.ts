@@ -1528,7 +1528,7 @@ export interface components {
              * Command Timeout
              * Format: duration
              * @description How long one shell command may run when the model does not ask for longer (it may ask
-             *     for up to the tool time limit below, e.g. for a disk walk).
+             *     for up to its model's no-progress limit, e.g. for a disk walk).
              * @default 5m
              * @example 30s
              * @example 5m
@@ -1536,33 +1536,6 @@ export interface components {
              * @example 30d
              */
             command_timeout: string;
-            /**
-             * Max Steps
-             * @description Most tool-use rounds of the main model per question before it must answer with what it
-             *     has. A host question usually takes 3 to 8 shell commands; the rest is room for a check.
-             * @default 15
-             */
-            max_steps: number;
-            /**
-             * Tool Timeout
-             * Format: duration
-             * @description Longest one tool call (a disk scan, a command, an API call) may run before the chat
-             *     gives up on it. The answer waits for the tool; the chat shows what is running and for
-             *     how long.
-             * @default 1h
-             * @example 30s
-             * @example 5m
-             * @example 6h
-             * @example 30d
-             */
-            tool_timeout: string;
-            /**
-             * Worker Max Steps
-             * @description Most tool-use rounds of one sub-task on the worker model. Higher than the main model's:
-             *     a small model exploring with the shell needs more tries, and its steps are cheap.
-             * @default 20
-             */
-            worker_max_steps: number;
         };
         /** CheckResult */
         CheckResult: {
@@ -1789,8 +1762,6 @@ export interface components {
              */
             kind: "topic" | "summary";
             last_run?: components["schemas"]["JobRun"] | null;
-            /** Max Steps */
-            max_steps?: number | null;
             /**
              * Members
              * @default []
@@ -1828,8 +1799,6 @@ export interface components {
              * @default []
              */
             summaries: string[];
-            /** Timeout S */
-            timeout_s?: number | null;
             /** Updated */
             updated: number;
         };
@@ -1852,8 +1821,6 @@ export interface components {
              * @enum {string}
              */
             kind: "topic" | "summary";
-            /** Max Steps */
-            max_steps?: number | null;
             /** Members */
             members?: string[] | null;
             /** Model */
@@ -1868,8 +1835,6 @@ export interface components {
             slug: string;
             /** Summaries */
             summaries?: string[] | null;
-            /** Timeout S */
-            timeout_s?: number | null;
         };
         /** JobList */
         JobList: {
@@ -1993,8 +1958,6 @@ export interface components {
             enabled?: boolean | null;
             /** Interval S */
             interval_s?: number | null;
-            /** Max Steps */
-            max_steps?: number | null;
             /** Members */
             members?: string[] | null;
             /** Model */
@@ -2007,8 +1970,6 @@ export interface components {
             prompt?: string | null;
             /** Summaries */
             summaries?: string[] | null;
-            /** Timeout S */
-            timeout_s?: number | null;
         };
         /**
          * JobsSettings
@@ -2026,21 +1987,12 @@ export interface components {
             max_concurrent_runs: number;
             /**
              * Max Steps
-             * @description Most tool-use rounds of one job run (a job can set its own).
+             * @description Most tool-use rounds of one job run: the only thing that ends a job that keeps working
+             *     without ever finishing (a run that goes silent is stopped by the model's no-progress limit).
+             *     Past it the model gets no more tools and must answer with what it has.
              * @default 12
              */
             max_steps: number;
-            /**
-             * Timeout
-             * Format: duration
-             * @description Longest one job run may take (a job can set its own). A run over it is stored as error.
-             * @default 15m
-             * @example 30s
-             * @example 5m
-             * @example 6h
-             * @example 30d
-             */
-            timeout: string;
         };
         /**
          * LLMSettings
@@ -2064,10 +2016,11 @@ export interface components {
             base_url: string;
             /**
              * Context Size
-             * @description Context window in tokens (Ollama's num_ctx). Empty = the backend decides. On Ollama it is
-             *     applied through a model variant named `<model>-asm` that the app creates when you save and
-             *     at start-up; on llama-server it is a launch parameter and cannot be applied here (the real
-             *     n_ctx is shown read-only).
+             * @description Context window in tokens (Ollama's num_ctx). Empty = the backend decides: runs are then
+             *     sized from the context it has loaded, or assume 200,000 tokens when it does not say. On
+             *     Ollama it is applied through a model variant named `<model>-asm` that the app creates when
+             *     you save and at start-up; on llama-server it is a launch parameter and cannot be applied
+             *     here (the real n_ctx is shown read-only).
              */
             context_size?: number | null;
             /**
@@ -2108,6 +2061,15 @@ export interface components {
              * @default
              */
             model: string;
+            /**
+             * No Progress Minutes
+             * @description How long a run may stay silent - no text, no thinking, no tool call and no tool result -
+             *     before it is stopped, however far it has come (there is no step or time limit besides it, and
+             *     the Stop button). A model still reading a long prompt counts as silent, and so does a tool
+             *     that runs this long without a result.
+             * @default 10
+             */
+            no_progress_minutes: number;
             /**
              * Reasoning Effort
              * @description How much a thinking model reasons before answering chat questions, sent as the API's
@@ -3024,10 +2986,7 @@ export interface components {
             benchmark: components["schemas"]["BenchmarkSettings"];
             /**
              * @default {
-             *       "command_timeout": "5m",
-             *       "max_steps": 15,
-             *       "tool_timeout": "1h",
-             *       "worker_max_steps": 20
+             *       "command_timeout": "5m"
              *     }
              */
             chat: components["schemas"]["ChatSettings"];
@@ -3047,8 +3006,7 @@ export interface components {
             /**
              * @default {
              *       "max_concurrent_runs": 1,
-             *       "max_steps": 12,
-             *       "timeout": "15m"
+             *       "max_steps": 12
              *     }
              */
             jobs: components["schemas"]["JobsSettings"];
@@ -3060,6 +3018,7 @@ export interface components {
              *       "max_output_tokens": 16384,
              *       "max_retries": 2,
              *       "model": "",
+             *       "no_progress_minutes": 10,
              *       "reasoning_effort": "auto",
              *       "structured_output": "json_schema",
              *       "temperature": "auto",
@@ -3114,6 +3073,7 @@ export interface components {
              *       "max_output_tokens": 16384,
              *       "max_retries": 2,
              *       "model": "",
+             *       "no_progress_minutes": 10,
              *       "reasoning_effort": "auto",
              *       "structured_output": "json_schema",
              *       "temperature": "auto",
@@ -3518,10 +3478,11 @@ export interface components {
             base_url: string;
             /**
              * Context Size
-             * @description Context window in tokens (Ollama's num_ctx). Empty = the backend decides. On Ollama it is
-             *     applied through a model variant named `<model>-asm` that the app creates when you save and
-             *     at start-up; on llama-server it is a launch parameter and cannot be applied here (the real
-             *     n_ctx is shown read-only).
+             * @description Context window in tokens (Ollama's num_ctx). Empty = the backend decides: runs are then
+             *     sized from the context it has loaded, or assume 200,000 tokens when it does not say. On
+             *     Ollama it is applied through a model variant named `<model>-asm` that the app creates when
+             *     you save and at start-up; on llama-server it is a launch parameter and cannot be applied
+             *     here (the real n_ctx is shown read-only).
              */
             context_size?: number | null;
             /**
@@ -3562,6 +3523,15 @@ export interface components {
              * @default
              */
             model: string;
+            /**
+             * No Progress Minutes
+             * @description How long a run may stay silent - no text, no thinking, no tool call and no tool result -
+             *     before it is stopped, however far it has come (there is no step or time limit besides it, and
+             *     the Stop button). A model still reading a long prompt counts as silent, and so does a tool
+             *     that runs this long without a result.
+             * @default 10
+             */
+            no_progress_minutes: number;
             /**
              * Reasoning Effort
              * @description How much a thinking model reasons before answering chat questions, sent as the API's

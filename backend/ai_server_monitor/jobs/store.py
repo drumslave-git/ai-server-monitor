@@ -34,12 +34,12 @@ NOTIFY = ("always", "changed", "warn_crit", "never")
 SUMMARY_NOTIFY_KEY = "jobs.summary_notify"
 """kv: the notify the builtin summaries get when they are seeded (left by the upgrade from
 0.9.1, which mapped `outputs.telegram.send_summary` onto it); removed after seeding."""
-EDITABLE = ("name", "prompt", "interval_s", "cron", "model", "timeout_s", "max_steps")
+EDITABLE = ("name", "prompt", "interval_s", "cron", "model")
 """Fields whose change marks a builtin as edited (enabling/disabling and notify do not; a
 summary's member list does)."""
 _JOB_COLUMNS = (
-    "slug, name, kind, prompt, interval_s, cron, model, enabled, builtin, edited, timeout_s, "
-    "max_steps, created_by, created, updated, notify"
+    "slug, name, kind, prompt, interval_s, cron, model, enabled, builtin, edited, "
+    "created_by, created, updated, notify"
 )
 _DOMAINS = (
     "(SELECT json_group_array(name) FROM (SELECT d.name FROM job_domains jd "
@@ -137,7 +137,7 @@ class JobStore:
             if row is None:
                 await self.db.execute(
                     f"INSERT INTO jobs ({_JOB_COLUMNS}) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, 0, NULL, ?, 'builtin', ?, ?, ?)",
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, 0, 'builtin', ?, ?, ?)",
                     (
                         d.slug,
                         d.name,
@@ -146,7 +146,6 @@ class JobStore:
                         d.interval_s,
                         d.cron,
                         d.model,
-                        d.max_steps,
                         now,
                         now,
                         summary_notify if d.kind == "summary" and summary_notify else d.notify,
@@ -171,16 +170,16 @@ class JobStore:
             await self.db.execute("DELETE FROM kv WHERE key = ?", (SUMMARY_NOTIFY_KEY,))
 
     async def _apply_definition(self, d: JobDef, now: float, *, only_if_changed: bool) -> None:
-        values = (d.name, d.prompt, d.interval_s, d.cron, d.model, None, d.max_steps)
+        values = (d.name, d.prompt, d.interval_s, d.cron, d.model)
         where = "slug = ? AND builtin = 1"
         if only_if_changed:
             where += (
                 " AND (name IS NOT ? OR prompt IS NOT ? OR interval_s IS NOT ? OR cron IS NOT ?"
-                " OR model IS NOT ? OR timeout_s IS NOT ? OR max_steps IS NOT ?)"
+                " OR model IS NOT ?)"
             )
         await self.db.execute(
             "UPDATE jobs SET name = ?, prompt = ?, interval_s = ?, cron = ?, model = ?, "
-            f"timeout_s = ?, max_steps = ?, edited = 0, updated = ? WHERE {where}",
+            f"edited = 0, updated = ? WHERE {where}",
             (*values, now, d.slug, *(values if only_if_changed else ())),
         )
 
@@ -241,8 +240,7 @@ class JobStore:
         summaries = await self._check_summaries(data.get("summaries") or [])
         now = time.time()
         await self.db.execute(
-            f"INSERT INTO jobs ({_JOB_COLUMNS}) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?)",
+            f"INSERT INTO jobs ({_JOB_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)",
             (
                 slug,
                 data["name"],
@@ -252,8 +250,6 @@ class JobStore:
                 data.get("cron"),
                 data.get("model") or ("main" if kind == "summary" else "worker"),
                 int(data.get("enabled", True)),
-                data.get("timeout_s"),
-                data.get("max_steps"),
                 created_by,
                 now,
                 now,

@@ -128,8 +128,8 @@ describe("a new job", () => {
     expect(screen.getByRole("combobox", { name: /^notify/ })).toHaveDisplayValue("on warning, critical or error");
     expect(screen.getByRole("combobox", { name: /^model/ })).toHaveDisplayValue("Worker");
     expect(screen.getByRole("switch", { name: "Enabled" })).toBeChecked();
-    expect(screen.getByRole("spinbutton", { name: /^time limit/ })).toHaveValue(null);
-    expect(screen.getByRole("spinbutton", { name: /^step limit/ })).toHaveValue(null);
+    // no time or step limit of its own (the no-progress rule and Settings → Jobs govern a run)
+    expect(screen.queryByRole("spinbutton", { name: /limit/ })).not.toBeInTheDocument();
     expect(screen.getByText("This job uses only the shell.")).toBeInTheDocument();
     expect(submitButton("create job")).toBeEnabled();
     expect(screen.getByRole("link", { name: "cancel" })).toHaveAttribute("href", "#/jobs");
@@ -294,8 +294,6 @@ describe("saving a new job", () => {
       prompt: "Check the free disk space.",
       model: "worker",
       enabled: true,
-      timeout_s: null,
-      max_steps: null,
       domains: [],
       interval_s: 3600,
       cron: null,
@@ -314,7 +312,7 @@ describe("saving a new job", () => {
     await waitFor(() => expect(location.hash).toBe("#/jobs/plain-job"));
   });
 
-  it("sends the name trimmed and the chosen options: minutes, notify, model, enabled, limits", async () => {
+  it("sends the name trimmed and the chosen options: minutes, notify, model, enabled", async () => {
     const seen = capture("post", "/api/jobs", created);
     await openForm(["new"], "New job");
     const user = userEvent.setup();
@@ -325,16 +323,12 @@ describe("saving a new job", () => {
     await user.selectOptions(screen.getByRole("combobox", { name: /^notify/ }), "never");
     await user.selectOptions(screen.getByRole("combobox", { name: /^model/ }), "main");
     await user.click(screen.getByRole("switch", { name: "Enabled" }));
-    await user.type(screen.getByRole("spinbutton", { name: /^time limit/ }), "2.5");
-    await user.type(screen.getByRole("spinbutton", { name: /^step limit/ }), "12");
     await user.click(submitButton("create job"));
     await waitFor(() => expect(seen).toHaveLength(1));
     expect(seen[0].body).toMatchObject({
       name: "Net check",
       model: "main",
       enabled: false,
-      timeout_s: 150,
-      max_steps: 12,
       interval_s: 900,
       cron: null,
       notify: "never",
@@ -493,8 +487,6 @@ describe("editing a job", () => {
       prompt: "Check the thing.",
       model: "worker",
       enabled: true,
-      timeout_s: null,
-      max_steps: null,
       domains: [],
       summaries: ["daily"],
     });
@@ -572,20 +564,17 @@ describe("editing a job", () => {
     expect(seen[0].body).toMatchObject({ interval_s: null, cron: null });
   });
 
-  it("shows the limits in minutes and steps, and sends them back in seconds", async () => {
-    const job = makeJob({ slug: "limited", name: "Limited", interval_s: 3600, timeout_s: 90, max_steps: 12 });
+  it("has no time or step limit of its own to edit, and sends none", async () => {
+    const job = makeJob({ slug: "limited", name: "Limited", interval_s: 3600 });
     serveJob(job);
     const seen = capture("put", "/api/jobs/:slug", () => HttpResponse.json(job));
     await openForm(["limited", "edit"], "Edit Limited");
-    expect(screen.getByRole("spinbutton", { name: /^time limit/ })).toHaveValue(1.5);
-    expect(screen.getByRole("spinbutton", { name: /^step limit/ })).toHaveValue(12);
-    const user = userEvent.setup();
-    await user.clear(screen.getByRole("spinbutton", { name: /^time limit/ }));
-    await user.type(screen.getByRole("spinbutton", { name: /^time limit/ }), "3");
-    await user.clear(screen.getByRole("spinbutton", { name: /^step limit/ }));
-    await user.click(submitButton("save"));
+    expect(screen.queryByRole("spinbutton", { name: /limit/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Settings → Jobs/)).not.toBeInTheDocument();
+    await userEvent.setup().click(submitButton("save"));
     await waitFor(() => expect(seen).toHaveLength(1));
-    expect(seen[0].body).toMatchObject({ timeout_s: 180, max_steps: null });
+    expect(seen[0].body).not.toHaveProperty("timeout_s");
+    expect(seen[0].body).not.toHaveProperty("max_steps");
   });
 
   it("the switch turns the job on", async () => {

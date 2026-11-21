@@ -6,7 +6,11 @@ The loop itself is Pydantic AI's. This module only adds what the monitor needs a
 - every tool call recorded in `llm_tool_calls` (LLM calls are recorded by the tracing
   transport under the HTTP client, see `models.py`), scrubbed of secrets, size-capped and
   marked as untrusted data for the model;
-- a step limit after which the model gets no tools and is told to answer with what it has;
+- no step or time limit of its own: a run ends with its answer, when it makes no progress for
+  `no_progress_minutes` (no text, thinking, tool call or tool result: the end event says
+  stopped="stalled"), or when the caller stops it (closing the iterator). A caller may set a
+  step limit (`max_steps`: the unattended jobs), after which the model gets no tools and is told
+  to answer with what it has;
 - tools that need approval end the run as deferred calls (Pydantic AI's approval mechanism);
   `on_approval` files each one with the approval service and its message goes back to the
   model, which then continues in the same run.
@@ -16,10 +20,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import tzinfo
 from typing import Any
@@ -85,7 +90,40 @@ PROGRESS_EVERY_S = 5.0
 PREVIEW = 400
 RETRIES = 3
 """Retries of a tool call or a final result before the model is given up on (Pydantic AI)."""
+MINUTE_S = 60.0
+"""Seconds in a minute of `no_progress_minutes` (tests shorten it)."""
 NOT_FINISHED = "The model did not finish within {steps} steps (the limit is {limit})."
+STALLED = "No progress for {minutes} - stopped."
+
+
+_nested: contextvars.ContextVar[Callable[[int], None] | None] = contextvars.ContextVar(
+    "asm_run_nested", default=None
+)
+"""How a tool of a run tells the run that an agent of its own started (+1) or ended (-1); set by
+`run_agent` for its tasks, the way the window is carried."""
+
+
+@contextlib.contextmanager
+def sub_run() -> Iterator[None]:
+    """Around an agent that a tool runs (`delegate`): the run waiting for the tool does not
+    stall meanwhile, the sub-run's own no-progress limit is the one that counts (it ends the
+    sub-run, and the tool returns)."""
+    tell = _nested.get()
+    if tell is not None:
+        tell(1)
+    try:
+        yield
+    finally:
+        if tell is not None:
+            tell(-1)
+
+
+def stalled_text(minutes: int) -> str:
+    """The sentence a stalled run ends with (the chat's answer, a job run's error, a sub-task's
+    result for the main model)."""
+    return STALLED.format(minutes=f"{minutes} minute{'' if minutes == 1 else 's'}")
+
+
 WAITING_FOR_ANSWER = "Asked the owner. Waiting for the answer."
 Event = dict[str, Any]
 ToolCallFailures = (ToolRetryError, ToolFailedError, ModelRetry, ToolFailed)
@@ -198,9 +236,12 @@ class AgentConfig:
     instructions: str
     tools: Sequence[AgentTool] = ()
     model_settings: ModelSettings | None = None
-    max_steps: int = 15
-    """Model requests that may call tools; one more without tools is allowed for the answer."""
-    tool_timeout_s: float = 3600.0
+    max_steps: int | None = None
+    """Model requests that may call tools; one more without tools is allowed for the answer.
+    None: no limit (only `no_progress_minutes` and the caller's stop end the run)."""
+    no_progress_minutes: int = 10
+    """The run is stopped (end event `stopped="stalled"`) when this many minutes pass without
+    an event of the model or a tool (`LLMSettings.no_progress_minutes` of its model profile)."""
     scrub: Scrubber | None = None
     tracing: Any = None
     """`tracing.Tracing`: tool calls go to `llm_tool_calls`."""
@@ -289,12 +330,21 @@ def _args_dict(part: Any) -> dict[str, Any]:
     return args if isinstance(args, dict) else {"_raw": args}
 
 
+def _usage(usage: Any) -> dict[str, int]:
+    return {
+        "prompt_tokens": getattr(usage, "input_tokens", 0) or 0,
+        "completion_tokens": getattr(usage, "output_tokens", 0) or 0,
+        "requests": getattr(usage, "requests", 0) or 0,
+    }
+
+
 class _Run:
     """State of one `run_agent` call."""
 
     def __init__(self, cfg: AgentConfig):
         self.cfg = cfg
         self.steps = 0
+        self.usage = RunUsage()
         self.stopped: str | None = None
         self.loaded: set[str] = set()
         """Capability ids loaded with `load_capability` (in the history or this run)."""
@@ -336,8 +386,7 @@ class _Run:
             self.outcomes[call_id] = _ToolOutcome(True, False, text)
             return wrap_untrusted(name, text)
         try:
-            async with asyncio.timeout(self.cfg.tool_timeout_s):
-                result = await call()
+            result = await call()
             text, truncated = self._shape(name, result)
         except (ApprovalRequired, CallDeferred):
             if timer is not None:
@@ -351,8 +400,6 @@ class _Run:
                 for e in exc.errors(include_url=False, include_input=False, include_context=False)
             )
             ok, text = False, f"invalid arguments for {name}: {details}"
-        except TimeoutError:
-            ok, text = False, f"{name} timed out after {self.cfg.tool_timeout_s:.0f}s"
         except asyncio.CancelledError:
             if timer is not None:
                 timer.finish(ok=False, error="cancelled")
@@ -387,22 +434,26 @@ class _Run:
     async def prepare(
         self, ctx: RunContext[Any], defs: list[ToolDefinition]
     ) -> list[ToolDefinition]:
-        """Called before every model request: counts steps, hides the tools past the limit."""
+        """Called before every model request: counts steps (events and the trace carry the
+        number), and past the step limit (if the caller set one) hides the tools."""
         self.steps = ctx.run_step
         scope = current_scope()
         if scope is not None:
             scope.step = ctx.run_step
-        if ctx.run_step > self.cfg.max_steps and defs:
+        limit = self.cfg.max_steps
+        if limit is not None and ctx.run_step > limit and defs:
             self.stopped = "step_limit"
             return []
         return defs
 
     def not_finished(self) -> str:
         """The ending of a run out of steps: the steps it really took, and the limit."""
-        return NOT_FINISHED.format(steps=self.steps or self.cfg.max_steps, limit=self.cfg.max_steps)
+        limit = self.cfg.max_steps or 0
+        return NOT_FINISHED.format(steps=self.steps or limit, limit=limit)
 
     def limit_note(self, ctx: RunContext[Any]) -> str:
-        return STEP_LIMIT_NOTE if ctx.run_step > self.cfg.max_steps else ""
+        limit = self.cfg.max_steps
+        return STEP_LIMIT_NOTE if limit is not None and ctx.run_step > limit else ""
 
     def notes(self, ctx: RunContext[Any]) -> str:
         return self.cfg.notes() if self.cfg.notes is not None else ""
@@ -447,16 +498,21 @@ class _Run:
                 return output if isinstance(output, DeferredToolRequests) else check(output)
 
             agent.output_validator(validate)
-        limits = UsageLimits(request_limit=cfg.max_steps + RETRIES + 2)
+        # Pydantic AI caps a run at 50 model requests unless told otherwise: None lifts that cap,
+        # so a run without a step limit is not ended by it.
+        limits = UsageLimits(
+            request_limit=None if cfg.max_steps is None else cfg.max_steps + RETRIES + 2
+        )
         messages = history
         # Filled in place by Pydantic AI: a run that ends in an exception (the step limit, too
-        # many invalid results) still reports what it used.
-        usage = RunUsage()
+        # many invalid results) or is stopped still reports what it used.
+        usage = self.usage = RunUsage()
         # The toolsets (MCP servers) connect in parallel; one that cannot be reached gives no
         # tools (see mcp_client.toolsets.Reachable). Pydantic AI enters them again per run.
         stack = contextlib.AsyncExitStack()
         await asyncio.gather(*(stack.enter_async_context(t) for t in cfg.toolsets))
         use_run_window(self.window)  # (this task's own context: the run's tools read it)
+        _nested.set(lambda delta: self.queue.put_nowait(("nested", delta)))
         try:
             with trace_scope(**cfg.trace), live_answer(cfg.live):
                 # A round ends at approval-required calls; settled at once (policy auto, an
@@ -477,7 +533,7 @@ class _Run:
                             else:
                                 await self.queue.put(("event", event))
                     assert result is not None
-                    usage = result.usage
+                    usage = self.usage = result.usage
                     self.loaded |= parse_loaded_capabilities(result.all_messages())
                     if not isinstance(result.output, DeferredToolRequests):
                         await self.queue.put(("end", (result.output, usage)))
@@ -602,14 +658,35 @@ async def run_agent(
             "step": run.steps,
         }
 
+    stall_s = cfg.no_progress_minutes * MINUTE_S
+    # When the model or a tool last showed life. The `tool_progress` below is the app's own
+    # heartbeat of a running tool, not progress: it does not count.
+    last = time.monotonic()
+    nested = 0  # sub-runs of a tool going on (`sub_run`): they stall on their own
     try:
         while True:
+            wait = last + stall_s - time.monotonic()
+            if nested:
+                wait = PROGRESS_EVERY_S
             try:
                 kind, item = await asyncio.wait_for(
-                    run.queue.get(), timeout=PROGRESS_EVERY_S if running else None
+                    run.queue.get(),
+                    timeout=max(min(wait, PROGRESS_EVERY_S) if running else wait, 0),
                 )
             except TimeoutError:
                 now = time.monotonic()
+                if not nested and now - last >= stall_s:
+                    # Silent for too long: ending the run (the `finally` cancels the model call
+                    # or the tool that is running) with the sentence as its answer.
+                    yield {
+                        "type": "end",
+                        "output": stalled_text(cfg.no_progress_minutes),
+                        "steps": run.steps,
+                        "stopped": "stalled",
+                        "loaded": sorted(run.loaded),
+                        "usage": _usage(run.usage),
+                    }
+                    return
                 for call_id, (name, started) in list(running.items()):
                     yield {
                         "type": "tool_progress",
@@ -617,6 +694,10 @@ async def run_agent(
                         "name": name,
                         "elapsed_s": int(now - started),
                     }
+                continue
+            last = time.monotonic()
+            if kind == "nested":
+                nested += item
                 continue
             if kind == "error":
                 raise item
@@ -628,11 +709,7 @@ async def run_agent(
                     "steps": run.steps,
                     "stopped": run.stopped,
                     "loaded": sorted(run.loaded),
-                    "usage": {
-                        "prompt_tokens": getattr(usage, "input_tokens", 0) or 0,
-                        "completion_tokens": getattr(usage, "output_tokens", 0) or 0,
-                        "requests": getattr(usage, "requests", 0) or 0,
-                    },
+                    "usage": _usage(usage),
                 }
                 return
             if kind == "approval":

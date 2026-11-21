@@ -68,7 +68,7 @@ def _test_tools(app: AppContext, profile: Literal["main", "worker"]) -> list[Age
     from ..agent.tools import app_bash, app_shell
 
     shell = app_shell(app)
-    bash = app_bash(app, None, shell)
+    bash = app_bash(app, None, shell, profile)
     if profile == "worker":
         return [bash]
     from ..chat.engine import chat_tools
@@ -83,7 +83,11 @@ def _test_tools(app: AppContext, profile: Literal["main", "worker"]) -> list[Age
 
 
 def _test_config(
-    app: AppContext, profile: Literal["main", "worker"], model: Any, word: str
+    app: AppContext,
+    profile: Literal["main", "worker"],
+    model: Any,
+    word: str,
+    no_progress_minutes: int,
 ) -> tuple[AgentConfig, str]:
     """The agent configuration and prompt of a real run of `profile`, asking for the echo."""
     from ..agent.prompts import chat_prompt, host_line
@@ -97,7 +101,10 @@ def _test_config(
     common = {
         "model": model,
         "tools": tools,
-        "tool_timeout_s": settings.chat.tool_timeout.total_seconds(),
+        "no_progress_minutes": no_progress_minutes,
+        # the test is waited for on a button: a model that keeps calling tools is stopped like
+        # an unattended job (Settings → Jobs → max steps)
+        "max_steps": settings.jobs.max_steps,
         "scrub": Scrubber(settings),
         "tracing": app.tracing,
         "trace": {"purpose": "test"},
@@ -109,14 +116,11 @@ def _test_config(
 
         cfg = AgentConfig(
             instructions=topic_instructions(host, language, _request(word)),
-            max_steps=settings.jobs.max_steps,
             output_type=JobResult,
             **common,
         )
         return cfg, "Run the check now, then call final_result."
-    cfg = AgentConfig(
-        instructions=chat_prompt(host, language), max_steps=settings.chat.max_steps, **common
-    )
+    cfg = AgentConfig(instructions=chat_prompt(host, language), **common)
     return cfg, _request(word)
 
 
@@ -153,10 +157,11 @@ async def check_model(
             }
 
         word = f"check-{secrets.token_hex(3)}"
-        agent_cfg, prompt = _test_config(app, profile, model, word)
+        agent_cfg, prompt = _test_config(app, profile, model, word, cfg.no_progress_minutes)
         called = False
         printed: str | None = None
         output: Any = None
+        stopped: str | None = None
         started = time.monotonic()
         try:
             async for event in run_agent(agent_cfg, prompt):
@@ -165,7 +170,7 @@ async def check_model(
                 elif event["type"] == "tool_result" and event["name"] == "bash":
                     printed = event["text"]
                 elif event["type"] == "end":
-                    output = event["output"]
+                    output, stopped = event["output"], event["stopped"]
         except ModelHTTPError as exc:
             body = str(exc.body or "")[:300]
             if "tool" in body.lower():
@@ -177,6 +182,8 @@ async def check_model(
             return {**_base(models, listed), "error": error}
         except ModelAPIError as exc:
             return {**_base(models, listed), "error": str(exc)[:300]}
+        if stopped == "stalled":
+            return {**_base(models, listed), "error": str(output)}
         answer = getattr(output, "summary", output)
         text = strip_reasoning(str(answer or ""))[:200]
         if not called:

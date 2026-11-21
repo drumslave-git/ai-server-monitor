@@ -106,7 +106,7 @@ function modelGroups(profile: "main" | "worker", info: ModelInfo | null): FieldG
       ],
     },
     { title: "Sampling", fields: ["temperature", "top_p", "top_k"] },
-    { title: "Requests", fields: ["timeout", "max_retries"] },
+    { title: "Requests", fields: ["timeout", "no_progress_minutes", "max_retries"] },
     { title: "Advanced", fields: ["structured_output", "extra_body"], wide: ["extra_body"] },
   ];
 }
@@ -118,9 +118,10 @@ const GROUPS: Record<string, FieldGroup[]> = {
     { title: "Language and display", fields: ["language", "root_font_size"] },
     { title: "Instructions", fields: ["instructions"], wide: ["instructions"] },
   ],
-  chat: [
-    { title: "Steps", fields: ["max_steps", "worker_max_steps"] },
-    { title: "Time limits", fields: ["command_timeout", "tool_timeout"] },
+  // the step guard of an unattended job is the only limit that is not "no progress": it stands apart
+  jobs: [
+    { title: "Runs", fields: ["max_concurrent_runs"] },
+    { title: "Advanced", fields: ["max_steps"] },
   ],
   logs: [
     { title: "Recording", fields: ["llm_trace", "store_bodies", "keep_app_log"] },
@@ -156,7 +157,11 @@ function ModelForm({ profile, schema, value, onChange, ctx, onModels }: {
     groups: { ...ctx.groups, [section]: modelGroups(profile, info) },
     placeholders: profile === "worker" ? { "worker.base_url": "main model's endpoint" } : undefined,
     // the owner's names of the two settings that are the backend's own parameters
-    labels: { [`${section}.context_size`]: "context size (num_ctx)", [`${section}.draft_tokens`]: "draft tokens (draft_num_predict)" },
+    labels: {
+      [`${section}.context_size`]: "context size (num_ctx)",
+      [`${section}.draft_tokens`]: "draft tokens (draft_num_predict)",
+      [`${section}.no_progress_minutes`]: "no progress for (minutes)",
+    },
     // a model that does not report "thinking" has no reasoning to set
     hidden: info?.available && !info.capabilities.includes("thinking") ? [`${section}.reasoning_effort`] : [],
   };

@@ -39,10 +39,6 @@ class _JobFields(BaseModel):
     zone)."""
     model: Literal["worker", "main"] | None = None
     enabled: bool | None = None
-    timeout_s: int | None = Field(default=None, ge=30, le=6 * 3600)
-    """Longest a run may take; empty = Settings → Jobs → timeout."""
-    max_steps: int | None = Field(default=None, ge=1, le=60)
-    """Most tool-use rounds of a run; empty = Settings → Jobs → max steps."""
     domains: list[str] | None = None
     """MCP domains whose enabled tools the job's runs get (exactly those; empty = the shell
     only). Names of existing domains (MCP tools page)."""
@@ -159,8 +155,6 @@ class Job(BaseModel):
     builtin: bool
     edited: bool
     """A builtin the user changed (it no longer follows prompt updates of new releases)."""
-    timeout_s: int | None = None
-    max_steps: int | None = None
     domains: list[str] = []
     """MCP domains: its runs get exactly their enabled tools."""
     notify: Literal["always", "changed", "warn_crit", "never"]

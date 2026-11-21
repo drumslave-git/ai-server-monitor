@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import timedelta
 from typing import Any
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
+from ai_server_monitor.agent import runtime
 from ai_server_monitor.config import Bootstrap, Settings
 from ai_server_monitor.jobs.builtins import BUILTINS, BY_SLUG, DAILY, DAILY_ONLY, TOPICS
 from ai_server_monitor.jobs.builtins import SUMMARY_PROMPT as SUMMARY_PROMPT_BUILTIN
@@ -161,7 +162,10 @@ def test_a_topic_run_uses_only_bash_and_stores_the_structured_result(
 
 
 def test_failed_runs_are_stored_as_error(
-    bootstrap: Bootstrap, models: ScriptedModels, shell: list[str]
+    bootstrap: Bootstrap,
+    models: ScriptedModels,
+    shell: list[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def broken(messages: Any, info: Any) -> Any:
         raise RuntimeError("model exploded")
@@ -172,13 +176,15 @@ def test_failed_runs_are_stored_as_error(
         failed = run(client, "docker:status")
         assert failed["status"] == "error" and "model exploded" in failed["error"]
         assert failed["finished"] is not None
-        # a run over its time limit
-        app.state.ctx.settings.jobs.timeout = timedelta(seconds=0.3)
+        # a model that goes silent: no total time limit, but the no-progress rule (a minute is
+        # shortened here, so the ten of the default pass in 0.3 s)
+        monkeypatch.setattr(runtime, "MINUTE_S", 0.03)
         models.script = ["<sleep>"]
         slow = run(client, "docker:status")
-        assert slow["status"] == "error" and "timed out" in slow["error"]
+        assert slow["status"] == "error"
+        assert slow["error"] == "No progress for 10 minutes - stopped."
+        monkeypatch.setattr(runtime, "MINUTE_S", 60.0)
         # a model that never calls final_result
-        app.state.ctx.settings.jobs.timeout = timedelta(minutes=5)
         models.script = ["I think everything is fine."] * 5
         chatty = run(client, "docker:status")
         assert chatty["status"] == "error" and chatty["error"]
@@ -208,6 +214,10 @@ def test_a_failed_summary_has_a_plain_headline_and_keeps_the_raw_error(
         assert night["run_id"] == failed["id"]
     for error, words in [
         ("timed out after 900s (limit 900s)", "it took longer than its time limit"),
+        (
+            "No progress for 10 minutes - stopped.",
+            "the model made no progress and was stopped",
+        ),
         ("no result: I think all is fine", "the model gave no result"),
         ("KeyError: 'x'", "an internal error (see the run)"),
     ]:
@@ -326,12 +336,11 @@ def test_builtins_can_be_edited_and_reset_and_unedited_ones_follow_releases(
         noisy = client.put("/api/jobs/journal:kernel", json={"notify": "always"}).json()
         assert noisy["notify"] == "always" and noisy["edited"] is False
         edited = client.put(
-            "/api/jobs/storage:usage", json={"prompt": "Only check /srv please.", "max_steps": 4}
+            "/api/jobs/storage:usage", json={"prompt": "Only check /srv please."}
         ).json()
-        assert edited["edited"] is True and edited["max_steps"] == 4
+        assert edited["edited"] is True
         reset = client.post("/api/jobs/storage:usage/reset").json()
         assert reset["edited"] is False and reset["prompt"] == BY_SLUG["storage:usage"].prompt
-        assert reset["max_steps"] == BY_SLUG["storage:usage"].max_steps
         assert client.post("/api/jobs/nope/reset").status_code == 404
 
         # A builtin summary: its member list is part of it.
@@ -440,8 +449,7 @@ def test_a_model_out_of_steps_never_crashes_the_run(
 ) -> None:
     """Run 4 of the live systemd job: at the step limit only final_result is offered, the small
     model calls bash again, and the run died with "Tool 'bash' exceeded max retries count"."""
-    with TestClient(make_app(bootstrap)) as client:
-        client.put("/api/jobs/systemd:failed", json={"max_steps": 2})
+    with TestClient(make_app(bootstrap, jobs={"max_steps": 2})) as client:
         # keeps calling bash after the limit: a plain error, the trace is kept
         models.script = [tool("bash", command="systemctl --failed")] * 12
         stuck = run(client, "systemd:failed")

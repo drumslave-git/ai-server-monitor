@@ -351,6 +351,15 @@ describe("the run", () => {
     expect(runRegion()).not.toHaveTextContent("The run left no summary.");
   });
 
+  it("shows a run that was stopped for making no progress with that sentence as its error", async () => {
+    serveRuns([detailedRun({ id: 31, job_slug: "test:disk", status: "error", error: "No progress for 10 minutes - stopped.", summary: null })]);
+    renderDetail("test:disk");
+    await named("Disk usage");
+    await waitFor(() => expect(runRegion()).toHaveTextContent("No progress for 10 minutes - stopped."));
+    expect(within(runRegion()).getByText("error")).toBeInTheDocument();
+    expect(runRegion()).not.toHaveTextContent("The run left no summary.");
+  });
+
   it("says a finished run left no summary when it has no summary, no error and no findings", async () => {
     serveRuns([detailedRun({ id: 31, job_slug: "test:disk", summary: null })]);
     renderDetail("test:disk");

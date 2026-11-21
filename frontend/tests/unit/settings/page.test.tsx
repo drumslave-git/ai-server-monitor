@@ -156,7 +156,7 @@ describe("sections", () => {
   it("opens the section its address names", async () => {
     mockApi();
     await open("#/settings/chat", "Chat");
-    expect(field("max steps")).toHaveValue(15);
+    expect(field("command timeout")).toHaveValue("5m");
     expect(location.hash).toBe("#/settings/chat");
     expect(link("chat")).toHaveAttribute("aria-current", "true");
   });
@@ -347,10 +347,10 @@ describe("edit, discard, save", () => {
     await user.type(field("model"), "x");
     await user.click(link("chat"));
     await screen.findByRole("heading", { name: "Chat" });
-    await user.clear(field("max steps"));
-    await user.type(field("max steps"), "30");
+    await user.clear(field("command timeout"));
+    await user.type(field("command timeout"), "30m");
     await user.click(discard());
-    expect(field("max steps")).toHaveValue(15);
+    expect(field("command timeout")).toHaveValue("5m");
     await user.click(link("main model"));
     expect(await screen.findByDisplayValue("test-main")).toBeInTheDocument();
     expect(screen.queryByText("unsaved changes")).not.toBeInTheDocument();
@@ -363,15 +363,15 @@ describe("edit, discard, save", () => {
     await user.type(field("model"), "-v2");
     await user.click(link("chat"));
     await screen.findByRole("heading", { name: "Chat" });
-    await user.clear(field("max steps"));
-    await user.type(field("max steps"), "30");
+    await user.clear(field("command timeout"));
+    await user.type(field("command timeout"), "30m");
     await user.click(save());
     expect(await screen.findByText("Saved and applied.")).toBeInTheDocument();
     expect(api.puts).toHaveLength(1);
     const body = api.puts[0] as JsonObject;
     expect(Object.keys(body).sort()).toEqual(["approvals", "benchmark", "chat", "general", "jobs", "llm", "logs", "mcp", "outputs", "storage", "worker"]);
     expect((body.llm as JsonObject).model).toBe("test-main-v2");
-    expect((body.chat as JsonObject).max_steps).toBe(30);
+    expect((body.chat as JsonObject).command_timeout).toBe("30m");
     expect((body.worker as JsonObject).model).toBe("test-worker");
     expect(screen.queryByText("unsaved changes")).not.toBeInTheDocument();
     expect(off(save())).toBe(true);
@@ -520,8 +520,8 @@ describe("errors of the server", () => {
       { loc: ["mcp", "servers", 1, "name"], msg: "Name is taken" },
     ]);
     const { user } = await open("#/settings/chat", "Chat");
-    await user.clear(field("max steps"));
-    await user.type(field("max steps"), "20");
+    await user.clear(field("command timeout"));
+    await user.type(field("command timeout"), "20m");
     await user.click(save());
     expect(await screen.findByRole("heading", { name: "Main model" })).toBeInTheDocument();
     expect(screen.getByText("Some values are invalid — see the highlighted fields.")).toBeInTheDocument();
@@ -545,8 +545,8 @@ describe("errors of the server", () => {
     const api = mockApi();
     api.put = rejected([{ loc: ["body"], msg: "Unreadable" }]);
     const { user } = await open("#/settings/chat", "Chat");
-    await user.clear(field("max steps"));
-    await user.type(field("max steps"), "20");
+    await user.clear(field("command timeout"));
+    await user.type(field("command timeout"), "20m");
     await user.click(save());
     expect(await screen.findByText("Some values are invalid — see the highlighted fields.")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Chat" })).toBeInTheDocument();
@@ -594,7 +594,7 @@ describe("the main model's form", () => {
       ["Connection", ["base url", "api key", "model"]],
       ["Output", ["max output tokens", "context size", "draft tokens", "reasoning effort"]],
       ["Sampling", ["temperature", "top p", "top k"]],
-      ["Requests", ["timeout", "max retries"]],
+      ["Requests", ["timeout", "no progress for", "max retries"]],
       ["Advanced", ["structured output", "extra body"]],
     ];
     for (const [title, labels] of rows) {
@@ -875,8 +875,8 @@ describe("context size and draft tokens", () => {
     const api = mockApi();
     api.put = () => HttpResponse.json({ detail: [{ loc: ["worker", "model"], msg: "Ollama could not create test-worker-asm: no space" }] }, { status: 422 });
     const { user } = await open("#/settings/chat", "Chat");
-    await user.clear(field("max steps"));
-    await user.type(field("max steps"), "20");
+    await user.clear(field("command timeout"));
+    await user.type(field("command timeout"), "20m");
     await user.click(save());
     expect(await screen.findByRole("heading", { name: "Worker model" })).toBeInTheDocument();
     expect(screen.getByText("Ollama could not create test-worker-asm: no space")).toBeInTheDocument();
@@ -889,24 +889,75 @@ describe("the chat section", () => {
   it("has no setting for how many messages or how long a tool result the model sees (compaction sizes both)", async () => {
     mockApi();
     await open("#/settings/chat", "Chat");
-    expect(screen.getByRole("region", { name: "Steps" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Time limits" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "What the model sees" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/^history messages/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/^max tool result chars/i)).not.toBeInTheDocument();
   });
 
+  it("has no step count and no total time limit: a chat run ends on no progress or on Stop, so only the shell command's time is left", async () => {
+    mockApi();
+    await open("#/settings/chat", "Chat");
+    expect(screen.queryByRole("region", { name: "Steps" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Time limits" })).not.toBeInTheDocument();
+    for (const gone of ["max steps", "worker max steps", "tool timeout"]) {
+      expect(screen.queryByLabelText(new RegExp(`^${gone}`, "i")), gone).not.toBeInTheDocument();
+    }
+    expect(field("command timeout")).toHaveValue("5m");
+  });
+
   it("still saves, without the removed keys", async () => {
     const api = mockApi();
     const { user } = await open("#/settings/chat", "Chat");
-    await user.clear(field("max steps"));
-    await user.type(field("max steps"), "9");
+    await user.clear(field("command timeout"));
+    await user.type(field("command timeout"), "9m");
     await user.click(save());
     await screen.findByText("Saved and applied.");
     const chat = (api.puts[0] as { chat: Record<string, unknown> }).chat;
-    expect(chat.max_steps).toBe(9);
-    expect(chat).not.toHaveProperty("history_messages");
-    expect(chat).not.toHaveProperty("max_tool_result_chars");
+    expect(chat).toEqual({ command_timeout: "9m" });
+  });
+});
+
+describe("the jobs section", () => {
+  it("has the runs at the same time, and the step guard of an unattended job apart in Advanced; no time limit", async () => {
+    mockApi();
+    await open("#/settings/jobs", "Jobs");
+    expect(within(screen.getByRole("region", { name: "Runs" })).getByLabelText(/^max concurrent runs/)).toHaveValue(1);
+    expect(within(screen.getByRole("region", { name: "Advanced" })).getByLabelText(/^max steps/)).toHaveValue(12);
+    expect(screen.queryByLabelText(/^timeout/i)).not.toBeInTheDocument();
+  });
+
+  it("saves the step guard of a job and nothing of the removed time limit", async () => {
+    const api = mockApi();
+    const { user } = await open("#/settings/jobs", "Jobs");
+    await user.clear(field("max steps"));
+    await user.type(field("max steps"), "30");
+    await user.click(save());
+    await screen.findByText("Saved and applied.");
+    expect((api.puts[0] as { jobs: Record<string, unknown> }).jobs).toEqual({ max_concurrent_runs: 1, max_steps: 30 });
+  });
+});
+
+describe("the no-progress limit of a model", () => {
+  it.each([
+    ["the main model", "#/settings/llm", "Main model"],
+    ["the worker model", "#/settings/worker", "Worker model"],
+  ])("sits in the Requests group of %s, in minutes, 10 by default", async (_name, hash, heading) => {
+    mockApi();
+    await open(hash, heading);
+    const requests = within(screen.getByRole("region", { name: "Requests" }));
+    expect(requests.getByLabelText(/^no progress for \(minutes\)/)).toHaveValue(10);
+    expect(field("no progress for")).toBeInTheDocument();
+  });
+
+  it("is saved with the model it belongs to", async () => {
+    const api = mockApi();
+    const { user } = await open();
+    await user.clear(field("no progress for"));
+    await user.type(field("no progress for"), "25");
+    await user.click(save());
+    await screen.findByText("Saved and applied.");
+    expect((api.puts[0] as { llm: Record<string, unknown> }).llm.no_progress_minutes).toBe(25);
+    expect((api.puts[0] as { worker: Record<string, unknown> }).worker.no_progress_minutes).toBe(10);
   });
 });
 

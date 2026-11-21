@@ -249,6 +249,11 @@ class LLMSettings(_Model):
     not sent, the model's own default applies. Not every endpoint honours it."""
     timeout: Duration = timedelta(minutes=3)
     """Per-request timeout. Local models on CPU can be slow."""
+    no_progress_minutes: int = Field(default=10, gt=0)
+    """How long a run may stay silent - no text, no thinking, no tool call and no tool result -
+    before it is stopped, however far it has come (there is no step or time limit besides it, and
+    the Stop button). A model still reading a long prompt counts as silent, and so does a tool
+    that runs this long without a result."""
     max_retries: int = Field(default=2, ge=0, le=10)
     """How many times a failed model request is retried before giving up: no answer, a
     timeout, a temporary error of the endpoint (HTTP 408, 409, 429, 5xx), or an answer that
@@ -289,26 +294,16 @@ class JobsSettings(_Model):
     max_concurrent_runs: int = Field(default=1, ge=1, le=8)
     """How many job runs may use the models at the same time. 1 suits one local GPU: runs that
     come due together wait for each other."""
-    timeout: Duration = timedelta(minutes=15)
-    """Longest one job run may take (a job can set its own). A run over it is stored as error."""
     max_steps: int = Field(default=12, ge=1, le=60)
-    """Most tool-use rounds of one job run (a job can set its own)."""
+    """Most tool-use rounds of one job run: the only thing that ends a job that keeps working
+    without ever finishing (a run that goes silent is stopped by the model's no-progress limit).
+    Past it the model gets no more tools and must answer with what it has."""
 
 
 class ChatSettings(_Model):
-    max_steps: int = Field(default=15, ge=1, le=60)
-    """Most tool-use rounds of the main model per question before it must answer with what it
-    has. A host question usually takes 3 to 8 shell commands; the rest is room for a check."""
-    worker_max_steps: int = Field(default=20, ge=1, le=60)
-    """Most tool-use rounds of one sub-task on the worker model. Higher than the main model's:
-    a small model exploring with the shell needs more tries, and its steps are cheap."""
     command_timeout: Duration = timedelta(minutes=5)
     """How long one shell command may run when the model does not ask for longer (it may ask
-    for up to the tool time limit below, e.g. for a disk walk)."""
-    tool_timeout: Duration = timedelta(hours=1)
-    """Longest one tool call (a disk scan, a command, an API call) may run before the chat
-    gives up on it. The answer waits for the tool; the chat shows what is running and for
-    how long."""
+    for up to its model's no-progress limit, e.g. for a disk walk)."""
 
 
 class StorageSettings(_Model):

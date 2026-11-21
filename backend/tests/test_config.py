@@ -10,6 +10,8 @@ from ai_server_monitor import settings_store
 from ai_server_monitor.config import (
     SECRET_MASK,
     Bootstrap,
+    ChatSettings,
+    JobsSettings,
     Settings,
     format_duration,
     parse_duration,
@@ -139,21 +141,38 @@ def test_lenient_validate_drops_incomplete_list_item_not_everything() -> None:
     assert [r.name for r in settings.mcp.servers] == ["ok"]
 
 
-def test_every_tool_may_run_for_an_hour_by_default() -> None:
-    assert Settings().chat.tool_timeout == timedelta(hours=1)
+def test_a_run_stops_after_ten_silent_minutes_by_default_for_both_models() -> None:
+    settings = Settings()
+    assert settings.llm.no_progress_minutes == 10
+    assert settings.worker.no_progress_minutes == 10
+    with pytest.raises(ValidationError):
+        Settings.model_validate({"llm": {"no_progress_minutes": 0}})
 
 
-async def test_stored_old_default_tool_timeout_moves_to_the_new_default(db: Database) -> None:
-    """The database holds every setting, so the old 30 s default would stay forever."""
+def test_no_step_count_and_no_total_time_limit_is_left_but_the_jobs_step_guard() -> None:
+    """A chat run ends when the model goes silent or the owner presses Stop; only an unattended
+    job keeps its step guard (Settings → Jobs → max steps)."""
+    assert not {"max_steps", "worker_max_steps", "tool_timeout"} & set(ChatSettings.model_fields)
+    assert set(ChatSettings.model_fields) == {"command_timeout"}
+    assert set(JobsSettings.model_fields) == {"max_concurrent_runs", "max_steps"}
+
+
+async def test_settings_rows_with_the_removed_limits_still_load_and_are_repaired(
+    db: Database,
+) -> None:
     raw = Settings().storage_dict()
-    raw["chat"]["tool_timeout"] = "30s"
-    raw["chat"]["disk_scan_budget"] = "20s"  # removed setting
+    raw["chat"].update(max_steps=60, worker_max_steps=60, tool_timeout="1h")  # removed in 0.13
+    raw["jobs"]["timeout"] = "15m"
+    raw["llm"]["model"] = "kept"
     await db.kv_set("settings", raw)
-    assert (await SettingsStore(db).load()).chat.tool_timeout == timedelta(hours=1)
-    # a value the owner chose is kept
-    raw["chat"]["tool_timeout"] = "5m"
-    await db.kv_set("settings", raw)
-    assert (await SettingsStore(db).load()).chat.tool_timeout == timedelta(minutes=5)
+    store = SettingsStore(db)
+    settings = await store.load()
+    assert settings.llm.model == "kept"
+    assert settings.llm.no_progress_minutes == 10
+    saved = await db.kv_get("settings")
+    assert not {"max_steps", "worker_max_steps", "tool_timeout"} & set(saved["chat"])
+    assert "timeout" not in saved["jobs"]
+    assert (await store.load()).llm.model == "kept"  # the repaired row loads quietly
 
 
 async def test_store_roundtrip_and_repair(db: Database) -> None:
@@ -196,10 +215,9 @@ async def test_a_new_old_default_entry_applies_once(
     store = SettingsStore(db)
     await store.save(Settings())
     await store.load()  # marker written for the current entries
-    monkeypatch.setitem(settings_store.OLD_DEFAULTS, ("chat", "tool_timeout"), "1h")
     monkeypatch.setitem(settings_store.OLD_DEFAULTS, ("llm", "model"), "old-model")
     await db.kv_set(KV_KEY, {**Settings().storage_dict(), "llm": {"model": "old-model"}})
-    await db.kv_set(UPGRADES_KEY, ["chat.tool_timeout", "llm.max_output_tokens", "llm.temperature"])
+    await db.kv_set(UPGRADES_KEY, ["llm.max_output_tokens", "llm.temperature"])
     assert (await SettingsStore(db).load()).llm.model == Settings().llm.model
     await store.save(Settings(llm={"model": "old-model"}))
     assert (await SettingsStore(db).load()).llm.model == "old-model"

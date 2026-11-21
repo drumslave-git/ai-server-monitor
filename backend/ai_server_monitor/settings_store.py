@@ -59,15 +59,14 @@ def _delete_path(data: Any, loc: tuple[Any, ...]) -> bool:
 
 
 OLD_DEFAULTS: dict[tuple[str, str], Any] = {
-    ("chat", "tool_timeout"): "30s",
     ("llm", "max_output_tokens"): 4096,  # a thinking model spent all of it before the answer
     ("llm", "temperature"): 0.2,  # now "auto": the model's own sampling defaults apply
-    ("chat", "max_steps"): 6,  # too few for exploring the host with a shell
 }
 """Stored values that are the OLD default of a setting whose default was raised. The database
 holds every setting (not only the changed ones), so an installation that never touched
-`chat.tool_timeout` would keep 30 s forever; such a value is dropped and the new default applies.
-Each entry applies once per installation (see `UPGRADES_KEY`): a value chosen afterwards stays."""
+`llm.max_output_tokens` would keep 4096 forever; such a value is dropped and the new default
+applies. Each entry applies once per installation (see `UPGRADES_KEY`): a value chosen
+afterwards stays."""
 
 UPGRADES_KEY = "settings.upgrades"
 """kv key holding the ids (`section.key`) of the `OLD_DEFAULTS` upgrades already applied."""

@@ -13,7 +13,7 @@ code.
 
 | Part | Code | Library |
 |---|---|---|
-| Agent loop: tools, step limit, approvals, tracing hooks | `agent/runtime.py` | Pydantic AI |
+| Agent loop: tools, no-progress watchdog, approvals, tracing hooks | `agent/runtime.py` | Pydantic AI |
 | Models: main and worker on any OpenAI-compatible endpoint | `agent/models.py` (`ModelHub`) | Pydantic AI `OpenAIChatModel`, `openai`, `httpx` |
 | Read-only shell sandbox | `agent/shell.py` | the host's util-linux (`setpriv`, `prlimit`), `chroot` |
 | Root shell for approved changes | `agent/change_shell.py` | util-linux `nsenter` |
@@ -38,10 +38,19 @@ settings are saved.
 `run_agent(cfg, prompt, history=…)` runs one Pydantic AI agent and yields our own events
 (`thinking`, `token`, `tool_call`, `tool_progress`, `tool_result`, `end`). `AgentConfig` carries the model,
 instructions, `AgentTool`s (name, JSON schema, async handler, `requires_approval` or a per-call
-`approval_for`), `max_steps`, tool timeout, the result size cap, the secret scrubber, the trace
+`approval_for`), `no_progress_minutes`, an optional `max_steps` (unattended jobs only), the result size cap, the secret scrubber, the trace
 context and an optional structured `output_type`.
 
-- Step limit: a `PrepareTools` capability hides the tools past `max_steps` and adds a note to
+- No progress: a run has no total time and no step count. `run_agent` resets a clock on every
+  event except the `tool_progress` heartbeat (text, thinking, a tool call, a tool result); when
+  it reaches `no_progress_minutes` of the model's profile (the worker's for the worker) the run
+  is cancelled and the end event has `stopped="stalled"`: the chat shows "No progress for N
+  minutes - stopped.", a job run stores it as its error, a `delegate` returns it as the tool
+  result. A delegate's sub-run pauses the parent's clock (its own clock counts). The other
+  end is Stop (closing the iterator cancels the run and its tools). Pydantic AI's default
+  50-request cap is lifted (`request_limit=None`).
+- Step guard: only an unattended job (and the Test connection button) sets `max_steps`
+  (`jobs.max_steps`): a `PrepareTools` capability hides the tools past it and adds a note to
   the instructions, so the model answers with what it has; `UsageLimits` is the backstop.
 - Tool results are scrubbed of secrets, capped (`chat.max_tool_result_chars`) and wrapped as
   untrusted data. Failures come back to the model as text; they never end the run.
@@ -49,7 +58,7 @@ context and an optional structured `output_type`.
   tool call into `llm_tool_calls`; sub-agent calls are tagged `worker:…` in the same turn.
 - Tool sets: **chat** (main model) gets `bash`, `delegate`, the job tools, `bash_write` (when
   offered) and the MCP tools of its domains (see MCP client). **`delegate`** runs the worker model with `bash` only
-  (`chat.worker_max_steps`). **Topic jobs** get `bash`; **summaries** get `bash` and
+  (no step limit: its own no-progress minutes). **Topic jobs** get `bash`; **summaries** get `bash` and
   `delegate`. Jobs and the worker never get a writing tool.
 - Ollama URLs get Pydantic AI's Ollama profile; reasoning effort is sent as
   `openai_reasoning_effort` (Pydantic AI's `thinking` setting sends nothing to these endpoints).
@@ -86,7 +95,7 @@ summary, or of a job in no summary) have an Explain button (signed callback `x:<
 `jobs` holds the definitions (builtins are seeded from `jobs/builtins.py`; unedited ones follow
 later releases, edited ones keep the owner's version until *Reset*); `job_runs` holds the runs.
 `JobRunner` runs a job as one agent run with `output_type=JobResult` (status, summary, findings)
-under a per-job lock and a global semaphore (`jobs.max_concurrent_runs`) with a time limit.
+under a per-job lock and a global semaphore (`jobs.max_concurrent_runs`), ended by the no-progress rule or the step guard.
 Every failure is stored as `error` with the reason; the overall headline turns it into plain
 words (`jobs/status.py`); the overall status is the worst of the enabled summaries' newest runs.
 
@@ -144,7 +153,7 @@ An approval can cover the rest of the run (`decide_batch(..., rest=True)`, `POST
 its own audit row decided by "<who>: rest of the run". This is held in memory by
 `ActionService`: it ends with the run, and with a restart. A chat run resumed after an approval
 keeps the `run_key` of its batch, so "the run" is one answer; the next question asks again.
-The agent loop has no own limit on rounds of calls settled at once: the step limit ends them.
+The agent loop has no own limit on rounds of calls settled at once: the no-progress rule, Stop or (jobs) the step guard end them.
 
 In the chat, an approval-required call is deferred by Pydantic AI (`DeferredToolRequests`).
 `on_approval` files it; when a person has to decide, the run ends with a `Suspended` output

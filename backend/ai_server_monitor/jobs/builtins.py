@@ -33,7 +33,6 @@ class JobDef:
     prompt: str
     interval_s: int | None = None
     cron: str | None = None
-    max_steps: int | None = None
     origin: str | None = None
     """The 0.9.1 builtin this job came out of: its MCP domains are copied on the upgrade."""
     members: tuple[str, ...] = ()
@@ -407,7 +406,6 @@ SUMMARIES: tuple[JobDef, ...] = (
         model="main",
         prompt=SUMMARY_PROMPT,
         interval_s=HOUR,
-        max_steps=6,
         members=tuple(t.slug for t in TOPICS if t.slug not in DAILY_ONLY),
         notify="changed",  # as send_summary's default in 0.9.1
     ),
@@ -418,7 +416,6 @@ SUMMARIES: tuple[JobDef, ...] = (
         model="main",
         prompt=SUMMARY_PROMPT,
         cron="0 6 * * *",
-        max_steps=6,
         members=DAILY,
         notify="changed",  # as send_summary's default in 0.9.1
     ),

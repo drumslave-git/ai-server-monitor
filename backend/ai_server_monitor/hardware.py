@@ -54,10 +54,9 @@ async def gpu_use(app: AppContext) -> list[GpuUse]:
     """The NVIDIA GPUs as `nvidia-smi` lists them; none when it is missing, fails or lists
     nothing. Runs in the same shell and with the same time and output limits as the jobs'
     `bash`, but not as a tool: no approval, no audit or log row."""
-    chat = app.settings.chat
     result = await app_shell(app).run(
         GPU_QUERY,
-        timeout_s=min(chat.command_timeout.total_seconds(), chat.tool_timeout.total_seconds()),
+        timeout_s=app.settings.chat.command_timeout.total_seconds(),
         max_chars=GPU_OUTPUT_CHARS,
     )
     if not result.ok:

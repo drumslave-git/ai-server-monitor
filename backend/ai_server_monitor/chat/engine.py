@@ -287,7 +287,7 @@ class ChatEngine:
         window = await app.models.window("main").resolve()
         result = await app_shell(app).run(
             command,
-            timeout_s=min(chat.command_timeout.total_seconds(), chat.tool_timeout.total_seconds()),
+            timeout_s=chat.command_timeout.total_seconds(),
             max_chars=max(result_chars(window.tokens) - 400, 400),
         )
         await record_call(
@@ -339,14 +339,14 @@ class ChatEngine:
                         decided_by="user:run-button",
                     )
                 record = await actions.get(int(record["id"]))
-                async with asyncio.timeout(app.settings.chat.tool_timeout.total_seconds()):
-                    while record["status"] not in FINAL_STATUSES:
-                        async for event in events:
-                            if event.data.get("id") == record["id"]:
-                                break
-                        record = await actions.get(int(record["id"]))
-            except (ActionError, TimeoutError) as exc:
-                record = {"status": "failed", "result": {"error": str(exc) or "timed out"}}
+                # (the command has its own time limit, Settings → Chat → command timeout)
+                while record["status"] not in FINAL_STATUSES:
+                    async for event in events:
+                        if event.data.get("id") == record["id"]:
+                            break
+                    record = await actions.get(int(record["id"]))
+            except ActionError as exc:
+                record = {"status": "failed", "result": {"error": str(exc)}}
         finally:
             events.close()
         result = record.get("result") or {}
@@ -556,8 +556,7 @@ class ChatEngine:
             model=app.models.model("main"),
             instructions=instructions,
             tools=tools,
-            max_steps=settings.chat.max_steps,
-            tool_timeout_s=settings.chat.tool_timeout.total_seconds(),
+            no_progress_minutes=app.models.config("main").no_progress_minutes,
             window=app.models.window("main"),
             summarizer=app.models.model("worker"),
             scrub=scrub,
@@ -682,6 +681,10 @@ class ChatEngine:
             final = "\n".join(notes)
             for card in opened:
                 yield {"type": "card", "card": card}
+        elif end.get("stopped") == "stalled":
+            # what was streamed before the silence stays, the sentence follows it
+            streamed = streamed.rstrip()
+            final = f"{streamed}\n\n{output}" if streamed else str(output)
         else:
             final = strip_reasoning(str(output or "")) or "(no answer)"
             final, unmarked = await self._mark_commands(final, session_id, trace_turn)

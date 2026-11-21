@@ -5,12 +5,20 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Awaitable, Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from ..llm.text import strip_reasoning
 from ..llm.window import run_result_chars
 from .output import scrub_output
-from .runtime import AgentConfig, AgentTool, PendingApproval, ToolError, run_agent
+from .runtime import (
+    MINUTE_S,
+    AgentConfig,
+    AgentTool,
+    PendingApproval,
+    ToolError,
+    run_agent,
+    sub_run,
+)
 from .safety import Scrubber
 from .shell import HostShell
 
@@ -304,24 +312,28 @@ def app_shell(app: AppContext) -> HostShell:
 
 
 def app_bash(
-    app: AppContext, audit_session: str | None, shell: HostShell | None = None
+    app: AppContext,
+    audit_session: str | None,
+    shell: HostShell | None = None,
+    profile: Literal["main", "worker"] = "main",
 ) -> AgentTool:
     """`bash` with the chat's limits; every command goes to the chat audit trail under
     `audit_session` (a chat session id). None = not audited there (job runs: their commands
-    are in the run's trace already, and would flood the trail)."""
+    are in the run's trace already, and would flood the trail). A command may ask for as long
+    as the no-progress limit of the model of `profile` (it would be stopped with its run after
+    that anyway)."""
     from ..chat.audit import record_call  # (chat imports this module)
 
     chat = app.settings.chat
+    longest = app.models.config(profile).no_progress_minutes * MINUTE_S
 
     async def audit(**fields: Any) -> None:
         await record_call(app.db, "shell", audit_session, **fields)
 
     return bash_tool(
         shell or app_shell(app),
-        default_timeout_s=min(
-            chat.command_timeout.total_seconds(), chat.tool_timeout.total_seconds()
-        ),
-        max_timeout_s=chat.tool_timeout.total_seconds(),
+        default_timeout_s=min(chat.command_timeout.total_seconds(), longest),
+        max_timeout_s=longest,
         max_chars=lambda: max(run_result_chars() - 400, 400),
         audit=audit if audit_session is not None else None,
         guard=app.guard_emergency,
@@ -347,9 +359,8 @@ def app_delegate(
             instructions=worker_prompt(
                 host, settings.general.language, owner=settings.general.instructions
             ),
-            tools=[app_bash(app, audit_session, shell)],
-            max_steps=settings.chat.worker_max_steps,
-            tool_timeout_s=settings.chat.tool_timeout.total_seconds(),
+            tools=[app_bash(app, audit_session, shell, "worker")],
+            no_progress_minutes=app.models.config("worker").no_progress_minutes,
             window=app.models.window("worker"),
             summarizer=app.models.model("worker"),
             scrub=scrub,
@@ -359,11 +370,13 @@ def app_delegate(
             trace_tool_prefix="worker:",
         )
         output, steps, stopped = "", 0, None
-        async for event in run_agent(cfg, task):
-            if event["type"] == "end":
-                output, steps, stopped = event["output"], event["steps"], event["stopped"]
+        with sub_run():  # the main run does not stall while this one runs; this one may
+            async for event in run_agent(cfg, task):
+                if event["type"] == "end":
+                    output, steps, stopped = event["output"], event["steps"], event["stopped"]
+        if stopped == "stalled":
+            return str(output)  # the sentence says it: the sub-task was given up on
         text = strip_reasoning(str(output)) or "(the worker gave no answer)"
-        limit = ", stopped at its step limit" if stopped else ""
-        return f"{text}\n[worker model {app.models.name('worker')}: {steps} steps{limit}]"
+        return f"{text}\n[worker model {app.models.name('worker')}: {steps} steps]"
 
     return delegate_tool(run_worker)

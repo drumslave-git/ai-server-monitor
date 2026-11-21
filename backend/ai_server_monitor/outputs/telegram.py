@@ -786,7 +786,6 @@ class TelegramBot:
         `job.finished` event."""
         await self.send(chat_id, f"Running <b>{html.escape(job['name'])}</b>…", markdown=False)
         runner = self.app.jobs
-        limit = float(job.get("timeout_s") or self.app.settings.jobs.timeout.total_seconds())
         sub = self.app.events.subscribe("job.finished")
         try:
             try:
@@ -795,16 +794,9 @@ class TelegramBot:
                 await self.send(chat_id, str(exc), markdown=False)
                 return
             self._own_runs[run_id] = chat_id
-            try:
-                async with asyncio.timeout(limit * 2 + 60):
-                    async for event in sub:
-                        if event.data.get("run_id") == run_id:
-                            break
-            except TimeoutError:
-                await self.send(
-                    chat_id, "The run is taking much longer than allowed.", markdown=False
-                )
-                return
+            async for event in sub:  # (a run ends itself: no progress, or cancelled)
+                if event.data.get("run_id") == run_id:
+                    break
         finally:
             sub.close()
         run = await runner.store.get_run(run_id)

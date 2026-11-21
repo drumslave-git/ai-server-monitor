@@ -55,7 +55,7 @@ def daemon_client(url: str | None, root: Path, isolated: bool) -> httpx.AsyncCli
     as http, `unix://` through the socket, none as Docker's default socket. When the shell is
     chrooted (isolated), a socket path means the path under the host root.
 
-    No timeout of its own: the agent's tool time limit stops a call that hangs."""
+    No timeout of its own: the run's no-progress limit stops a call that hangs."""
     address = (url or "").strip() or f"unix://{DEFAULT_SOCKET}"
     parts = urlsplit(address)
     if parts.scheme in ("unix", ""):

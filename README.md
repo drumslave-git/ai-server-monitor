@@ -132,9 +132,9 @@ Two model settings, both any OpenAI-compatible endpoint:
 A **job** is a prompt for the model and a model. A run gets only `bash` and must finish with a
 structured result: status, a short markdown summary and findings (`info`, `warn`, `crit`). It
 must run at least one command: a result given before any is sent back once, and a run that
-still ran none is stored as `error` "ran no command". A run that fails (model unreachable, over
-its time limit, no result) is stored as `error` with the reason. Runs are kept for
-`storage.retention`.
+still ran none is stored as `error` "ran no command". A run that fails (model unreachable, no
+progress for the model's no-progress minutes, no result) is stored as `error` with the reason.
+Runs are kept for `storage.retention`.
 
 A **summary** is a queue: one schedule (an interval or a cron line, in the host's time zone
 unless `general.timezone` says otherwise) and an ordered list of jobs. When it is due it runs its
@@ -188,7 +188,9 @@ The chat can do the same with its job tools: `jobs_list`, `job_results`, `job_ru
 move it, take it out).
 
 Settings → Jobs: `max_concurrent_runs` (1 = runs that come due together wait for each other,
-right for one GPU), the default time limit and step limit.
+right for one GPU) and `max_steps` (Advanced: the step guard of an unattended job). A job has
+no time limit and no step limit of its own: a run ends when the model makes no progress for
+its `no_progress_minutes` (Settings → Main model / Worker model → Requests), or on Stop.
 
 **Pause automation** (button on every page) stops the whole schedule (jobs, pruning, approval
 sweeps) and cancels scheduled runs in flight. *Run now*, the chat, approvals and Telegram keep
@@ -394,8 +396,8 @@ every 5 seconds while it is visible.
 bash and programs on the read-only host mount, as a dedicated uid (2147483000) that owns no host
 process, with `no_new_privs` and at most the `DAC_READ_SEARCH` capability, under `prlimit` (CPU
 time, 4 GiB address space, no file writes, at most 512 processes), `nice`/`ionice` and a time
-limit (`chat.command_timeout`, the model may ask for up to `chat.tool_timeout`). Measured in a
-simulated host (Docker 29.8 on WSL2, `pid: host`, the compose file above; GPU commands were not
+limit (`chat.command_timeout`, the model may ask for up to its model's no-progress minutes).
+Measured in a simulated host (Docker 29.8 on WSL2, `pid: host`, the compose file above; GPU commands were not
 tested):
 
 - It **can** read every file (with `DAC_READ_SEARCH`; without it, what the `adm` and
@@ -487,6 +489,7 @@ values a fresh install starts with.
 | `llm.top_p` | number or auto | `auto` | Nucleus sampling: only the most likely words that together cover this share of the probability are considered. auto = not sent, the model's own default applies. |
 | `llm.top_k` | integer or auto | `auto` | Only the this-many most likely words are considered at each step (0 = no limit). auto = not sent, the model's own default applies. Not every endpoint honours it. |
 | `llm.timeout` | duration | `3m` | Per-request timeout. Local models on CPU can be slow. |
+| `llm.no_progress_minutes` | integer | `10` | How long a run may stay silent - no text, no thinking, no tool call and no tool result - before it is stopped, however far it has come (there is no step or time limit besides it, and the Stop button). A model still reading a long prompt counts as silent, and so does a tool that runs this long without a result. |
 | `llm.max_retries` | integer (min 0, max 10) | `2` | How many times a failed model request is retried before giving up: no answer, a timeout, a temporary error of the endpoint (HTTP 408, 409, 429, 5xx), or an answer that breaks off part-way. A tool call the model asked for is never run again because of it. When the chat's own answer breaks off after its first words are shown, the chat drops them and the answer starts again. |
 | `llm.extra_body` | map | empty | Extra provider-specific request fields (JSON), passed through verbatim. |
 | `llm.structured_output` | json_schema / tool_call | `json_schema` | How the short helper calls get their structured answer: picking the MCP domains a chat question needs (worker model), marking the commands of an answer read-only or write and sorting MCP tools into domains (main model). json_schema = the request carries the JSON schema (response_format) and the endpoint holds the model to it; tool_call = the model is asked to call a final_result tool, which small models sometimes skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test connection button says so). Chat answers and job runs are not affected. |
@@ -506,6 +509,7 @@ values a fresh install starts with.
 | `worker.top_p` | number or auto | `auto` | Nucleus sampling: only the most likely words that together cover this share of the probability are considered. auto = not sent, the model's own default applies. |
 | `worker.top_k` | integer or auto | `auto` | Only the this-many most likely words are considered at each step (0 = no limit). auto = not sent, the model's own default applies. Not every endpoint honours it. |
 | `worker.timeout` | duration | `3m` | Per-request timeout. Local models on CPU can be slow. |
+| `worker.no_progress_minutes` | integer | `10` | How long a run may stay silent - no text, no thinking, no tool call and no tool result - before it is stopped, however far it has come (there is no step or time limit besides it, and the Stop button). A model still reading a long prompt counts as silent, and so does a tool that runs this long without a result. |
 | `worker.max_retries` | integer (min 0, max 10) | `2` | How many times a failed model request is retried before giving up: no answer, a timeout, a temporary error of the endpoint (HTTP 408, 409, 429, 5xx), or an answer that breaks off part-way. A tool call the model asked for is never run again because of it. When the chat's own answer breaks off after its first words are shown, the chat drops them and the answer starts again. |
 | `worker.extra_body` | map | empty | Extra provider-specific request fields (JSON), passed through verbatim. |
 | `worker.structured_output` | json_schema / tool_call | `json_schema` | How the short helper calls get their structured answer: picking the MCP domains a chat question needs (worker model), marking the commands of an answer read-only or write and sorting MCP tools into domains (main model). json_schema = the request carries the JSON schema (response_format) and the endpoint holds the model to it; tool_call = the model is asked to call a final_result tool, which small models sometimes skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test connection button says so). Chat answers and job runs are not affected. |
@@ -514,18 +518,14 @@ values a fresh install starts with.
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
-| `chat.max_steps` | integer (min 1, max 60) | `15` | Most tool-use rounds of the main model per question before it must answer with what it has. A host question usually takes 3 to 8 shell commands; the rest is room for a check. |
-| `chat.worker_max_steps` | integer (min 1, max 60) | `20` | Most tool-use rounds of one sub-task on the worker model. Higher than the main model's: a small model exploring with the shell needs more tries, and its steps are cheap. |
-| `chat.command_timeout` | duration | `5m` | How long one shell command may run when the model does not ask for longer (it may ask for up to the tool time limit below, e.g. for a disk walk). |
-| `chat.tool_timeout` | duration | `1h` | Longest one tool call (a disk scan, a command, an API call) may run before the chat gives up on it. The answer waits for the tool; the chat shows what is running and for how long. |
+| `chat.command_timeout` | duration | `5m` | How long one shell command may run when the model does not ask for longer (it may ask for up to its model's no-progress limit, e.g. for a disk walk). |
 
 ### Jobs (`jobs`)
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
 | `jobs.max_concurrent_runs` | integer (min 1, max 8) | `1` | How many job runs may use the models at the same time. 1 suits one local GPU: runs that come due together wait for each other. |
-| `jobs.timeout` | duration | `15m` | Longest one job run may take (a job can set its own). A run over it is stored as error. |
-| `jobs.max_steps` | integer (min 1, max 60) | `12` | Most tool-use rounds of one job run (a job can set its own). |
+| `jobs.max_steps` | integer (min 1, max 60) | `12` | Most tool-use rounds of one job run: the only thing that ends a job that keeps working without ever finishing (a run that goes silent is stopped by the model's no-progress limit). Past it the model gets no more tools and must answer with what it has. |
 
 ### Data retention (`storage`)
 

@@ -140,6 +140,25 @@ describe("the streamed answer", () => {
     expect(screen.getByText("About 12 GB of memory is free.")).toBeInTheDocument();
   });
 
+  it("keeps what was written before the model went silent and ends with the no-progress sentence, the composer free again", async () => {
+    const user = userEvent.setup();
+    const stream = liveStream();
+    chatPosts(() => stream.response());
+    renderChat("#/chat/new");
+    await user.type(box(), "How much memory is free?{Enter}");
+    stream.send("session", { session_id: "s-new" });
+    stream.send("token", { text: "About 12 GB" });
+    expect(await screen.findByText("About 12 GB")).toBeInTheDocument();
+    stream.send("token", { text: "\n\nNo progress for 10 minutes - stopped." });
+    expect(await screen.findByText(/No progress for 10 minutes - stopped\./)).toBeInTheDocument();
+    expect(screen.getByText(/About 12 GB/)).toBeInTheDocument();
+    stream.send("done", { session_id: "s-new", message_id: 2, steps: 3, usage: {}, stopped: "stalled", trace_turn: "t-new" });
+    stream.close();
+    expect(await screen.findByRole("button", { name: "send" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "stop" })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("answering…")).not.toBeInTheDocument());
+  });
+
   it("the page address becomes the new conversation's once the session event arrives", async () => {
     const user = userEvent.setup();
     chatPosts();

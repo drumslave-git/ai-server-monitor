@@ -325,26 +325,6 @@ def test_a_slow_command_is_waited_for_and_reports_progress(
     assert events[-1]["type"] == "done" and "Finished" in events[-1]["text"]
 
 
-def test_step_limit_takes_the_tools_away_and_asks_for_an_answer(
-    bootstrap: Bootstrap, shell: list[str]
-) -> None:
-    llm = FakeLLM(
-        *[call("bash", {"command": f"echo {i}"}, f"c{i}") for i in range(2)],
-        say("Here is what I have: 40%."),
-    )
-    app = make_app(bootstrap, llm, chat={"max_steps": 2})
-    with TestClient(app) as client:
-        events = ask(client, "loop forever")
-    done = events[-1]
-    assert done["stopped"] == "step_limit" and done["steps"] == 3
-    assert len([e for e in events if e["type"] == "tool_call"]) == 2
-    assert len(llm.requests) == 3  # two tool rounds, then a final answer without tools
-    last = llm.requests[-1]
-    assert not last.get("tools")
-    assert "You are out of steps" in json.dumps(last["messages"])
-    assert answer(events) == "Here is what I have: 40%."
-
-
 def test_delegate_runs_the_worker_model_with_only_bash_and_it_is_traced(
     bootstrap: Bootstrap, shell: list[str]
 ) -> None:

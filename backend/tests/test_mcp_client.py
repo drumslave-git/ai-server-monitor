@@ -96,7 +96,6 @@ async def run(servers: McpServers, script: Script, **cfg: Any) -> list[dict[str,
         instructions="test",
         toolsets=mcp.toolsets,
         notes=lambda: "\n".join(mcp.unavailable()),
-        tool_timeout_s=30,
         **cfg,
     )
     return [event async for event in run_agent(config, "go")]

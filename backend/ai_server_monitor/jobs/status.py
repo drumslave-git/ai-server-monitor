@@ -23,6 +23,7 @@ _FAILURES = (
     ("ModelContextWindowExceededError", "the conversation got too long for the model"),
     ("UsageLimitExceeded", "the run reached its step limit"),
     ("The model did not finish", "the model did not finish within its step limit"),
+    ("No progress for", "the model made no progress and was stopped"),
     ("timed out", "it took longer than its time limit"),
     ("no result", "the model gave no result"),
     ("cancelled", "the run was cancelled"),

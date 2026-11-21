@@ -1,10 +1,10 @@
 """Running one job: the shared agent loop (`agent/runtime.py`) with a structured final result.
 
 Jobs get only `bash`. A summary first runs its jobs one after another (its queue), then gets
-`delegate` and exactly those results. Every
-run is a `job_runs` row from the moment it is requested to its end; a run that fails, times
-out or is cancelled is stored as `error` with the reason, never dropped. One run per job at a
-time; Settings → Jobs → concurrent runs limits how many use the models at once.
+`delegate` and exactly those results. Every run is a `job_runs` row from the moment it is
+requested to its end; a run that fails, stalls (no progress) or is cancelled is stored as `error`
+with the reason, never dropped. One run per job at a time; Settings → Jobs → concurrent runs
+limits how many use the models at once.
 """
 
 from __future__ import annotations
@@ -13,7 +13,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import time
 import uuid
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -343,10 +342,9 @@ class JobRunner:
     ) -> None:
         """One run. A summary first runs its queue: its enabled jobs one after another in their
         order, each as its own run linked to this one; a failed job does not stop the queue.
-        The summary's timeout covers only its own step, after the queue."""
+        A run has no total time limit: it ends when the model made no progress for the model's
+        no-progress minutes (`_agent`), or when it is cancelled."""
         slug = job["slug"]
-        settings = self.app.settings
-        timeout = float(job.get("timeout_s") or settings.jobs.timeout.total_seconds())
         turn = uuid.uuid4().hex[:12]
         fields: dict[str, Any] = {"trace_turn": turn}
         task = asyncio.current_task()
@@ -360,16 +358,7 @@ class JobRunner:
                 summary = job["kind"] == "summary"
                 results = await self._queue(job, run_id, trigger) if summary else []
                 async with self._slots:
-                    started = time.monotonic()
-                    try:
-                        async with asyncio.timeout(timeout):
-                            fields.update(await self._agent(job, turn, results, run_id))
-                    except TimeoutError:
-                        fields.update(
-                            status="error",
-                            error=f"timed out after {time.monotonic() - started:.0f}s "
-                            f"(limit {timeout:.0f}s)",
-                        )
+                    fields.update(await self._agent(job, turn, results, run_id))
         except asyncio.CancelledError as exc:
             reason = exc.args[0] if exc.args else "cancelled"
             error = INTERRUPTED if reason == STOPPING else f"cancelled ({reason})"
@@ -435,7 +424,7 @@ class JobRunner:
         sources: list[str] = []
         shell = RecordingShell(app_shell(app), sources)
         # Not in the chat audit trail: every command is in this run's trace (turn below).
-        tools: list[AgentTool] = [app_bash(app, None, shell)]  # type: ignore[arg-type]
+        tools: list[AgentTool] = [app_bash(app, None, shell, job["model"])]  # type: ignore[arg-type]
         if slug == "docker:updates":
             # The image check runs here, not in the shell: the optional Docker Hub login goes
             # from this process to the Docker daemon, never into the shell's environment or the
@@ -531,8 +520,8 @@ class JobRunner:
             capabilities=capabilities,
             notes=notes,
             tools=tools,
-            max_steps=job.get("max_steps") or settings.jobs.max_steps,
-            tool_timeout_s=settings.chat.tool_timeout.total_seconds(),
+            max_steps=settings.jobs.max_steps,
+            no_progress_minutes=app.models.config(job["model"]).no_progress_minutes,
             window=app.models.window(job["model"]),
             summarizer=app.models.model("worker"),
             scrub=scrub,
@@ -557,6 +546,8 @@ class JobRunner:
             "completion_tokens": usage.get("completion_tokens"),
         }
         output = end.get("output")
+        if end.get("stopped") == "stalled":
+            return {**fields, "status": "error", "error": str(output)}
         if not isinstance(output, JobResult):
             if end.get("stopped") == "step_limit":
                 steps = end.get("steps") or cfg.max_steps
