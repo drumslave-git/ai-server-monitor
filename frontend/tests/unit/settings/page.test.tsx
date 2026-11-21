@@ -793,6 +793,39 @@ describe("context size and draft tokens", () => {
     expect(output().queryByText(/Loaded|Not loaded/)).not.toBeInTheDocument();
   });
 
+  it("say that the window is unknown and which number compaction assumes, from the API", async () => {
+    const api = mockApi();
+    api.info = modelInfoUnavailable;
+    await open();
+    expect(await output().findByText("Context unknown; compaction assumes 200,000 tokens. Set Context size (num_ctx) to change it.", {}, wait)).toBeInTheDocument();
+  });
+
+  it("say the assumed number as the API gives it, next to what an idle Ollama model reports", async () => {
+    const api = mockApi();
+    api.info = { ...modelInfoOllamaIdle, context_window: 131072 };
+    await open();
+    expect(await output().findByText("Context unknown; compaction assumes 131,072 tokens. Set Context size (num_ctx) to change it.", {}, wait)).toBeInTheDocument();
+    expect(output().getByText("Not loaded now · Model's trained maximum: 32,768 tokens")).toBeInTheDocument();
+  });
+
+  it("say it for the worker model too", async () => {
+    const api = mockApi();
+    api.info = modelInfoUnavailable;
+    await open("#/settings/worker", "Worker model");
+    expect(await output().findByText(/^Context unknown; compaction assumes 200,000 tokens\./, {}, wait)).toBeInTheDocument();
+  });
+
+  it("do not say the window is unknown when it is typed or loaded", async () => {
+    const api = mockApi();
+    for (const info of [modelInfoOllamaVariant, modelInfoOllama, modelInfoLlamaServer]) {
+      api.info = info;
+      const { unmount } = await open();
+      await waitFor(() => expect(output().getByText(/^(Loaded context|Loaded by)/)).toBeInTheDocument(), wait);
+      expect(output().queryByText(/Context unknown/)).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+
   it("say nothing about the loaded context when the backend is neither, even with a context size typed", async () => {
     const api = mockApi((doc) => {
       (doc.values.llm as JsonObject).context_size = 2048;
@@ -849,6 +882,31 @@ describe("context size and draft tokens", () => {
     expect(screen.getByText("Ollama could not create test-worker-asm: no space")).toBeInTheDocument();
     expect(field("model")).toHaveAttribute("aria-invalid", "true");
     expect(link(/^worker model/)).toHaveTextContent("1");
+  });
+});
+
+describe("the chat section", () => {
+  it("has no setting for how many messages or how long a tool result the model sees (compaction sizes both)", async () => {
+    mockApi();
+    await open("#/settings/chat", "Chat");
+    expect(screen.getByRole("region", { name: "Steps" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Time limits" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "What the model sees" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^history messages/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^max tool result chars/i)).not.toBeInTheDocument();
+  });
+
+  it("still saves, without the removed keys", async () => {
+    const api = mockApi();
+    const { user } = await open("#/settings/chat", "Chat");
+    await user.clear(field("max steps"));
+    await user.type(field("max steps"), "9");
+    await user.click(save());
+    await screen.findByText("Saved and applied.");
+    const chat = (api.puts[0] as { chat: Record<string, unknown> }).chat;
+    expect(chat.max_steps).toBe(9);
+    expect(chat).not.toHaveProperty("history_messages");
+    expect(chat).not.toHaveProperty("max_tool_result_chars");
   });
 });
 

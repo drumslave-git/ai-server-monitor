@@ -40,6 +40,7 @@ from .jobs.status import job_status
 from .llm.check import check_model
 from .llm.modelinfo import read_loaded, read_model_info
 from .llm.variant import VariantError, ensure_wanted, served_model, wants_variant
+from .llm.window import choose_window
 from .mcp_client.api import router as mcp_router
 from .mcp_client.api import sort_tested
 from .mcp_client.oauth_api import router as mcp_oauth_router
@@ -318,7 +319,9 @@ def create_app(
         else answers `available: false`), and what the backend has loaded right now: `backend`
         (ollama | llama-server | null), `served_model` (the name requests are sent to: the
         `<model>-asm` variant when the context size or draft tokens are set on Ollama),
-        `variant`, and `loaded_context` (tokens; null when not loaded or not reported).
+        `variant`, and `loaded_context` (tokens; null when not loaded or not reported), and
+        `context_window` with `context_source` (typed | loaded | assumed): the window runs are
+        sized from (typed Context size, else the loaded one, else the assumed 200,000).
         `profile=worker` asks about the worker model as the agents would use it (endpoint and
         key of the main model when its own base URL is empty, the main model when it has no
         model)."""
@@ -333,11 +336,14 @@ def create_app(
             cfg = _effective_worker(ctx, cfg)
         info = await read_model_info(cfg, transport=llm_transport)
         backend, loaded = await read_loaded(cfg, transport=llm_transport)
+        window = choose_window(cfg, loaded)
         live = {
             "backend": backend,
             "served_model": served_model(cfg),
             "loaded_context": loaded,
             "variant": wants_variant(cfg),
+            "context_window": window.tokens,
+            "context_source": window.source,
         }
         if info is None:
             return api_models.ModelInfoResult(available=False, **live)

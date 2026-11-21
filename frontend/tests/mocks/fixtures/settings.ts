@@ -52,8 +52,6 @@ export const settingsValues: Schemas["Settings"] = {
     max_steps: 15,
     worker_max_steps: 20,
     command_timeout: "5m",
-    history_messages: 12,
-    max_tool_result_chars: 6000,
     tool_timeout: "1h",
   },
   jobs: { max_concurrent_runs: 1, timeout: "15m", max_steps: 12 },
@@ -222,8 +220,6 @@ const defs: Record<string, JsonSchema> = {
       max_steps: int(15, "Most tool-use rounds of the main model per question.", 1, 60),
       worker_max_steps: int(20, "Most tool-use rounds of one sub-task on the worker model.", 1, 60),
       command_timeout: duration("5m", "How long one shell command may run."),
-      history_messages: int(12, "How many earlier messages the model sees.", 0, 100),
-      max_tool_result_chars: int(6000, "Longest tool result passed to the model.", 500, 50000),
       tool_timeout: duration("1h", "Longest one tool call may run."),
     },
   },
@@ -344,6 +340,8 @@ export const modelInfoUnavailable: ModelInfo = {
   served_model: "test-main",
   loaded_context: null,
   variant: false,
+  context_window: 200000,
+  context_source: "assumed",
 };
 
 /** What an Ollama model reports about itself, with the context its backend has loaded. */
@@ -356,19 +354,23 @@ export const modelInfoOllama: ModelInfo = {
   served_model: "test-main",
   loaded_context: 8192,
   variant: false,
+  context_window: 8192,
+  context_source: "loaded",
 };
 
 /** Ollama with a context size set: the requests go to the variant, which has the context loaded. */
-export const modelInfoOllamaVariant: ModelInfo = { ...modelInfoOllama, served_model: "test-main-asm", variant: true };
+export const modelInfoOllamaVariant: ModelInfo = { ...modelInfoOllama, served_model: "test-main-asm", variant: true, context_source: "typed" };
 
-/** An Ollama model that no request has loaded: only its trained maximum is known. */
-export const modelInfoOllamaIdle: ModelInfo = { ...modelInfoOllama, loaded_context: null };
+/** An Ollama model that no request has loaded: only its trained maximum is known, so runs assume a window. */
+export const modelInfoOllamaIdle: ModelInfo = { ...modelInfoOllama, loaded_context: null, context_window: 200000, context_source: "assumed" };
 
 /** A llama-server endpoint: it reports no model details, only the context it was launched with. */
 export const modelInfoLlamaServer: ModelInfo = {
   ...modelInfoUnavailable,
   backend: "llama-server",
   loaded_context: 16384,
+  context_window: 16384,
+  context_source: "loaded",
 };
 
 export const llmTestOk: LlmTestResult = {

@@ -430,6 +430,12 @@ class ModelHub:
     def settings(self, profile: Profile) -> ModelSettings:
         return model_settings(self._configs[profile])
 
+    def window(self, profile: Profile) -> Any:
+        """A `WindowResolver` of the profile for one run (see `llm/window.py`)."""
+        from ..llm.window import WindowResolver  # (llm.window imports this module)
+
+        return WindowResolver(self._configs[profile], transport=self._transport)
+
     def _build(self, cfg: LLMSettings, profile: Profile) -> OpenAIChatModel:
         transport = self._transport
         if self._tracing is not None:

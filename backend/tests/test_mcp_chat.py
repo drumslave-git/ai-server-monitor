@@ -164,7 +164,7 @@ async def test_write_tool_becomes_a_pending_approval_then_runs_on_approve(
         history: list[dict[str, str]] = []
         for _ in range(200):
             await asyncio.gather(*list(app.chat._background))
-            history = await app.chat.store.history(session_id, 10)
+            history = await app.chat.store.history(session_id)
             if history[-1]["content"] == "I asked for approval.":
                 break
             await asyncio.sleep(0.02)
@@ -202,7 +202,7 @@ async def test_one_approval_covers_the_rest_of_the_answer(tmp_path: Path, fake: 
         history: list[dict[str, str]] = []
         for _ in range(400):
             await asyncio.gather(*list(app.chat._background))
-            history = await app.chat.store.history(session_id, 10)
+            history = await app.chat.store.history(session_id)
             if history[-1]["content"] == "All nine are off.":
                 break
             await asyncio.sleep(0.02)

@@ -131,18 +131,17 @@ class ChatStore:
                 return message
         return None
 
-    async def history(self, session_id: str, limit: int) -> list[dict[str, str]]:
-        """The last `limit` user/assistant texts as LLM messages (tool traffic of earlier
-        turns is kept in the database for display but not replayed to the model)."""
-        if limit <= 0:
-            return []
+    async def history(self, session_id: str) -> list[dict[str, str]]:
+        """All user/assistant texts of the conversation as LLM messages (tool traffic of earlier
+        turns is kept in the database for display but not replayed to the model). What does not
+        fit the model's window is compacted by the run (`agent/compaction.py`)."""
         rows = await self.db.fetchall(
             "SELECT role, content FROM chat_messages WHERE session_id = ? "
             "AND role IN ('user', 'assistant') AND content IS NOT NULL AND content != '' "
-            "ORDER BY id DESC LIMIT ?",
-            (session_id, limit),
+            "ORDER BY id",
+            (session_id,),
         )
-        return [{"role": r["role"], "content": r["content"]} for r in reversed(rows)]
+        return [{"role": r["role"], "content": r["content"]} for r in rows]
 
     async def loaded_domains(self, session_id: str) -> list[str]:
         """The MCP domains the model loaded (`load_capability`) in earlier turns of this

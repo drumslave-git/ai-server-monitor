@@ -270,8 +270,8 @@ before the timeout).
   it and what you can do. It may look at the current state with read-only commands; keep asking
   in the same chat. The result messages in Telegram have the same button.
 - **Chat** — ask about the server ("what is using the most disk?"). Answers stream in; each tool
-  call is shown with its command and output. The model sees the last `chat.history_messages`
-  messages of a conversation. Commands in an answer have a **Run** button: **Run** for a command
+  call is shown with its command and output. The model sees the whole conversation (see *Long
+  conversations* below). Commands in an answer have a **Run** button: **Run** for a command
   marked `# [read-only]` (read-only shell), **Run (changes the server)** for `# [write]` and
   **Run (may change the server)** for an unmarked one (both run as root on that click, logged
   in Approvals). The model does not write these marks itself: one extra call of the main model
@@ -280,15 +280,33 @@ before the timeout).
   fails in the middle of a turn ("The language model failed: …"), the error is stored with the
   conversation after the tools it had run, so a reload and the history still show it; the model
   is not given it back as an answer.
+- **Long conversations** — there is no setting for how many messages the model sees: the chat sends
+  the whole stored conversation, and when a model request would fill more than 85 % of the
+  model's context window, the app compacts it instead of cutting it off. Old tool results are
+  cleared first (no model call); if that is not enough, the older messages are replaced by a
+  summary the worker model writes (the first message and the most recent ones stay as they are).
+  This applies to every agent run: the chat, the worker's sub-tasks and the jobs. The window is
+  the *Context size* of the model in Settings; if that is empty, what the backend has loaded
+  (Ollama `/api/ps`, llama-server `/props`; on Ollama a model that is not loaded yet is asked
+  again before each request of a run). When nothing says, the app assumes 200,000 tokens, logs
+  it and says so in Settings under the model's Output group: *Context unknown; compaction
+  assumes 200,000 tokens* — set *Context size* to change that. One tool result may take at most
+  a tenth of the window; a longer one is cut in the middle. The summary lives only in the run
+  (the stored conversation is not changed), so a long conversation is summarised again, with
+  one worker-model call, on each turn that is over the limit. The room for the answer is the
+  rest of the window: a *Max output tokens* near the window size leaves little for the
+  conversation to grow into before it is compacted.
 - **Questions from the chat model** — when the model needs a decision or a fact only you have
-  ("which disk?"), it asks with the `ask_owner` tool (chat only; no job has it): a card of up to
-  four questions, each a single choice, a multiple choice or a free text; the choice questions
-  also take an *own answer*. The card stands in the conversation and the run waits, for as long
-  as it takes, and continues with your answers when you send them. Answer in the web chat
-  (**send answers**, enabled once every question has an answer) or in Telegram: the options are
-  inline buttons (a multiple choice toggles them and ends with **Send**), a free text or an own
-  answer is a reply to the card's message, and a card with one single-choice or free-text
-  question is answered by the tap or the reply. Answered in either place, the card is closed in
+  ("which disk?"), it asks with the `ask_owner` tool (chat only; no job has it): one question per
+  call, a single choice, a multiple choice or a free text (the tool's parameters are the flat
+  `question`, `kind` and `options`); the choice questions also take an *own answer*. To ask
+  several things the model calls the tool several times in one response, and every call is its own
+  card. A card stands in the conversation and the run waits, for as long as it takes, and
+  continues with your answers when you have answered every card. Answer in the web chat (**send
+  answers**, enabled once the card has an answer) or in Telegram: the options are inline buttons
+  (a multiple choice toggles them and ends with **Send**), a free text or an own answer is a reply
+  to the card's message, and a single-choice or free-text card is answered by the tap or the
+  reply. Answered in either place, the card is closed in
   both and shows what was answered and where. An open card and its waiting run survive a restart.
   When Telegram refuses the card (the bot was blocked, the chat is not found, no connection), the
   open web card says so in one line, "Not sent to Telegram: …", with Telegram's own error; the
@@ -462,7 +480,7 @@ values a fresh install starts with.
 | `llm.api_key` | secret | empty | API key, if the endpoint needs one. |
 | `llm.model` | string | empty | Model name as the endpoint knows it, e.g. qwen2.5:14b or gpt-4o-mini. |
 | `llm.max_output_tokens` | integer (min 64) | `16384` | Maximum tokens per answer, counting a thinking model's reasoning too. Too low and a model that thinks long runs out before it writes the answer (shown as an error). |
-| `llm.context_size` | integer | empty | Context window in tokens (Ollama's num_ctx). Empty = the backend decides. On Ollama it is applied through a model variant named `&lt;model>-asm` that the app creates when you save and at start-up; on llama-server it is a launch parameter and cannot be applied here (the real n_ctx is shown read-only). |
+| `llm.context_size` | integer | empty | Context window in tokens (Ollama's num_ctx). Empty = the backend decides: runs are then sized from the context it has loaded, or assume 200,000 tokens when it does not say. On Ollama it is applied through a model variant named `&lt;model>-asm` that the app creates when you save and at start-up; on llama-server it is a launch parameter and cannot be applied here (the real n_ctx is shown read-only). |
 | `llm.draft_tokens` | integer | empty | How many tokens the draft model proposes per step of speculative decoding (Ollama's draft_num_predict). Empty = the backend decides. Ollama only: applied through the model variant `&lt;model>-asm` like the context size; on llama-server it is a launch parameter and cannot be applied here. |
 | `llm.reasoning_effort` | auto / none / low / medium / high | `auto` | How much a thinking model reasons before answering chat questions, sent as the API's reasoning_effort (left out from then on if the endpoint rejects it). auto = not sent, the model decides; none = no thinking (fast, shallower); low / medium / high = as the model supports. Short helper calls (chat titles, tests) always ask for none. |
 | `llm.temperature` | number or auto | `auto` | Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent, so the model's own default applies (for Ollama models it is shown above). |
@@ -481,7 +499,7 @@ values a fresh install starts with.
 | `worker.api_key` | secret | empty | API key, if the endpoint needs one. |
 | `worker.model` | string | empty | Model name as the endpoint knows it, e.g. qwen2.5:14b or gpt-4o-mini. |
 | `worker.max_output_tokens` | integer (min 64) | `16384` | Maximum tokens per answer, counting a thinking model's reasoning too. Too low and a model that thinks long runs out before it writes the answer (shown as an error). |
-| `worker.context_size` | integer | empty | Context window in tokens (Ollama's num_ctx). Empty = the backend decides. On Ollama it is applied through a model variant named `&lt;model>-asm` that the app creates when you save and at start-up; on llama-server it is a launch parameter and cannot be applied here (the real n_ctx is shown read-only). |
+| `worker.context_size` | integer | empty | Context window in tokens (Ollama's num_ctx). Empty = the backend decides: runs are then sized from the context it has loaded, or assume 200,000 tokens when it does not say. On Ollama it is applied through a model variant named `&lt;model>-asm` that the app creates when you save and at start-up; on llama-server it is a launch parameter and cannot be applied here (the real n_ctx is shown read-only). |
 | `worker.draft_tokens` | integer | empty | How many tokens the draft model proposes per step of speculative decoding (Ollama's draft_num_predict). Empty = the backend decides. Ollama only: applied through the model variant `&lt;model>-asm` like the context size; on llama-server it is a launch parameter and cannot be applied here. |
 | `worker.reasoning_effort` | auto / none / low / medium / high | `auto` | How much a thinking model reasons before answering chat questions, sent as the API's reasoning_effort (left out from then on if the endpoint rejects it). auto = not sent, the model decides; none = no thinking (fast, shallower); low / medium / high = as the model supports. Short helper calls (chat titles, tests) always ask for none. |
 | `worker.temperature` | number or auto | `auto` | Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent, so the model's own default applies (for Ollama models it is shown above). |
@@ -499,8 +517,6 @@ values a fresh install starts with.
 | `chat.max_steps` | integer (min 1, max 60) | `15` | Most tool-use rounds of the main model per question before it must answer with what it has. A host question usually takes 3 to 8 shell commands; the rest is room for a check. |
 | `chat.worker_max_steps` | integer (min 1, max 60) | `20` | Most tool-use rounds of one sub-task on the worker model. Higher than the main model's: a small model exploring with the shell needs more tries, and its steps are cheap. |
 | `chat.command_timeout` | duration | `5m` | How long one shell command may run when the model does not ask for longer (it may ask for up to the tool time limit below, e.g. for a disk walk). |
-| `chat.history_messages` | integer (min 0, max 100) | `12` | How many earlier messages of a conversation the model sees. |
-| `chat.max_tool_result_chars` | integer (min 500, max 50000) | `6000` | Longest tool result passed to the model; bigger results are trimmed. |
 | `chat.tool_timeout` | duration | `1h` | Longest one tool call (a disk scan, a command, an API call) may run before the chat gives up on it. The answer waits for the tool; the chat shows what is running and for how long. |
 
 ### Jobs (`jobs`)

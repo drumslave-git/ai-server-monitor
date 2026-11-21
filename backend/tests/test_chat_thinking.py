@@ -82,7 +82,7 @@ def test_neither_thinking_nor_narration_goes_back_to_the_model_in_a_later_turn(
         for text in (THOUGHT_1, THOUGHT_2, NARRATION):
             assert text not in later
         # and the history as the store builds it, straight from the database
-        history = client.portal.call(ChatStore(app.state.ctx.db).history, session_id, 50)
+        history = client.portal.call(ChatStore(app.state.ctx.db).history, session_id)
         assert history == [
             {"role": "user", "content": "how full is the disk?"},
             {"role": "assistant", "content": ANSWER},

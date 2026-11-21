@@ -41,6 +41,13 @@ function loadedContextLine(info: ModelInfo): string | null {
   return ["Not loaded now", ...(info.context_length ? [`Model's trained maximum: ${tokens(info.context_length)}`] : [])].join(" · ");
 }
 
+/** The window runs are sized from, when nothing says it: compaction then assumes a number (the API's). Typed and loaded
+    windows have their own lines above; null for them. */
+function assumedContextLine(info: ModelInfo): string | null {
+  if (info.context_source !== "assumed") return null;
+  return `Context unknown; compaction assumes ${info.context_window.toLocaleString()} tokens. Set Context size (num_ctx) to change it.`;
+}
+
 /** What the model of a profile reports about itself (Ollama only) and what its backend has loaded, re-read when its
     endpoint or model changes, and when its context size or draft tokens do (they decide the variant). The worker is
     asked about as the agents use it: with the main model's endpoint when its own is empty, and the main model when it has none. */
@@ -77,6 +84,7 @@ function useModelInfo(profile: "main" | "worker", model: JsonObject): ModelInfo 
 function modelGroups(profile: "main" | "worker", info: ModelInfo | null): FieldGroup[] {
   const inherits = profile === "worker" ? ["Empty base URL and API key = the main model's. Empty model = the main model does the sub-tasks too."] : [];
   const loaded = info && loadedContextLine(info);
+  const assumed = info && assumedContextLine(info);
   return [
     {
       title: "Connection",
@@ -94,6 +102,7 @@ function modelGroups(profile: "main" | "worker", info: ModelInfo | null): FieldG
       notes: [
         "llama-server: both are launch parameters (-c, --spec-draft-n-max) and cannot be applied from here; the app only shows what the server loaded.",
         ...(loaded ? [loaded] : []),
+        ...(assumed ? [assumed] : []),
       ],
     },
     { title: "Sampling", fields: ["temperature", "top_p", "top_k"] },
@@ -111,7 +120,6 @@ const GROUPS: Record<string, FieldGroup[]> = {
   ],
   chat: [
     { title: "Steps", fields: ["max_steps", "worker_max_steps"] },
-    { title: "What the model sees", fields: ["history_messages", "max_tool_result_chars"] },
     { title: "Time limits", fields: ["command_timeout", "tool_timeout"] },
   ],
   logs: [

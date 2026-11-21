@@ -430,18 +430,22 @@ def test_model_info_endpoint_reads_back_the_variant_and_its_context(bootstrap: B
             "served_model": "gemma4:e4b-asm",
             "loaded_context": 4096,
             "variant": True,
+            "context_window": 4096,
+            "context_source": "typed",
         }
         plain = client.post(
             "/api/settings/llm-model-info", json={"base_url": OLLAMA, "model": "gemma4:e4b"}
         ).json()
         assert plain["served_model"] == "gemma4:e4b" and plain["variant"] is False
         assert plain["loaded_context"] is None and plain["backend"] == "ollama"
+        assert (plain["context_window"], plain["context_source"]) == (200000, "assumed")
         # loaded_context is read every time, never cached
         rec.ps = {"models": [{"name": "gemma4:e4b", "context_length": 81920}]}
         again = client.post(
             "/api/settings/llm-model-info", json={"base_url": OLLAMA, "model": "gemma4:e4b"}
         ).json()
         assert again["loaded_context"] == 81920
+        assert (again["context_window"], again["context_source"]) == (81920, "loaded")
 
 
 def test_model_info_endpoint_on_llama_server_has_the_context_but_not_available(

@@ -92,7 +92,7 @@ async def test_a_resumed_chat_run_that_calls_an_mcp_tool_goes_on(
         history: list[dict[str, str]] = []
         for _ in range(300):
             await asyncio.gather(*list(app.chat._background))
-            history = await app.chat.store.history(session_id, 20)
+            history = await app.chat.store.history(session_id)
             if history[-1]["content"] == "All done.":
                 break
             await asyncio.sleep(0.02)
@@ -121,7 +121,7 @@ async def test_a_resumed_run_that_loads_a_deferred_domain_and_calls_its_tool(
         history: list[dict[str, str]] = []
         for _ in range(300):
             await asyncio.gather(*list(app.chat._background))
-            history = await app.chat.store.history(session_id, 20)
+            history = await app.chat.store.history(session_id)
             if history[-1]["content"] == "All done.":
                 break
             await asyncio.sleep(0.02)
@@ -147,7 +147,7 @@ async def test_a_resumed_run_that_calls_a_deferred_tool_without_loading_it(
         history: list[dict[str, str]] = []
         for _ in range(300):
             await asyncio.gather(*list(app.chat._background))
-            history = await app.chat.store.history(session_id, 20)
+            history = await app.chat.store.history(session_id)
             if history[-1]["content"] == "All done.":
                 break
             await asyncio.sleep(0.02)

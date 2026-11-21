@@ -29,8 +29,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-DEFAULT_CONTEXT_TOKENS = 32768
-"""The main model's context when its endpoint does not say (only Ollama does)."""
 SOURCE_SHARE = 0.4
 """Share of the context the source data may take: the rest is the instructions, the tools,
 the commands the model runs now and its answer."""
@@ -142,15 +140,20 @@ async def build(app: AppContext, run_id: int, finding: int | None = None) -> Exp
 
 
 async def budget_chars(app: AppContext) -> int:
-    """How many characters of source data fit the main model's context."""
-    tokens = DEFAULT_CONTEXT_TOKENS
-    try:
-        async with asyncio.timeout(SHOW_LOOKUP_S):
-            info = await read_model_info(app.settings.llm, transport=app._llm_transport)
-        if info is not None and info.context_length:
-            tokens = info.context_length
-    except Exception as exc:  # the default is fine
-        log.debug("explain: no context length of the main model: %s", exc)
+    """How many characters of source data fit the main model's context: its resolved window
+    (`llm/window.py`, the number the runs are sized from). Only when that is the assumed one,
+    the model's trained context length (Ollama `/api/show`) caps it when it is smaller: a
+    better guess than the assumption."""
+    window = await app.models.window("main").resolve()
+    tokens = window.tokens
+    if window.source == "assumed":
+        try:
+            async with asyncio.timeout(SHOW_LOOKUP_S):
+                info = await read_model_info(app.settings.llm, transport=app._llm_transport)
+            if info is not None and info.context_length:
+                tokens = min(tokens, info.context_length)
+        except Exception as exc:  # the assumed window stands
+            log.debug("explain: no context length of the main model: %s", exc)
     return max(MIN_BUDGET_CHARS, int(tokens * SOURCE_SHARE * CHARS_PER_TOKEN))
 
 

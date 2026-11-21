@@ -131,6 +131,8 @@ def test_model_info_endpoint(bootstrap: Bootstrap) -> None:
             "served_model": "m",
             "loaded_context": None,
             "variant": False,
+            "context_window": 200000,
+            "context_source": "assumed",  # nothing typed, nothing loaded
         }
         none = client.post("/api/settings/llm-model-info", json={}).json()
         assert none["available"] is False and none["parameters"] == {}

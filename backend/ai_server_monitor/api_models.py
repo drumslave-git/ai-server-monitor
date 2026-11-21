@@ -137,6 +137,13 @@ class ModelInfoResult(BaseModel):
     `/props`); null when the model is not loaded or the backend does not say."""
     variant: bool = False
     """Whether a model variant is in use (context size or draft tokens on Ollama)."""
+    context_window: int
+    """The context window, in tokens, that runs are sized from: compaction, the longest tool
+    result, the source data of an explain turn. See `context_source`."""
+    context_source: Literal["typed", "loaded", "assumed"]
+    """Where `context_window` comes from: `typed` (the Context size of the model), `loaded` (what
+    the backend reports it has loaded) or `assumed` (nothing is known: the 200,000 tokens the
+    compaction assumes)."""
 
 
 class ConnectionTestResult(BaseModel):

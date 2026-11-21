@@ -98,7 +98,6 @@ def _test_config(
         "model": model,
         "tools": tools,
         "tool_timeout_s": settings.chat.tool_timeout.total_seconds(),
-        "result_chars": settings.chat.max_tool_result_chars,
         "scrub": Scrubber(settings),
         "tracing": app.tracing,
         "trace": {"purpose": "test"},

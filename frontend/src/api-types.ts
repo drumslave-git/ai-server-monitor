@@ -1131,7 +1131,9 @@ export interface paths {
          *     else answers `available: false`), and what the backend has loaded right now: `backend`
          *     (ollama | llama-server | null), `served_model` (the name requests are sent to: the
          *     `<model>-asm` variant when the context size or draft tokens are set on Ollama),
-         *     `variant`, and `loaded_context` (tokens; null when not loaded or not reported).
+         *     `variant`, and `loaded_context` (tokens; null when not loaded or not reported), and
+         *     `context_window` with `context_source` (typed | loaded | assumed): the window runs are
+         *     sized from (typed Context size, else the loaded one, else the assumed 200,000).
          *     `profile=worker` asks about the worker model as the agents would use it (endpoint and
          *     key of the main model when its own base URL is empty, the main model when it has no
          *     model).
@@ -1535,24 +1537,12 @@ export interface components {
              */
             command_timeout: string;
             /**
-             * History Messages
-             * @description How many earlier messages of a conversation the model sees.
-             * @default 12
-             */
-            history_messages: number;
-            /**
              * Max Steps
              * @description Most tool-use rounds of the main model per question before it must answer with what it
              *     has. A host question usually takes 3 to 8 shell commands; the rest is room for a check.
              * @default 15
              */
             max_steps: number;
-            /**
-             * Max Tool Result Chars
-             * @description Longest tool result passed to the model; bigger results are trimmed.
-             * @default 6000
-             */
-            max_tool_result_chars: number;
             /**
              * Tool Timeout
              * Format: duration
@@ -2748,6 +2738,13 @@ export interface components {
             capabilities?: string[];
             /** Context Length */
             context_length?: number | null;
+            /**
+             * Context Source
+             * @enum {string}
+             */
+            context_source: "typed" | "loaded" | "assumed";
+            /** Context Window */
+            context_window: number;
             /** Loaded Context */
             loaded_context?: number | null;
             /** Parameters */
@@ -3028,9 +3025,7 @@ export interface components {
             /**
              * @default {
              *       "command_timeout": "5m",
-             *       "history_messages": 12,
              *       "max_steps": 15,
-             *       "max_tool_result_chars": 6000,
              *       "tool_timeout": "1h",
              *       "worker_max_steps": 20
              *     }

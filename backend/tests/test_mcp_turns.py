@@ -139,7 +139,7 @@ async def test_a_write_tool_of_a_loaded_domain_still_waits_for_approval(
         session_id = events[-1]["session_id"]
         for _ in range(200):
             await asyncio.gather(*list(app.chat._background))
-            history = await app.chat.store.history(session_id, 10)
+            history = await app.chat.store.history(session_id)
             if history[-1]["content"] == "Done.":
                 break
             await asyncio.sleep(0.02)

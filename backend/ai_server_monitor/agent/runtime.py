@@ -71,8 +71,10 @@ from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset
 from pydantic_ai.usage import RunUsage
 
+from ..llm.window import WindowResolver, result_chars, use_run_window
 from ..tracing import trace_scope
 from ..tracing.scope import current_scope
+from .compaction import compaction
 from .models import AnswerRetry, live_answer
 from .prompts import STEP_LIMIT_NOTE, now_line
 from .safety import Scrubber, cap_text, shrink, wrap_untrusted
@@ -199,7 +201,6 @@ class AgentConfig:
     max_steps: int = 15
     """Model requests that may call tools; one more without tools is allowed for the answer."""
     tool_timeout_s: float = 3600.0
-    result_chars: int = 6000
     scrub: Scrubber | None = None
     tracing: Any = None
     """`tracing.Tracing`: tool calls go to `llm_tool_calls`."""
@@ -233,6 +234,13 @@ class AgentConfig:
     capabilities: Sequence[AbstractCapability[Any]] = ()
     """More Pydantic AI capabilities (the chat's MCP domains, some deferred: then the library
     adds `load_capability` and the catalog). Which ones the run loaded: `end` event `loaded`."""
+    window: WindowResolver | None = None
+    """The model's context window (`ModelHub.window`): the conversation is compacted before it
+    fills it and a tool result is cut to a share of it. None: the assumed window, nothing is
+    read."""
+    summarizer: Model | None = None
+    """The model that writes the summary when the conversation is compacted (the worker model);
+    None: `model`."""
     live: bool = False
     """The answer is passed on as it streams in (the chat). Otherwise each model request is read
     whole first, so a stream that breaks off is retried like any failed request (`max_retries`);
@@ -293,6 +301,7 @@ class _Run:
         self.outcomes: dict[str, _ToolOutcome] = {}
         self.queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
         self.by_name = {t.name: t for t in cfg.tools}
+        self.window = cfg.window or WindowResolver()
         self.pending: dict[str, PendingApproval] = {}
         self.round_resolved: dict[str, str] = {}
 
@@ -300,11 +309,12 @@ class _Run:
 
     def _shape(self, name: str, value: Any) -> tuple[str, bool]:
         scrub = self.cfg.scrub
+        limit = result_chars(self.window.current.tokens)
         if isinstance(value, str):
             text = scrub.text(value) if scrub else value
-            return cap_text(text, self.cfg.result_chars)
+            return cap_text(text, limit)
         cleaned = scrub.clean(value) if scrub else value
-        return shrink(cleaned, self.cfg.result_chars)
+        return shrink(cleaned, limit)
 
     async def execute(
         self,
@@ -419,7 +429,12 @@ class _Run:
             or ((cfg.toolsets or cfg.capabilities) and cfg.approval_tool is not None)
             else cfg.output_type,
             model_settings=cfg.model_settings,
-            capabilities=[PrepareTools(self.prepare), _ToolCalls(run=self), *cfg.capabilities],
+            capabilities=[
+                PrepareTools(self.prepare),
+                _ToolCalls(run=self),
+                compaction(self.window, cfg.summarizer or cfg.model),
+                *cfg.capabilities,
+            ],
             # A small model at the step limit may still call a tool that is gone or give a
             # malformed result a few times before it answers: retry instead of crashing.
             retries={"tools": RETRIES, "output": RETRIES},
@@ -441,6 +456,7 @@ class _Run:
         # tools (see mcp_client.toolsets.Reachable). Pydantic AI enters them again per run.
         stack = contextlib.AsyncExitStack()
         await asyncio.gather(*(stack.enter_async_context(t) for t in cfg.toolsets))
+        use_run_window(self.window)  # (this task's own context: the run's tools read it)
         try:
             with trace_scope(**cfg.trace), live_answer(cfg.live):
                 # A round ends at approval-required calls; settled at once (policy auto, an

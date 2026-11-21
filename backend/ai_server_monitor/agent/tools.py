@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from ..llm.text import strip_reasoning
+from ..llm.window import run_result_chars
 from .output import scrub_output
 from .runtime import AgentConfig, AgentTool, PendingApproval, ToolError, run_agent
 from .safety import Scrubber
@@ -41,7 +42,7 @@ def bash_tool(
     *,
     default_timeout_s: float,
     max_timeout_s: float,
-    max_chars: int,
+    max_chars: Callable[[], int],
     audit: Audit | None = None,
     guard: Callable[[], None] | None = None,
 ) -> AgentTool:
@@ -59,7 +60,7 @@ def bash_tool(
             timeout = min(max(float(timeout), 1.0), max_timeout_s)
         except (TypeError, ValueError):
             raise ToolError("timeout_s must be a number of seconds") from None
-        result = await shell.run(command, timeout_s=timeout, max_chars=max_chars)
+        result = await shell.run(command, timeout_s=timeout, max_chars=max_chars())
         if audit is not None:
             await audit(
                 cmd=command[:500],
@@ -321,7 +322,7 @@ def app_bash(
             chat.command_timeout.total_seconds(), chat.tool_timeout.total_seconds()
         ),
         max_timeout_s=chat.tool_timeout.total_seconds(),
-        max_chars=max(chat.max_tool_result_chars - 400, 400),
+        max_chars=lambda: max(run_result_chars() - 400, 400),
         audit=audit if audit_session is not None else None,
         guard=app.guard_emergency,
     )
@@ -349,7 +350,8 @@ def app_delegate(
             tools=[app_bash(app, audit_session, shell)],
             max_steps=settings.chat.worker_max_steps,
             tool_timeout_s=settings.chat.tool_timeout.total_seconds(),
-            result_chars=settings.chat.max_tool_result_chars,
+            window=app.models.window("worker"),
+            summarizer=app.models.model("worker"),
             scrub=scrub,
             tracing=app.tracing,
             trace={"purpose": "subagent"},

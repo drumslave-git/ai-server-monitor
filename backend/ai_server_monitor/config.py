@@ -223,10 +223,11 @@ class LLMSettings(_Model):
     """Maximum tokens per answer, counting a thinking model's reasoning too. Too low and
     a model that thinks long runs out before it writes the answer (shown as an error)."""
     context_size: int | None = Field(default=None, gt=0)
-    """Context window in tokens (Ollama's num_ctx). Empty = the backend decides. On Ollama it is
-    applied through a model variant named `<model>-asm` that the app creates when you save and
-    at start-up; on llama-server it is a launch parameter and cannot be applied here (the real
-    n_ctx is shown read-only)."""
+    """Context window in tokens (Ollama's num_ctx). Empty = the backend decides: runs are then
+    sized from the context it has loaded, or assume 200,000 tokens when it does not say. On
+    Ollama it is applied through a model variant named `<model>-asm` that the app creates when
+    you save and at start-up; on llama-server it is a launch parameter and cannot be applied
+    here (the real n_ctx is shown read-only)."""
     draft_tokens: int | None = Field(default=None, gt=0)
     """How many tokens the draft model proposes per step of speculative decoding (Ollama's
     draft_num_predict). Empty = the backend decides. Ollama only: applied through the model
@@ -304,10 +305,6 @@ class ChatSettings(_Model):
     command_timeout: Duration = timedelta(minutes=5)
     """How long one shell command may run when the model does not ask for longer (it may ask
     for up to the tool time limit below, e.g. for a disk walk)."""
-    history_messages: int = Field(default=12, ge=0, le=100)
-    """How many earlier messages of a conversation the model sees."""
-    max_tool_result_chars: int = Field(default=6000, ge=500, le=50000)
-    """Longest tool result passed to the model; bigger results are trimmed."""
     tool_timeout: Duration = timedelta(hours=1)
     """Longest one tool call (a disk scan, a command, an API call) may run before the chat
     gives up on it. The answer waits for the tool; the chat shows what is running and for

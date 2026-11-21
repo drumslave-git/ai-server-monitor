@@ -19,6 +19,8 @@ GPU_QUERY = (
     "--format=csv,noheader,nounits"
 )
 MIB = 1024 * 1024
+GPU_OUTPUT_CHARS = 4000
+"""Most of the `nvidia-smi` output that is read (a line per GPU)."""
 
 # psutil measures CPU use between two calls; the first call has nothing to compare with and
 # answers 0.0. This first call at start makes the first request's answer the use since start.
@@ -56,7 +58,7 @@ async def gpu_use(app: AppContext) -> list[GpuUse]:
     result = await app_shell(app).run(
         GPU_QUERY,
         timeout_s=min(chat.command_timeout.total_seconds(), chat.tool_timeout.total_seconds()),
-        max_chars=max(chat.max_tool_result_chars - 400, 400),
+        max_chars=GPU_OUTPUT_CHARS,
     )
     if not result.ok:
         return []

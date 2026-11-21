@@ -53,6 +53,7 @@ from ..emergency import MESSAGE as EMERGENCY_MESSAGE
 from ..emergency import REFUSED
 from ..jobs.tools import job_tools
 from ..llm.text import strip_reasoning
+from ..llm.window import result_chars
 from ..mcp_client import turn as mcp_turn
 from ..memory.store import Writer
 from ..memory.tools import WRITER_NOTE, memory_tools, titles_section
@@ -283,10 +284,11 @@ class ChatEngine:
         app = self.app
         chat = app.settings.chat
         scrub = Scrubber(app.settings)
+        window = await app.models.window("main").resolve()
         result = await app_shell(app).run(
             command,
             timeout_s=min(chat.command_timeout.total_seconds(), chat.tool_timeout.total_seconds()),
-            max_chars=max(chat.max_tool_result_chars - 400, 400),
+            max_chars=max(result_chars(window.tokens) - 400, 400),
         )
         await record_call(
             app.db,
@@ -459,8 +461,7 @@ class ChatEngine:
         require_look: bool = False,
     ) -> AsyncIterator[Event]:
         app = self.app
-        settings = app.settings
-        history = await self.store.history(session_id, settings.chat.history_messages)
+        history = await self.store.history(session_id)
         await self.store.add_message(session_id, "user", message, meta=user_meta)
         if not app.models.configured("main"):
             yield {"type": "error", "message": "The LLM is not configured (Settings → Main model)."}
@@ -557,7 +558,8 @@ class ChatEngine:
             tools=tools,
             max_steps=settings.chat.max_steps,
             tool_timeout_s=settings.chat.tool_timeout.total_seconds(),
-            result_chars=settings.chat.max_tool_result_chars,
+            window=app.models.window("main"),
+            summarizer=app.models.model("worker"),
             scrub=scrub,
             tracing=app.tracing,
             trace={
