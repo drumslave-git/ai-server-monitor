@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError, model_validator
 from pydantic_ai import CallDeferred
-from pydantic_ai._json_schema import InlineDefsJsonSchemaTransformer
 
 from ..agent.runtime import AgentTool, ToolError
 
@@ -80,9 +79,7 @@ def ask_tool() -> AgentTool:
     return AgentTool(
         name="ask_owner",
         description=ASK_DESCRIPTION,
-        # (inlined: a model behind Ollama does not follow a `$ref` to `$defs`, saw an array of
-        # nothing in particular, and wrote `questions` as a string)
-        parameters=InlineDefsJsonSchemaTransformer(Card.model_json_schema()).walk(),
+        parameters=Card.model_json_schema(),
         handler=handler,
         asks=True,
     )
