@@ -14,6 +14,7 @@ from ai_server_monitor.chat.cards import (
     ASK_DESCRIPTION,
     Answer,
     Question,
+    ask_tool,
     check_answers,
     format_answers,
 )
@@ -28,6 +29,8 @@ QUESTIONS = [
     {"text": "Which checks?", "kind": "multi", "options": ["smart", "fsck", "scrub"]},
     {"text": "Anything else?", "kind": "text"},
 ]
+ASK = {"question": "Which disk?", "kind": "single", "options": ["sda", "sdb"]}
+ANSWER = [{"chosen": ["sdb"]}]
 ANSWERS = [
     {"chosen": ["sdb"]},
     {"chosen": ["smart", "scrub"], "text": "and the cables"},
@@ -46,7 +49,7 @@ def wait_for_answer(client: TestClient, session_id: str, text: str) -> list[dict
 
 
 def ask_owner(client: TestClient, models: ScriptedModels) -> list[dict[str, Any]]:
-    models.script = [tool("ask_owner", questions=QUESTIONS)]
+    models.script = [tool("ask_owner", **ASK)]
     return ask(client, "check my disks")
 
 
@@ -62,7 +65,7 @@ def test_the_model_asks_a_card_and_the_run_continues_with_the_answers(
         assert call["name"] == "ask_owner"
         card = next(e for e in events if e["type"] == "card")["card"]
         assert card["status"] == "open" and card["questions"] == [
-            {**q, "options": q.get("options", [])} for q in QUESTIONS
+            {"text": "Which disk?", "kind": "single", "options": ["sda", "sdb"]}
         ]
         done = events[-1]
         assert done["text"] == "Waiting for your answer." and done["cards"] == [card["id"]]
@@ -73,18 +76,17 @@ def test_the_model_asks_a_card_and_the_run_continues_with_the_answers(
         assert opened.type == "chat.card" and opened.data["id"] == card["id"]
 
         models.script = ["Checking sdb: smart and scrub, and the cables."]
-        answered = client.post(f"/api/chat/cards/{card['id']}/answer", json={"answers": ANSWERS})
+        answered = client.post(f"/api/chat/cards/{card['id']}/answer", json={"answers": ANSWER})
         assert answered.status_code == 200, answered.text
         body = answered.json()
         assert body["status"] == "answered" and body["answered_via"] == "web"
-        assert body["answers"][1] == {"chosen": ["smart", "scrub"], "text": "and the cables"}
+        assert body["answers"] == [{"chosen": ["sdb"], "text": ""}]
         messages = wait_for_answer(
             client, done["session_id"], "Checking sdb: smart and scrub, and the cables."
         )
         # the model read the answers as the result of its call
         text = models.requests[-1]["text"]
         assert "The owner answered:" in text and "Which disk?" in text and "sdb" in text
-        assert "smart, scrub, and the cables (own answer)" in text
         # the waiting note was settled, the answered card is kept
         note = next(m for m in messages if m["id"] == done["message_id"])
         assert note["content"] == "Answered." and note["meta"]["cards"] == [card["id"]]
@@ -99,7 +101,7 @@ def test_the_model_asks_a_card_and_the_run_continues_with_the_answers(
             types.append(client.portal.call(sub.__anext__).type)  # type: ignore[union-attr]
         assert "chat.card.answered" in types and "chat.message.updated" in types
         # no second pending run: answering again is refused
-        again = client.post(f"/api/chat/cards/{card['id']}/answer", json={"answers": ANSWERS})
+        again = client.post(f"/api/chat/cards/{card['id']}/answer", json={"answers": ANSWER})
         assert again.status_code == 409
 
 
@@ -109,10 +111,10 @@ def test_wrong_answers_are_refused_and_the_card_stays_open(
     with TestClient(make_app(bootstrap)) as client:
         card = next(e for e in ask_owner(client, models) if e["type"] == "card")["card"]
         url = f"/api/chat/cards/{card['id']}/answer"
-        assert client.post(url, json={"answers": ANSWERS[:2]}).status_code == 422
-        bad = [{"chosen": ["sdc"]}, *ANSWERS[1:]]
+        assert client.post(url, json={"answers": ANSWER * 2}).status_code == 422
+        bad = [{"chosen": ["sdc"]}]
         assert client.post(url, json={"answers": bad}).status_code == 422
-        missing = client.post("/api/chat/cards/999/answer", json={"answers": ANSWERS})
+        missing = client.post("/api/chat/cards/999/answer", json={"answers": ANSWER})
         assert missing.status_code == 404
         [still] = client.get(f"/api/chat/sessions/{card['session_id']}").json()["cards"]
         assert still["status"] == "open"
@@ -123,7 +125,7 @@ def test_a_malformed_card_goes_back_to_the_model(
 ) -> None:
     with TestClient(make_app(bootstrap)) as client:
         models.script = [
-            tool("ask_owner", questions=[{"text": "Pick", "kind": "single"}]),
+            tool("ask_owner", question="Pick", kind="single"),
             "Sorry, no card.",
         ]
         events = ask(client, "pick one")
@@ -132,23 +134,54 @@ def test_a_malformed_card_goes_back_to_the_model(
         assert events[-1]["text"] == "Sorry, no card."
 
 
-def test_questions_sent_as_a_string_get_a_plain_error_and_the_tool_says_it_is_an_array(
+def test_the_schema_is_flat_and_the_old_array_shape_gets_a_plain_error(
     bootstrap: Bootstrap, models: ScriptedModels
 ) -> None:
+    schema = ask_tool().parameters
+    assert "$defs" not in schema and "$ref" not in json.dumps(schema)
+    assert set(schema["properties"]) == {"question", "kind", "options"}
+    assert schema["required"] == ["question"]
+    assert all(p.get("type") in {"string", "array"} for p in schema["properties"].values())
+    assert schema["properties"]["options"]["items"] == {"type": "string"}
+    assert schema["properties"]["kind"]["enum"] == ["single", "multi", "text"]
+    assert "[{" not in ASK_DESCRIPTION  # no JSON text to copy
     with TestClient(make_app(bootstrap)) as client:
-        models.script = [
-            tool("ask_owner", questions=json.dumps(QUESTIONS)),
-            "Sorry, no card.",
-        ]
+        models.script = [tool("ask_owner", questions=json.dumps([ASK])), "Sorry, no card."]
         events = ask(client, "pick one")
         assert not any(e["type"] == "card" for e in events)
         result = next(e for e in events if e["type"] == "tool_result")
         assert result["ok"] is False
+        assert "question" in models.requests[-1]["text"]  # the missing parameter is named
+
+
+def test_two_calls_in_one_response_open_two_cards_and_the_run_waits_for_both(
+    bootstrap: Bootstrap, models: ScriptedModels
+) -> None:
+    with TestClient(make_app(bootstrap)) as client:
+        models.script = [
+            [
+                tool("ask_owner", **ASK),
+                tool("ask_owner", question="Anything else?", kind="text"),
+            ],
+            "Went on with both.",
+        ]
+        events = ask(client, "check my disks")
+        first, second = [e["card"] for e in events if e["type"] == "card"]
+        assert first["id"] != second["id"]
+        assert [q["text"] for c in (first, second) for q in c["questions"]] == [
+            "Which disk?",
+            "Anything else?",
+        ]
+        session_id = events[-1]["session_id"]
+        assert events[-1]["cards"] == [first["id"], second["id"]]
+        url = "/api/chat/cards/{}/answer"
+        assert client.post(url.format(first["id"]), json={"answers": ANSWER}).status_code == 200
+        time.sleep(0.3)
+        assert len(models.requests) == 1  # one card is still open: the run waits
+        assert client.post(url.format(second["id"]), json={"answers": [{"text": "no"}]}).is_success
+        wait_for_answer(client, session_id, "Went on with both.")
         text = models.requests[-1]["text"]
-        assert "must be a JSON array of question objects" in text
-        assert "not a string holding JSON" in text and "Call ask_owner again" in text
-        assert "JSON array of question objects" in ASK_DESCRIPTION
-        assert '[{"text": "Which disk?"' in ASK_DESCRIPTION
+        assert text.count("The owner answered:") == 2 and "sdb" in text and "no" in text
 
 
 def test_the_open_card_and_the_waiting_run_survive_a_restart(
@@ -163,7 +196,7 @@ def test_the_open_card_and_the_waiting_run_survive_a_restart(
         [open_card] = client.get(f"/api/chat/sessions/{session_id}").json()["cards"]
         assert open_card["id"] == card["id"] and open_card["status"] == "open"
         assert models.script == ["Went on after the restart."]  # nothing resumed by itself
-        client.post(f"/api/chat/cards/{card['id']}/answer", json={"answers": ANSWERS})
+        client.post(f"/api/chat/cards/{card['id']}/answer", json={"answers": ANSWER})
         wait_for_answer(client, session_id, "Went on after the restart.")
         assert "The owner answered:" in models.requests[-1]["text"]
 
@@ -173,10 +206,9 @@ def test_a_run_with_a_card_and_an_approval_waits_for_both(
 ) -> None:
     command = "systemctl restart nginx"
     with TestClient(make_app(bootstrap)) as client:
-        sure = [{"text": "Sure?", "kind": "single", "options": ["yes", "no"]}]
         models.script = [
             [
-                tool("ask_owner", questions=sure),
+                tool("ask_owner", question="Sure?", kind="single", options=["yes", "no"]),
                 tool("bash_write", command=command, reason="nginx hangs"),
             ],
             "Restarted after your yes.",

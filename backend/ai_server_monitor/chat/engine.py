@@ -59,7 +59,7 @@ from ..memory.tools import WRITER_NOTE, memory_tools, titles_section
 from ..tracing import trace_scope
 from ..tracing.parse import empty_answer_message
 from .audit import record_call
-from .cards import Answer, Card, Cards, Question, ask_tool, check_answers, format_answers
+from .cards import Answer, Cards, Question, ask_tool, check_answers, format_answers, questions_of
 from .explain import Explain, host_zone
 from .marks import (
     MARKS_SYSTEM,
@@ -748,7 +748,7 @@ class ChatEngine:
                         now,
                         source,
                         json.dumps(
-                            [q.model_dump() for q in Card.model_validate(args).questions],
+                            [q.model_dump() for q in questions_of(args)],
                             ensure_ascii=False,
                         ),
                     ),

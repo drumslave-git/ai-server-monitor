@@ -156,8 +156,10 @@ Before that, the stored waiting note is rewritten to the outcome ("Approval #3: 
 run, exit code 0.", `meta.outcome`) and published as `chat.message.updated`. The new answer is
 stored and published as `chat.message`; Telegram sends it to the chat that asked.
 
-**Questions** (`chat/cards.py`): the chat model's tool `ask_owner` (up to 4 questions: single,
-multi, text; choice questions also take an own answer; no job has it) raises
+**Questions** (`chat/cards.py`): the chat model's tool `ask_owner` (one question per call, plain
+top-level parameters `question`, `kind` (single, multi, text) and `options`, no nested objects; several
+questions are several calls in one response, each its own card; choice questions also take an own
+answer; no job has it) raises
 `CallDeferred(kind="question")`. `Run.ask` puts the arguments into `Suspended.questions` and the
 run ends like an approval wait; `ChatEngine` stores a `chat_cards` row (migration 0024) next to the
 pending run and a waiting note (`meta.cards`), and publishes `chat.card` (the SSE chat stream has a

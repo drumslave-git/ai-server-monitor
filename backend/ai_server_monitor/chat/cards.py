@@ -11,29 +11,18 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel, Field, ValidationError, model_validator
 from pydantic_ai import CallDeferred
 
-from ..agent.runtime import AgentTool, ToolError
+from ..agent.runtime import AgentTool
 
 if TYPE_CHECKING:
     from ..db import Database
 
-MAX_QUESTIONS = 4
-
 ASK_DESCRIPTION = (
-    "Ask the owner one to four questions as a card and wait for the answers: use it when you "
-    "need a decision or a detail only the owner can give (which of several options, a value "
-    "you cannot find out yourself). Each question is `single` (one of the options), `multi` "
-    "(any of the options) or `text` (free text, no options); the owner can always write an "
-    "own answer to a choice question too. The answers come back as this tool's result. "
-    "`questions` is a JSON array of question objects, not a string holding JSON, for example "
-    '[{"text": "Which disk?", "kind": "single", "options": ["sda", "sdb"]}, '
-    '{"text": "Anything else?", "kind": "text"}].'
-)
-
-QUESTIONS_AS_STRING = (
-    "invalid arguments for ask_owner: `questions` is a string, but it must be a JSON array of "
-    'question objects (for example [{"text": "Which disk?", "kind": "single", "options": '
-    '["sda", "sdb"]}]), not a string holding JSON. Call ask_owner again with `questions` as an '
-    "array."
+    "Ask the owner ONE question as a card and wait for the answer: use it when you need a "
+    "decision or a detail only the owner can give (which of several options, a value you cannot "
+    "find out yourself). The `question` is `single` (one of the `options`), `multi` (any of "
+    "the `options`) or `text` (free text, no `options`); the owner can always write an own "
+    "answer to a choice question too. To ask several things, call this tool once for each: "
+    "every call is its own card. The answers come back as the tool's results."
 )
 
 
@@ -58,8 +47,28 @@ class Question(BaseModel):
         return self
 
 
-class Card(BaseModel):
-    questions: list[Question] = Field(min_length=1, max_length=MAX_QUESTIONS)
+class Ask(BaseModel):
+    # (the arguments of `ask_owner`: one question, plain top-level parameters)
+
+    question: str = Field(min_length=1, description="The question, a short sentence.")
+    kind: Literal["single", "multi", "text"] = Field(
+        "single", description="single: one option; multi: any options; text: free text."
+    )
+    options: list[str] = Field(
+        default_factory=list,
+        description="The choices of a single or multi question (omit it for a text question).",
+    )
+
+
+def question_of(args: dict[str, Any]) -> Question:
+    """The question the arguments of `ask_owner` stand for; ValidationError says what is wrong."""
+    ask = Ask.model_validate(args)
+    return Question(text=ask.question, kind=ask.kind, options=ask.options)
+
+
+def questions_of(args: dict[str, Any]) -> list[Question]:
+    """The questions of the card a call of `ask_owner` opens (a card holds a list, one now)."""
+    return [question_of(args)]
 
 
 class Answer(BaseModel):
@@ -71,15 +80,13 @@ class Answer(BaseModel):
 
 def ask_tool() -> AgentTool:
     async def handler(args: dict[str, Any]) -> Any:
-        if isinstance(args.get("questions"), str):  # (a model sent the array as JSON text)
-            raise ToolError(QUESTIONS_AS_STRING)
-        Card.model_validate(args)  # a malformed card goes back to the model as the error text
+        question_of(args)  # a malformed question goes back to the model as the error text
         raise CallDeferred(kind="question")
 
     return AgentTool(
         name="ask_owner",
         description=ASK_DESCRIPTION,
-        parameters=Card.model_json_schema(),
+        parameters=Ask.model_json_schema(),
         handler=handler,
         asks=True,
     )

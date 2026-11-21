@@ -4,10 +4,14 @@ text comes as a reply, and answering here or in the web chat closes the card in 
 from __future__ import annotations
 
 import sqlite3
+from contextlib import nullcontext
 from typing import Any
+from unittest import mock
 
 from fastapi.testclient import TestClient
 
+from ai_server_monitor.chat import engine as chat_engine
+from ai_server_monitor.chat.cards import Question
 from ai_server_monitor.config import Bootstrap
 
 from .jobfakes import ScriptedModels, tool
@@ -71,12 +75,27 @@ def toasts(tg: FakeTelegram) -> list[str]:
     return [b.get("text", "") for b in tg.of("answerCallbackQuery")]
 
 
+def options_of(question: dict[str, Any]) -> dict[str, Any]:
+    return {"options": question["options"]} if "options" in question else {}
+
+
 def open_card(
     client: TestClient, tg: FakeTelegram, models: ScriptedModels, questions: list[dict[str, Any]]
 ) -> tuple[dict[str, Any], int]:
-    models.script = [tool("ask_owner", questions=questions)]
-    tg.feed(message("check my server"))
-    body = wait_for(lambda: card_messages(tg))[0]
+    """The tool opens a card of one question; a card of several (what Telegram's buttons and
+    replies also handle) is made by having the engine read them from the call."""
+    first = questions[0]
+    models.script = [
+        tool("ask_owner", question=first["text"], kind=first["kind"], **options_of(first))
+    ]
+    many = [Question.model_validate(q) for q in questions]
+    with (
+        mock.patch.object(chat_engine, "questions_of", lambda args: many)
+        if len(many) > 1
+        else nullcontext()
+    ):
+        tg.feed(message("check my server"))
+        body = wait_for(lambda: card_messages(tg))[0]
     return body, message_id(tg, body)
 
 
@@ -313,7 +332,9 @@ def test_a_card_telegram_refuses_carries_telegrams_error_until_a_send_goes_throu
     first = make_app(bootstrap, tg, llm=FakeLLM())
     with running(first, tg) as client:
         sub = first.state.ctx.events.subscribe("chat.card")
-        models.script = [tool("ask_owner", questions=ONE)]
+        models.script = [
+            tool("ask_owner", question="Restart nginx?", kind="single", options=["yes", "no"])
+        ]
         events = web_ask(client, "check my server")
         session = next(e for e in events if e["type"] == "card")["card"]["session_id"]
         kinds: list[str] = []
