@@ -436,29 +436,27 @@ function ModelView({ run, modelId, setup }: { run: RunT; modelId: number; setup:
       </Pad>
       {m.scenarios.map((s) => (
         <Fold key={s.id} title={s.title} tag={s.score.toFixed(0)} tagTone={s.score >= run.pass_score ? "ok" : "crit"}>
-          <Pad>
-            <Labeled label="category">
-              <Text>{label(s.category)}</Text>
+          <Labeled label="category">
+            <Text>{label(s.category)}</Text>
+          </Labeled>
+          {s.error && <ErrorText>{s.error}</ErrorText>}
+          {s.checks.map((c, i) => (
+            <TestLine key={i} ok={c.passed}>
+              <Text>{c.label}</Text>
+              {c.detail && <Meta>{` ${c.detail}`}</Meta>}
+            </TestLine>
+          ))}
+          {s.judge && (
+            <Labeled label="judge">
+              <Text>{`${Math.round(s.judge.score * 100)} of 100 · ${s.judge.reason}`}</Text>
             </Labeled>
-            {s.error && <ErrorText>{s.error}</ErrorText>}
-            {s.checks.map((c, i) => (
-              <TestLine key={i} ok={c.passed}>
-                <Text>{c.label}</Text>
-                {c.detail && <Meta>{` ${c.detail}`}</Meta>}
-              </TestLine>
-            ))}
-            {s.judge && (
-              <Labeled label="judge">
-                <Text>{`${Math.round(s.judge.score * 100)} of 100 · ${s.judge.reason}`}</Text>
-              </Labeled>
-            )}
-            <Labeled label="what happened">
-              <Code wrap maxHeight={320}>
-                {s.transcript}
-              </Code>
-            </Labeled>
-            <Meta>{seconds(s.duration_s)}</Meta>
-          </Pad>
+          )}
+          <Labeled label="what happened">
+            <Code wrap maxHeight={320}>
+              {s.transcript}
+            </Code>
+          </Labeled>
+          <Meta>{seconds(s.duration_s)}</Meta>
         </Fold>
       ))}
     </Pane>

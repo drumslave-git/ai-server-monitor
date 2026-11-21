@@ -27,7 +27,7 @@ What it does:
   and CPU, RAM and NVIDIA GPU meters in the sidebar.
 
 **The models must support native tool calling** (OpenAI-style `tools`). Settings → Main model →
-**Test** checks the endpoint and the model, then runs the model the way a real run does (main:
+**Test connection** checks the endpoint and the model, then runs the model the way a real run does (main:
 the chat's instructions and tools; worker: a topic job's) and asks it to run `echo` with `bash`.
 It passes only on a real tool call; a model that writes the call as text fails the test.
 
@@ -60,7 +60,7 @@ docker compose up -d
 1. Open `http://<server>:8080` → **Settings**. Changes apply on **Save**, without a restart;
    there are no config files.
 2. **Main model** (`llm`): base URL ending in `/v1` (`http://ollama:11434/v1`,
-   `https://openrouter.ai/api/v1`...), model name, API key if needed. Press **Test**.
+   `https://openrouter.ai/api/v1`...), model name, API key if needed. Press **Test connection**.
 3. **Worker model** (`worker`): a smaller model for the topic jobs and `delegate`. Leave it
    empty to use the main model for everything; an empty base URL means the main model's
    endpoint and key.
@@ -198,7 +198,7 @@ working. It survives a restart. `GET /api/automation`, `POST /api/automation/pau
 
 Settings → **MCP servers** adds remote MCP servers (Streamable HTTP or the older HTTP+SSE; no
 stdio programs; tools only). `transport: auto` is chosen by the URL: a path ending in `/sse` is
-HTTP+SSE, anything else Streamable HTTP; nothing is tried first. **Test** connects with the form
+HTTP+SSE, anything else Streamable HTTP; nothing is tried first. **Load tools** (**Reload tools** once loaded) is the setup step of a server: it connects with the form
 as it is, lists the tools with their whole descriptions and sorts new ones into domains; when it
 fails it says what the server answered (`HTTP 401 Unauthorized to POST /mcp`, `HTTP 404 Not
 Found …` with the path tried, connection refused, DNS lookup failed, TLS failed, no answer
@@ -222,7 +222,7 @@ before the timeout).
   (`suggest`, `approve`, `auto`; per-tool overrides; `mcp.dry_run`), see
   [Security model](#security-model).
 - **Domains**: the main model sorts the tools into domains, areas you ask about (an app, a
-  device), not servers. It sorts new tools after a Test, after a save, at the start of a run
+  device), not servers. It sorts new tools after a Load tools, after a save, at the start of a run
   when a server lists new ones, and when you press **Sort into domains…** on the MCP tools page.
   Your own moves and domain texts stay unless you ask to redo them. Deleting a domain sends its
   tools back to sorting; a server renamed in Settings is sorted afresh (your placements under
@@ -457,7 +457,7 @@ values a fresh install starts with.
 | `llm.timeout` | duration | `3m` | Per-request timeout. Local models on CPU can be slow. |
 | `llm.max_retries` | integer (min 0, max 10) | `2` | How many times a failed model request is retried before giving up: no answer, a timeout, a temporary error of the endpoint (HTTP 408, 409, 429, 5xx), or an answer that breaks off part-way. A tool call the model asked for is never run again because of it. When the chat's own answer breaks off after its first words are shown, the chat drops them and the answer starts again. |
 | `llm.extra_body` | map | empty | Extra provider-specific request fields (JSON), passed through verbatim. |
-| `llm.structured_output` | json_schema / tool_call | `json_schema` | How the short helper calls get their structured answer: picking the MCP domains a chat question needs (worker model), marking the commands of an answer read-only or write and sorting MCP tools into domains (main model). json_schema = the request carries the JSON schema (response_format) and the endpoint holds the model to it; tool_call = the model is asked to call a final_result tool, which small models sometimes skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test button says so). Chat answers and job runs are not affected. |
+| `llm.structured_output` | json_schema / tool_call | `json_schema` | How the short helper calls get their structured answer: picking the MCP domains a chat question needs (worker model), marking the commands of an answer read-only or write and sorting MCP tools into domains (main model). json_schema = the request carries the JSON schema (response_format) and the endpoint holds the model to it; tool_call = the model is asked to call a final_result tool, which small models sometimes skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test connection button says so). Chat answers and job runs are not affected. |
 
 ### Worker model (`worker`)
 
@@ -474,7 +474,7 @@ values a fresh install starts with.
 | `worker.timeout` | duration | `3m` | Per-request timeout. Local models on CPU can be slow. |
 | `worker.max_retries` | integer (min 0, max 10) | `2` | How many times a failed model request is retried before giving up: no answer, a timeout, a temporary error of the endpoint (HTTP 408, 409, 429, 5xx), or an answer that breaks off part-way. A tool call the model asked for is never run again because of it. When the chat's own answer breaks off after its first words are shown, the chat drops them and the answer starts again. |
 | `worker.extra_body` | map | empty | Extra provider-specific request fields (JSON), passed through verbatim. |
-| `worker.structured_output` | json_schema / tool_call | `json_schema` | How the short helper calls get their structured answer: picking the MCP domains a chat question needs (worker model), marking the commands of an answer read-only or write and sorting MCP tools into domains (main model). json_schema = the request carries the JSON schema (response_format) and the endpoint holds the model to it; tool_call = the model is asked to call a final_result tool, which small models sometimes skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test button says so). Chat answers and job runs are not affected. |
+| `worker.structured_output` | json_schema / tool_call | `json_schema` | How the short helper calls get their structured answer: picking the MCP domains a chat question needs (worker model), marking the commands of an answer read-only or write and sorting MCP tools into domains (main model). json_schema = the request carries the JSON schema (response_format) and the endpoint holds the model to it; tool_call = the model is asked to call a final_result tool, which small models sometimes skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test connection button says so). Chat answers and job runs are not affected. |
 
 ### Chat (`chat`)
 
@@ -539,7 +539,7 @@ values a fresh install starts with.
 | `mcp.servers[].headers[].name` | string | required | Header name, e.g. X-Api-Key. |
 | `mcp.servers[].headers[].value` | secret | required | Header value (kept secret, like the token). |
 | `mcp.servers[].timeout` | duration | `30s` | Connect timeout and per-call timeout. |
-| `mcp.servers[].tool_filter` | list of string | empty | The tools the agents may use. Empty = none: pick them after pressing Test. |
+| `mcp.servers[].tool_filter` | list of string | empty | The tools the agents may use. Empty = none: pick them after pressing Load tools. |
 | `mcp.servers[].default_policy` | suggest / approve / auto | `approve` | For tools that change things: suggest = only record the request; approve = ask you first (UI / Telegram); auto = just do it. Read-only tools always run. |
 | **mcp.servers[].tool_overrides** | list of groups | empty | Per-tool exceptions to the policy or to the read-only detection. |
 | `mcp.servers[].tool_overrides[].name` | string | required | Tool name as the server calls it. |

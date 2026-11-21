@@ -174,3 +174,75 @@ describe("the sign-in line of an OAuth server", () => {
     expect(within(card()).getByDisplayValue("X-Tenant")).toBeInTheDocument();
   });
 });
+
+describe("the setup row of an MCP server card", () => {
+  const tools = [
+    { name: "list_things", title: null, description: "List the things.", read_only: true },
+    { name: "change_thing", title: null, description: "Change one thing.", read_only: false },
+  ];
+  const answerLoad = (reply: Record<string, unknown> = { ok: true, message: "Connected: 2 tools.", details: { tools } }) => {
+    const seen: string[] = [];
+    server.use(
+      http.post("/api/settings/test/mcp", ({ request }) => {
+        seen.push(new URL(request.url).search);
+        return HttpResponse.json(reply);
+      }),
+    );
+    return seen;
+  };
+  const connection = () => within(card()).getByRole("region", { name: "Connection" });
+  const toolsGroup = () => within(card()).getByRole("region", { name: "Tools" });
+
+  it("ends the Connection group with Connect and Load tools side by side, and has no test icon in the card head", async () => {
+    mockOauth([{ name: "second-server", connected: false, error: null }]);
+    await open();
+    expect(await within(connection()).findByText("not connected")).toBeInTheDocument();
+    const row = within(connection()).getByRole("button", { name: "connect" }).parentElement!;
+    expect(within(row).getByRole("button", { name: "load tools" })).toBeInTheDocument();
+    expect(within(toolsGroup()).queryByRole("button", { name: /connect|load tools/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "test" })).not.toBeInTheDocument();
+  });
+
+  it("has Load tools alone, without Connect, for a server that uses a token", async () => {
+    mockOauth([], (servers) => {
+      servers[1].auth = "token";
+    });
+    await open();
+    expect(within(connection()).getByRole("button", { name: "load tools" })).toBeInTheDocument();
+    expect(within(connection()).queryByRole("button", { name: "connect" })).not.toBeInTheDocument();
+  });
+
+  it("loads the tools into the picker of the Tools group, and the button then reads reload tools", async () => {
+    mockOauth([{ name: "second-server", connected: true, error: null }]);
+    const seen = answerLoad();
+    const user = await open();
+    expect(within(toolsGroup()).queryByRole("switch", { name: /^Use / })).not.toBeInTheDocument();
+    await user.click(await within(connection()).findByRole("button", { name: "load tools" }));
+    expect(await within(connection()).findByText("Connected: 2 tools.")).toBeInTheDocument();
+    expect(within(toolsGroup()).getByRole("switch", { name: "Use list_things" })).toBeInTheDocument();
+    expect(within(connection()).getByRole("button", { name: "reload tools" })).toBeInTheDocument();
+    expect(within(connection()).queryByRole("button", { name: "load tools" })).not.toBeInTheDocument();
+    expect(seen).toEqual(["?index=1"]);
+  });
+
+  it("says loading… while the tools load, and a failed load lists none and keeps the sign-in state", async () => {
+    mockOauth([{ name: "second-server", connected: false, error: null }]);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    server.use(
+      http.post("/api/settings/test/mcp", async () => {
+        await gate;
+        return HttpResponse.json({ ok: false, message: "Connection refused.", details: {} });
+      }),
+    );
+    const user = await open();
+    await user.click(await within(connection()).findByRole("button", { name: "load tools" }));
+    expect(await within(connection()).findByRole("button", { name: "loading…" })).toBeDisabled();
+    expect(within(connection()).getAllByText("loading…").length).toBeGreaterThan(1);
+    release();
+    expect(await within(connection()).findByText("Connection refused.")).toBeInTheDocument();
+    expect(within(connection()).getByText("not connected")).toBeInTheDocument();
+    expect(within(toolsGroup()).queryByRole("switch", { name: /^Use / })).not.toBeInTheDocument();
+    expect(within(connection()).getByRole("button", { name: "load tools" })).toBeEnabled();
+  });
+});

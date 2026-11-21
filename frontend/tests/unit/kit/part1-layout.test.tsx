@@ -518,4 +518,30 @@ describe("FormGrid, FormGroups, FormGroup, FormWide", () => {
     expect(within(limits).getByLabelText("max")).toBeInTheDocument();
     expect(within(limits).queryByText("Needs a restart.")).not.toBeInTheDocument();
   });
+
+  it("FormGroup puts its buttons and their result under the fields, then the notes, and has no row without buttons", () => {
+    render(
+      <FormGroups>
+        <FormGroup title="Connection" notes={["Checks the endpoint."]} actions={<button>test it</button>} result={<span>All good.</span>}>
+          <input aria-label="url" />
+        </FormGroup>
+        <FormGroup title="Plain">
+          <input aria-label="other" />
+        </FormGroup>
+      </FormGroups>,
+    );
+    const group = screen.getByRole("region", { name: "Connection" });
+    const field = within(group).getByLabelText("url");
+    const button = within(group).getByRole("button", { name: "test it" });
+    const result = within(group).getByText("All good.");
+    const note = within(group).getByText("Checks the endpoint.");
+    const before = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(before(field, button)).toBe(true);
+    expect(before(button, result)).toBe(true);
+    expect(before(result, note)).toBe(true);
+    // the result is read out as it appears
+    expect(result.closest("[aria-live]")).not.toBeNull();
+    expect(within(screen.getByRole("region", { name: "Plain" })).queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Plain" }).querySelector(".fd-form-actions")).toBeNull();
+  });
 });

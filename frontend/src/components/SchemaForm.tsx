@@ -1,8 +1,8 @@
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { McpSignIn } from "./McpSignIn";
+import { useMcpSignIn } from "./McpSignIn";
 import { McpToolPicker, mcpTools } from "./McpTools";
 import { api, type ConnectionTestResult, type Json, type JsonObject, type JsonSchema } from "../api";
-import { Button, Card, Cards, Column, ErrorText, Field as KitField, FieldError, FormGrid, FormGroup, FormGroups, FormWide, IconButton, Input, Joined, Live, Meta, Pad, Panel, SectionHead, Segmented, Select, Status, Switch, TestLine, Text, Textarea } from "../kit";
+import { Button, Card, Cards, Column, ErrorText, Field as KitField, FieldError, FormGrid, FormGroup, FormGroups, FormWide, IconButton, Input, Joined, Meta, Pad, Panel, SectionHead, Segmented, Select, Status, Switch, TestLine, Text, Textarea } from "../kit";
 
 /* Renders a form from the backend's pydantic JSON schema, so every setting the backend
    defines shows up here without UI changes. Field help comes from `description`.
@@ -66,14 +66,19 @@ export type FormContext = {
   /** A row that does not apply, decided from the values of the object that holds it (e.g. the token of a server that signs in with OAuth). */
   hide?: (path: string, holder: JsonObject) => boolean;
   /** How an object's fields (by its path) are put into named rows. The fields of the object that no
-   *  group names follow in a plain grid. */
+   *  group names follow in a plain grid. An entry of a list is found by the path with `*` for its place (`mcp.servers.*`). */
   groups?: Record<string, FieldGroup[]>;
   /** The entry of a list of objects a link points at, by its name: its card opens and scrolls into view. */
   focusEntry?: string;
 };
 
-/** A named row of an object's fields: fields by key, flowing; wide: those that take a whole row; optional lines under them. */
-export type FieldGroup = { title: string; fields: string[]; wide?: string[]; notes?: string[] };
+/** A named row of an object's fields: fields by key, flowing; wide: those that take a whole row; optional lines under them.
+ *  test: the buttons and the result of the object's connection test go in a row under this group's fields (the form
+ *  gets them from `slots`); tools: the picker of an MCP server's tools goes in this group. */
+export type FieldGroup = { title: string; fields: string[]; wide?: string[]; notes?: string[]; test?: boolean; tools?: boolean };
+
+/** What an object's form is given to place in its groups: the buttons and the result of its connection test, the tool picker. */
+export type Slots = { test?: { actions: ReactNode; result: ReactNode }; tools?: ReactNode };
 
 export function resolve(schema: JsonSchema, defs: Record<string, JsonSchema>): JsonSchema {
   if (!schema.$ref) return schema;
@@ -168,12 +173,12 @@ type FieldProps = {
 };
 
 /** All properties of an object schema: fields in columns, groups as blocks between them. */
-export function ObjectFields({ schema, value, onChange, path, ctx, inset }: Omit<FieldProps, "name">) {
+export function ObjectFields({ schema, value, onChange, path, ctx, inset, slots }: Omit<FieldProps, "name"> & { slots?: Slots }) {
   const s = resolve(schema, ctx.defs);
   const obj = (value ?? {}) as JsonObject;
   const blocks: ReactNode[] = [];
   let cells: ReactNode[] = [];
-  const layout = ctx.groups?.[path];
+  const layout = ctx.groups?.[path] ?? ctx.groups?.[path.replace(/\.\d+(?=\.|$)/g, ".*")];
   const grouped = new Set(layout?.flatMap((g) => g.fields));
   const named: Record<string, ReactNode> = {};
   const closeGrid = () => {
@@ -187,12 +192,12 @@ export function ObjectFields({ schema, value, onChange, path, ctx, inset }: Omit
     if (ctx.hidden?.includes(fieldPath) || ctx.hide?.(fieldPath, obj)) continue;
     const note = ctx.notes?.[fieldPath];
     const field = <Field key={key} name={key} schema={prop} value={obj[key] ?? null} onChange={(v) => onChange({ ...obj, [key]: v })} path={fieldPath} ctx={ctx} inset={inset} />;
-    if (isBlock(kindOf(prop, ctx.defs))) {
+    if (grouped.has(key)) {
+      named[key] = note ? <Fragment key={key}><Meta block span="all">{note}</Meta>{field}</Fragment> : field;
+    } else if (isBlock(kindOf(prop, ctx.defs))) {
       closeGrid();
       if (note) blocks.push(<Meta key={`${key}-note`} block>{note}</Meta>);
       blocks.push(field);
-    } else if (grouped.has(key)) {
-      named[key] = note ? <Fragment key={key}><Meta block span="all">{note}</Meta>{field}</Fragment> : field;
     } else {
       if (note) cells.push(<Meta key={`${key}-note`} block span="all">{note}</Meta>);
       cells.push(field);
@@ -201,7 +206,15 @@ export function ObjectFields({ schema, value, onChange, path, ctx, inset }: Omit
   if (layout) {
     const rows = layout.map((g) => {
       const fields = g.fields.filter((f) => named[f]);
-      return fields.length > 0 && <FormGroup key={g.title} title={g.title} notes={g.notes}>{fields.map((f) => (g.wide?.includes(f) ? <FormWide key={f}>{named[f]}</FormWide> : named[f]))}</FormGroup>;
+      const test = g.test ? slots?.test : undefined;
+      const tools = g.tools ? slots?.tools : undefined;
+      if (fields.length === 0 && !tools) return false;
+      return (
+        <FormGroup key={g.title} title={g.title} notes={g.notes} actions={test?.actions} result={test?.result}>
+          {tools && <FormWide key="tools">{tools}</FormWide>}
+          {fields.map((f) => (g.wide?.includes(f) ? <FormWide key={f}>{named[f]}</FormWide> : named[f]))}
+        </FormGroup>
+      );
     });
     blocks.unshift(inset ? <FormGroups key="groups">{rows}</FormGroups> : <Panel key="groups" pad><FormGroups>{rows}</FormGroups></Panel>);
   }
@@ -219,9 +232,9 @@ export function Field({ name, schema, value, onChange, path, ctx, inset }: Field
     case "group":
       return (
         <Tested spec={s} value={value}>
-          {(buttons, result) => (
-            <Group title={title} description={s.description} error={ctx.errors[path]} actions={buttons} below={result} inset={inset}>
-              <ObjectFields schema={s} value={value} onChange={onChange} path={path} ctx={ctx} inset />
+          {(slots) => (
+            <Group title={title} description={s.description} error={ctx.errors[path]} inset={inset}>
+              <ObjectFields schema={s} value={value} onChange={onChange} path={path} ctx={ctx} inset slots={slots} />
             </Group>
           )}
         </Tested>
@@ -409,12 +422,11 @@ function Cell({
   );
 }
 
-function Group({ title, description, error, actions, below, inset, children }: {
-  title: string; description?: string; error?: string; actions?: ReactNode; below?: ReactNode; inset?: boolean; children: ReactNode;
+function Group({ title, description, error, actions, inset, children }: {
+  title: string; description?: string; error?: string; actions?: ReactNode; inset?: boolean; children: ReactNode;
 }) {
   return (
     <Panel inset={inset} title={title} aside={actions}>
-      {below}
       <Pad>
         {description && <Text block dim>{description}</Text>}
         {error && <ErrorText>{error}</ErrorText>}
@@ -434,25 +446,21 @@ function OptionalGroup({ title, spec, inner, value, onChange, path, ctx, inset }
   const enabled = value !== null && value !== undefined;
   return (
     <Tested spec={enabled ? spec : undefined} value={value}>
-      {(buttons, result) => (
+      {(slots) => (
         <Group
           title={title}
           description={inner.description}
           error={ctx.errors[path]}
-          below={result}
           inset={inset}
           actions={
             enabled ? (
-              <>
-                {buttons}
-                <IconButton icon="remove" label="remove" onClick={() => onChange(null)} />
-              </>
+              <IconButton icon="remove" label="remove" onClick={() => onChange(null)} />
             ) : (
               <Button onClick={() => onChange(defaultFor({ ...inner, default: undefined }, ctx.defs))}>configure</Button>
             )
           }
         >
-          {enabled ? <ObjectFields schema={inner} value={value} onChange={onChange} path={path} ctx={ctx} inset /> : <Text block dim>Not configured.</Text>}
+          {enabled ? <ObjectFields schema={inner} value={value} onChange={onChange} path={path} ctx={ctx} inset slots={slots} /> : <Text block dim>Not configured.</Text>}
         </Group>
       )}
     </Tested>
@@ -493,7 +501,7 @@ function ListOfObjects({ title, spec, item, value, onChange, path, ctx, inset }:
         const failed = Object.keys(ctx.errors).some((p) => p === at || p.startsWith(`${at}.`));
         return (
           <Tested key={keys.current[i]} spec={spec} value={entry} index={i} onEdit={(v) => update(i, v)}>
-            {(buttons, result) => (
+            {(slots) => (
               <Card
                 title={fields.name ? String(fields.name) : `#${i + 1}`}
                 // an entry with an on/off switch shows it, and one with an address shows that, while closed
@@ -502,18 +510,14 @@ function ListOfObjects({ title, spec, item, value, onChange, path, ctx, inset }:
                 reveal={added === keys.current[i] || failed}
                 focus={ctx.focusEntry !== undefined && fields.name === ctx.focusEntry}
                 aside={
-                  <>
-                    {buttons}
-                    <IconButton small icon="remove" label="remove" onClick={() => {
-                        keys.current.splice(i, 1);
-                        onChange(list.filter((_, j) => j !== i));
-                      }}
-                    />
-                  </>
+                  <IconButton small icon="remove" label="remove" onClick={() => {
+                      keys.current.splice(i, 1);
+                      onChange(list.filter((_, j) => j !== i));
+                    }}
+                  />
                 }
-                below={result}
               >
-                <ObjectFields schema={item} value={entry} onChange={(v) => update(i, v)} path={at} ctx={ctx} inset />
+                <ObjectFields schema={item} value={entry} onChange={(v) => update(i, v)} path={at} ctx={ctx} inset slots={slots} />
               </Card>
             )}
           </Tested>
@@ -545,18 +549,20 @@ function ListOfObjects({ title, spec, item, value, onChange, path, ctx, inset }:
 /** A button's label as the schema writes it, starting lowercase like every button. */
 const buttonLabel = (label: string) => label.charAt(0).toLowerCase() + label.slice(1);
 
-/** Test buttons + inline result for a connection. A node is a connection when its schema has
-    a `test` extra; any other node gets nothing extra. The values tested are the ones in the
-    form right now (saved or not); secrets that are still masked are filled in by the server
-    from the stored ones. */
+/** The connection test of a node and what it gives its form to place (see FieldGroup): a node is a
+    connection when its schema has a `test` extra; any other node gets nothing. The values tested are the ones
+    in the form right now (saved or not); secrets that are still masked are filled in by the server from the
+    stored ones. An MCP server's test is its setup step: it loads the tools (the picker), and a server that
+    signs in with OAuth has its Connect button in the same row. */
 function Tested({ spec, value, index, onEdit, children }: {
-  spec?: JsonSchema; value: Json; index?: number; onEdit?: (v: Json) => void; children: (buttons: ReactNode, result: ReactNode) => ReactNode;
+  spec?: JsonSchema; value: Json; index?: number; onEdit?: (v: Json) => void; children: (slots: Slots) => ReactNode;
 }) {
   const kind = spec?.test;
+  const mcp = kind === "mcp";
   const [running, setRunning] = useState<string | null>(null);
   const [result, setResult] = useState<ConnectionTestResult | null>(null);
   // Choosing tools of an MCP server must not discard the test result that lists them.
-  const tested = kind === "mcp" && value && typeof value === "object" && !Array.isArray(value)
+  const tested = mcp && value && typeof value === "object" && !Array.isArray(value)
     ? { ...value, tool_filter: undefined, tool_overrides: undefined }
     : value;
   const snapshot = JSON.stringify(tested);
@@ -566,7 +572,10 @@ function Tested({ spec, value, index, onEdit, children }: {
     setResult(null);
     setRunning(null);
   }, [snapshot]);
-  if (!kind) return <>{children(null, null)}</>;
+  // an MCP server that signs in with OAuth shows its login state and the Connect button
+  const server = mcp && value && typeof value === "object" && !Array.isArray(value) ? value : null;
+  const signIn = useMcpSignIn(server?.auth === "oauth" && typeof server.name === "string" && server.name !== "" ? server.name : null);
+  if (!kind) return <>{children({})}</>;
 
   const run = async (mode: string | null) => {
     const mine = ++requestId.current;
@@ -586,34 +595,36 @@ function Tested({ spec, value, index, onEdit, children }: {
     setResult(outcome);
     setRunning(null);
   };
-  const button = (mode: string | null, label: string) => (
-    <Button key={mode ?? ""} disabled={running !== null} onClick={() => void run(mode)}>
-      {running === (mode ?? "") ? "testing…" : label}
-    </Button>
-  );
-  const buttons = (
+  const tools = mcp && onEdit ? mcpTools(result) : null;
+  const main = mcp ? (running === "" ? "loading…" : tools ? "reload tools" : "load tools") : running === "" ? "testing…" : "test connection";
+  const actions = (
     <>
-      <IconButton small icon="test" label={running === "" ? "testing…" : "test"} disabled={running !== null} onClick={() => void run(null)} />
-      {Object.entries(spec?.test_modes ?? {}).map(([mode, label]) => button(mode, buttonLabel(label)))}
+      {signIn?.actions}
+      <Button disabled={running !== null} onClick={() => void run(null)}>
+        {main}
+      </Button>
+      {Object.entries(spec?.test_modes ?? {}).map(([mode, label]) => (
+        <Button key={mode} disabled={running !== null} onClick={() => void run(mode)}>
+          {running === mode ? "testing…" : buttonLabel(label)}
+        </Button>
+      ))}
     </>
   );
-  const tools = kind === "mcp" && onEdit ? mcpTools(result) : null;
-  // an MCP server that signs in with OAuth shows its login state and the Connect button
-  const server = kind === "mcp" && value && typeof value === "object" && !Array.isArray(value) ? value : null;
-  const signIn = server?.auth === "oauth" && typeof server.name === "string" && server.name !== "" ? server.name : null;
-  const shown = (
-    <Live>
-      {signIn && <McpSignIn name={signIn} />}
-      {running !== null && <TestLine running />}
+  const line = (
+    <>
+      {running !== null && <TestLine running>{mcp && running === "" ? "loading…" : undefined}</TestLine>}
       {result && <TestLine ok={result.ok}>{result.message}</TestLine>}
-      {tools && onEdit && (
-        <Pad>
-          <McpToolPicker tools={tools} value={value as JsonObject} onChange={onEdit} />
-        </Pad>
-      )}
-    </Live>
+      {signIn?.line}
+    </>
   );
-  return <>{children(buttons, shown)}</>;
+  return (
+    <>
+      {children({
+        test: { actions, result: line },
+        tools: tools && onEdit ? <McpToolPicker tools={tools} value={value as JsonObject} onChange={onEdit} /> : undefined,
+      })}
+    </>
+  );
 }
 
 function SecretInput({ id, invalid, value, onChange }: { id: string; invalid: boolean; value: string; onChange: (v: Json) => void }) {

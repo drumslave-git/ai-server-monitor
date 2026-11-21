@@ -197,6 +197,9 @@
 .fd-fold > summary::before { content: "+"; flex: none; width: 10px; color: var(--dim); }
 .fd-fold[open] > summary::before { content: "-"; }
 .fd-fold-body { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--space-5) var(--space-4); }
+/* In a Pad the gutter is the Pad's: the head and the body line up with the rest of its content */
+.fd-panel-pad > .fd-fold > summary { padding-inline: 0; }
+.fd-panel-pad > .fd-fold > .fd-fold-body { padding-inline: 0; }
 
 /* Bar: one span on a shared axis */
 .fd-bar { position: relative; flex: 1; min-width: 0; height: var(--cell); background: var(--raised); }
@@ -215,6 +218,9 @@
 .fd-form-group:last-child { padding-bottom: 0; }
 .fd-form-group-title { margin: 0; font: 600 0.9286rem/1.5 var(--font-mono); color: var(--dim); }
 .fd-form-group > .fd-meta { margin: 0; }
+/* the buttons under a group's fields, and what they said: lines of the group, not panel rows */
+.fd-form-actions { display: flex; flex-direction: column; gap: var(--space-3); }
+.fd-form-actions .fd-row { padding: 0; border-top: 0; }
 .fd-form-cols { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-6); }
 .fd-form-cols > * { flex: 1 1 14rem; min-width: 0; max-width: 26rem; }
 /* a field that needs the whole row (a text of several lines, JSON) */
@@ -335,6 +341,7 @@ a.fd-seg-item { display: inline-flex; align-items: center; justify-content: cent
 .fd-field-error { font-size: 0.9286rem; color: var(--crit-text); }
 
 /* Checkbox */
+.fd-field > .fd-check { min-height: 32px; }
 .fd-check { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--control); cursor: pointer; }
 .fd-check input { appearance: none; flex: none; width: 18px; height: 18px; margin: 0; border: 1px solid var(--line-strong); border-radius: var(--radius-0); background: var(--bg); cursor: pointer; }
 .fd-check input:checked { border-color: var(--ok); background: var(--ok) linear-gradient(var(--on-fill), var(--on-fill)) center / 8px 8px no-repeat; }
@@ -369,6 +376,8 @@ a.fd-seg-item { display: inline-flex; align-items: center; justify-content: cent
 /* Table on a phone: scrolls inside its wrap; buttons in a cell stay on one line */
 .fd-table td .fd-btn { white-space: nowrap; }
 .fd-table tr.fd-off td { color: var(--dim); }
+/* a head whose aside is icon buttons in Actions keeps them on the title line: the meta gives way (wraps) instead */
+.fd-panel-head:has(> .fd-panel-aside > .fd-actions > .fd-btn-icon) > .fd-meta { flex: 1 1 8rem; min-width: 0; }
 .fd-panel-aside { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px var(--space-3); }
 
 /* Hero: the dashboard's status word and sentence */

@@ -178,7 +178,7 @@ turn log, instead of a failed run. `HttpSeen` is the HTTP client FastMCP uses fo
 "Server returned an error response" and a failed connection loses its cause on the way up, so
 this client records the last thing that went wrong (the status with method and path, refused /
 DNS / TLS / timeout, or a request left unanswered; a 405 to the optional GET stream or to
-DELETE is the spec's "not offered" and is not recorded). The Settings **Test**, the notes and
+DELETE is the spec's "not offered" and is not recorded). The Settings **Load tools**, the notes and
 the listings say that ("the server answered HTTP 401 Unauthorized to POST /mcp").
 
 **OAuth** (`mcp_client/oauth.py`, routes in `oauth_api.py`; server setting `auth: oauth`): the MCP
@@ -196,7 +196,7 @@ must exempt); over `http` the SDK registers dynamically. Tokens, the registered 
 the SDK keeps them in memory only, the token expiry and the authorization-server metadata are one
 JSON value in the `kv` table (`mcp_oauth:<server>`, with the server URL: a login is not offered to
 another URL); Disconnect and a settings save that removes the server or switches it to `token`
-forget it. Calls outside Connect (runs, Test, domains, approved writes) share one provider per
+forget it. Calls outside Connect (runs, Load tools, domains, approved writes) share one provider per
 server (the SDK serialises its refresh with a lock) and never open a login: a refresh the server
 refuses leaves the message "press Connect again" in the server's state and in the call's error.
 Not supported: servers without authorization-server metadata (it is reported as such).
@@ -217,7 +217,7 @@ writes without sending them.
 application, a device), not a server; none is predefined, every domain can be renamed,
 described or deleted (not while a job uses it). Every tool of a configured server is recorded
 as last listed (`mcp_tools`, `mcp_listings`). Tools without a domain are sorted by one
-structured call of the main model (Logs purpose `mcp_sort`): after a Settings Test, after a
+structured call of the main model (Logs purpose `mcp_sort`): after a Settings Load tools, after a
 Settings save (in the background; a run that starts meanwhile waits for it), at the start of a
 run when a listing shows new tools, and when the owner presses *Sort into domains…* on the MCP
 tools page (`POST /api/mcp/sort`; the owner's own placements and domain texts, `set_by='owner'`,

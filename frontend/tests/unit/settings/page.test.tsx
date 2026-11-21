@@ -727,7 +727,19 @@ describe("the worker model's form", () => {
 });
 
 describe("connection test of a model", () => {
-  const testButton = () => screen.getByRole("button", { name: "test" });
+  const testButton = () => screen.getByRole("button", { name: "test connection" });
+
+  it("sits in the Connection group under the base URL, API key and model, with no panel of its own", async () => {
+    mockApi();
+    const { user } = await open();
+    const group = screen.getByRole("region", { name: "Connection" });
+    expect(within(group).getByRole("button", { name: "test connection" })).toBeInTheDocument();
+    expect(within(group).getByText(/Test connection checks the endpoint and model/)).toBeInTheDocument();
+    expect(screen.queryByText("Connection test")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /^test/ })).toHaveLength(1);
+    await user.click(testButton());
+    expect(await within(group).findByText(/^Model replied/)).toBeInTheDocument();
+  });
 
   it("sends the values in the form, and says what came back", async () => {
     const api = mockApi();
@@ -865,9 +877,25 @@ describe("other sections", () => {
     expect(await screen.findByText("Bot is reachable.")).toBeInTheDocument();
     expect(api.connTests[0].path).toBe("/api/settings/test/telegram?mode=send");
     expect(api.connTests[0].body).toMatchObject({ enabled: false, allowed_chat_ids: [1001, 1002], new_session_after: "6h" });
-    await user.click(screen.getByRole("button", { name: "test" }));
+    await user.click(screen.getByRole("button", { name: "test connection" }));
     await waitFor(() => expect(api.connTests).toHaveLength(2));
     expect(api.connTests[1].path).toBe("/api/settings/test/telegram");
+  });
+
+  it("puts the Telegram tests under the token and chat ids, in the Connection group", async () => {
+    mockApi();
+    const { user } = await open("#/settings/outputs", "Outputs");
+    const group = screen.getByRole("region", { name: "Connection" });
+    for (const name of ["token", "allowed chat ids"]) {
+      expect(within(group).getByLabelText(new RegExp(`^${name}`, "i"))).toBeInTheDocument();
+    }
+    expect(within(group).getByRole("button", { name: "test connection" })).toBeInTheDocument();
+    expect(within(group).getByRole("button", { name: "send test message" })).toBeInTheDocument();
+    // the Messages group has the rest, and no buttons
+    const messages = screen.getByRole("region", { name: "Messages" });
+    expect(within(messages).queryByRole("button", { name: /test/ })).not.toBeInTheDocument();
+    await user.click(within(group).getByRole("button", { name: "test connection" }));
+    expect(await within(group).findByText("Bot is reachable.")).toBeInTheDocument();
   });
 
   it("marks a duration that is no duration, and sends what was typed on save", async () => {

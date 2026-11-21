@@ -897,6 +897,8 @@ describe("connection test of a group", () => {
     test_modes: { send: "Send test message" },
   } as JsonSchema;
   const value = { conn: { api_url: "http://bot.test", enabled: true } };
+  // the test belongs to the group that holds the fields it tests
+  const CONN_GROUPS = { conn: [{ title: "Connection", fields: ["api_url"], test: true }, { title: "More", fields: ["enabled"] }] };
 
   type Seen = { path: string; body: unknown };
 
@@ -913,16 +915,35 @@ describe("connection test of a group", () => {
     return seen;
   }
 
-  it("has a test button and a button for each extra mode, in the panel's head", () => {
-    setup({ conn }, value);
-    expect(screen.getByRole("button", { name: "test" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "send test message" })).toBeInTheDocument();
+  it("has a test button and a button for each extra mode, under the fields of the group that is flagged", () => {
+    setup({ conn }, value, { groups: CONN_GROUPS });
+    const group = screen.getByRole("region", { name: "Connection" });
+    expect(within(group).getByRole("button", { name: "test connection" })).toBeInTheDocument();
+    expect(within(group).getByRole("button", { name: "send test message" })).toBeInTheDocument();
+    const field = within(group).getByLabelText(/^api url/);
+    expect(field.compareDocumentPosition(within(group).getByRole("button", { name: "test connection" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // not in the other group, and not in a head
+    expect(within(screen.getByRole("region", { name: "More" })).queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /test/ })).toHaveLength(2);
+  });
+
+  it("shows the result inside the group, under the buttons", async () => {
+    answerTests(() => HttpResponse.json({ ok: true, message: "Bot is reachable.", details: {} }));
+    const { user } = setup({ conn }, value, { groups: CONN_GROUPS });
+    await user.click(screen.getByRole("button", { name: "test connection" }));
+    const group = screen.getByRole("region", { name: "Connection" });
+    expect(await within(group).findByText("Bot is reachable.")).toBeInTheDocument();
+  });
+
+  it("has no buttons when no group of the layout is flagged for the test", () => {
+    setup({ conn }, value, { groups: { conn: [{ title: "Connection", fields: ["api_url", "enabled"] }] } });
+    expect(screen.queryByRole("button", { name: /test/ })).not.toBeInTheDocument();
   });
 
   it("sends the values in the form and shows ok with the server's message", async () => {
     const seen = answerTests(() => HttpResponse.json({ ok: true, message: "Bot is reachable.", details: {} }));
-    const { user } = setup({ conn }, value);
-    await user.click(screen.getByRole("button", { name: "test" }));
+    const { user } = setup({ conn }, value, { groups: CONN_GROUPS });
+    await user.click(screen.getByRole("button", { name: "test connection" }));
     expect(await screen.findByText("Bot is reachable.")).toBeInTheDocument();
     expect(screen.getByText("ok")).toBeInTheDocument();
     expect(seen).toEqual([{ path: "/api/settings/test/telegram", body: value.conn }]);
@@ -930,7 +951,7 @@ describe("connection test of a group", () => {
 
   it("runs a mode by its name in the query", async () => {
     const seen = answerTests(() => HttpResponse.json({ ok: true, message: "Message sent.", details: {} }));
-    const { user } = setup({ conn }, value);
+    const { user } = setup({ conn }, value, { groups: CONN_GROUPS });
     await user.click(screen.getByRole("button", { name: "send test message" }));
     expect(await screen.findByText("Message sent.")).toBeInTheDocument();
     expect(seen).toEqual([{ path: "/api/settings/test/telegram?mode=send", body: value.conn }]);
@@ -938,16 +959,16 @@ describe("connection test of a group", () => {
 
   it("shows failed with the message when the test fails", async () => {
     answerTests(() => HttpResponse.json({ ok: false, message: "Unauthorized.", details: {} }));
-    const { user } = setup({ conn }, value);
-    await user.click(screen.getByRole("button", { name: "test" }));
+    const { user } = setup({ conn }, value, { groups: CONN_GROUPS });
+    await user.click(screen.getByRole("button", { name: "test connection" }));
     expect(await screen.findByText("Unauthorized.")).toBeInTheDocument();
     expect(screen.getByText("failed")).toBeInTheDocument();
   });
 
   it("says the test could not run when the request fails", async () => {
     answerTests(() => HttpResponse.json({ detail: "boom" }, { status: 500 }));
-    const { user } = setup({ conn }, value);
-    await user.click(screen.getByRole("button", { name: "test" }));
+    const { user } = setup({ conn }, value, { groups: CONN_GROUPS });
+    await user.click(screen.getByRole("button", { name: "test connection" }));
     expect(await screen.findByText("The test could not run: boom")).toBeInTheDocument();
     expect(screen.getByText("failed")).toBeInTheDocument();
   });
@@ -959,23 +980,22 @@ describe("connection test of a group", () => {
       await gate;
       return HttpResponse.json({ ok: true, message: "Done.", details: {} });
     });
-    const { user } = setup({ conn }, value);
-    await user.click(screen.getByRole("button", { name: "test" }));
+    const { user } = setup({ conn }, value, { groups: CONN_GROUPS });
+    await user.click(screen.getByRole("button", { name: "test connection" }));
     const running = await screen.findByRole("button", { name: "testing…" });
-    expect(running).toHaveAttribute("aria-disabled", "true");
+    expect(running).toBeDisabled();
+    expect(screen.getByRole("button", { name: "send test message" })).toBeDisabled();
     expect(screen.getAllByText("testing…").length).toBeGreaterThan(0);
-    await user.click(running);
-    await user.click(screen.getByRole("button", { name: "send test message" }));
     release();
     expect(await screen.findByText("Done.")).toBeInTheDocument();
     expect(seen).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "test" })).not.toHaveAttribute("aria-disabled");
+    expect(screen.getByRole("button", { name: "test connection" })).toBeEnabled();
   });
 
   it("takes the result away when the values it was run with are edited", async () => {
     answerTests(() => HttpResponse.json({ ok: true, message: "Bot is reachable.", details: {} }));
-    const { user } = setup({ conn }, value);
-    await user.click(screen.getByRole("button", { name: "test" }));
+    const { user } = setup({ conn }, value, { groups: CONN_GROUPS });
+    await user.click(screen.getByRole("button", { name: "test connection" }));
     await screen.findByText("Bot is reachable.");
     await user.type(byLabel("api url"), "/x");
     expect(screen.queryByText("Bot is reachable.")).not.toBeInTheDocument();
@@ -988,35 +1008,35 @@ describe("connection test of a group", () => {
       await gate;
       return HttpResponse.json({ ok: true, message: "Late answer.", details: {} });
     });
-    const { user } = setup({ conn }, value);
-    await user.click(screen.getByRole("button", { name: "test" }));
+    const { user } = setup({ conn }, value, { groups: CONN_GROUPS });
+    await user.click(screen.getByRole("button", { name: "test connection" }));
     await waitFor(() => expect(seen).toHaveLength(1));
     await user.type(byLabel("api url"), "/x");
     expect(screen.queryAllByText("testing…").filter((e) => e.closest("[role=status]"))).toHaveLength(0);
     release();
     await new Promise((r) => setTimeout(r, 30));
     expect(screen.queryByText("Late answer.")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "test" })).not.toHaveAttribute("aria-disabled");
+    expect(screen.getByRole("button", { name: "test connection" })).toBeEnabled();
   });
 
   it("has no test button on a group that has no test", () => {
     setup({ plain: { type: "object", properties: { api_url: str() } } }, { plain: { api_url: "" } });
-    expect(screen.queryByRole("button", { name: "test" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "test connection" })).not.toBeInTheDocument();
   });
 
   it("tests an optional group only while it is configured", async () => {
     const optional: JsonSchema = { anyOf: [conn, { type: "null" }], test: "telegram" };
     const seen = answerTests(() => HttpResponse.json({ ok: true, message: "Reachable.", details: {} }));
-    const { user } = setup({ conn: optional }, { conn: null });
-    expect(screen.queryByRole("button", { name: "test" })).not.toBeInTheDocument();
+    const { user } = setup({ conn: optional }, { conn: null }, { groups: CONN_GROUPS });
+    expect(screen.queryByRole("button", { name: "test connection" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "configure" }));
-    await user.click(screen.getByRole("button", { name: "test" }));
+    await user.click(screen.getByRole("button", { name: "test connection" }));
     expect(await screen.findByText("Reachable.")).toBeInTheDocument();
     expect(seen[0].path).toBe("/api/settings/test/telegram");
   });
 });
 
-describe("connection test of a list entry (MCP servers)", () => {
+describe("loading the tools of a list entry (MCP servers)", () => {
   const server1 = { name: "alpha", url: "http://a.test", tool_filter: [] as string[], tool_overrides: [] as JsonObject[] };
   const server2 = { name: "bravo", url: "http://b.test", tool_filter: [] as string[], tool_overrides: [] as JsonObject[] };
   const list: JsonSchema = {
@@ -1032,10 +1052,20 @@ describe("connection test of a list entry (MCP servers)", () => {
     },
     test: "mcp",
   } as JsonSchema;
+  // the entries of the list share one layout: how to reach the server (its setup ends the group), then its tools
+  const SERVER_GROUPS = {
+    "servers.*": [
+      { title: "Connection", fields: ["name", "url"], test: true },
+      { title: "Tools", fields: ["tool_filter", "tool_overrides"], tools: true },
+    ],
+  };
   const tools = [
     { name: "list_things", title: null, description: "List the things.", read_only: true },
     { name: "change_thing", title: null, description: "Change one thing.", read_only: false },
   ];
+
+  /** The entries are cards that start closed: opens the one of `name`. */
+  const openCard = (user: ReturnType<typeof userEvent.setup>, name: string) => user.click(screen.getByRole("button", { name, expanded: false }));
 
   function answerTests(reply: Record<string, unknown>) {
     const seen: { path: string; body: unknown }[] = [];
@@ -1051,8 +1081,10 @@ describe("connection test of a list entry (MCP servers)", () => {
 
   it("tests the entry it belongs to, by its place in the list", async () => {
     const seen = answerTests({ ok: true, message: "Connected: 2 tools.", details: { tools } });
-    const { user } = setup({ servers: list }, { servers: [server1, server2] });
-    await user.click(screen.getAllByRole("button", { name: "test" })[1]);
+    const { user } = setup({ servers: list }, { servers: [server1, server2] }, { groups: SERVER_GROUPS });
+    await openCard(user, "alpha");
+    await openCard(user, "bravo");
+    await user.click(screen.getAllByRole("button", { name: "load tools" })[1]);
     expect(await screen.findByText("Connected: 2 tools.")).toBeInTheDocument();
     expect(seen).toEqual([{ path: "/api/settings/test/mcp?index=1", body: server2 }]);
     // the result stands under that card only
@@ -1061,16 +1093,18 @@ describe("connection test of a list entry (MCP servers)", () => {
 
   it("lists the tools the server offers, and a failed test lists none", async () => {
     answerTests({ ok: false, message: "Connection refused.", details: { tools } });
-    const { user } = setup({ servers: list }, { servers: [server1] });
-    await user.click(screen.getByRole("button", { name: "test" }));
+    const { user } = setup({ servers: list }, { servers: [server1] }, { groups: SERVER_GROUPS });
+    await openCard(user, "alpha");
+    await user.click(screen.getByRole("button", { name: "load tools" }));
     expect(await screen.findByText("Connection refused.")).toBeInTheDocument();
     expect(screen.queryByRole("switch", { name: /^Use / })).not.toBeInTheDocument();
   });
 
   it("chooses tools in the picker, and the choice does not take the result away", async () => {
     answerTests({ ok: true, message: "Connected: 2 tools.", details: { tools } });
-    const { rig, user } = setup({ servers: list }, { servers: [server1] });
-    await user.click(screen.getByRole("button", { name: "test" }));
+    const { rig, user } = setup({ servers: list }, { servers: [server1] }, { groups: SERVER_GROUPS });
+    await openCard(user, "alpha");
+    await user.click(screen.getByRole("button", { name: "load tools" }));
     await screen.findByText("Connected: 2 tools.");
     expect(screen.getByText("0 of 2 tools on")).toBeInTheDocument();
 
@@ -1086,8 +1120,9 @@ describe("connection test of a list entry (MCP servers)", () => {
 
   it("sets what a tool is treated as, and keeps the result", async () => {
     answerTests({ ok: true, message: "Connected: 2 tools.", details: { tools } });
-    const { rig, user } = setup({ servers: list }, { servers: [{ ...server1, tool_filter: ["change_thing"] }] });
-    await user.click(screen.getByRole("button", { name: "test" }));
+    const { rig, user } = setup({ servers: list }, { servers: [{ ...server1, tool_filter: ["change_thing"] }] }, { groups: SERVER_GROUPS });
+    await openCard(user, "alpha");
+    await user.click(screen.getByRole("button", { name: "load tools" }));
     await screen.findByText("Connected: 2 tools.");
     await user.selectOptions(screen.getByRole("combobox", { name: "Policy of change_thing" }), "auto");
     expect(rig.value).toEqual({
@@ -1098,8 +1133,9 @@ describe("connection test of a list entry (MCP servers)", () => {
 
   it("takes the result and the picker away when another field of the entry changes", async () => {
     answerTests({ ok: true, message: "Connected: 2 tools.", details: { tools } });
-    const { user } = setup({ servers: list }, { servers: [server1] });
-    await user.click(screen.getByRole("button", { name: "test" }));
+    const { user } = setup({ servers: list }, { servers: [server1] }, { groups: SERVER_GROUPS });
+    await openCard(user, "alpha");
+    await user.click(screen.getByRole("button", { name: "load tools" }));
     await screen.findByText("Connected: 2 tools.");
     await user.type(screen.getByLabelText(/^url/), "/mcp");
     expect(screen.queryByText("Connected: 2 tools.")).not.toBeInTheDocument();

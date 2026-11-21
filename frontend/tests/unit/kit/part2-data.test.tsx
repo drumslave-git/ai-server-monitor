@@ -635,11 +635,16 @@ describe("TestLine", () => {
     expect(container.querySelector(".fd-status")).toHaveClass("fd-t-crit");
   });
 
-  it("running shows the awaiting line and ignores the text", () => {
-    const { container } = render(<TestLine running>never shown</TestLine>);
+  it("running shows the awaiting line, the text of the caller or testing…", () => {
+    const { container } = render(<TestLine running />);
     expect(screen.getByText("testing…")).toBeInTheDocument();
-    expect(screen.queryByText("never shown")).toBeNull();
     expect(container.querySelector(".fd-lamp")).toHaveClass("fd-spin");
+  });
+
+  it("running shows the words it is given instead of testing…", () => {
+    render(<TestLine running>loading…</TestLine>);
+    expect(screen.getByText("loading…")).toBeInTheDocument();
+    expect(screen.queryByText("testing…")).toBeNull();
   });
 });
 

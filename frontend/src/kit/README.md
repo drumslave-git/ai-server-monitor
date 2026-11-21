@@ -43,13 +43,15 @@ The design kit with live previews of every component: https://claude.ai/artifact
   behind an icon of that name.
 - Layout: `Split` (blocks side by side that wrap; `stretch`), `Column` (blocks under each other),
   `Inline` (small things on one wrapping line: `gap`, `align`, `between`, `nowrap`), `FormGrid` (fields
-  in columns), `FormGroups` with `FormGroup` (`title`, `notes`: a form in named groups, each a titled flow of fields that share its rows, with no holes, at most 60rem wide, stacking to one column when its pane is narrow; `FormWide` puts a field on a row of its own), `ListPicker` (a list that is one choice, such as the sections of Settings: on a phone one select that names the current item instead of the list), `Toolbar` (filters above a list; `side` is the part over a side pane, exactly as wide), `Actions` (buttons side by side), `Scroll` (a height
+  in columns), `FormGroups` with `FormGroup` (`title`, `notes`, `actions`: buttons in a row under the fields, `result`: what they said, TestLines under the row: a form in named groups, each a titled flow of fields that share its rows, with no holes, at most 60rem wide, stacking to one column when its pane is narrow; `FormWide` puts a field on a row of its own), `ListPicker` (a list that is one choice, such as the sections of Settings: on a phone one select that names the current item instead of the list), `Toolbar` (filters above a list; `side` is the part over a side pane, exactly as wide), `Actions` (buttons side by side), `Scroll` (a height
   limit), `SectionHead` (a section's title, note and buttons), `Labeled` (a small heading over what it
   names). `gap` is a step of the spacing scale (1 = 4px … 6 = 24px). `Split`, `Column` and `Row` given
   `onSubmit` are a `<form>`.
 - Inside a `Panel`: ruled lines (`Row`, `Table`, `Fold`, `Finding`, `List`, `Empty`, `TestLine`) and
   padded parts (`Pad`; `pad` on the panel when the whole body is one), in any order. `Row` takes
-  `column`, `sticky` (the composer of a thread) and `current`.
+  `column`, `sticky` (the composer of a thread) and `current`. A `Fold` directly in a panel has the panel's
+  gutter on its head and body; a `Fold` inside a `Pad` has none (the Pad's is enough), so put no `Pad` in a
+  Fold's body. A panel head whose `aside` is icon buttons inside `Actions` keeps them on the title line: the `meta` gives way (wraps).
 - Controls: `Button` (`primary`, `warn` for what changes the server, `danger` for what deletes,
   `link`; `icon` puts an icon before the word), `LinkButton` (also `icon`), `IconButton` (an icon alone:
   `label` is its accessible name and its hint, `hint` a longer one, `count` a number beside the icon,

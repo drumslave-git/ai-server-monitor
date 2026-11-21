@@ -1,8 +1,8 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { decodeSegment } from "../ui";
 import { api, ApiError, type FieldError, type Json, type JsonObject, type JsonSchema, type LlmTestResult, type ModelInfo, type SettingsDoc } from "../api";
 import { ObjectFields, resolve, type FieldGroup, type FormContext } from "../components/SchemaForm";
-import { Button, Count, ErrorText, IconButton, type IconName, List, ListItem, ListPicker, Live, Meta, Pad, PageHeader, Pane, Panes, Panel, SectionHead, setRootFontSize, Status, TestLine, Text } from "../kit";
+import { Button, Count, ErrorText, IconButton, type IconName, List, ListItem, ListPicker, Meta, PageHeader, Pane, Panes, SectionHead, setRootFontSize, Status, TestLine } from "../kit";
 
 /** What each settings section is, as an icon (the sections that are also pages use those pages' icons). */
 const SECTION_ICONS: Record<string, IconName> = {
@@ -56,7 +56,16 @@ function useModelInfo(profile: "main" | "worker", model: JsonObject): ModelInfo 
 function modelGroups(profile: "main" | "worker", info: ModelInfo | null): FieldGroup[] {
   const inherits = profile === "worker" ? ["Empty base URL and API key = the main model's. Empty model = the main model does the sub-tasks too."] : [];
   return [
-    { title: "Connection", fields: ["base_url", "api_key", "model"], notes: [...inherits, ...(info?.available ? [modelDefaultsLine(info)] : [])] },
+    {
+      title: "Connection",
+      fields: ["base_url", "api_key", "model"],
+      test: true,
+      notes: [
+        ...inherits,
+        ...(info?.available ? [modelDefaultsLine(info)] : []),
+        "Test connection checks the endpoint and model, then runs one tool call and one structured answer with the values above (saved or not).",
+      ],
+    },
     { title: "Output", fields: ["max_output_tokens", "reasoning_effort"] },
     { title: "Sampling", fields: ["temperature", "top_p", "top_k"] },
     { title: "Requests", fields: ["timeout", "max_retries"] },
@@ -80,6 +89,16 @@ const GROUPS: Record<string, FieldGroup[]> = {
     { title: "Recording", fields: ["llm_trace", "store_bodies", "keep_app_log"] },
     { title: "Retention", fields: ["retention", "max_total_mb"] },
   ],
+  // the test of the bot goes under the fields it tests
+  "outputs.telegram": [
+    { title: "Connection", fields: ["enabled", "token", "allowed_chat_ids", "api_url"], test: true },
+    { title: "Messages", fields: ["new_session_after", "web_url"] },
+  ],
+  // an MCP server: how to reach it (its test, or sign-in and loading the tools, ends the group), then the tools it gave
+  "mcp.servers.*": [
+    { title: "Connection", fields: ["name", "enabled", "url", "transport", "auth", "token", "headers", "timeout"], wide: ["headers"], test: true },
+    { title: "Tools", fields: ["tool_filter", "default_policy", "tool_overrides"], wide: ["tool_overrides"], tools: true },
+  ],
 };
 
 /** The form of a model: the main one and the worker one are the same groups of the same fields;
@@ -94,6 +113,7 @@ function ModelForm({ profile, schema, value, onChange, ctx, onModels }: {
 }) {
   const section = profile === "main" ? "llm" : "worker";
   const info = useModelInfo(profile, value);
+  const test = useLlmTest(profile, value, onModels);
   const form: FormContext = {
     ...ctx,
     groups: { ...ctx.groups, [section]: modelGroups(profile, info) },
@@ -103,8 +123,7 @@ function ModelForm({ profile, schema, value, onChange, ctx, onModels }: {
   };
   return (
     <>
-      <ObjectFields schema={schema} value={value} onChange={onChange} path={section} ctx={form} />
-      <LlmTest key={section} profile={profile} llm={value} onModels={onModels} />
+      <ObjectFields schema={schema} value={value} onChange={onChange} path={section} ctx={form} slots={{ test }} />
     </>
   );
 }
@@ -308,10 +327,10 @@ export function SettingsPage() {
   );
 }
 
-/** Same look and behaviour as the connection tests in SchemaForm: a "test" button in the
-    panel's head, an ok / failed line under it, and a result that goes away as soon as the
-    values it was run with are edited. */
-function LlmTest({ profile, llm, onModels }: { profile: string; llm: JsonObject; onModels: (m: string[]) => void }) {
+/** The connection test of a model, for the Connection group: a "test connection" button, an ok / failed
+    line, and a result that goes away as soon as the values it was run with are edited. It feeds the
+    models the endpoint lists into the suggestions of the Model field. */
+function useLlmTest(profile: string, llm: JsonObject, onModels: (m: string[]) => void): { actions: ReactNode; result: ReactNode } {
   type Line = { ok: boolean; text: string };
   const [result, setResult] = useState<(Line & { structured?: Line | null }) | null>(null);
   const [running, setRunning] = useState(false);
@@ -349,23 +368,18 @@ function LlmTest({ profile, llm, onModels }: { profile: string; llm: JsonObject;
     setResult(outcome);
     setRunning(false);
   };
-  return (
-    <Panel
-      title="Connection test"
-      aside={
-        <IconButton icon="test" label={running ? "testing…" : "test"} disabled={running} onClick={() => void run()} />
-      }
-    >
-      <Pad>
-        <Text block dim>
-          Checks the endpoint and model, then runs one tool call and one structured answer with the values above (saved or not).
-        </Text>
-      </Pad>
-      <Live>
+  return {
+    actions: (
+      <Button disabled={running} onClick={() => void run()}>
+        {running ? "testing…" : "test connection"}
+      </Button>
+    ),
+    result: (
+      <>
         {running && <TestLine running />}
         {result && <TestLine ok={result.ok}>{result.text}</TestLine>}
         {result?.structured && <TestLine ok={result.structured.ok}>{result.structured.text}</TestLine>}
-      </Live>
-    </Panel>
-  );
+      </>
+    ),
+  };
 }

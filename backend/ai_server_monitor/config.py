@@ -252,8 +252,8 @@ class LLMSettings(_Model):
     sorting MCP tools into domains (main model). json_schema = the request carries the JSON
     schema (response_format) and the endpoint holds the model to it; tool_call = the model is
     asked to call a final_result tool, which small models sometimes skip by answering in
-    prose. Pick tool_call if the endpoint rejects response_format (the Test button says so).
-    Chat answers and job runs are not affected."""
+    prose. Pick tool_call if the endpoint rejects response_format (the Test connection button
+    says so). Chat answers and job runs are not affected."""
 
     @property
     def configured(self) -> bool:
@@ -424,7 +424,7 @@ class McpServerSettings(_Model):
     timeout: Duration = timedelta(seconds=30)
     """Connect timeout and per-call timeout."""
     tool_filter: list[str] = Field(default_factory=list)
-    """The tools the agents may use. Empty = none: pick them after pressing Test."""
+    """The tools the agents may use. Empty = none: pick them after pressing Load tools."""
     default_policy: Policy = "approve"
     """For tools that change things: suggest = only record the request; approve = ask you
     first (UI / Telegram); auto = just do it. Read-only tools always run."""

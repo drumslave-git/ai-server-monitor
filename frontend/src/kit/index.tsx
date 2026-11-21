@@ -896,11 +896,19 @@ export function FormGrid({ children }: { children: ReactNode }) {
 export function FormGroups({ children }: { children: ReactNode }) {
   return <div className="fd-form-groups">{children}</div>;
 }
-export function FormGroup({ title, notes, children }: { title: string; notes?: string[]; children: ReactNode }) {
+/** actions: buttons that act on the fields above (test the connection, load the tools), in a row under
+ *  them; result: what they said (TestLines), under the row, read out as it appears. The notes come last. */
+export function FormGroup({ title, notes, actions, result, children }: { title: string; notes?: string[]; actions?: ReactNode; result?: ReactNode; children: ReactNode }) {
   return (
     <section className="fd-form-group" aria-label={title}>
       <h3 className="fd-form-group-title">{title}</h3>
       <div className="fd-form-cols">{children}</div>
+      {actions && (
+        <div className="fd-form-actions">
+          <Actions>{actions}</Actions>
+          <Live>{result}</Live>
+        </div>
+      )}
       {notes?.map((note) => <Meta key={note} block>{note}</Meta>)}
     </section>
   );
@@ -2116,13 +2124,13 @@ export function SaveBar({ children }: { children: ReactNode }) {
   return <div className="fd-savebar">{children}</div>;
 }
 
-/** One line of an outcome: ok or failed, and what was said. running: the line shown while it is awaited. */
+/** One line of an outcome: ok or failed, and what was said. running: the line shown while it is awaited (its children, or testing…). */
 export function TestLine({ ok, running, children }: { ok?: boolean; running?: boolean; children?: ReactNode }) {
   if (running)
     return (
       <Row>
         <Status tone="info" blink>
-          testing…
+          {children ?? "testing…"}
         </Status>
       </Row>
     );
