@@ -805,6 +805,16 @@ dialog.fd-dialog-wide { width: min(560px, calc(100vw - 32px)); }
   /* the head: the title beside its buttons; the tools fold when asked to */
   .fd-head { column-gap: var(--space-3); }
   .fd-head-text { flex-basis: 140px; }
+  /* a head with a note: the title and the buttons share one line, the note runs under both over the whole width
+     (beside the buttons it would be squeezed to a narrow column and the head would grow tall) */
+  .fd-head:has(> .fd-head-text > .fd-head-note) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; row-gap: var(--space-2); }
+  .fd-head:has(> .fd-head-text > .fd-head-note) > .fd-head-text { display: contents; }
+  .fd-head:has(> .fd-head-text > .fd-head-note) :is(.fd-head-over, .fd-head-note, .fd-head-tools) { grid-column: 1 / -1; }
+  .fd-head:has(> .fd-head-text > .fd-head-note) .fd-head-over { order: 0; }
+  .fd-head:has(> .fd-head-text > .fd-head-note) h1 { order: 1; }
+  .fd-head:has(> .fd-head-text > .fd-head-note) .fd-head-actions { order: 2; grid-column: 2; justify-self: end; }
+  .fd-head:has(> .fd-head-text > .fd-head-note) .fd-head-note { order: 3; }
+  .fd-head:has(> .fd-head-text > .fd-head-note) .fd-head-tools { order: 4; }
   /* the card a link points at comes to rest below the page head, which stays at the top of the page here:
      the head as it is once the page has scrolled (compact), one row of the title (2.5rem at line-height 0.88)
      or its buttons, whichever is taller, its padding and its line */

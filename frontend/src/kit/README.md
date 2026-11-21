@@ -41,7 +41,7 @@ The design kit with live previews of every component: https://claude.ai/artifact
 - `PageHeader` sticks to the top of its scroller and turns compact while the page scrolls (the title keeps its
   size; the note and meta go and the padding tightens; fields keep their rows and wrap inside the head) (a scroll-driven animation; where the browser has none it simply stays full size).
   `tools` is a row under the title that stays with it (filters); `fold` names it, and on a phone it folds
-  behind an icon of that name.
+  behind an icon of that name. On a phone a head with a `note` puts the title and its buttons on one line and runs the note under both across the whole width.
 - Layout: `Split` (blocks side by side that wrap; `stretch`), `Column` (blocks under each other),
   `Inline` (small things on one wrapping line: `gap`, `align`, `between`, `nowrap`), `FormGrid` (fields
   in columns), `FormGroups` with `FormGroup` (`title`, `notes`, `actions`: buttons in a row under the fields, `result`: what they said, TestLines under the row: a form in named groups, each a titled flow of fields that share its rows, with no holes, at most 60rem wide, stacking to one column when its pane is narrow; `FormWide` puts a field on a row of its own), `ListPicker` (a list that is one choice, such as the sections of Settings: on a phone one select that names the current item instead of the list), `Toolbar` (filters above a list; `side` is the part over a side pane, exactly as wide), `Actions` (buttons side by side), `Scroll` (a height
