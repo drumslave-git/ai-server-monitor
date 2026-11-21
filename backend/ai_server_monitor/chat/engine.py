@@ -600,10 +600,16 @@ class ChatEngine:
         is stored to be resumed (`on_action`); its answer says what waits."""
         streamed = ""
         """Text of the current model turn already sent (reset by tool calls)."""
+        thinking = ""
+        """What the model thought since the last message was stored: it is stored with the
+        next one (the step's first tool call, else the answer), for the owner's eyes only."""
         end: Event = {}
         async for event in run_agent(cfg, prompt, history=history, deferred=deferred):
             kind = event["type"]
-            if kind == "token":
+            if kind == "thinking":
+                thinking += event["text"]
+                yield event
+            elif kind == "token":
                 streamed += event["text"]
                 yield event
             elif kind == "retry":
@@ -612,7 +618,9 @@ class ChatEngine:
                 streamed = ""
                 yield event
             elif kind == "tool_call":
-                streamed = ""
+                # What the model said before the call stays with the call as `narration` (shown
+                # to the owner; never `content`, which would be replayed to the model as an
+                # earlier answer).
                 await self.store.add_message(
                     session_id,
                     "assistant",
@@ -625,7 +633,10 @@ class ChatEngine:
                         }
                     ],
                     meta={"step": event["step"]},
+                    thinking=thinking,
+                    narration=streamed,
                 )
+                streamed = thinking = ""
                 yield {
                     "type": "tool_call",
                     "id": event["id"],
@@ -692,7 +703,9 @@ class ChatEngine:
             **({"unmarked": unmarked} if unmarked is not None else {}),
             **(meta_extra or {}),
         }
-        message_id = await self.store.add_message(session_id, "assistant", final, meta=meta)
+        message_id = await self.store.add_message(
+            session_id, "assistant", final, meta=meta, thinking=thinking
+        )
         yield {
             "type": "done",
             "session_id": session_id,

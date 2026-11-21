@@ -71,11 +71,16 @@ class ChatStore:
         tool_call_id: str | None = None,
         name: str | None = None,
         meta: dict[str, Any] | None = None,
+        thinking: str | None = None,
+        narration: str | None = None,
     ) -> int:
+        """`thinking` and `narration` are shown to the owner and never replayed to the model:
+        the reasoning of the step the message belongs to, and the text streamed before a tool
+        call."""
         now = time.time()
         message_id = await self.db.execute(
             "INSERT INTO chat_messages (session_id, ts, role, content, tool_calls, tool_call_id, "
-            "name, meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "name, meta, thinking, narration) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 session_id,
                 now,
@@ -85,6 +90,8 @@ class ChatStore:
                 tool_call_id,
                 name,
                 json.dumps(meta) if meta else None,
+                thinking or None,
+                narration or None,
             ),
         )
         await self.db.execute(
@@ -179,8 +186,8 @@ class ChatStore:
         if row is None:
             return None
         messages = await self.db.fetchall(
-            "SELECT id, ts, role, content, tool_calls, tool_call_id, name, meta "
-            "FROM chat_messages WHERE session_id = ? ORDER BY id",
+            "SELECT id, ts, role, content, tool_calls, tool_call_id, name, meta, thinking, "
+            "narration FROM chat_messages WHERE session_id = ? ORDER BY id",
             (session_id,),
         )
         return {**dict(row), "messages": [_message(m) for m in messages]}

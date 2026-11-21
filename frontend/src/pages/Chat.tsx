@@ -8,6 +8,7 @@ import { PromptCard, type ChatCard } from "../components/PromptCard";
 import { RunnableMarkdown } from "../components/RunnableMarkdown";
 import { ago } from "../fmt";
 import { takeExplain, type ExplainRequest } from "../components/Explain";
+import { ThinkingFold, ThinkingPreview, ToolArguments } from "../components/Thinking";
 import { Code, Column, Command, Composer, Empty, EntityLink, ErrorText, Fold, IconButton, Inline, LinkButton, List, ListItem, Message, Meta, PageHeader, Pad, Pane, Panes, Status, Text, type Tone } from "../kit";
 import { useStream } from "../live";
 import { useMatchMedia, useNow, usePoll } from "../ui";
@@ -22,6 +23,8 @@ type ToolUse = {
   ok?: boolean;
   preview?: string;
   kind?: string | null;
+  /** What the model said to the owner just before this call: stays as text above the call. */
+  narration?: string;
   /** Seconds the tool has been running (progress events while it runs). */
   elapsed?: number;
   approval?: { id: number; status: string };
@@ -47,6 +50,12 @@ type Turn =
       role: "assistant";
       text: string;
       tools: ToolUse[];
+      /** What the model thought, one entry per step of the turn that thought, in order. */
+      thinking: string[];
+      /** The step whose thinking is still streaming in (the last entry of `thinking`), live only. */
+      thinkingStep?: number;
+      /** The model is thinking right now: its newest thinking shows as the rolling preview. */
+      previewing?: boolean;
       live?: boolean;
       error?: string;
       stopped?: boolean;
@@ -119,7 +128,7 @@ function toTurns(doc: SessionDoc): Turn[] {
   const asked = new Set(cards.map((c) => c.call_id));
   const turns: Turn[] = [];
   let current: Extract<Turn, { role: "assistant" }> | null = null;
-  const open = () => (current ??= { role: "assistant", text: "", tools: [] });
+  const open = () => (current ??= { role: "assistant", text: "", tools: [], thinking: [] });
   for (const m of doc.messages) {
     if (m.role === "user" && (m.meta as any)?.run) {
       if (current) turns.push(current);
@@ -136,9 +145,11 @@ function toTurns(doc: SessionDoc): Turn[] {
       });
     } else if (m.role === "assistant") {
       const turn = open();
-      for (const call of m.tool_calls ?? []) {
+      if (m.thinking) turn.thinking.push(m.thinking);
+      for (const [i, call] of (m.tool_calls ?? []).entries()) {
         const fn = (call as any).function ?? call;
-        turn.tools.push({ id: String((call as any).id ?? ""), name: String(fn.name ?? "tool"), args: fn.arguments });
+        // (what the model said before the calls stands above the first of them)
+        turn.tools.push({ id: String((call as any).id ?? ""), name: String(fn.name ?? "tool"), args: fn.arguments, narration: i === 0 && m.narration ? m.narration : undefined });
       }
       const failure = (m.meta as any)?.error;
       if (typeof failure === "string" && !(m.tool_calls && m.tool_calls.length)) {
@@ -280,7 +291,7 @@ export function ChatPage() {
   const stream = async (url: string, body: unknown, question: Turn) => {
     setBusy(true);
     keepThread.current = null;
-    setTurns((t) => [...(sessionId.current ? t : []), question, { role: "assistant", text: "", tools: [], live: true }]);
+    setTurns((t) => [...(sessionId.current ? t : []), question, { role: "assistant", text: "", tools: [], thinking: [], live: true }]);
     const controller = new AbortController();
     abort.current = controller;
     let finished = false;
@@ -320,11 +331,20 @@ export function ChatPage() {
             }
             history.replaceState(null, "", `#/chat/${data.session_id}`);
             setParams([data.session_id]);
-          } else if (type === "tool_call") {
-            // Whatever was streamed before a tool call was the model thinking aloud, not the answer.
+          } else if (type === "thinking") {
+            // The model's reasoning, in pieces: one entry per step, shown as a rolling preview while it streams.
             patchLast((t) => {
+              if (t.thinkingStep === data.step && t.thinking.length) t.thinking = [...t.thinking.slice(0, -1), t.thinking[t.thinking.length - 1] + data.text];
+              else t.thinking = [...t.thinking, data.text];
+              t.thinkingStep = data.step;
+              t.previewing = true;
+            });
+          } else if (type === "tool_call") {
+            // Whatever was streamed before a tool call was said to the owner: it stays as text above the call.
+            patchLast((t) => {
+              t.tools.push({ id: data.id, name: data.name, args: data.args, kind: data.kind, narration: t.text || undefined });
               t.text = "";
-              t.tools.push({ id: data.id, name: data.name, args: data.args, kind: data.kind });
+              t.previewing = false;
             });
           } else if (type === "card") {
             patchLast((t) => {
@@ -354,11 +374,13 @@ export function ChatPage() {
           } else if (type === "token") {
             patchLast((t) => {
               t.text += data.text;
+              t.previewing = false;
               delete t.retry;
             });
           } else if (type === "error") {
             patchLast((t) => {
               t.error = data.message;
+              t.previewing = false;
               delete t.retry;
             });
             finished = true;
@@ -367,6 +389,7 @@ export function ChatPage() {
           } else if (type === "done") {
             finished = true;
             patchLast((t) => {
+              t.previewing = false;
               t.trace = data.trace_turn;
               t.session = data.session_id;
               if (data.mcp_domains) t.domains = data.mcp_domains;
@@ -567,7 +590,15 @@ function AssistantMessage({
   onRun?: (command: string) => Promise<void>;
   onCardAnswered?: () => void;
 }) {
-  const names = Array.from(new Set(turn.tools.map((t) => displayName(t.name))));
+  // Tool calls in runs: what the model said before a call starts a new run, so that text stands above it.
+  const groups = turn.tools.reduce<ToolUse[][]>((all, t) => {
+    if (!all.length || t.narration) all.push([t]);
+    else all[all.length - 1].push(t);
+    return all;
+  }, []);
+  // The thinking: the newest step as a rolling preview while the model thinks, the rest in the closed fold.
+  const previewing = !!turn.live && !!turn.previewing && !turn.error && turn.thinking.length > 0;
+  const folded = previewing ? turn.thinking.slice(0, -1) : turn.thinking;
   // approvals this answer waits for, and older write tools whose result named a pending approval
   const approvals = Array.from(
     new Set([...(turn.waiting ?? []), ...turn.tools.filter((t) => t.approval?.status === "pending").map((t) => t.approval!.id)]),
@@ -586,23 +617,28 @@ function AssistantMessage({
               <Meta>(big scans and slow services take a while)</Meta>
             </Inline>
           ))}
-      {turn.tools.length > 0 && (
-        <Fold inline title={`used ${turn.tools.length === 1 ? "a tool" : `${turn.tools.length} tools`}: ${names.join(", ")}`}>
-          {turn.tools.map((t) => (
-            <Column key={t.id + t.name} gap={1}>
-              <Status tone={t.ok === undefined ? "off" : t.ok ? "ok" : "crit"}>
-                <ToolName name={t.name} />
-              </Status>
-              {typeof t.args === "object" && t.args !== null && Object.keys(t.args).length > 0 && <Meta>{JSON.stringify(t.args)}</Meta>}
-              {t.preview && (
-                <Code wrap maxHeight={120}>
-                  {t.preview}
-                </Code>
-              )}
-            </Column>
-          ))}
-        </Fold>
-      )}
+      {folded.length > 0 && <ThinkingFold steps={folded} />}
+      {previewing && <ThinkingPreview text={turn.thinking[turn.thinking.length - 1]} />}
+      {groups.map((group) => (
+        <Column key={group[0].id + group[0].name} gap={2}>
+          {group[0].narration && <RunnableMarkdown text={group[0].narration} />}
+          <Fold inline title={`used ${group.length === 1 ? "a tool" : `${group.length} tools`}: ${Array.from(new Set(group.map((t) => displayName(t.name)))).join(", ")}`}>
+            {group.map((t) => (
+              <Column key={t.id + t.name} gap={1}>
+                <Status tone={t.ok === undefined ? "off" : t.ok ? "ok" : "crit"}>
+                  <ToolName name={t.name} />
+                </Status>
+                <ToolArguments args={t.args} />
+                {t.preview && (
+                  <Code wrap maxHeight={120}>
+                    {t.preview}
+                  </Code>
+                )}
+              </Column>
+            ))}
+          </Fold>
+        </Column>
+      ))}
       {turn.cards?.map((card) => <PromptCard key={card.id} card={card} onAnswered={onCardAnswered} />)}
       {approvals.length > 0 && <ApprovalCards key={approvals.join(",")} items={approvals} />}
       {turn.waiting && turn.text ? (

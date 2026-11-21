@@ -29,7 +29,7 @@ describe("a stored conversation", () => {
     const fold = (await screen.findByText("used a tool: shell")).closest("details")!;
     expect(fold).not.toHaveAttribute("open");
     expect(within(fold).getByText("shell")).toBeInTheDocument();
-    expect(within(fold).getByText('{"command":"df -h"}')).toBeInTheDocument();
+    expect(within(fold).getByText(/"command": "df -h"/)).toBeInTheDocument();
     expect(within(fold).getByText(/Filesystem\s+Size\s+Used/)).toBeInTheDocument();
   });
 

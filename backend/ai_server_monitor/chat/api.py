@@ -46,6 +46,10 @@ class ChatMessage(BaseModel):
     tool_call_id: str | None = None
     name: str | None = None
     meta: dict[str, Any] | None = None
+    # For the owner's eyes; never given back to the model: what the model thought in the step
+    # this message ends (`thinking`), and the text it streamed before a tool call (`narration`).
+    thinking: str | None = None
+    narration: str | None = None
 
 
 class ChatCard(BaseModel):
@@ -126,7 +130,10 @@ def _frame(event: dict[str, Any]) -> str:
 )
 async def chat(body: ChatRequest, request: Request) -> StreamingResponse:
     """Ask a question. The reply is a server-sent-event stream:
-    `session` {session_id}, `tool_call` {id, name, args, kind}, `tool_progress` {id, name,
+    `session` {session_id}, `thinking` {text, step} (what the model thinks, in pieces, before it
+    answers or calls a tool; kept apart from the answer), `tool_call` {id, name, args, kind}
+    (the `token`s before it were said to the owner: they stay as that call's narration),
+    `tool_progress` {id, name,
     elapsed_s} (every few seconds while a tool is still running), `tool_result` {id, name, ok,
     truncated, size, preview}, `token` {text} (the answer, in pieces), `retry` {attempt, of}
     (the answer broke off and is asked for again: drop its text shown since the last

@@ -59,6 +59,8 @@ from pydantic_ai.messages import (
     RetryPromptPart,
     TextPart,
     TextPartDelta,
+    ThinkingPart,
+    ThinkingPartDelta,
     ToolReturnPart,
     UserPromptPart,
 )
@@ -631,6 +633,12 @@ async def run_agent(
             elif isinstance(event, PartDeltaEvent) and isinstance(event.delta, TextPartDelta):
                 if event.delta.content_delta:
                     yield {"type": "token", "text": event.delta.content_delta, "step": run.steps}
+            elif isinstance(event, PartStartEvent) and isinstance(event.part, ThinkingPart):
+                if event.part.content:
+                    yield {"type": "thinking", "text": event.part.content, "step": run.steps}
+            elif isinstance(event, PartDeltaEvent) and isinstance(event.delta, ThinkingPartDelta):
+                if event.delta.content_delta:
+                    yield {"type": "thinking", "text": event.delta.content_delta, "step": run.steps}
             elif isinstance(event, FunctionToolCallEvent):
                 part = event.part
                 args = _args_dict(part)

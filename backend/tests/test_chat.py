@@ -86,6 +86,9 @@ def sse_body(message: dict[str, Any]) -> bytes:
     def delta(d: dict[str, Any], finish: str | None = None) -> None:
         frames.append(json.dumps({"choices": [{"index": 0, "delta": d, "finish_reason": finish}]}))
 
+    reasoning = message.get("reasoning") or ""  # (what Ollama and others stream as thinking)
+    for i in range(0, len(reasoning), 11):
+        delta({"reasoning": reasoning[i : i + 11]})
     content = message.get("content") or ""
     for i in range(0, len(content), 7):
         delta({"content": content[i : i + 7]})

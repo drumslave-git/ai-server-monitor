@@ -36,7 +36,7 @@ settings are saved.
 ## The agent loop
 
 `run_agent(cfg, prompt, history=…)` runs one Pydantic AI agent and yields our own events
-(`token`, `tool_call`, `tool_progress`, `tool_result`, `end`). `AgentConfig` carries the model,
+(`thinking`, `token`, `tool_call`, `tool_progress`, `tool_result`, `end`). `AgentConfig` carries the model,
 instructions, `AgentTool`s (name, JSON schema, async handler, `requires_approval` or a per-call
 `approval_for`), `max_steps`, tool timeout, the result size cap, the secret scrubber, the trace
 context and an optional structured `output_type`.
@@ -53,6 +53,17 @@ context and an optional structured `output_type`.
   `delegate`. Jobs and the worker never get a writing tool.
 - Ollama URLs get Pydantic AI's Ollama profile; reasoning effort is sent as
   `openai_reasoning_effort` (Pydantic AI's `thinking` setting sends nothing to these endpoints).
+- **Thinking and narration in the chat** (for the owner's eyes only). The model's reasoning arrives as
+  `ThinkingPart`s (the adapter maps the `reasoning` delta field); `run_agent` yields each piece as a
+  `thinking` event `{text, step}`. `ChatEngine._drive` buffers it per model step and stores it in
+  `chat_messages.thinking` (migration 0028) on the message that step ends: the tool-call message or the
+  answer. The text streamed before a tool call is the call's *narration*: it is stored in
+  `chat_messages.narration` of the tool-call message (whose `content` stays empty) and shown above the call.
+  Both columns are plain columns, not `meta`, and `ChatStore.history` selects only `role` and `content`, so
+  neither is ever replayed to the model in a later turn (`tests/test_chat_thinking.py` proves it on the
+  built history). Telegram ignores `thinking` events. The chat page shows the newest thinking as a rolling
+  preview of about ten lines while the model thinks, then all of it in one closed `thinking` fold above the
+  answer (also after a reload); every tool row shows its arguments as pretty JSON above the result.
 
 **Explain** (`chat/explain.py`): `POST /api/chat/explain` (run id, optional finding index)
 composes the first message of a new chat from what is stored for the run: the job and its

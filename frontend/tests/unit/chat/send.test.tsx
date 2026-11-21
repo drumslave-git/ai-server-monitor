@@ -189,8 +189,8 @@ describe("the streamed answer", () => {
     stream.send("token", { text: "Let me look." });
     stream.send("tool_call", { id: "call-1", name: "test-server__list_files", args: { path: "/data" }, kind: "read" });
     expect(await screen.findByText("running test-server · list_files…")).toBeInTheDocument();
-    // what was streamed before a tool call was thinking aloud, not the answer
-    expect(screen.queryByText("Let me look.")).not.toBeInTheDocument();
+    // what was streamed before a tool call was said to the owner: it stays as text above the call
+    expect(screen.getByText("Let me look.")).toBeInTheDocument();
     stream.send("tool_progress", { id: "call-1", name: "test-server__list_files", elapsed_s: 125 });
     expect(await screen.findByText("running test-server · list_files for 2 min 5 s")).toBeInTheDocument();
     stream.send("tool_progress", { id: "call-1", name: "test-server__list_files", elapsed_s: 45 });
@@ -198,7 +198,7 @@ describe("the streamed answer", () => {
     stream.send("tool_result", { id: "call-1", name: "test-server__list_files", ok: true, truncated: false, size: 12, preview: "a.txt b.txt" });
     expect(await screen.findByText("used a tool: test-server · list_files")).toBeInTheDocument();
     expect(screen.queryByText(/^running /)).not.toBeInTheDocument();
-    expect(screen.getByText('{"path":"/data"}')).toBeInTheDocument();
+    expect(screen.getByText(/"path": "\/data"/)).toBeInTheDocument();
     expect(screen.getByText("a.txt b.txt")).toBeInTheDocument();
     stream.send("token", { text: "Two files." });
     stream.send("done", { session_id: "s-new", message_id: 2, steps: 2, usage: {}, stopped: null, trace_turn: "t-new" });

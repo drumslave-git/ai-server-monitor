@@ -288,7 +288,10 @@ export interface paths {
         /**
          * Chat
          * @description Ask a question. The reply is a server-sent-event stream:
-         *     `session` {session_id}, `tool_call` {id, name, args, kind}, `tool_progress` {id, name,
+         *     `session` {session_id}, `thinking` {text, step} (what the model thinks, in pieces, before it
+         *     answers or calls a tool; kept apart from the answer), `tool_call` {id, name, args, kind}
+         *     (the `token`s before it were said to the owner: they stay as that call's narration),
+         *     `tool_progress` {id, name,
          *     elapsed_s} (every few seconds while a tool is still running), `tool_result` {id, name, ok,
          *     truncated, size, preview}, `token` {text} (the answer, in pieces), `retry` {attempt, of}
          *     (the answer broke off and is asked for again: drop its text shown since the last
@@ -1446,8 +1449,12 @@ export interface components {
             } | null;
             /** Name */
             name?: string | null;
+            /** Narration */
+            narration?: string | null;
             /** Role */
             role: string;
+            /** Thinking */
+            thinking?: string | null;
             /** Tool Call Id */
             tool_call_id?: string | null;
             /** Tool Calls */
@@ -2109,8 +2116,8 @@ export interface components {
              *     sorting MCP tools into domains (main model). json_schema = the request carries the JSON
              *     schema (response_format) and the endpoint holds the model to it; tool_call = the model is
              *     asked to call a final_result tool, which small models sometimes skip by answering in
-             *     prose. Pick tool_call if the endpoint rejects response_format (the Test button says so).
-             *     Chat answers and job runs are not affected.
+             *     prose. Pick tool_call if the endpoint rejects response_format (the Test connection button
+             *     says so). Chat answers and job runs are not affected.
              * @default json_schema
              * @enum {string}
              */
@@ -2526,7 +2533,7 @@ export interface components {
             token: string;
             /**
              * Tool Filter
-             * @description The tools the agents may use. Empty = none: pick them after pressing Test.
+             * @description The tools the agents may use. Empty = none: pick them after pressing Load tools.
              */
             tool_filter?: string[];
             /**
@@ -3528,8 +3535,8 @@ export interface components {
              *     sorting MCP tools into domains (main model). json_schema = the request carries the JSON
              *     schema (response_format) and the endpoint holds the model to it; tool_call = the model is
              *     asked to call a final_result tool, which small models sometimes skip by answering in
-             *     prose. Pick tool_call if the endpoint rejects response_format (the Test button says so).
-             *     Chat answers and job runs are not affected.
+             *     prose. Pick tool_call if the endpoint rejects response_format (the Test connection button
+             *     says so). Chat answers and job runs are not affected.
              * @default json_schema
              * @enum {string}
              */
