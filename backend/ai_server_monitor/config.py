@@ -510,6 +510,22 @@ class McpSettings(_Model):
         return next((s for s in self.servers if s.name == name), None)
 
 
+class BenchmarkSettings(_Model):
+    """The Benchmarks page: which model rates the answers, and when a model counts as a fit."""
+
+    judge_base_url: OptionalHttpUrl = ""
+    """OpenAI-compatible API base URL of the judge model, which rates the quality of the answers
+    in the dialog scenarios. Empty = the main model's URL."""
+    judge_api_key: Secret = SecretStr("")
+    """API key of the judge endpoint. Empty = the main model's key."""
+    judge_model: str = ""
+    """Model name of the judge as its endpoint knows it, e.g. qwen2.5:32b. Empty = no judge:
+    a benchmark cannot be started. Pick a model at least as capable as the ones it rates."""
+    pass_score: int = Field(default=80, ge=1, le=100)
+    """The score a category needs for a model to count as a fit for a role (0-100). A model
+    fits as main, worker or decision when every category the role needs reaches it."""
+
+
 class Settings(_Model):
     """Everything configurable from the web UI."""
 
@@ -523,6 +539,7 @@ class Settings(_Model):
     outputs: OutputsSettings = OutputsSettings()
     mcp: McpSettings = McpSettings()
     approvals: ApprovalsSettings = ApprovalsSettings()
+    benchmark: BenchmarkSettings = BenchmarkSettings()
 
     def public_dict(self) -> dict[str, Any]:
         """JSON for the API: secrets masked."""

@@ -57,6 +57,7 @@ SECTION_TITLES = {
     "approvals": "Approvals",
     "outputs": "Outputs",
     "mcp": "MCP servers",
+    "benchmark": "Benchmarks",
 }
 
 

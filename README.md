@@ -533,6 +533,15 @@ values a fresh install starts with.
 | `approvals.approval_ttl` | duration | `1d` | Pending approvals expire after this. |
 | `approvals.shell_changes` | off / approve / auto | `approve` | Commands that change the host, which the chat proposes when you ask for a change (restart a container, delete files): approve = each one waits for your approval (here or in Telegram) and the chat continues with the result; auto = they run without asking; off = the chat cannot change anything. They run as root on the host, which needs `cap_add: [SYS_ADMIN, SYS_PTRACE]` in compose.yaml (commented out in the example); without it the chat only reads, and the status says so. |
 
+### Benchmarks (`benchmark`)
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `benchmark.judge_base_url` | string | empty | OpenAI-compatible API base URL of the judge model, which rates the quality of the answers in the dialog scenarios. Empty = the main model's URL. |
+| `benchmark.judge_api_key` | secret | empty | API key of the judge endpoint. Empty = the main model's key. |
+| `benchmark.judge_model` | string | empty | Model name of the judge as its endpoint knows it, e.g. qwen2.5:32b. Empty = no judge: a benchmark cannot be started. Pick a model at least as capable as the ones it rates. |
+| `benchmark.pass_score` | integer (min 1, max 100) | `80` | The score a category needs for a model to count as a fit for a role (0-100). A model fits as main, worker or decision when every category the role needs reaches it. |
+
 <!-- settings-reference:end -->
 
 ## Upgrading from 0.6.x
