@@ -222,6 +222,16 @@ class LLMSettings(_Model):
     max_output_tokens: int = Field(default=16384, ge=64)
     """Maximum tokens per answer, counting a thinking model's reasoning too. Too low and
     a model that thinks long runs out before it writes the answer (shown as an error)."""
+    context_size: int | None = Field(default=None, gt=0)
+    """Context window in tokens (Ollama's num_ctx). Empty = the backend decides. On Ollama it is
+    applied through a model variant named `<model>-asm` that the app creates when you save and
+    at start-up; on llama-server it is a launch parameter and cannot be applied here (the real
+    n_ctx is shown read-only)."""
+    draft_tokens: int | None = Field(default=None, gt=0)
+    """How many tokens the draft model proposes per step of speculative decoding (Ollama's
+    draft_num_predict). Empty = the backend decides. Ollama only: applied through the model
+    variant `<model>-asm` like the context size; on llama-server it is a launch parameter and
+    cannot be applied here."""
     reasoning_effort: ReasoningEffort = "auto"
     """How much a thinking model reasons before answering chat questions, sent as the API's
     reasoning_effort (left out from then on if the endpoint rejects it). auto = not sent, the

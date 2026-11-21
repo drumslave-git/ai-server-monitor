@@ -126,6 +126,17 @@ class ModelInfoResult(BaseModel):
     """e.g. completion, vision, tools, thinking."""
     context_length: int | None = None
     """The model's maximum context, in tokens. Information only."""
+    backend: Literal["ollama", "llama-server"] | None = None
+    """What answered the question about the loaded model; null when it is neither (or is not
+    reachable)."""
+    served_model: str = ""
+    """The model name the requests are sent to: `<model>-asm` when the context size or draft
+    tokens are applied through an Ollama model variant, else the model's own name."""
+    loaded_context: int | None = None
+    """The context, in tokens, the backend has loaded right now (Ollama `/api/ps`, llama-server
+    `/props`); null when the model is not loaded or the backend does not say."""
+    variant: bool = False
+    """Whether a model variant is in use (context size or draft tokens on Ollama)."""
 
 
 class ConnectionTestResult(BaseModel):

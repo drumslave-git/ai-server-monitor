@@ -3,17 +3,21 @@ defaults (the `parameters` of its template), its capabilities and its context le
 
 Only Ollama answers this; any other endpoint (OpenAI, llama.cpp, vLLM, OpenRouter...) gives
 None, quietly. The answer is cached per (base URL, model), so a changed model is read again and
-the same one is not asked about on every page view."""
+the same one is not asked about on every page view.
+
+`read_loaded` asks what the backend has loaded right now (Ollama `/api/ps`, llama-server
+`/props`): the context actually in use. It is never cached."""
 
 from __future__ import annotations
 
 import logging
 import time
 from dataclasses import asdict, dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
+from ..agent.models import _is_ollama
 from ..config import LLMSettings
 
 log = logging.getLogger(__name__)
@@ -110,3 +114,66 @@ async def read_model_info(
 
 def clear_cache() -> None:
     _cache.clear()
+
+
+def same_model(name: Any, model: str) -> bool:
+    """Whether an Ollama name is `model` (a name without a tag is `<name>:latest`)."""
+    name = str(name or "")
+    return name == model or name == f"{model}:latest" or f"{name}:latest" == model
+
+
+def _loaded_ollama(data: Any, model: str) -> tuple[bool, int | None] | None:
+    """(listed, context) of `model` in an `/api/ps` reply; None when it is not one."""
+    if not isinstance(data, dict) or not isinstance(data.get("models"), list):
+        return None
+    for entry in data["models"]:
+        if isinstance(entry, dict) and (
+            same_model(entry.get("name"), model) or same_model(entry.get("model"), model)
+        ):
+            context = entry.get("context_length")
+            return True, context if isinstance(context, int) and context > 0 else None
+    return False, None
+
+
+def _props_context(data: Any) -> int | None:
+    """`default_generation_settings.n_ctx` of a llama-server `/props` reply."""
+    settings = data.get("default_generation_settings") if isinstance(data, dict) else None
+    n_ctx = settings.get("n_ctx") if isinstance(settings, dict) else None
+    return n_ctx if isinstance(n_ctx, int) and not isinstance(n_ctx, bool) and n_ctx > 0 else None
+
+
+async def read_loaded(
+    cfg: LLMSettings, *, transport: httpx.AsyncBaseTransport | None = None
+) -> tuple[Literal["ollama", "llama-server"] | None, int | None]:
+    """(backend, context) the endpoint has loaded for the profile's served model right now.
+
+    Ollama: the `/api/ps` entry of the served model (`<model>-asm` when a variant is in use);
+    its `context_length`, None while the model is not loaded. llama-server: `/props`
+    `default_generation_settings.n_ctx` (`?model=` for a router, ignored by a single server).
+    Anything else, or an endpoint that does not answer, gives (None, None), quietly."""
+    from .variant import served_model
+
+    if not cfg.configured:
+        return None, None
+    served = served_model(cfg).strip()
+    root = ollama_root(cfg.base_url)
+    headers = {}
+    api_key = cfg.api_key.get_secret_value()
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    try:
+        async with httpx.AsyncClient(
+            timeout=SHOW_TIMEOUT_S, transport=transport, headers=headers
+        ) as http:
+            if _is_ollama(cfg.base_url):
+                response = await http.get(f"{root}/api/ps")
+                found = (
+                    _loaded_ollama(response.json(), served) if response.status_code < 400 else None
+                )
+                return ("ollama", found[1] if found else None) if found else (None, None)
+            response = await http.get(f"{root}/props", params={"model": served})
+            n_ctx = _props_context(response.json()) if response.status_code < 400 else None
+            return ("llama-server", n_ctx) if n_ctx else (None, None)
+    except (httpx.HTTPError, ValueError) as exc:
+        log.debug("nothing loaded read for %s: %s", served, exc)
+        return None, None

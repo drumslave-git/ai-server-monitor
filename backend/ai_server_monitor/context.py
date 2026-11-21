@@ -31,6 +31,7 @@ from .emergency import EmergencyStopped
 from .events import EventBus
 from .hostenv import HostEnv, resolve_timezone
 from .jobs import JobRunner
+from .llm.variant import ensure_wanted
 from .mcp_client import McpServers
 from .mcp_client.domains import DomainStore
 from .mcp_client.oauth import McpOAuth
@@ -145,6 +146,8 @@ class AppContext:
         await self.jobs.store.seed_builtins()
         if interrupted := await self.jobs.store.mark_interrupted():
             log.warning("%d job run(s) were interrupted by the last stop", interrupted)
+        # Model variants for a context size / draft tokens (a failure is a warning only).
+        await ensure_wanted(self.settings, transport=self._llm_transport, strict=False)
         await self._start_services()
         await self._rerun_interrupted()
         if closed := await self.actions.close_interrupted():

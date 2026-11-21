@@ -449,7 +449,9 @@ class ModelHub:
         provider = OpenAICompatibleProvider(
             f"asm-{profile}", openai_client=openai_client, profile=model_profile(cfg)
         )
-        model = HubModel(cfg.model, provider=provider, settings=model_settings(cfg))
+        from ..llm.variant import served_model  # (llm.variant imports this module)
+
+        model = HubModel(served_model(cfg), provider=provider, settings=model_settings(cfg))
         model.structured_output = cfg.structured_output
         return model
 

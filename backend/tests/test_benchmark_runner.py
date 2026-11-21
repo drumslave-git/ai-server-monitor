@@ -3,6 +3,7 @@ scripted models and mocked HTTP: no real model is called."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -27,6 +28,7 @@ from ai_server_monitor.benchmarks.store import BenchmarkStore
 from ai_server_monitor.benchmarks.unload import list_models, unload
 from ai_server_monitor.config import Settings
 from ai_server_monitor.db import Database
+from ai_server_monitor.llm.modelinfo import same_model
 
 from .conftest import LLM_URL
 from .test_chat import FakeLLM, call, say
@@ -233,6 +235,54 @@ async def test_a_failed_ollama_unload_is_an_error() -> None:
             await unload(client, "http://ollama:11434/v1", "m", poll_s=0)
 
 
+class Variants:
+    """An Ollama that holds a model and its `-asm` variant; each leaves on its own keep_alive 0
+    (the variant one poll later)."""
+
+    def __init__(self, loaded: list[str]):
+        self.loaded = loaded
+        self.evicted: list[str] = []
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/generate":
+            model = json.loads(request.content)["model"]
+            self.evicted.append(model)
+            return httpx.Response(200, json={"done": True})
+        if request.url.path == "/api/ps":
+            self.loaded = [
+                m for m in self.loaded if not any(same_model(m, e) for e in self.evicted)
+            ]
+            return httpx.Response(200, json={"models": [{"name": m} for m in self.loaded]})
+        return httpx.Response(404, json={})
+
+
+async def test_unloading_a_model_also_unloads_its_variant_and_waits_for_both() -> None:
+    backend = Variants(["m:latest", "m-asm:latest"])
+    told: list[str] = []
+
+    async def waiting(text: str) -> None:
+        told.append(text)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(backend.handler)) as client:
+        done = await unload(client, "http://ollama:11434/v1", "m", waiting=waiting, poll_s=0)
+    assert done.kind == "ollama" and backend.loaded == []
+    assert backend.evicted == ["m", "m-asm"]  # the variant once, not at every poll
+
+
+async def test_a_loaded_variant_alone_is_unloaded_and_waited_for() -> None:
+    backend = Variants(["m:e4b-asm"])
+    async with httpx.AsyncClient(transport=httpx.MockTransport(backend.handler)) as client:
+        await unload(client, "http://ollama:11434/v1", "m:e4b", poll_s=0)
+    assert backend.evicted == ["m:e4b", "m:e4b-asm"] and backend.loaded == []
+
+
+async def test_a_model_without_a_loaded_variant_sends_one_unload_only() -> None:
+    backend = Variants(["m:latest"])
+    async with httpx.AsyncClient(transport=httpx.MockTransport(backend.handler)) as client:
+        await unload(client, "http://ollama:11434/v1", "m", poll_s=0)
+    assert backend.evicted == ["m"]
+
+
 # --------------------------------------------------------------------------- the runner
 
 
@@ -327,10 +377,18 @@ async def test_a_scenario_that_blows_up_is_recorded_not_raised() -> None:
 
 def test_the_judge_uses_the_main_models_connection_where_it_is_not_set() -> None:
     owner = Settings(
-        llm={"base_url": "http://main/v1", "model": "main", "api_key": "mk", "temperature": 0.2},
+        llm={
+            "base_url": "http://main/v1",
+            "model": "main",
+            "api_key": "mk",
+            "temperature": 0.2,
+            "context_size": 8192,
+            "draft_tokens": 4,
+        },
         benchmark={"judge_model": " big "},
     )
     cfg = judge_config(owner)
+    assert (cfg.context_size, cfg.draft_tokens) == (None, None)  # the main model's, not the judge's
     assert (cfg.base_url, cfg.model, cfg.api_key.get_secret_value()) == (
         "http://main/v1",
         "big",

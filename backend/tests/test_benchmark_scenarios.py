@@ -216,6 +216,8 @@ def test_scratch_settings_copy_only_the_llm_section() -> None:
             "model": "o",
             "temperature": 0.3,
             "api_key": "k",
+            "context_size": 8192,
+            "draft_tokens": 4,
         },
         worker={"model": "small"},
     )
@@ -223,6 +225,8 @@ def test_scratch_settings_copy_only_the_llm_section() -> None:
     assert (s.llm.base_url, s.llm.model) == ("http://bench.invalid/v1", "m")
     assert (s.llm.temperature, s.llm.api_key.get_secret_value()) == (0.3, "k")
     assert s.worker.model == ""  # the main model does the sub-tasks
+    # the owner's context size and draft tokens belong to the owner's model: no variant here
+    assert (s.llm.context_size, s.llm.draft_tokens) == (None, None)
 
 
 async def test_a_dialog_runs_commands_on_the_fake_server(scratch: Any) -> None:

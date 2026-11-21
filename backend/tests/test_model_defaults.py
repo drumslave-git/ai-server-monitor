@@ -117,6 +117,7 @@ async def test_not_ollama_or_unreachable_gives_none_quietly() -> None:
 @respx.mock
 def test_model_info_endpoint(bootstrap: Bootstrap) -> None:
     respx.post("http://llm.test/api/show").mock(return_value=httpx.Response(200, json=SHOW))
+    respx.get("http://llm.test/props").mock(return_value=httpx.Response(404))
     with TestClient(create_app(bootstrap)) as client:
         got = client.post(
             "/api/settings/llm-model-info", json={"base_url": LLM_URL, "model": "m"}
@@ -126,6 +127,10 @@ def test_model_info_endpoint(bootstrap: Bootstrap) -> None:
             "parameters": {"temperature": 1, "top_k": 64, "top_p": 0.95},
             "capabilities": ["completion", "vision", "tools", "thinking"],
             "context_length": 262144,
+            "backend": None,  # neither Ollama (/api/ps) nor llama-server (/props) answers here
+            "served_model": "m",
+            "loaded_context": None,
+            "variant": False,
         }
         none = client.post("/api/settings/llm-model-info", json={}).json()
         assert none["available"] is False and none["parameters"] == {}
@@ -134,6 +139,7 @@ def test_model_info_endpoint(bootstrap: Bootstrap) -> None:
 @respx.mock
 def test_worker_model_info_is_read_as_the_agents_use_the_worker(bootstrap: Bootstrap) -> None:
     route = respx.post("http://llm.test/api/show").mock(return_value=httpx.Response(200, json=SHOW))
+    respx.get("http://llm.test/props").mock(return_value=httpx.Response(404))
     with TestClient(create_app(bootstrap)) as client:
         values = client.get("/api/settings").json()["values"]
         values["llm"].update(base_url=LLM_URL, model="test-model")

@@ -152,7 +152,8 @@ async def play_scenarios(
 
 def judge_config(owner: Settings) -> LLMSettings:
     """The judge's connection: the benchmark settings, with the main model's URL and key where
-    they are empty; the main model's sampling and timeouts otherwise."""
+    they are empty; the main model's sampling and timeouts otherwise (not its context size and
+    draft tokens: they belong to the main model)."""
     bench = owner.benchmark
     return owner.llm.model_copy(
         update={
@@ -161,6 +162,8 @@ def judge_config(owner: Settings) -> LLMSettings:
             if bench.judge_api_key.get_secret_value()
             else owner.llm.api_key,
             "model": bench.judge_model.strip(),
+            "context_size": None,
+            "draft_tokens": None,
         }
     )
 

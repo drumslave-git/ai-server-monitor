@@ -1127,8 +1127,11 @@ export interface paths {
         /**
          * Llm Model Info
          * @description What the model named in the given (possibly unsaved) LLM settings reports about
-         *     itself: its own sampling defaults, capabilities and context length. Ollama only;
-         *     anything else answers `available: false`.
+         *     itself: its own sampling defaults, capabilities and context length (Ollama only; anything
+         *     else answers `available: false`), and what the backend has loaded right now: `backend`
+         *     (ollama | llama-server | null), `served_model` (the name requests are sent to: the
+         *     `<model>-asm` variant when the context size or draft tokens are set on Ollama),
+         *     `variant`, and `loaded_context` (tokens; null when not loaded or not reported).
          *     `profile=worker` asks about the worker model as the agents would use it (endpoint and
          *     key of the main model when its own base URL is empty, the main model when it has no
          *     model).
@@ -2070,6 +2073,22 @@ export interface components {
              */
             base_url: string;
             /**
+             * Context Size
+             * @description Context window in tokens (Ollama's num_ctx). Empty = the backend decides. On Ollama it is
+             *     applied through a model variant named `<model>-asm` that the app creates when you save and
+             *     at start-up; on llama-server it is a launch parameter and cannot be applied here (the real
+             *     n_ctx is shown read-only).
+             */
+            context_size?: number | null;
+            /**
+             * Draft Tokens
+             * @description How many tokens the draft model proposes per step of speculative decoding (Ollama's
+             *     draft_num_predict). Empty = the backend decides. Ollama only: applied through the model
+             *     variant `<model>-asm` like the context size; on llama-server it is a launch parameter and
+             *     cannot be applied here.
+             */
+            draft_tokens?: number | null;
+            /**
              * Extra Body
              * @description Extra provider-specific request fields (JSON), passed through verbatim.
              */
@@ -2723,14 +2742,28 @@ export interface components {
         ModelInfoResult: {
             /** Available */
             available: boolean;
+            /** Backend */
+            backend?: ("ollama" | "llama-server") | null;
             /** Capabilities */
             capabilities?: string[];
             /** Context Length */
             context_length?: number | null;
+            /** Loaded Context */
+            loaded_context?: number | null;
             /** Parameters */
             parameters?: {
                 [key: string]: number;
             };
+            /**
+             * Served Model
+             * @default
+             */
+            served_model: string;
+            /**
+             * Variant
+             * @default false
+             */
+            variant: boolean;
         };
         /** ModelRun */
         ModelRun: {
@@ -3488,6 +3521,22 @@ export interface components {
              * @default
              */
             base_url: string;
+            /**
+             * Context Size
+             * @description Context window in tokens (Ollama's num_ctx). Empty = the backend decides. On Ollama it is
+             *     applied through a model variant named `<model>-asm` that the app creates when you save and
+             *     at start-up; on llama-server it is a launch parameter and cannot be applied here (the real
+             *     n_ctx is shown read-only).
+             */
+            context_size?: number | null;
+            /**
+             * Draft Tokens
+             * @description How many tokens the draft model proposes per step of speculative decoding (Ollama's
+             *     draft_num_predict). Empty = the backend decides. Ollama only: applied through the model
+             *     variant `<model>-asm` like the context size; on llama-server it is a launch parameter and
+             *     cannot be applied here.
+             */
+            draft_tokens?: number | null;
             /**
              * Extra Body
              * @description Extra provider-specific request fields (JSON), passed through verbatim.

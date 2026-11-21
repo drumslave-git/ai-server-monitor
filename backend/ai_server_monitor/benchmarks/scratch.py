@@ -41,8 +41,11 @@ class OfferedChangeShell(ChangeShell):
 def scratch_settings(owner: Settings, base_url: str, model: str) -> Settings:
     """The settings of a scratch app: defaults everywhere, except the `llm` section, which is
     the owner's (sampling, timeouts, extra body, API key) pointed at `model` of `base_url`.
-    No worker model: the main model does the sub-tasks."""
-    llm = owner.llm.model_copy(update={"base_url": base_url, "model": model})
+    No worker model: the main model does the sub-tasks. The owner's context size and draft
+    tokens belong to the owner's model, not to `model`: left empty, so no variant is used."""
+    llm = owner.llm.model_copy(
+        update={"base_url": base_url, "model": model, "context_size": None, "draft_tokens": None}
+    )
     return Settings(llm=llm)
 
 

@@ -4,7 +4,8 @@ on a free GPU.
 Two backends know how to unload:
 
 - Ollama: `POST /api/generate {"model", "keep_alive": 0}`, then `GET /api/ps` until the model
-  is no longer listed;
+  is no longer listed. The model's variant (`<model>-asm`, see llm/variant.py) is unloaded too
+  when `/api/ps` lists it, and waited for;
 - llama-server in router mode: `POST /models/unload {"model"}`, then `GET /models` until the
   model's `status.value` is no longer loaded or loading.
 
@@ -20,12 +21,12 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
 
 import httpx
 
 from ..agent.models import NO_KEY, _is_ollama
-from ..llm.modelinfo import ollama_root
+from ..llm.modelinfo import ollama_root, same_model
+from ..llm.variant import variant_name
 
 POLL_S = 1.0
 _LOADED = {"loaded", "loading"}
@@ -50,19 +51,27 @@ async def list_models(client: httpx.AsyncClient, base_url: str, api_key: str = "
     return sorted({str(m["id"]) for m in data or [] if isinstance(m, dict) and m.get("id")})
 
 
-def _same(name: Any, model: str) -> bool:
-    name = str(name or "")
-    return name == model or name == f"{model}:latest" or f"{name}:latest" == model
-
-
-async def _ollama_loaded(client: httpx.AsyncClient, root: str, model: str, key: str) -> bool:
+async def _ollama_loaded(
+    client: httpx.AsyncClient, root: str, models: tuple[str, ...], key: str
+) -> set[str]:
+    """Which of `models` `/api/ps` lists."""
     response = await client.get(f"{root}/api/ps", headers=_headers(key))
     response.raise_for_status()
-    return any(
-        _same(m.get("name"), model) or _same(m.get("model"), model)
-        for m in response.json().get("models") or []
-        if isinstance(m, dict)
+    listed = [m for m in response.json().get("models") or [] if isinstance(m, dict)]
+    return {
+        model
+        for model in models
+        if any(
+            same_model(m.get("name"), model) or same_model(m.get("model"), model) for m in listed
+        )
+    }
+
+
+async def _ollama_evict(client: httpx.AsyncClient, root: str, model: str, key: str) -> None:
+    response = await client.post(
+        f"{root}/api/generate", json={"model": model, "keep_alive": 0}, headers=_headers(key)
     )
+    response.raise_for_status()
 
 
 async def _router_status(client: httpx.AsyncClient, root: str, model: str, key: str) -> str | None:
@@ -95,13 +104,13 @@ async def unload(
     what is being waited for, once per poll."""
     root = ollama_root(base_url)
     if _is_ollama(base_url):
-        response = await client.post(
-            f"{root}/api/generate",
-            json={"model": model, "keep_alive": 0},
-            headers=_headers(api_key),
-        )
-        response.raise_for_status()
-        while await _ollama_loaded(client, root, model, api_key):
+        variant = variant_name(model)
+        await _ollama_evict(client, root, model, api_key)
+        variant_sent = False
+        while loaded := await _ollama_loaded(client, root, (model, variant), api_key):
+            if variant in loaded and not variant_sent:
+                await _ollama_evict(client, root, variant, api_key)
+                variant_sent = True
             if waiting:
                 await waiting(f"waiting for Ollama to unload {model}")
             await asyncio.sleep(poll_s)

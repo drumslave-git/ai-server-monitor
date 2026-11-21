@@ -121,7 +121,7 @@ Two model settings, both any OpenAI-compatible endpoint:
   back once; written like that again it is stored with a note to pick another model. Nothing
   is ever run from text.
 - *Max output tokens* counts a thinking model's reasoning too: keep it at 4096 or more (default
-  16384). With Ollama also raise `OLLAMA_CONTEXT_LENGTH`, or long prompts are cut silently.
+  16384). With Ollama also set *Context size* (applied through a model variant `<model>-asm` that the app creates), or long prompts are cut silently.
 - A small local model (e.g. `gemma4:e4b` on Ollama) works as the worker; give the main model
   the best model you have, since it writes the summaries and talks to you.
 - Cloud models: tool results (process names, container names, log lines, file contents) leave
@@ -462,6 +462,8 @@ values a fresh install starts with.
 | `llm.api_key` | secret | empty | API key, if the endpoint needs one. |
 | `llm.model` | string | empty | Model name as the endpoint knows it, e.g. qwen2.5:14b or gpt-4o-mini. |
 | `llm.max_output_tokens` | integer (min 64) | `16384` | Maximum tokens per answer, counting a thinking model's reasoning too. Too low and a model that thinks long runs out before it writes the answer (shown as an error). |
+| `llm.context_size` | integer | empty | Context window in tokens (Ollama's num_ctx). Empty = the backend decides. On Ollama it is applied through a model variant named `&lt;model>-asm` that the app creates when you save and at start-up; on llama-server it is a launch parameter and cannot be applied here (the real n_ctx is shown read-only). |
+| `llm.draft_tokens` | integer | empty | How many tokens the draft model proposes per step of speculative decoding (Ollama's draft_num_predict). Empty = the backend decides. Ollama only: applied through the model variant `&lt;model>-asm` like the context size; on llama-server it is a launch parameter and cannot be applied here. |
 | `llm.reasoning_effort` | auto / none / low / medium / high | `auto` | How much a thinking model reasons before answering chat questions, sent as the API's reasoning_effort (left out from then on if the endpoint rejects it). auto = not sent, the model decides; none = no thinking (fast, shallower); low / medium / high = as the model supports. Short helper calls (chat titles, tests) always ask for none. |
 | `llm.temperature` | number or auto | `auto` | Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent, so the model's own default applies (for Ollama models it is shown above). |
 | `llm.top_p` | number or auto | `auto` | Nucleus sampling: only the most likely words that together cover this share of the probability are considered. auto = not sent, the model's own default applies. |
@@ -479,6 +481,8 @@ values a fresh install starts with.
 | `worker.api_key` | secret | empty | API key, if the endpoint needs one. |
 | `worker.model` | string | empty | Model name as the endpoint knows it, e.g. qwen2.5:14b or gpt-4o-mini. |
 | `worker.max_output_tokens` | integer (min 64) | `16384` | Maximum tokens per answer, counting a thinking model's reasoning too. Too low and a model that thinks long runs out before it writes the answer (shown as an error). |
+| `worker.context_size` | integer | empty | Context window in tokens (Ollama's num_ctx). Empty = the backend decides. On Ollama it is applied through a model variant named `&lt;model>-asm` that the app creates when you save and at start-up; on llama-server it is a launch parameter and cannot be applied here (the real n_ctx is shown read-only). |
+| `worker.draft_tokens` | integer | empty | How many tokens the draft model proposes per step of speculative decoding (Ollama's draft_num_predict). Empty = the backend decides. Ollama only: applied through the model variant `&lt;model>-asm` like the context size; on llama-server it is a launch parameter and cannot be applied here. |
 | `worker.reasoning_effort` | auto / none / low / medium / high | `auto` | How much a thinking model reasons before answering chat questions, sent as the API's reasoning_effort (left out from then on if the endpoint rejects it). auto = not sent, the model decides; none = no thinking (fast, shallower); low / medium / high = as the model supports. Short helper calls (chat titles, tests) always ask for none. |
 | `worker.temperature` | number or auto | `auto` | Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent, so the model's own default applies (for Ollama models it is shown above). |
 | `worker.top_p` | number or auto | `auto` | Nucleus sampling: only the most likely words that together cover this share of the probability are considered. auto = not sent, the model's own default applies. |

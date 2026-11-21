@@ -38,7 +38,8 @@ from .hardware import hardware as read_hardware
 from .jobs.api import router as jobs_router
 from .jobs.status import job_status
 from .llm.check import check_model
-from .llm.modelinfo import read_model_info
+from .llm.modelinfo import read_loaded, read_model_info
+from .llm.variant import VariantError, ensure_wanted, served_model, wants_variant
 from .mcp_client.api import router as mcp_router
 from .mcp_client.api import sort_tested
 from .mcp_client.oauth_api import router as mcp_oauth_router
@@ -276,6 +277,11 @@ def create_app(
             new = SettingsStore.apply_update(ctx.settings, body)
         except ValidationError as exc:
             raise _validation_error(exc) from exc
+        try:
+            await ensure_wanted(new, transport=llm_transport, strict=True)
+        except VariantError as exc:
+            detail = [{"loc": [exc.section, "model"], "msg": str(exc)}]
+            raise HTTPException(status_code=422, detail=detail) from exc
         await ctx.apply_settings(new)
         await ctx.mcp_settings_saved()
         return api_models.SettingsValues.model_validate({"values": ctx.settings.public_dict()})
@@ -308,8 +314,11 @@ def create_app(
         request: Request, body: JsonBody, profile: Literal["main", "worker"] = "main"
     ) -> api_models.ModelInfoResult:
         """What the model named in the given (possibly unsaved) LLM settings reports about
-        itself: its own sampling defaults, capabilities and context length. Ollama only;
-        anything else answers `available: false`.
+        itself: its own sampling defaults, capabilities and context length (Ollama only; anything
+        else answers `available: false`), and what the backend has loaded right now: `backend`
+        (ollama | llama-server | null), `served_model` (the name requests are sent to: the
+        `<model>-asm` variant when the context size or draft tokens are set on Ollama),
+        `variant`, and `loaded_context` (tokens; null when not loaded or not reported).
         `profile=worker` asks about the worker model as the agents would use it (endpoint and
         key of the main model when its own base URL is empty, the main model when it has no
         model)."""
@@ -323,9 +332,16 @@ def create_app(
         if profile == "worker":
             cfg = _effective_worker(ctx, cfg)
         info = await read_model_info(cfg, transport=llm_transport)
+        backend, loaded = await read_loaded(cfg, transport=llm_transport)
+        live = {
+            "backend": backend,
+            "served_model": served_model(cfg),
+            "loaded_context": loaded,
+            "variant": wants_variant(cfg),
+        }
         if info is None:
-            return api_models.ModelInfoResult(available=False)
-        return api_models.ModelInfoResult(available=True, **info.as_dict())
+            return api_models.ModelInfoResult(available=False, **live)
+        return api_models.ModelInfoResult(available=True, **info.as_dict(), **live)
 
     @app.post("/api/settings/test/{kind}")
     async def test_connection(
