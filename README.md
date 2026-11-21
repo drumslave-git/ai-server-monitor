@@ -932,6 +932,40 @@ Summaries are now queues (see [Jobs](#jobs)). On the first start the database is
   and the list beside the note above it. The sorter that places MCP tools in domains keeps a
   domain a note uses, and deleting a domain only unfiles its notes.
 
+### 0.12.0
+
+- **Benchmarks.** The new **Benchmarks** page (between *Memory* and *Logs*) rates the models of your backends
+  on 22 scenarios in categories, one model after another, unloading each before the next: hard checks first,
+  then a judge, a score per category and per scenario, and a speed measure (tokens per second, first token).
+  A model fits as main, worker or decision model when every category the role needs reaches the pass score
+  (**Settings → benchmarks**, 80 by default). Past runs are listed, a run can be stopped or deleted, and one
+  model's scenarios open with what happened in each (migration `0027`, API under `/api/benchmarks`). While a
+  run holds the models, scheduled jobs, manual runs, chat and Telegram wait, Pause and resume are off, and a
+  notice in the sidebar and on every page says so; the lock is released after the run, also after a crash.
+- **Emergency stop** next to Pause in the sidebar: it cancels every running job, chat answer and benchmark and
+  refuses everything new, in the web app and in Telegram, until you release it. In Telegram it is `/stop` and
+  `/release`.
+- **Every connection test sits under the fields it tests** (Settings: models, MCP servers, Outputs). For an MCP
+  server the test is the *Load tools* step of its setup.
+- **The chat shows the model's thinking.** While the model thinks, a rolling preview of about ten lines follows the
+  newest text; afterwards it stays as a closed fold on the answer, kept with the conversation (migration `0028`)
+  and never sent back to the model. The text the model writes before a tool call stays above that call, and every
+  tool call shows its arguments.
+- **A chat turn the model failed keeps its error.** It is stored with the conversation, so a reload and the history
+  show the same error line the live stream showed.
+- **`ask_owner` sent as a string gets a plain error** that says an array of question objects is expected, and the
+  tool description shows the array's shape, so the model calls again instead of giving up.
+- **A tool call on a run where the MCP server's tools were not listed yet no longer breaks the chat answer**
+  (`argument of type 'HttpSeen' is not iterable`), and a tool's read or write label is known as soon as the MCP
+  servers are connected.
+- **MCP sign-in** names Home Assistant's URL setting when the server sends invalid sign-in metadata.
+- **Layout fixes.** The MCP server card's tool pickers show their whole value, its remove button stays on the title
+  line on a phone, and a test's result stays beside its words. The sidebar's foot stays in view (the page list
+  scrolls above the gauges and the automation box), the box fits a 320 px phone, and the stop notice has a clear
+  red edge. On a phone the bottom bar no longer cuts its last labels ("benchmarks", "settings") or crowds
+  "dashboard" against the edge: it scrolls sideways and opens with the current page in view. Benchmark tables
+  show their column names and scroll inside their pane.
+
 ## Troubleshooting
 
 - **A job or a summary shows `error`** — open the run on the Jobs page: its error says why
