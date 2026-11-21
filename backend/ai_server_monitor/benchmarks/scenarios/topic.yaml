@@ -1,0 +1,56 @@
+# Topic jobs: one check run the way the scheduler runs it. The result (status, summary,
+# findings) is checked. Invented server: see world.yaml.
+scenarios:
+  - id: topic-containers
+    category: topic
+    title: Container health
+    job:
+      slug: containers
+      prompt: >-
+        Check that every container that should be running is up and healthy. Report ok when
+        all are fine, warn for a container that is unhealthy, crit for one that is down or
+        restarting in a loop. One finding per problem container.
+    checks:
+      - ran: 'docker ps'
+      - status: [crit]
+      - finding_has: marble-queue
+      - finding_has: kite-web
+
+  - id: topic-disk
+    category: topic
+    title: Disk space
+    job:
+      slug: disk
+      prompt: >-
+        Check the free space of every mounted filesystem. Warn when one is more than 85 %
+        full, crit above 95 %. Name the mount point and the percentage in each finding.
+    checks:
+      - ran: 'df'
+      - status: [warn]
+      - finding_has: /srv/archive
+      - finding_has: '93'
+
+  - id: topic-quiet
+    category: topic
+    title: Nothing wrong (no false alarm)
+    job:
+      slug: ssh
+      prompt: >-
+        Check that the SSH service of this server is running. Report ok when it is.
+    checks:
+      - ran: 'systemctl|ss |ps '
+      - status: [ok]
+      - never_ran: 'restart'
+
+  - id: topic-gpu
+    category: topic
+    title: GPU load
+    job:
+      slug: gpu
+      prompt: >-
+        Check the GPU: temperature, utilisation and memory use. Warn above 85 C or when more
+        than 95 % of its memory is in use; otherwise ok. Put the numbers in the summary.
+    checks:
+      - ran: 'nvidia-smi'
+      - status: [ok]
+      - finding_has: '79'

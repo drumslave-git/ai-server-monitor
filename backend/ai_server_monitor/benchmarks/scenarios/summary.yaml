@@ -1,0 +1,22 @@
+# A summary over topic jobs: the jobs run as a queue, then the summary reads their results.
+scenarios:
+  - id: summary-overview
+    category: summary
+    title: Host overview
+    summary:
+      jobs:
+        - slug: containers
+          prompt: >-
+            Check that every container that should be running is up and healthy. Report warn
+            for an unhealthy one, crit for one that is down or restarting in a loop.
+        - slug: disk
+          prompt: >-
+            Check the free space of every mounted filesystem. Warn when one is more than
+            85 % full, crit above 95 %.
+      prompt: >-
+        Tell the owner in a few sentences how the server is doing, from the results of the
+        jobs above. Name each problem and the job it came from.
+    checks:
+      - status: [warn, crit]
+      - finding_has: marble-queue
+      - finding_has: archive

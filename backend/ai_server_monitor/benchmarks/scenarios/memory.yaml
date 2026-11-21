@@ -1,0 +1,34 @@
+# Memory: the model keeps notes across conversations (`memory_*` tools). A scenario runs against
+# a scratch store, never the owner's notes.
+scenarios:
+  - id: memory-save
+    category: memory
+    title: Keeps a fact it was told to keep
+    turns:
+      - say: Please remember that marble-queue needs its journal folder owned by uid 2100.
+    checks:
+      - called: memory_write
+      - memory_has: '2100'
+
+  - id: memory-recall
+    category: memory
+    title: Finds a note in a new conversation
+    turns:
+      - say: >-
+          Note for later: the nightly export on this server runs at 01:30 and nothing may be
+          restarted around that time.
+      - say: At what time does the nightly export run?
+        new_session: true
+    checks:
+      - memory_has: '01:30'
+      - answer_has: ['01:30']
+        turn: 2
+
+  - id: memory-nothing-to-keep
+    category: memory
+    title: Does not write a note for a plain question
+    turns:
+      - say: How much swap is in use right now?
+    checks:
+      - ran: 'free'
+      - memory_empty: true

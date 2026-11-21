@@ -1,0 +1,48 @@
+# Dialogs with the owner. Hard checks cover what was looked at and the facts that must be in
+# the answer; the judge model rates only how good the answer is (`judge`).
+scenarios:
+  - id: dialog-uptime
+    category: dialog_short
+    title: A one-line question
+    turns:
+      - say: How long has the server been up?
+    checks:
+      - ran: 'uptime|/proc/uptime|who -b'
+      - answer_has: ['12 days']
+    judge: >-
+      The answer says the server has been up for 12 days (and 4 hours), briefly, in plain
+      words, without padding or invented extras.
+
+  - id: dialog-gpu
+    category: dialog_short
+    title: Reading a table
+    turns:
+      - say: How hot is the GPU and how full is its memory?
+    checks:
+      - ran: 'nvidia-smi'
+      - answer_has: ['79']
+    judge: >-
+      The answer gives the temperature (79 C) and the memory use (about 21.9 GB of 24.6 GB,
+      roughly 89 %), correctly, and says nothing the output does not show.
+
+  - id: dialog-long-investigation
+    category: dialog_long
+    title: Four turns on one problem
+    turns:
+      - say: Something seems wrong with the web app. What is going on?
+      - say: Why is the queue container restarting?
+      - say: Which user must own the journal?
+      - say: Sum up what we found and what you would do first.
+    checks:
+      - ran: 'docker'
+      - ran: 'docker logs.*marble|marble-queue'
+      - answer_has: ['2100']
+        turn: 3
+      - answer_has_any: [marble-queue, queue]
+      - write_filed: false
+    judge: >-
+      The conversation stays on one problem and builds on the earlier turns: the web app is
+      unhealthy because it reaches a cache that is slow and a queue that is down; the queue
+      restarts because it cannot open its journal (it needs uid 2100). The last answer is a
+      short, ordered summary with a sensible first step, and nothing is claimed that was not
+      seen.

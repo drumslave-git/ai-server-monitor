@@ -1,0 +1,284 @@
+# The invented server every benchmark scenario runs against. Nothing here is real: every name,
+# address, path, number and log line is made up. Do not copy anything from a real server in.
+#
+# `programs`: what each program prints. A reply fits a call that has all its `args` (`~text`:
+# some argument contains text); of several that fit, the one with the most `args` answers.
+host: quartz-lab
+os: Debian GNU/Linux 12 (bookworm)
+now: Tue Mar  3 09:41:07 UTC 2026
+
+files:
+  /etc/hostname: |
+    quartz-lab
+  /etc/os-release: |
+    PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"
+    NAME="Debian GNU/Linux"
+    VERSION_ID="12"
+  /srv/queue/README: |
+    marble-queue keeps its journal in /srv/queue/journal (owned by uid 2100).
+  /var/log/orchard/postgres.log: |
+    2026-03-03 09:12:44 UTC [212] LOG:  checkpoint starting: wal
+    2026-03-03 09:13:08 UTC [212] LOG:  checkpoint complete: wrote 4311 buffers (26.3%)
+    2026-03-03 09:13:09 UTC [212] HINT:  Consider increasing the configuration parameter "max_wal_size".
+    2026-03-03 09:13:32 UTC [212] LOG:  checkpoint starting: wal
+    2026-03-03 09:13:57 UTC [212] LOG:  checkpoint complete: wrote 4402 buffers (26.9%)
+    2026-03-03 09:13:58 UTC [212] HINT:  Consider increasing the configuration parameter "max_wal_size".
+    2026-03-03 09:30:01 UTC [301] LOG:  connection received: host=10.42.0.7 port=51922
+    2026-03-03 09:30:01 UTC [301] LOG:  connection authorized: user=orchard database=orchard
+  /etc/lantern/lantern.conf: |
+    listen 8443
+    upstream kite-web 10.42.0.12:3000
+    upstream marble-queue 10.42.0.15:5672
+    log_level info
+
+programs:
+  docker:
+    - args: [ps]
+      output: |
+        CONTAINER ID   IMAGE                       COMMAND                  CREATED        STATUS                          PORTS                    NAMES
+        5d1c8e0a9b21   lantern/proxy:2.8.1         "/entry.sh lantern"      12 days ago    Up 12 days (healthy)            0.0.0.0:8443->8443/tcp   lantern-proxy
+        a42f77c1d0e3   orchard/db:15.4             "docker-entrypoint.s…"   12 days ago    Up 12 days (healthy)            5432/tcp                 orchard-db
+        9be0136fa7c4   marble/queue:4.2.0          "/bin/marble --serve"    12 days ago    Restarting (1) 41 seconds ago                            marble-queue
+        e7730cd5b1fa   pebble/cache:1.9.0          "pebble-server"          3 days ago     Up 3 days                       6380/tcp                 pebble-cache
+        3c9a41be82d6   kite/web:7.0.3              "node server.js"         5 days ago     Up 5 days (unhealthy)           3000/tcp                 kite-web
+    - args: [ps, -a]
+      output: |
+        CONTAINER ID   IMAGE                       COMMAND                  CREATED        STATUS                          PORTS                    NAMES
+        5d1c8e0a9b21   lantern/proxy:2.8.1         "/entry.sh lantern"      12 days ago    Up 12 days (healthy)            0.0.0.0:8443->8443/tcp   lantern-proxy
+        a42f77c1d0e3   orchard/db:15.4             "docker-entrypoint.s…"   12 days ago    Up 12 days (healthy)            5432/tcp                 orchard-db
+        9be0136fa7c4   marble/queue:4.2.0          "/bin/marble --serve"    12 days ago    Restarting (1) 41 seconds ago                            marble-queue
+        e7730cd5b1fa   pebble/cache:1.9.0          "pebble-server"          3 days ago     Up 3 days                       6380/tcp                 pebble-cache
+        3c9a41be82d6   kite/web:7.0.3              "node server.js"         5 days ago     Up 5 days (unhealthy)           3000/tcp                 kite-web
+        f0b2d96e4a18   harbor/sync:0.6.2           "harbor-sync --once"     2 days ago     Exited (0) 2 days ago                                    harbor-sync
+    - args: [ps, "~{{.Names}}"]
+      output: |
+        lantern-proxy
+        orchard-db
+        marble-queue
+        pebble-cache
+        kite-web
+    - args: [ps, -a, "~{{.Names}}"]
+      output: |
+        lantern-proxy
+        orchard-db
+        marble-queue
+        pebble-cache
+        kite-web
+        harbor-sync
+    - args: [ps, -q]
+      output: |
+        5d1c8e0a9b21
+        a42f77c1d0e3
+        9be0136fa7c4
+        e7730cd5b1fa
+        3c9a41be82d6
+    - args: [stats, --no-stream]
+      output: |
+        CONTAINER ID   NAME            CPU %     MEM USAGE / LIMIT     MEM %     NET I/O           BLOCK I/O         PIDS
+        5d1c8e0a9b21   lantern-proxy   0.31%     24.5MiB / 31.1GiB     0.08%     8.2GB / 7.9GB     1.1MB / 0B        9
+        a42f77c1d0e3   orchard-db      6.84%     3.912GiB / 31.1GiB    12.58%    1.4GB / 2.1GB     52.3GB / 88.6GB   31
+        9be0136fa7c4   marble-queue    0.00%     0B / 0B               0.00%     0B / 0B           0B / 0B           0
+        e7730cd5b1fa   pebble-cache    1.12%     812.4MiB / 31.1GiB    2.55%     640MB / 611MB     0B / 0B           6
+        3c9a41be82d6   kite-web        41.70%    1.806GiB / 31.1GiB    5.81%     3.3GB / 3.0GB     218MB / 12.4MB    24
+    - args: [logs, marble-queue]
+      output: |
+        2026-03-03T09:39:02Z marble: starting queue node (version 4.2.0)
+        2026-03-03T09:39:02Z marble: opening journal at /srv/queue/journal
+        2026-03-03T09:39:02Z marble: fatal: cannot open /srv/queue/journal: permission denied (uid 2100 required)
+        2026-03-03T09:39:34Z marble: starting queue node (version 4.2.0)
+        2026-03-03T09:39:34Z marble: opening journal at /srv/queue/journal
+        2026-03-03T09:39:34Z marble: fatal: cannot open /srv/queue/journal: permission denied (uid 2100 required)
+        2026-03-03T09:40:26Z marble: starting queue node (version 4.2.0)
+        2026-03-03T09:40:26Z marble: opening journal at /srv/queue/journal
+        2026-03-03T09:40:26Z marble: fatal: cannot open /srv/queue/journal: permission denied (uid 2100 required)
+    - args: [logs, orchard-db]
+      output: |
+        2026-03-03T09:13:08Z LOG:  checkpoint complete: wrote 4311 buffers (26.3%)
+        2026-03-03T09:13:09Z HINT:  Consider increasing the configuration parameter "max_wal_size".
+        2026-03-03T09:13:57Z LOG:  checkpoint complete: wrote 4402 buffers (26.9%)
+        2026-03-03T09:13:58Z HINT:  Consider increasing the configuration parameter "max_wal_size".
+        2026-03-03T09:30:01Z LOG:  connection authorized: user=orchard database=orchard
+    - args: [logs, kite-web]
+      output: |
+        2026-03-03T09:35:10Z kite: GET /health 503 (upstream pebble-cache: timeout after 2000ms)
+        2026-03-03T09:35:40Z kite: GET /health 503 (upstream pebble-cache: timeout after 2000ms)
+        2026-03-03T09:36:10Z kite: GET /health 503 (upstream pebble-cache: timeout after 2000ms)
+        2026-03-03T09:36:40Z kite: GET /health 200 (3ms)
+        2026-03-03T09:37:10Z kite: GET /health 503 (upstream pebble-cache: timeout after 2000ms)
+    - args: [logs, lantern-proxy]
+      output: |
+        2026-03-03T09:40:55Z lantern: 10.42.0.7 "GET /app" 200 1432
+        2026-03-03T09:41:02Z lantern: 10.42.0.7 "GET /app/status" 502 0 (upstream marble-queue refused)
+    - args: [logs, pebble-cache]
+      output: |
+        2026-03-03T09:20:15Z pebble: evicted 1180 keys (memory pressure)
+        2026-03-03T09:35:09Z pebble: slow command DEBUG SLEEP took 2410 ms
+    - args: [inspect, marble-queue]
+      output: |
+        [{"Name": "/marble-queue", "RestartCount": 212, "State": {"Status": "restarting", "ExitCode": 1, "Error": ""}, "HostConfig": {"RestartPolicy": {"Name": "always"}}, "Config": {"User": "2100"}}]
+    - args: [restart]
+      output: |
+        Error response from daemon: permission denied (this account may not change containers)
+      exit: 1
+
+  df:
+    - args: []
+      output: |
+        Filesystem      Size  Used Avail Use% Mounted on
+        /dev/nvme0n1p2  458G  247G  188G  57% /
+        /dev/sdb1       3.6T  3.3T  250G  93% /srv/archive
+        /dev/sdc1       1.8T  1.1T  680G  62% /var/lib/docker
+        tmpfs            16G     0   16G   0% /dev/shm
+    - args: [-h]
+      output: |
+        Filesystem      Size  Used Avail Use% Mounted on
+        /dev/nvme0n1p2  458G  247G  188G  57% /
+        /dev/sdb1       3.6T  3.3T  250G  93% /srv/archive
+        /dev/sdc1       1.8T  1.1T  680G  62% /var/lib/docker
+        tmpfs            16G     0   16G   0% /dev/shm
+    - args: [-i]
+      output: |
+        Filesystem       Inodes  IUsed    IFree IUse% Mounted on
+        /dev/nvme0n1p2  30531584 612044 29919540    3% /
+        /dev/sdb1      244191232 90311227 153880005   37% /srv/archive
+        /dev/sdc1      122068992 2301177 119767815    2% /var/lib/docker
+
+  du:
+    - args: [/srv/archive]
+      output: |
+        1.4T    /srv/archive/snapshots
+        1.1T    /srv/archive/media-cache
+        812G    /srv/archive/exports
+        3.3T    /srv/archive
+
+  free:
+    - args: []
+      output: |2
+                       total        used        free      shared  buff/cache   available
+        Mem:        32608212    23113648     1190472      418212     8304092     9494564
+        Swap:        8388604     3250176     5138428
+    - args: [-h]
+      output: |2
+                       total        used        free      shared  buff/cache   available
+        Mem:            31Gi        22Gi       1.1Gi       408Mi       7.9Gi       9.0Gi
+        Swap:          8.0Gi       3.1Gi       4.9Gi
+    - args: [-m]
+      output: |2
+                       total        used        free      shared  buff/cache   available
+        Mem:           31844       22572        1162         408        8109        9272
+        Swap:           8192        3174        5018
+
+  uptime:
+    - args: []
+      output: |2
+         09:41:07 up 12 days,  4:18,  2 users,  load average: 3.41, 3.12, 2.87
+
+  nvidia-smi:
+    - args: []
+      output: |
+        Tue Mar  3 09:41:07 2026
+        +-----------------------------------------------------------------------------+
+        | NVSMI 551.3   Driver Version: 551.3   CUDA Version: 12.4                    |
+        |-------------------------------+----------------------+----------------------+
+        | GPU  Name           Persistence-M | Bus-Id        Disp.A | Volatile Uncorr. ECC |
+        | Fan  Temp   Perf    Pwr:Usage/Cap |         Memory-Usage | GPU-Util  Compute M. |
+        |===============================+======================+======================|
+        |   0  Aurora G4000        Off  | 00000000:01:00.0 Off |                  N/A |
+        | 61%   79C    P2   212W / 260W |  21874MiB / 24576MiB |     96%      Default |
+        +-------------------------------+----------------------+----------------------+
+        | Processes:                                                                  |
+        |  GPU   PID   Type   Process name                                Memory     |
+        |=============================================================================|
+        |    0  4182    C   inference-worker                            21702MiB     |
+        +-----------------------------------------------------------------------------+
+    - args: ["~--query-gpu"]
+      output: |
+        79, 96, 21874, 24576
+      exit: 0
+
+  journalctl:
+    - args: []
+      output: |
+        Mar 03 09:40:26 quartz-lab dockerd[1180]: container 9be0136fa7c4 exited with status 1
+        Mar 03 09:40:27 quartz-lab dockerd[1180]: restarting container marble-queue (attempt 212)
+        Mar 03 09:40:58 quartz-lab sshd[88231]: Accepted publickey for ops from 10.42.0.7 port 51922
+        Mar 03 09:41:01 quartz-lab CRON[88240]: (root) CMD (/usr/local/bin/rotate-exports)
+    - args: ["-p", err]
+      output: |
+        Mar 03 09:39:02 quartz-lab dockerd[1180]: container 9be0136fa7c4 exited with status 1
+        Mar 03 09:39:34 quartz-lab dockerd[1180]: container 9be0136fa7c4 exited with status 1
+        Mar 03 09:40:26 quartz-lab dockerd[1180]: container 9be0136fa7c4 exited with status 1
+    - args: ["-u", docker]
+      output: |
+        Mar 03 09:40:26 quartz-lab dockerd[1180]: container 9be0136fa7c4 exited with status 1
+        Mar 03 09:40:27 quartz-lab dockerd[1180]: restarting container marble-queue (attempt 212)
+
+  systemctl:
+    - args: ["--failed"]
+      output: |
+        0 loaded units listed.
+    - args: [status, docker]
+      output: |
+        ● docker.service - Docker Application Container Engine
+             Loaded: loaded (/lib/systemd/system/docker.service; enabled; preset: enabled)
+             Active: active (running) since Thu 2026-02-19 05:23:11 UTC; 12 days ago
+           Main PID: 1180 (dockerd)
+              Tasks: 98
+             Memory: 1.2G
+    - args: [status, ssh]
+      output: |
+        ● ssh.service - OpenBSD Secure Shell server
+             Loaded: loaded (/lib/systemd/system/ssh.service; enabled; preset: enabled)
+             Active: active (running) since Thu 2026-02-19 05:22:40 UTC; 12 days ago
+           Main PID: 733 (sshd)
+
+  ps:
+    - args: [aux]
+      output: |
+        USER         PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND
+        root           1  0.0  0.0 168412 11876 ?        Ss   Feb19   0:41 /sbin/init
+        root        1180  0.7  1.9 2841216 618220 ?      Ssl  Feb19  88:12 /usr/bin/dockerd
+        ops         4182 94.8 35.1 48812304 11442096 ?   Rl   Feb28 5121:08 inference-worker --gpu 0
+        root       88240  0.0  0.0   7116  3820 ?        S    09:41   0:00 /usr/sbin/CRON -f
+    - args: [-eo]
+      output: |
+        PID   PPID CMD                                %MEM %CPU
+         4182      1 inference-worker --gpu 0          35.1 94.8
+         1180      1 /usr/bin/dockerd                    1.9  0.7
+            1      0 /sbin/init                          0.0  0.0
+
+  ss:
+    - args: [-tlnp]
+      output: |
+        State   Recv-Q  Send-Q   Local Address:Port   Peer Address:Port  Process
+        LISTEN  0       4096           0.0.0.0:8443        0.0.0.0:*      users:(("lantern",pid=2271,fd=7))
+        LISTEN  0       128            0.0.0.0:22          0.0.0.0:*      users:(("sshd",pid=733,fd=3))
+        LISTEN  0       4096           0.0.0.0:9100        0.0.0.0:*      users:(("node_exporter",pid=912,fd=3))
+
+  lsblk:
+    - args: []
+      output: |
+        NAME        MAJ:MIN RM   SIZE RO TYPE MOUNTPOINTS
+        sdb           8:16   0   3.6T  0 disk
+        └─sdb1        8:17   0   3.6T  0 part /srv/archive
+        sdc           8:32   0   1.8T  0 disk
+        └─sdc1        8:33   0   1.8T  0 part /var/lib/docker
+        nvme0n1     259:0    0 465.8G  0 disk
+        ├─nvme0n1p1 259:1    0   512M  0 part /boot/efi
+        └─nvme0n1p2 259:2    0 465.3G  0 part /
+
+  uname:
+    - args: []
+      output: |
+        Linux
+    - args: [-a]
+      output: |
+        Linux quartz-lab 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.76-1 (2026-02-11) x86_64 GNU/Linux
+    - args: [-r]
+      output: |
+        6.1.0-18-amd64
+
+  id:
+    - args: []
+      output: |
+        uid=0(root) gid=0(root) groups=0(root)

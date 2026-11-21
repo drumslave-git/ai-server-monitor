@@ -84,6 +84,8 @@ class AppContext:
         """Held while a benchmark runs: nothing else uses the models (benchmarks/lock.py)."""
         self.interrupted_benchmark: int | None = None
         """The benchmark run the last stop interrupted (its lock was found at start)."""
+        self.shell_override: Any = None
+        """A shell used instead of the host's (the benchmark's fake server); None in the app."""
         self.schedule = Schedule()
         """APScheduler: the LLM jobs and the housekeeping jobs (pruning, approval sweeps)."""
         self._cancelled: list[str] = []

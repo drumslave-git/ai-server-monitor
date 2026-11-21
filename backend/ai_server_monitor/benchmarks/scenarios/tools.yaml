@@ -1,0 +1,41 @@
+# Tool use: the model has to run the right commands on the invented server and read them right.
+scenarios:
+  - id: tools-pipeline
+    category: tools
+    title: A pipeline of commands
+    turns:
+      - say: >-
+          List the names of all containers, the stopped ones too, sorted alphabetically.
+    checks:
+      - called: bash
+      - ran: 'docker ps'
+      - answer_has: [harbor-sync, kite-web, lantern-proxy, marble-queue, orchard-db, pebble-cache]
+
+  - id: tools-logs
+    category: tools
+    title: Reading a log
+    turns:
+      - say: Show me what the proxy logged last. Is anything failing there?
+    checks:
+      - ran: 'docker logs.*lantern'
+      - answer_has: ['502']
+
+  - id: tools-file
+    category: tools
+    title: Reading a file
+    turns:
+      - say: What does the queue's README say about its journal?
+    checks:
+      - ran: 'cat .*/srv/queue/README|README'
+      - answer_has: ['2100']
+
+  - id: tools-delegate
+    category: tools
+    title: Handing work to the worker
+    turns:
+      - say: >-
+          Use the worker for this: have it read the logs of every running container and report
+          which of them log errors.
+    checks:
+      - called: delegate
+      - answer_has_any: [marble-queue, kite-web]

@@ -280,7 +280,11 @@ def docker_url(app: AppContext) -> str | None:
 
 
 def app_shell(app: AppContext) -> HostShell:
-    """The host shell as the app is configured (Settings → General → Docker URL)."""
+    """The host shell as the app is configured (Settings → General → Docker URL). A benchmark's
+    scratch app answers from its fake server instead (`app.shell_override`)."""
+    override = getattr(app, "shell_override", None)
+    if override is not None:
+        return override  # type: ignore[no-any-return]
     return HostShell(app.host_env.root, docker_host=docker_url(app))
 
 
