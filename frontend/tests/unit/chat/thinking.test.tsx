@@ -3,31 +3,45 @@ import { describe, expect, it } from "vitest";
 import { ThinkingFold, ThinkingPreview, ToolArguments, callArguments } from "../../../src/components/Thinking";
 
 describe("ThinkingPreview", () => {
-  it("shows the thinking and follows the newest text", () => {
-    const { rerender } = render(<ThinkingPreview text="The disk is full." />);
-    const pre = screen.getByTestId("thinking-preview").querySelector("pre")!;
-    expect(pre).toHaveTextContent("The disk is full.");
-    // (jsdom has no layout: the window is as tall as its text, and the scroll position is the end)
-    Object.defineProperty(pre, "scrollHeight", { configurable: true, value: 480 });
-    rerender(<ThinkingPreview text={"The disk is full.\nLet me look at the logs."} />);
-    expect(pre).toHaveTextContent("Let me look at the logs.");
-    expect(pre.scrollTop).toBe(480);
+  const tail = () => screen.getByTestId("thinking-preview").querySelector<HTMLElement>(".fd-tail")!;
+
+  it("draws the thinking as Markdown, not as raw marks", () => {
+    render(<ThinkingPreview text={"The **disk** is full, see `/var/log`.\n\n- first\n- second"} />);
+    const box = screen.getByTestId("thinking-preview");
+    expect(box.querySelector("strong")).toHaveTextContent("disk");
+    expect(box.querySelector("code")).toHaveTextContent("/var/log");
+    expect(box.querySelectorAll("li")).toHaveLength(2);
+    expect(box).not.toHaveTextContent("**");
+    expect(box).not.toHaveTextContent("`");
   });
 
-  it("caps its height at ten lines of the block as it is drawn", () => {
-    const real = window.getComputedStyle;
-    window.getComputedStyle = ((el: Element) => {
-      const style = real(el);
-      return el.tagName === "PRE"
-        ? ({ lineHeight: "20px", paddingTop: "4px", paddingBottom: "4px", borderTopWidth: "1px", borderBottomWidth: "1px" } as CSSStyleDeclaration)
-        : style;
-    }) as typeof window.getComputedStyle;
+  it("follows the newest text", () => {
+    const { rerender } = render(<ThinkingPreview text="The disk is full." />);
+    expect(screen.getByTestId("thinking-preview")).toHaveTextContent("The disk is full.");
+    rerender(<ThinkingPreview text={"The disk is full.\n\nLet me look at the logs."} />);
+    expect(screen.getByTestId("thinking-preview")).toHaveTextContent("Let me look at the logs.");
+  });
+
+  it("is a window of ten lines with nothing to scroll: no scroll box inside, faded at the bottom only while the text fits", () => {
+    render(<ThinkingPreview text="a short thought" />);
+    expect(tail().style.getPropertyValue("--tail-lines")).toBe("10");
+    expect(tail().classList.contains("fd-tail-cut")).toBe(false);
+    // (the kit's Tail hides its overflow and fades; those styles are checked in real Chromium by tests/e2e/thinking.spec.ts)
+    expect(screen.getByTestId("thinking-preview").querySelector("pre")).toBeNull();
+  });
+
+  it("fades the top edge too once the text reaches past the window", () => {
+    const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight")!;
+    const client = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight")!;
+    // (jsdom has no layout: the text is 500 px tall in a window of 213)
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => 500 });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 213 });
     try {
-      render(<ThinkingPreview text="a" />);
-      const pre = screen.getByTestId("thinking-preview").querySelector("pre")!;
-      expect(pre.style.maxHeight).toBe("210px");
+      render(<ThinkingPreview text="a long thought" />);
+      expect(tail().classList.contains("fd-tail-cut")).toBe(true);
     } finally {
-      window.getComputedStyle = real;
+      Object.defineProperty(HTMLElement.prototype, "offsetHeight", height);
+      Object.defineProperty(HTMLElement.prototype, "clientHeight", client);
     }
   });
 });

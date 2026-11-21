@@ -1,37 +1,17 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import { Code, Fold } from "../kit";
+import { Code, Fold, Tail } from "../kit";
+import { RunnableMarkdown } from "./RunnableMarkdown";
 
 /** The owner's number: the live preview of the model's thinking is about this many lines tall. */
 export const PREVIEW_LINES = 10;
 
-/** The reasoning the model streams before it answers, while it streams: a window of
- *  PREVIEW_LINES lines that follows the newest text. */
+/** The reasoning the model streams before it answers, while it streams: its Markdown in a window of
+ *  PREVIEW_LINES lines that shows the newest text, with no scrollbar and faded edges (kit `Tail`). */
 export function ThinkingPreview({ text }: { text: string }) {
-  const box = useRef<HTMLDivElement>(null);
-  const [height, setHeight] = useState<number>();
-  const pre = () => box.current?.querySelector("pre") ?? null;
-
-  // The height of PREVIEW_LINES lines of the Code block as it is drawn (padding and border included).
-  useLayoutEffect(() => {
-    const el = pre();
-    if (!el) return;
-    const css = getComputedStyle(el);
-    const line = parseFloat(css.lineHeight);
-    if (Number.isNaN(line)) return;
-    const frame = [css.paddingTop, css.paddingBottom, css.borderTopWidth, css.borderBottomWidth].reduce((sum, v) => sum + (parseFloat(v) || 0), 0);
-    setHeight(Math.round(line * PREVIEW_LINES + frame));
-  }, []);
-
-  useLayoutEffect(() => {
-    const el = pre();
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [text, height]);
-
   return (
-    <div ref={box} data-testid="thinking-preview">
-      <Code wrap maxHeight={height}>
-        {text}
-      </Code>
+    <div data-testid="thinking-preview">
+      <Tail lines={PREVIEW_LINES}>
+        <RunnableMarkdown text={text} />
+      </Tail>
     </div>
   );
 }

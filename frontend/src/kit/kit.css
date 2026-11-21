@@ -443,6 +443,13 @@ a.fd-seg-item { display: inline-flex; align-items: center; justify-content: cent
 /* A vertical stack with the panel gap */
 .fd-col { min-width: 0; display: flex; flex-direction: column; gap: var(--space-4); }
 
+/* Tail: a window of --tail-lines lines onto the end of a growing text. Nothing scrolls (overflow hidden); the content
+   stands at the bottom, so what does not fit is cut at the top. The frame (8px and 1px) matches a Code block. The bottom
+   edge fades out, the top edge too once the content is cut (.fd-tail-cut: set by the component). */
+.fd-tail { --fade: 2lh; display: flex; flex-direction: column; justify-content: flex-end; min-width: 0; overflow: hidden; max-height: calc(var(--tail-lines) * 1lh + 2 * var(--space-2) + 2px); font: 400 0.9286rem/1.5 var(--font-sans); color: var(--dim); mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade)), transparent); }
+.fd-tail-cut { mask-image: linear-gradient(to bottom, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent); }
+.fd-tail-body { flex: none; min-width: 0; padding-block: calc(var(--space-2) + 1px); }
+
 /* Code that scrolls inside a height limit */
 .fd-code-scroll { overflow: auto; }
 

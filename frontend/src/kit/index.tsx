@@ -1726,6 +1726,26 @@ export function Code({
   );
 }
 
+/** A window of at most `lines` lines onto the end of what is in it (a text that is still being written): it
+ *  grows with its content up to that height, then shows the newest part and cuts the older. It has no
+ *  scrollbar and does not scroll by wheel or touch. Its bottom edge fades out; its top edge fades out too
+ *  once the content reaches past it (a short content is not faded). */
+export function Tail({ lines, children }: { lines: number; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [cut, setCut] = useState(false);
+  // (after every render: the content changes with its children)
+  useLayoutEffect(() => {
+    const el = box.current;
+    const body = el?.firstElementChild as HTMLElement | null | undefined;
+    if (el && body) setCut(body.offsetHeight > el.clientHeight);
+  });
+  return (
+    <div ref={box} className={cx("fd-tail", cut && "fd-tail-cut")} style={{ "--tail-lines": lines } as CSSProperties}>
+      <div className="fd-tail-body">{children}</div>
+    </div>
+  );
+}
+
 /** A shell command with its buttons (action: small IconButtons) at the right end of its first line; the
  *  code wraps before them. */
 export function Command({ comment, wrap, action, children, ...where }: { comment?: ReactNode; wrap?: boolean; action?: ReactNode; children: ReactNode } & Place) {

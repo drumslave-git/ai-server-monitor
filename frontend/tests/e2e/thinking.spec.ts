@@ -1,5 +1,5 @@
 // The model's thinking in the chat, in real Chromium at the width of each project and in both colour schemes: the
-// rolling preview is about ten lines tall and follows the newest text, the closed fold and the open fold stay inside
+// rolling preview is about ten lines tall, shows the newest text without a scrollbar and fades at its edges, the closed fold and the open fold stay inside
 // the pane, the narration reads as text above its tool, and the arguments of a tool call wrap inside the pane.
 import { http, HttpResponse } from "msw";
 import type { Locator, Page } from "@playwright/test";
@@ -39,25 +39,47 @@ async function expectInside(page: Page, what: Locator) {
 }
 
 test.describe("Chat, thinking", () => {
-  test("the preview is ten lines tall at most and follows the newest text", async ({ page, network }) => {
+  test("the preview is ten lines tall at most, has no scrollbar, fades at its edges and shows the newest text", async ({ page, network }) => {
     // (the stream ends without `done`: the turn stays as it was while the model thinks)
-    network.use(http.post("/api/chat", () => sseResponse([["session", { session_id: "s-think" }], ["thinking", { text: LONG_THOUGHT, step: 1 }]])));
+    const thought = Array.from({ length: 40 }, (_, i) => `${i + 1}. **Step ${i + 1}**: ${LINE} See \`/var/log\`.`).join("\n\n");
+    network.use(http.post("/api/chat", () => sseResponse([["session", { session_id: "s-think" }], ["thinking", { text: thought, step: 1 }]])));
     await page.goto("/#/chat/new");
     await page.getByRole("textbox", { name: "Message" }).fill("why is the disk full?");
     await page.getByRole("textbox", { name: "Message" }).press("Enter");
     const preview = page.getByTestId("thinking-preview");
     await expect(preview).toBeVisible();
-    const pre = preview.locator("pre");
-    const { line, frame, box } = await pre.evaluate((el) => {
+    const tail = preview.locator(".fd-tail");
+    await expect(tail).toHaveClass(/fd-tail-cut/);
+    const { line, box, overflow, bar, mask, top } = await tail.evaluate((node) => {
+      const el = node as HTMLElement;
       const css = getComputedStyle(el);
-      const sum = [css.paddingTop, css.paddingBottom, css.borderTopWidth, css.borderBottomWidth].reduce((n, v) => n + (parseFloat(v) || 0), 0);
-      return { line: parseFloat(css.lineHeight), frame: sum, box: el.getBoundingClientRect().height };
+      return {
+        line: parseFloat(css.lineHeight),
+        box: el.getBoundingClientRect().height,
+        overflow: [css.overflowX, css.overflowY],
+        bar: el.offsetWidth - el.clientWidth,
+        mask: css.maskImage || css.webkitMaskImage,
+        top: el.scrollTop,
+      };
     });
-    // ten lines of text, the frame of the block (padding and border) on top
-    expect(Math.abs(box - (line * 10 + frame)), "ten lines tall").toBeLessThanOrEqual(1);
-    // it shows the end of the text: scrolled down, its last line is in view
-    const atEnd = await pre.evaluate((el) => Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 1);
-    expect(atEnd, "scrolled to the newest text").toBe(true);
+    // ten lines of text and the frame of a code block (8 px padding and 1 px border at both ends): the height the preview always had
+    expect(Math.abs(box - (line * 10 + 18)), "ten lines tall").toBeLessThanOrEqual(1);
+    expect(overflow, "nothing scrolls").toEqual(["hidden", "hidden"]);
+    expect(bar, "no scrollbar takes room").toBe(0);
+    expect(mask, "faded at top and bottom").toContain("linear-gradient");
+    expect(top).toBe(0);
+    // the wheel does not move it
+    await tail.hover();
+    await page.mouse.wheel(0, -400);
+    expect(await tail.evaluate((el) => el.scrollTop), "does not scroll by wheel").toBe(0);
+    // Markdown is drawn, and the newest text is the one in view (the last step stands inside the window, at its bottom)
+    await expect(tail.locator("strong").first()).toBeVisible();
+    await expect(tail).not.toContainText("**");
+    const last = tail.locator("p").last();
+    await expect(last).toContainText("Step 40");
+    const [t, l] = await Promise.all([tail.boundingBox(), last.boundingBox()]);
+    expect(l!.y, "the newest text starts inside the window").toBeGreaterThanOrEqual(t!.y);
+    expect(l!.y + l!.height, "and ends at its bottom").toBeLessThanOrEqual(t!.y + t!.height);
     await expectInside(page, preview);
     await expectNoSidewaysScroll(page);
   });
