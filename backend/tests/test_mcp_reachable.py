@@ -5,6 +5,7 @@ through `get_tools` yet must not break the chat's `kind` label."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from pathlib import Path
 
 import httpx2
@@ -12,7 +13,9 @@ import pytest
 from pydantic_ai.tools import ToolDefinition
 
 from ai_server_monitor.config import McpServerSettings
+from ai_server_monitor.mcp_client import McpServers
 from ai_server_monitor.mcp_client.toolsets import HttpSeen, McpRun, Reachable, def_kind, kind_of
+from ai_server_monitor.mcp_client.turn import connect
 
 from .mcp_fake import FakeMcp
 from .test_mcp_chat import McpLLM, ask, call, say, settings_for, start_app
@@ -149,3 +152,15 @@ async def test_a_resumed_run_that_calls_a_deferred_tool_without_loading_it(
                 break
             await asyncio.sleep(0.02)
         assert history[-1]["content"] == "All done."
+
+
+async def test_kind_after_connect_only_knows_a_write_tool(tmp_path: Path, fake: FakeMcp) -> None:
+    """`connect()` lists the tools; `kind()` is right from then on, with no `get_tools` call."""
+    settings = settings_for(fake.url)
+    async for app in start_app(tmp_path, McpLLM(), settings):
+        mcp = McpServers(settings.mcp).run("test")
+        assert mcp.kind("home_set_heating") is None
+        async with contextlib.AsyncExitStack() as stack:
+            await connect(mcp, stack, app.domains, None)
+            assert mcp.kind("home_set_heating") == "write"
+            assert mcp.kind("home_get_temperature") == "read"

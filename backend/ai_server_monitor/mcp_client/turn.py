@@ -20,6 +20,7 @@ from typing import Any, Literal
 from pydantic_ai import Agent
 from pydantic_ai.capabilities import AbstractCapability, Toolset
 from pydantic_ai.models import Model
+from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, CombinedToolset
 
 from ..agent.models import helper_output
@@ -102,7 +103,20 @@ async def connect(
         assert reach.cfg is not None
         if reach.down is None:
             try:
-                tools = listed(await reach.wrapped.list_tools())  # type: ignore[attr-defined]
+                raw = await reach.wrapped.list_tools()  # type: ignore[attr-defined]
+                tools = listed(raw)
+                # (what `kind()` needs, before the agent's own `get_tools` has run)
+                reach.tools = {
+                    t.name: ToolDefinition(
+                        name=t.name,
+                        metadata={
+                            "annotations": t.annotations.model_dump(by_alias=True)
+                            if t.annotations
+                            else {}
+                        },
+                    )
+                    for t in raw
+                }
             except Exception as exc:
                 reach.down = failure_text(exc, reach.cfg, reach.seen)
         if reach.down is not None:
