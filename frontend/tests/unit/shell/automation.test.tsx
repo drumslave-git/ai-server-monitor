@@ -9,8 +9,8 @@ import { FakeEventSource, installFakeEventSource } from "./fake-event-source";
 
 installFakeEventSource();
 
-const running: AutomationState = { paused: false, since: null, by: null, queued_actions: 0, benchmark: { active: false, run_id: null, since: null } };
-const paused = (over: Partial<AutomationState> = {}): AutomationState => ({ paused: true, since: Date.now() / 1000 - 600, by: "ui", queued_actions: 0, benchmark: running.benchmark, ...over });
+const running: AutomationState = { paused: false, since: null, by: null, queued_actions: 0, benchmark: { active: false, run_id: null, since: null }, emergency: { active: false, since: null, by: null } };
+const paused = (over: Partial<AutomationState> = {}): AutomationState => ({ paused: true, since: Date.now() / 1000 - 600, by: "ui", queued_actions: 0, benchmark: running.benchmark, emergency: running.emergency, ...over });
 
 /** The real wait: the timers of a test may be fake, the answers of the mock server are not. */
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));

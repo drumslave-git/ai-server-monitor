@@ -4,7 +4,7 @@ import type { ApiResponse } from "../types";
 
 export const info: ApiResponse<"/api/info"> = { version: "9.9.9", commit: "abc1234" };
 
-export const automationRunning = { paused: false, since: null, by: null, queued_actions: 0, benchmark: { active: false, run_id: null, since: null } };
+export const automationRunning = { paused: false, since: null, by: null, queued_actions: 0, benchmark: { active: false, run_id: null, since: null }, emergency: { active: false, since: null, by: null } };
 
 export const hardware: ApiResponse<"/api/hardware"> = {
   cpu_percent: 12.4,

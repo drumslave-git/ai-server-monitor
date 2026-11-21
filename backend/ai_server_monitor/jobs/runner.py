@@ -247,6 +247,9 @@ class JobRunner:
         self._slots = asyncio.Semaphore(self._limit)
         self._running: set[asyncio.Task[Any]] = set()
         self._background: set[asyncio.Task[Any]] = set()
+        self._every: set[asyncio.Task[Any]] = set()
+        """Every run's task (run and start), whatever the trigger: what the emergency stop
+        cancels. `_running` (the scheduled ones) is what the pause switch cancels."""
 
     def apply_settings(self, settings: Settings) -> None:
         """New settings: a new limit of concurrent runs (runs holding the old one finish)."""
@@ -259,13 +262,20 @@ class JobRunner:
     async def run(self, slug: str, trigger: Trigger) -> dict[str, Any]:
         """Run `slug` now and wait for it; returns the finished run. BenchmarkRunning: a
         benchmark holds the models."""
-        self.app.benchmark_lock.guard()
+        self.app.guard()
         job = await self.store.require(slug)
         run_id = await self._open(job, trigger)
         task = asyncio.create_task(self._execute(job, run_id, trigger), name=f"job:{slug}")
+        self._track(task, self._every)
         try:
             await asyncio.shield(task)
         except asyncio.CancelledError:
+            me = asyncio.current_task()
+            if trigger != "schedule" and task.done() and (me is None or not me.cancelling()):
+                # The run itself was cancelled (the emergency stop), not the requester: the
+                # run is stored as error, which is what the caller gets. (The scheduler
+                # keeps the CancelledError: it marks its job "cancelled".)
+                return await self.store.get_run(run_id) or {"id": run_id}
             task.cancel("the requester went away")
             raise
         return await self.store.get_run(run_id) or {"id": run_id}
@@ -273,13 +283,30 @@ class JobRunner:
     async def start(self, slug: str, trigger: Trigger) -> int:
         """Run `slug` in the background; returns the run id at once. BenchmarkRunning: a
         benchmark holds the models."""
-        self.app.benchmark_lock.guard()
+        self.app.guard()
         job = await self.store.require(slug)
         run_id = await self._open(job, trigger)
         task = asyncio.create_task(self._execute(job, run_id, trigger), name=f"job:{slug}")
-        self._background.add(task)
-        task.add_done_callback(self._background.discard)
+        self._track(task, self._background, self._every)
         return run_id
+
+    @staticmethod
+    def _track(task: asyncio.Task[Any], *sets: set[asyncio.Task[Any]]) -> None:
+        for tasks in sets:
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+
+    async def cancel_every(self, reason: str) -> list[str]:
+        """Cancel every run in flight, whoever started it (scheduled, run now, the model's
+        `run_job`, Telegram); they are stored as error with `reason`. The emergency stop."""
+        tasks = [t for t in self._every if not t.done()]
+        names = [t.get_name() for t in tasks]
+        for task in tasks:
+            task.cancel(reason)
+        for task in tasks:
+            with contextlib.suppress(BaseException):
+                await task
+        return names
 
     async def cancel_all(self, reason: str) -> list[str]:
         """Cancel the scheduled runs in flight (the pause switch); they are stored as error.

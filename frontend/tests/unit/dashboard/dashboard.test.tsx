@@ -258,7 +258,7 @@ describe("jobs on the clock", () => {
 
   it("shows 'schedule paused' instead of the next runs while automation is paused", async () => {
     serve();
-    server.use(http.get("/api/automation", () => HttpResponse.json({ paused: true, since: nowSeconds() - 60, by: "ui", queued_actions: 0 })));
+    server.use(http.get("/api/automation", () => HttpResponse.json({ paused: true, since: nowSeconds() - 60, by: "ui", queued_actions: 0, emergency: { active: false, since: null, by: null } })));
     renderDashboard();
     const section = await card();
     await waitFor(() => expect(section).toHaveTextContent("schedule paused"));

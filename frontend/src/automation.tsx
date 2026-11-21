@@ -1,8 +1,8 @@
-// The global "pause automation" switch: shared state, the switch in the rail, the notice shown
-// while paused, and the hook.
+// The global "pause automation" switch and the emergency stop: shared state, the controls in the rail,
+// the notices shown while paused or stopped, and the hook.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "./api";
-import { Button, ErrorText, LinkButton, Notice, Status } from "./kit";
+import { Button, Confirm, ErrorText, LinkButton, Notice, Status } from "./kit";
 import { useStream } from "./live";
 
 export type AutomationState = {
@@ -14,11 +14,22 @@ export type AutomationState = {
   queued_actions: number;
   /** A benchmark run holds the lock: jobs, chat and Telegram wait, and pause and resume are refused. */
   benchmark: { active: boolean; run_id: number | null; since: number | null };
+  /** The emergency stop: while on, nothing runs on its own or on request, and what runs is cancelled. */
+  emergency: { active: boolean; since: number | null; by: string | null };
 };
 
-type Value = { state: AutomationState | null; busy: boolean; error: string | null; pause: () => void; resume: () => void };
+type Value = {
+  state: AutomationState | null;
+  busy: boolean;
+  error: string | null;
+  pause: () => void;
+  resume: () => void;
+  stop: () => void;
+  release: () => void;
+};
 
-const Ctx = createContext<Value>({ state: null, busy: false, error: null, pause: () => undefined, resume: () => undefined });
+const none = () => undefined;
+const Ctx = createContext<Value>({ state: null, busy: false, error: null, pause: none, resume: none, stop: none, release: none });
 
 export function AutomationProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AutomationState | null>(null);
@@ -40,11 +51,11 @@ export function AutomationProvider({ children }: { children: ReactNode }) {
   }, [load]);
   useStream(["automation", "approval", "action"], () => void load());
 
-  const change = useCallback(async (what: "pause" | "resume") => {
+  const change = useCallback(async (what: "automation/pause" | "automation/resume" | "emergency/stop" | "emergency/release") => {
     setBusy(true);
     setError(null);
     try {
-      setState(await api.post<AutomationState>(`/api/automation/${what}`, {}));
+      setState(await api.post<AutomationState>(`/api/${what}`, {}));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -53,13 +64,27 @@ export function AutomationProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<Value>(
-    () => ({ state, busy, error, pause: () => void change("pause"), resume: () => void change("resume") }),
+    () => ({
+      state,
+      busy,
+      error,
+      pause: () => void change("automation/pause"),
+      resume: () => void change("automation/resume"),
+      stop: () => void change("emergency/stop"),
+      release: () => void change("emergency/release"),
+    }),
     [state, busy, error, change],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
 export const useAutomation = () => useContext(Ctx);
+
+/** Why the buttons that start something are off while the emergency stop is on. */
+export const STOPPED_REASON = "Emergency stop is on: nothing runs until it is released.";
+
+/** True while the emergency stop is on: the places that start a run, a chat turn or an answer disable themselves. */
+export const useStopped = () => useAutomation().state?.emergency.active === true;
 
 /** "17:42", with the day when it was not today. */
 export function sinceText(ts: number): string {
@@ -70,8 +95,10 @@ export function sinceText(ts: number): string {
 
 /** At the foot of the rail on every page: whether automation runs, and the button that stops or resumes it. */
 export function AutomationSwitch() {
-  const { state, busy, pause, resume } = useAutomation();
+  const { state, busy, pause, resume, stop, release } = useAutomation();
+  const [asking, setAsking] = useState(false);
   if (!state) return null;
+  const stopped = state.emergency.active === true;
   return (
     <>
       <Status tone={state.paused ? "warn" : "ok"} plain>
@@ -86,14 +113,47 @@ export function AutomationSwitch() {
           pause automation
         </Button>
       )}
+      <Status tone={stopped ? "crit" : "off"} plain>
+        {stopped ? "emergency stop on" : "emergency stop off"}
+      </Status>
+      {stopped ? (
+        <Button block disabled={busy} onClick={release}>
+          release stop
+        </Button>
+      ) : (
+        <Button block variant="danger" disabled={busy} onClick={() => setAsking(true)} title="Cancel everything that runs and refuse everything new">
+          emergency stop
+        </Button>
+      )}
+      {asking && (
+        <Confirm title="Stop everything?" confirm="stop" onConfirm={stop} onClose={() => setAsking(false)}>
+          Every running job, chat answer and benchmark is cancelled, and nothing runs, answers or is approved, in the web app and in Telegram, until you release the stop.
+        </Confirm>
+      )}
     </>
   );
 }
 
 /** On top of every page while automation is paused: what is stopped, and the way back. */
 export function AutomationNotice() {
-  const { state, busy, error, resume } = useAutomation();
+  const { state, busy, error, resume, release } = useAutomation();
   if (!state) return null;
+  if (state.emergency.active) {
+    return (
+      <Notice
+        tone="crit"
+        title={`Emergency stop on${state.emergency.since ? ` since ${sinceText(state.emergency.since)}` : ""}`}
+        action={
+          <Button variant="primary" disabled={busy} onClick={release}>
+            release
+          </Button>
+        }
+      >
+        Nothing runs: no scheduled or manual job runs, no chat answers, no approvals, no Telegram replies. Running jobs, chat answers and benchmarks were cancelled.
+        {error && <ErrorText>{error}</ErrorText>}
+      </Notice>
+    );
+  }
   if (state.benchmark.active) {
     return (
       <Notice

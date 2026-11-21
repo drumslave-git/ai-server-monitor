@@ -113,7 +113,7 @@ describe("ApprovalsPage: waiting approvals", () => {
   });
 
   it("says the queued items wait for the resume while automation is paused", async () => {
-    server.use(http.get("/api/automation", () => HttpResponse.json({ paused: true, since: 1_800_000_000, by: "ui", queued_actions: 2 })));
+    server.use(http.get("/api/automation", () => HttpResponse.json({ paused: true, since: 1_800_000_000, by: "ui", queued_actions: 2, emergency: { active: false, since: null, by: null } })));
     renderPage();
     await screen.findByRole("article", { name: queuedBatch.title });
     await waitFor(() => expect(card(queuedBatch.title).getByText("approved; waiting because automation is paused, it runs after the resume")).toBeInTheDocument());

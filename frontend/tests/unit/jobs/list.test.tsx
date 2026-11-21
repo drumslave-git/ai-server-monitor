@@ -301,7 +301,7 @@ describe("jobs", () => {
 
   it("says 'paused' instead of the next run of an enabled job while automation is paused", async () => {
     serve();
-    server.use(http.get("/api/automation", () => HttpResponse.json({ paused: true, since: nowSeconds() - 60, by: "ui", queued_actions: 0 })));
+    server.use(http.get("/api/automation", () => HttpResponse.json({ paused: true, since: nowSeconds() - 60, by: "ui", queued_actions: 0, emergency: { active: false, since: null, by: null } })));
     renderList();
     await loaded();
     await waitFor(() => expect(rowOf(jobsTable(), /Fresh check/)).toHaveTextContent("paused"));

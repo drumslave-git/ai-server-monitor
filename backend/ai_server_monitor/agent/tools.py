@@ -29,6 +29,13 @@ DELEGATE_DESCRIPTION = (
 )
 
 
+def _guarded(guard: Callable[[], None]) -> None:
+    try:
+        guard()
+    except RuntimeError as exc:
+        raise ToolError(str(exc)) from None
+
+
 def bash_tool(
     shell: HostShell,
     *,
@@ -36,8 +43,14 @@ def bash_tool(
     max_timeout_s: float,
     max_chars: int,
     audit: Audit | None = None,
+    guard: Callable[[], None] | None = None,
 ) -> AgentTool:
+    """`guard`: called before every command; what it raises (the emergency stop) is the
+    tool's error, so the model reads that nothing ran."""
+
     async def handler(args: dict[str, Any]) -> str:
+        if guard is not None:
+            _guarded(guard)
         command = args.get("command")
         if not isinstance(command, str) or not command.strip():
             raise ToolError("bash needs `command`: the script to run")
@@ -205,6 +218,7 @@ def bash_write_tool(app: AppContext, source: str, run_key: str) -> AgentTool:
     from ..actions.host_command import ACTION_NAME
 
     async def handler(args: dict[str, Any]) -> Any:
+        _guarded(app.guard_emergency)
         command = str(args.get("command") or "").strip()
         reason = str(args.get("reason") or "").strip()
         if not command:
@@ -309,6 +323,7 @@ def app_bash(
         max_timeout_s=chat.tool_timeout.total_seconds(),
         max_chars=max(chat.max_tool_result_chars - 400, 400),
         audit=audit if audit_session is not None else None,
+        guard=app.guard_emergency,
     )
 
 

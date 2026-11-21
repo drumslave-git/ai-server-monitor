@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Schemas } from "../api";
+import { STOPPED_REASON, useStopped } from "../automation";
 import { ApprovalCards } from "../components/ApprovalCards";
 import { ToolName } from "../components/EntityRefs";
 import { HostCommand } from "../components/HostCommand";
@@ -209,6 +210,7 @@ export function ChatPage() {
   const showThread = params[0] !== undefined;
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false);
+  const stopped = useStopped();
   const [draft, setDraft] = useState("");
   const [loadError, setLoadError] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
@@ -457,11 +459,12 @@ export function ChatPage() {
                   busy ? (
                     <IconButton small icon="stop" label="stop" onClick={() => abort.current?.abort()} />
                   ) : (
-                    <IconButton small type="submit" variant="primary" icon="send" label="send" disabled={!draft.trim()} />
+                    <IconButton small type="submit" variant="primary" icon="send" label="send" disabled={!draft.trim() || stopped} hint={stopped ? STOPPED_REASON : undefined} />
                   )
                 }
                 value={draft}
-                placeholder="Ask about the server"
+                placeholder={stopped ? STOPPED_REASON : "Ask about the server"}
+                disabled={stopped}
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
@@ -485,7 +488,7 @@ export function ChatPage() {
                   ) : t.role === "run" ? (
                     <RunCard key={i} run={t.run} />
                   ) : (
-                    <AssistantMessage key={i} turn={t} onRun={busy ? undefined : runCommand} onCardAnswered={() => sessionId.current && void load(sessionId.current)} />
+                    <AssistantMessage key={i} turn={t} onRun={busy || stopped ? undefined : runCommand} onCardAnswered={() => sessionId.current && void load(sessionId.current)} />
                   ),
                 )}
               </Pad>

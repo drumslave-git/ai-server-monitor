@@ -33,6 +33,7 @@ from .config import (
 from .conntest import KINDS as TEST_KINDS
 from .conntest import run_test
 from .context import AppContext
+from .emergency import EmergencyStopped
 from .hardware import hardware as read_hardware
 from .jobs.api import router as jobs_router
 from .jobs.status import job_status
@@ -121,6 +122,7 @@ def create_app(
         await ctx.start()
         benchmarks = BenchmarkService(ctx)
         app.state.benchmarks = benchmarks
+        ctx.benchmarks = benchmarks
         await benchmarks.start()
         try:
             yield
@@ -133,6 +135,10 @@ def create_app(
     @app.exception_handler(BenchmarkRunning)
     async def benchmark_running(request: Request, exc: BenchmarkRunning) -> JSONResponse:
         return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+    @app.exception_handler(EmergencyStopped)
+    async def emergency_stopped(request: Request, exc: EmergencyStopped) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"detail": str(exc), "emergency": True})
 
     app.include_router(actions_router)
     app.include_router(benchmarks_router)
@@ -187,6 +193,26 @@ def create_app(
         ctx = get_ctx(request)
         ctx.benchmark_lock.guard()
         await ctx.resume_automation("ui")
+        return await ctx.automation_status()
+
+    @app.get("/api/emergency")
+    async def emergency(request: Request) -> dict[str, Any]:
+        """The emergency stop: active, since when, by whom."""
+        return get_ctx(request).emergency.to_dict()
+
+    @app.post("/api/emergency/stop")
+    async def emergency_stop(request: Request) -> dict[str, Any]:
+        """Emergency stop: cancel every run and chat turn in progress and refuse everything
+        until it is released. Works during a benchmark (which it stops). Survives a restart."""
+        ctx = get_ctx(request)
+        await ctx.engage_emergency("ui")
+        return await ctx.automation_status()
+
+    @app.post("/api/emergency/release")
+    async def emergency_release(request: Request) -> dict[str, Any]:
+        """Release the emergency stop; the scheduler follows the pause switch again."""
+        ctx = get_ctx(request)
+        await ctx.release_emergency("ui")
         return await ctx.automation_status()
 
     @app.get("/api/status")

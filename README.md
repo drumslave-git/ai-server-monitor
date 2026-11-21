@@ -194,6 +194,18 @@ right for one GPU), the default time limit and step limit.
 sweeps) and cancels scheduled runs in flight. *Run now*, the chat, approvals and Telegram keep
 working. It survives a restart. `GET /api/automation`, `POST /api/automation/pause|resume`.
 
+**Emergency stop** (second button under it, in the foot of the rail; one confirmation to engage,
+none to release; `/stop` and `/release` in Telegram) is the harder stop: nothing runs on its own or
+on request until it is released. Every job run in progress (whatever started it), every chat turn
+in progress and a running benchmark are cancelled; scheduled runs, *Run now*, the model's own job
+runs, new chat turns (web and Telegram), approvals and the commands the agents run are refused
+with a 409. While it is on, every page shows an **Emergency stop on** notice with a **release**
+button, the chat box and the run buttons are off, and the bot answers any message with one line
+saying how to release. It is a flag of its own (not the pause switch), survives a restart and
+works during a benchmark; releasing puts the schedule back as the pause switch says.
+`GET /api/emergency`, `POST /api/emergency/stop|release`; both are also in `/api/status` and
+`/api/automation`, and the stream sends `automation.changed`.
+
 ## MCP servers
 
 Settings → **MCP servers** adds remote MCP servers (Streamable HTTP or the older HTTP+SSE; no

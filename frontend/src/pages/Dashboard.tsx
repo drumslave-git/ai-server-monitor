@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useAutomation } from "../automation";
+import { STOPPED_REASON, useAutomation, useStopped } from "../automation";
 import { api, type StatusResponse } from "../api";
 import { RunRef } from "../components/EntityRefs";
 import { ExplainButton } from "../components/Explain";
@@ -55,7 +55,7 @@ export function DashboardPage() {
   if ((status.error && !status.data) || (jobs.error && !jobs.data)) return <ErrorText>Backend unreachable: {status.error ?? jobs.error}</ErrorText>;
   if (!status.data || !jobs.data) return <Meta>Loading…</Meta>;
   const s = status.data;
-  const paused = Boolean(auto?.paused);
+  const paused = Boolean(auto?.paused || auto?.emergency.active);
   const summaries = items.filter((j) => j.kind === "summary");
   const enabled = summaries.filter((j) => j.enabled);
   const states: Record<string, SummaryState> = Object.fromEntries((s.overall?.summaries ?? []).map((x) => [x.slug, x]));
@@ -181,6 +181,7 @@ function JobLane({ job, runs, clause, running, paused, now }: { job: Job; runs: 
 
 /** One enabled summary: its state, headline and counts, when it ran and runs next, run now. */
 function SummaryCard({ job, state, running, paused, now }: { job: Job; state: SummaryState | undefined; running: boolean; paused: boolean; now: number }) {
+  const stopped = useStopped();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const run = job.last_run ?? null;
@@ -250,8 +251,8 @@ function SummaryCard({ job, state, running, paused, now }: { job: Job; state: Su
             variant="primary"
             icon={running ? "running" : "run"}
             onClick={start}
-            disabled={busy || running}
-            title={`Runs its ${jobsWord} one after another, then the summary`}
+            disabled={busy || running || stopped}
+            title={stopped ? STOPPED_REASON : `Runs its ${jobsWord} one after another, then the summary`}
             aria-label={`Run ${job.name} now: its ${jobsWord}, then the summary`}
           >
             {running ? "running…" : "run now"}

@@ -56,11 +56,11 @@ from telegramify_markdown.converter import STANDARD_OPTIONS
 
 from ..actions import ActionError, Conflict, NotFound
 from ..actions.service import outcome_text
-from ..benchmarks.lock import BenchmarkRunning
 from ..chat import explain as explaining
 from ..chat.cards import Answer, answer_line
 from ..chat.engine import WAITING_FOR_CARD, CardClosed
 from ..config import TelegramSettings
+from ..emergency import REFUSED, TELEGRAM_LINE, EmergencyStopped
 from ..jobs.prompts import schedule_text
 from ..jobs.status import headline, job_status
 
@@ -109,6 +109,8 @@ COMMANDS = [
     BotCommand("summary", "Run a summary now: /summary [name]"),
     BotCommand("approvals", "Actions waiting for approval"),
     BotCommand("new", "Start a fresh chat"),
+    BotCommand("stop", "Emergency stop: cancel everything, nothing runs"),
+    BotCommand("release", "Release the emergency stop"),
     BotCommand("id", "Show this chat's id"),
     BotCommand("help", "What I can do"),
 ]
@@ -425,6 +427,8 @@ class TelegramBot:
         for names, callback in (
             (("start", "help"), self._help),
             (("new",), self._new),
+            (("stop",), self._stop),
+            (("release",), self._release),
             (("approvals",), self._approvals),
             (("status",), self._status),
             (("jobs",), self._jobs),
@@ -539,6 +543,7 @@ class TelegramBot:
         """Only allowed chats get past this point (the /id answer comes before it)."""
         chat = update.effective_chat
         if chat is not None and chat.id in self.allowed:
+            await self._stopped_line(update, chat.id)
             return
         command = (
             _command(update.effective_message.text or "") if update.effective_message else None
@@ -550,6 +555,22 @@ class TelegramBot:
         ):
             self._ignored.add(chat.id)
             log.warning("telegram: ignoring chat %s (not in the allowlist)", chat.id)
+        raise ApplicationHandlerStop
+
+    async def _stopped_line(self, update: Update, chat_id: int) -> None:
+        """While the emergency stop is on, everything but /stop and /release gets one line and
+        goes no further (a button press is answered with it)."""
+        if not self.app.emergency.active:
+            return
+        query = update.callback_query
+        if query is not None:
+            await self._answer(query, TELEGRAM_LINE)
+            raise ApplicationHandlerStop
+        text = update.effective_message.text if update.effective_message else None
+        command = _command(text or "")
+        if command is not None and command[0] in ("stop", "release"):
+            return
+        await self.send(chat_id, TELEGRAM_LINE, markdown=False)
         raise ApplicationHandlerStop
 
     async def _id_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -603,6 +624,21 @@ class TelegramBot:
             "Fresh chat started. The earlier one stays in the Chat list on the web page.",
             markdown=False,
         )
+
+    async def _stop(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        chat_id = update.effective_chat.id  # type: ignore[union-attr]
+        await self.app.engage_emergency("telegram")
+        await self.send(
+            chat_id,
+            "Emergency stop is on: everything running was cancelled and nothing runs until "
+            "/release.",
+            markdown=False,
+        )
+
+    async def _release(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        chat_id = update.effective_chat.id  # type: ignore[union-attr]
+        await self.app.release_emergency("telegram")
+        await self.send(chat_id, "Emergency stop released.", markdown=False)
 
     async def _approvals(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         chat_id = update.effective_chat.id  # type: ignore[union-attr]
@@ -755,7 +791,7 @@ class TelegramBot:
         try:
             try:
                 run_id = await runner.start(job["slug"], "manual")
-            except BenchmarkRunning as exc:
+            except REFUSED as exc:
                 await self.send(chat_id, str(exc), markdown=False)
                 return
             self._own_runs[run_id] = chat_id
@@ -1147,7 +1183,7 @@ class TelegramBot:
                 None if only_item is None else [only_item],
                 decided_by=f"telegram:{who}",
             )
-        except (NotFound, Conflict, ActionError) as exc:
+        except (NotFound, Conflict, ActionError, EmergencyStopped) as exc:
             note = await self._closed_note(batch_id, exc)
             await self._answer(query, note)
             original = getattr(message, "text", None)
@@ -1485,7 +1521,7 @@ class TelegramBot:
         raw = [answers.get(n, Answer()).model_dump() for n in range(len(card["questions"]))]
         try:
             await self.app.chat.answer_card(int(card["id"]), raw, via="telegram")
-        except (ValueError, BenchmarkRunning) as exc:  # e.g. "question 2 is not answered"
+        except (ValueError, *REFUSED) as exc:  # e.g. "question 2 is not answered"
             return str(exc)
         except (CardClosed, KeyError):
             return "This question was answered already."

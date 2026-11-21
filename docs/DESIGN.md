@@ -99,6 +99,19 @@ an unreadable one is answered with what was sent, what is expected and an exampl
 every change (`sync_jobs`): interval or cron triggers in the host's time zone, `coalesce`,
 `max_instances=1`. Housekeeping (pruning, approval sweeps, the hourly-cap queue) is jittered and
 skips runs missed while paused. Pause pauses the scheduler and cancels scheduled runs in flight.
+The **emergency stop** (`emergency.py`, `AppContext.engage_emergency` / `release_emergency`) is a second flag in
+kv (`emergency.stop`: `{active, since, by}`), independent of the pause flag: the scheduler is held while either is
+on, and a release follows the pause flag again. A restart while stopped stays stopped. Engaging, under the context
+lock: persist, hold the scheduler, `JobRunner.cancel_every()` (every top-level run task, schedule, manual, llm or
+Telegram; a caller that did not ask for the cancel gets the stored run with `cancelled (emergency stop)`),
+`ChatEngine.cancel_all()` (a turn runs in its own task, so the web and Telegram turns are both cancelled and the
+turn is stored as an error), then `BenchmarkService.stop_run()` (the benchmark lock still restores the pause flag
+as it was; crash recovery runs with the stop on). The gate: `AppContext.guard()` (emergency, then the benchmark
+lock) at the entry points (manual run, chat, explain, run command, card answer, benchmark start) answers
+`EmergencyStopped`, a 409 with `emergency: true`; `guard_emergency()` alone sits where a benchmark's own runs pass
+too (the bash and bash_write tools, approval decisions). Telegram has a group -1 handler that answers one line
+while stopped, and `/stop` and `/release`. Hardware and LLM checks, and in-flight approved background actions,
+are not cancelled.
 A stop stores runs in flight as `interrupted (the service stopped)`; after the start those jobs
 are moved to run about a minute later (summaries last; only jobs with a schedule: an
 interrupted summary reruns its whole queue, a job in a summary waits for its next run), and the

@@ -127,6 +127,7 @@ class BenchmarkService:
     async def begin(self, picks: list[tuple[str, str]]) -> int:
         """Start a run over `picks` ((base_url, model), in order); returns its id at once."""
         app = self.app
+        app.guard()  # a run is going (BenchmarkRunning) or the emergency stop is on: 409
         judge = app.settings.benchmark.judge_model.strip()
         if not judge:
             raise CannotStart(NO_JUDGE)
@@ -136,7 +137,6 @@ class BenchmarkService:
         unknown = sorted({url for url, _ in picks if url.rstrip("/") not in known})
         if unknown:
             raise CannotStart(f"Not a backend of the main or the worker model: {unknown[0]}")
-        app.benchmark_lock.guard()  # a run is going: BenchmarkRunning (409)
         if app.chat.busy() or await app.jobs.store.running_runs():
             raise CannotStart(BUSY)
         picks = [(url.rstrip("/"), model) for url, model in picks]
