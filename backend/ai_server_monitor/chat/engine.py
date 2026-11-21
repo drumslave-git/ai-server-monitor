@@ -159,7 +159,13 @@ class ChatEngine:
                 if isinstance(exc, UnexpectedModelBehavior) and "token limit" in text:
                     # a thinking model that spent the whole output limit before answering
                     text = empty_answer_message(self.app.settings.llm.max_output_tokens)
-                yield {"type": "error", "message": f"The language model failed: {text}"}
+                message_text = f"The language model failed: {text}"
+                # Kept in the conversation, so a reload and the history still show where the turn
+                # ended. No content: the model is never given it back as an earlier answer.
+                await self.store.add_message(
+                    session_id, "assistant", None, meta={"error": message_text}
+                )
+                yield {"type": "error", "message": message_text}
         if title_task is not None:
             # Outside the session lock and after `done`. The stream stays open for the title,
             # at most TITLE_TIMEOUT_S; if the client left, the task still stores it.

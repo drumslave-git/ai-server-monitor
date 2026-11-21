@@ -147,7 +147,10 @@ def test_an_answer_that_always_breaks_ends_in_error_and_nothing_is_stored(
         assert events[-1]["message"] == "The language model failed: Connection error."
         assert "done" not in [e["type"] for e in events]
         session_id = events[0]["session_id"]
-        assert [m["role"] for m in stored(client, session_id)] == ["user"]
+        assert [m["role"] for m in stored(client, session_id)] == [
+            "user",
+            "assistant",
+        ]
         calls = chat_calls(app, client)
     assert llm.conversation == 3  # the first request and max_retries = 2 more
     assert waits == [1, 2]
@@ -165,7 +168,7 @@ def test_without_retries_a_broken_answer_ends_in_error_as_before(
         kinds = [e["type"] for e in events]
         assert "token" in kinds and "retry" not in kinds
         assert events[-1]["type"] == "error"
-        assert [m["role"] for m in stored(client, events[0]["session_id"])] == ["user"]
+        assert [m["role"] for m in stored(client, events[0]["session_id"])] == ["user", "assistant"]
         calls = chat_calls(app, client)
     assert llm.conversation == 1 and waits == []
     assert [(c["attempt"], c["status"]) for c in calls] == [(1, "error")]

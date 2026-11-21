@@ -264,7 +264,10 @@ before the timeout).
   **Run (may change the server)** for an unmarked one (both run as root on that click, logged
   in Approvals). The model does not write these marks itself: one extra call of the main model
   labels every command without a valid mark before the answer is stored, and a mark line the
-  model put outside a code block (shown as a heading) is turned into plain text.
+  model put outside a code block (shown as a heading) is turned into plain text. When the model
+  fails in the middle of a turn ("The language model failed: …"), the error is stored with the
+  conversation after the tools it had run, so a reload and the history still show it; the model
+  is not given it back as an answer.
 - **Questions from the chat model** — when the model needs a decision or a fact only you have
   ("which disk?"), it asks with the `ask_owner` tool (chat only; no job has it): a card of up to
   four questions, each a single choice, a multiple choice or a free text; the choice questions

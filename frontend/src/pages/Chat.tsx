@@ -139,7 +139,13 @@ function toTurns(doc: SessionDoc): Turn[] {
         const fn = (call as any).function ?? call;
         turn.tools.push({ id: String((call as any).id ?? ""), name: String(fn.name ?? "tool"), args: fn.arguments });
       }
-      if (!(m.tool_calls && m.tool_calls.length) && m.content) {
+      const failure = (m.meta as any)?.error;
+      if (typeof failure === "string" && !(m.tool_calls && m.tool_calls.length)) {
+        // a turn the model failed: the tools it ran stand above the same error line the live stream showed
+        turn.error = failure;
+        turns.push(turn);
+        current = null;
+      } else if (!(m.tool_calls && m.tool_calls.length) && m.content) {
         turn.text = m.content;
         const waiting = (m.meta as any)?.waiting_for;
         if (Array.isArray(waiting) && waiting.length) turn.waiting = waiting.map(Number);

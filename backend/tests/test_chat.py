@@ -431,6 +431,39 @@ def test_llm_failure_is_reported_as_an_error_event(bootstrap: Bootstrap) -> None
     assert events[-1]["type"] == "error" and "language model failed" in events[-1]["message"]
 
 
+def test_a_failed_turn_stays_in_the_conversation_and_is_not_replayed_to_the_model(
+    bootstrap: Bootstrap,
+) -> None:
+    llm = FakeLLM(say("The invented disk is fine."))
+    failed: list[str] = []
+
+    def first_fails(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and not failed:
+            failed.append("once")
+            return httpx.Response(500, text="boom")
+        return llm.handler(request)
+
+    settings = Settings.model_validate(
+        {"llm": {"base_url": LLM_URL, "model": "m", "max_retries": 0}}
+    )
+    app = create_app(
+        bootstrap, llm_transport=httpx.MockTransport(first_fails), seed_settings=settings
+    )
+    with TestClient(app) as client:
+        events = ask(client, "how is the disk?")
+        error = events[-1]
+        assert error["type"] == "error"
+        session_id = events[0]["session_id"]
+        messages = client.get(f"/api/chat/sessions/{session_id}").json()["messages"]
+        assert [m["role"] for m in messages] == ["user", "assistant"]
+        # the same words the stream showed; no content, so it is no earlier answer
+        assert messages[1]["content"] is None and messages[1]["meta"] == {"error": error["message"]}
+        ask(client, "and now?", session_id)
+    sent = [m["content"] for m in llm.requests[-1]["messages"] if isinstance(m.get("content"), str)]
+    assert "how is the disk?" in " ".join(sent)
+    assert not any("language model failed" in text for text in sent)
+
+
 # --------------------------------------------------------------------------- safety unit tests
 
 

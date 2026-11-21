@@ -109,6 +109,22 @@ describe("a stored conversation", () => {
     expect(screen.getByText("· output shortened")).toBeInTheDocument();
   });
 
+  it("a turn the model failed ends in its error after a reload, under the tools it had run", async () => {
+    const failed = "The language model failed: the model went away";
+    store([
+      msg({ role: "user", content: "look around" }),
+      msg({ role: "assistant", content: null, tool_calls: [{ id: "c1", function: { name: "shell", arguments: {} } }] }),
+      msg({ role: "tool", name: "shell", tool_call_id: "c1", content: "ok", meta: { ok: true } }),
+      msg({ role: "assistant", content: null, meta: { error: failed } }),
+      msg({ role: "user", content: "and now?" }),
+      msg({ role: "assistant", content: "Fine." }),
+    ]);
+    renderChat("#/chat/s-x");
+    expect(await screen.findByText(failed)).toBeInTheDocument();
+    expect(screen.getByText("used a tool: shell")).toBeInTheDocument();
+    expect(screen.getByText("Fine.")).toBeInTheDocument();
+  });
+
   it("a command that could not run shows why", async () => {
     store([msg({ role: "user", content: "", meta: { run: { command: "ls", exit_code: null, duration_s: 0, stopped: "error", truncated: false, output: "the shell is not available" } } })]);
     renderChat("#/chat/s-x");
