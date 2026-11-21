@@ -239,7 +239,7 @@ function NewRun({ setup }: { setup: Setup }) {
               Each scenario scores 0–100 from its checks (and the judge’s rating where a dialog has one); a category is the mean of its scenarios. A model fits a
               role when every category the role needs reaches the pass score. Speed is shown but is not part of the verdict.
             </Meta>
-            <Table dense stack head={["role", "what it does", "needs"]}>
+            <Table stack head={["role", "what it does", "needs"]}>
               <tbody>
                 {setup.roles.map((r) => (
                   <Tr key={r.id}>
@@ -250,7 +250,7 @@ function NewRun({ setup }: { setup: Setup }) {
                 ))}
               </tbody>
             </Table>
-            <Table dense stack head={["category", "scenarios", "rated by"]}>
+            <Table stack head={["category", "scenarios", "rated by"]}>
               <tbody>
                 {setup.categories.map((c) => (
                   <Tr key={c.id}>
@@ -350,7 +350,7 @@ function RunView({ run, setup, now, onChanged }: { run: RunT; setup: Setup; now:
       </Panel>
       {categories.length > 0 && (
         <Panel title="Scores" meta={`0–100, the pass score is ${run.pass_score}`}>
-          <Table stack head={["category", ...run.models.map((m) => m.model)]} minWidth="30rem">
+          <Table head={["category", ...run.models.map((m) => m.model)]} minWidth="30rem">
             <tbody>
               {categories.map((c) => (
                 <Tr key={c.id}>
@@ -371,11 +371,11 @@ function RunView({ run, setup, now, onChanged }: { run: RunT; setup: Setup; now:
       )}
       {run.models.some((m) => m.speed) && (
         <Panel title="Speed" meta="measured on the model’s own requests">
-          <Table stack head={["model", "tokens/s", "first token", "wall time", "requests"]}>
+          <Table head={["model", "tokens/s", "first token", "wall time", "requests"]} minWidth="30rem">
             <tbody>
               {run.models.map((m) => (
                 <Tr key={m.id}>
-                  <Td cut>{m.model}</Td>
+                  <Td nowrap>{m.model}</Td>
                   <Td nowrap>{numberOrDash(m.speed?.tokens_per_s, "tok/s", 1)}</Td>
                   <Td nowrap>{numberOrDash(m.speed?.ttft_ms, "ms")}</Td>
                   <Td nowrap>{m.speed ? seconds(m.speed.wall_s) : "—"}</Td>
@@ -435,8 +435,11 @@ function ModelView({ run, modelId, setup }: { run: RunT; modelId: number; setup:
         {m.scenarios.length === 0 && <Empty>No scenario has finished for this model.</Empty>}
       </Pad>
       {m.scenarios.map((s) => (
-        <Fold key={s.id} title={s.title} meta={label(s.category)} tag={s.score.toFixed(0)} tagTone={s.score >= run.pass_score ? "ok" : "crit"}>
+        <Fold key={s.id} title={s.title} tag={s.score.toFixed(0)} tagTone={s.score >= run.pass_score ? "ok" : "crit"}>
           <Pad>
+            <Labeled label="category">
+              <Text>{label(s.category)}</Text>
+            </Labeled>
             {s.error && <ErrorText>{s.error}</ErrorText>}
             {s.checks.map((c, i) => (
               <TestLine key={i} ok={c.passed}>
