@@ -90,6 +90,88 @@ test.describe("Chat, thinking", () => {
     await expectNoSidewaysScroll(page);
   });
 
+  test("in a streamed turn of several steps each thinking stands where it happened and the live one under the label", async ({ page, network }) => {
+    const call = (id: string, step: number): [string, object] => ["tool_call", { id, name: "bash", args: { command: `cmd-${id}` }, kind: "read", step }];
+    const result = (id: string): [string, object] => ["tool_result", { id, name: "bash", ok: true, truncated: false, size: 1, preview: "ok" }];
+    network.use(
+      http.post("/api/chat", () =>
+        sseResponse([
+          ["session", { session_id: "s-think" }],
+          ["thinking", { text: "Thought one.", step: 1 }],
+          call("c1", 1),
+          result("c1"),
+          ["thinking", { text: "Thought two.", step: 2 }],
+          ["token", { text: "Narration two." }],
+          call("c2", 2),
+          result("c2"),
+          ["thinking", { text: LONG_THOUGHT, step: 3 }],
+        ] as Parameters<typeof sseResponse>[0]),
+      ),
+    );
+    await page.goto("/#/chat/new");
+    await page.getByRole("textbox", { name: "Message" }).fill("why is the disk full?");
+    await page.getByRole("textbox", { name: "Message" }).press("Enter");
+    const preview = page.getByTestId("thinking-preview");
+    await expect(preview).toBeVisible();
+    const folds = page.locator("details", { has: page.locator("summary", { hasText: /^thinking$/ }) });
+    await expect(folds).toHaveCount(2);
+    const tools = page.locator("details", { has: page.locator("summary", { hasText: "used a tool: bash" }) });
+    await expect(tools).toHaveCount(2);
+    // thought one, tool one, thought two, narration two, tool two, the label, the live preview: top to bottom
+    const label = page.getByText("thinking…").last();
+    const order = [folds.nth(0), tools.nth(0), folds.nth(1), page.getByText("Narration two."), tools.nth(1), label, preview];
+    const ys: number[] = [];
+    for (const item of order) {
+      await item.scrollIntoViewIfNeeded();
+      ys.push(await item.evaluate((el) => el.getBoundingClientRect().top + (el.closest(".fd-pane-scroll")?.scrollTop ?? 0)));
+    }
+    for (let i = 1; i < ys.length; i++) expect(ys[i], `item ${i} stands below item ${i - 1}`).toBeGreaterThan(ys[i - 1]);
+    await expectInside(page, preview);
+    await expectNoSidewaysScroll(page);
+  });
+
+  test("Stop while the model thinks takes the thinking label and the preview away and keeps what was thought as a closed fold", async ({ page }) => {
+    // A response the page can feed event by event and that ends when the request is aborted (the network fixture hands a
+    // body over whole, so an open stream is made in the page itself).
+    await page.addInitScript(() => {
+      const real = window.fetch.bind(window);
+      const enc = new TextEncoder();
+      let push: (type: string, data: object) => void = () => {};
+      (window as unknown as { feed: typeof push }).feed = (type, data) => push(type, data);
+      window.fetch = (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+        if (!url.endsWith("/api/chat") || init?.method !== "POST") return real(input, init);
+        const body = new ReadableStream<Uint8Array>({
+          start(c) {
+            push = (type, data) => c.enqueue(enc.encode(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`));
+            init?.signal?.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError")));
+          },
+        });
+        return Promise.resolve(new Response(body, { headers: { "Content-Type": "text/event-stream" } }));
+      };
+    });
+    const feed = (type: string, data: object) => page.evaluate(([t, d]) => (window as unknown as { feed: (t: string, d: object) => void }).feed(t as string, d as object), [type, data]);
+    await page.goto("/#/chat/new");
+    await page.getByRole("textbox", { name: "Message" }).fill("why is the disk full?");
+    await page.getByRole("textbox", { name: "Message" }).press("Enter");
+    await feed("session", { session_id: "s-think" });
+    await feed("thinking", { text: "First I look at df.", step: 1 });
+    await feed("tool_call", { id: "c1", name: "bash", args: { command: "df -h" }, kind: "read", step: 1 });
+    await feed("tool_result", { id: "c1", name: "bash", ok: true, truncated: false, size: 1, preview: "40%" });
+    await feed("thinking", { text: LONG_THOUGHT, step: 2 });
+    await expect(page.getByTestId("thinking-preview")).toBeVisible();
+    await expect(page.getByText("thinking…")).toBeVisible();
+    await page.getByRole("button", { name: "stop", exact: true }).click();
+    await expect(page.getByText("stopped", { exact: true })).toBeVisible();
+    await expect(page.getByText("thinking…")).toHaveCount(0);
+    await expect(page.getByTestId("thinking-preview")).toHaveCount(0);
+    // the thinking that had arrived stays, closed
+    const fold = page.locator("details", { has: page.locator("summary", { hasText: /^thinking$/ }) }).first();
+    await expect(fold).not.toHaveAttribute("open", "");
+    await expectInside(page, fold);
+    await expectNoSidewaysScroll(page);
+  });
+
   test("a stored turn: the thinking is a closed fold above the answer, open it and it stays inside the pane", async ({ page, network }) => {
     network.use(doc(stored));
     await page.goto("/#/chat/s-think");

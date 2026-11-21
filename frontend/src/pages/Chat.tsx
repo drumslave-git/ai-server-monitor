@@ -25,6 +25,8 @@ type ToolUse = {
   kind?: string | null;
   /** What the model said to the owner just before this call: stays as text above the call. */
   narration?: string;
+  /** What the model thought in the step that made this call: a closed fold above the call (and its narration). */
+  thought?: string;
   /** Seconds the tool has been running (progress events while it runs). */
   elapsed?: number;
   approval?: { id: number; status: string };
@@ -50,7 +52,8 @@ type Turn =
       role: "assistant";
       text: string;
       tools: ToolUse[];
-      /** What the model thought, one entry per step of the turn that thought, in order. */
+      /** What the model thought that no tool call followed yet: the step it is in now, or the one that led to the
+       *  answer. The thinking of a step that made a call is that call's `thought`. */
       thinking: string[];
       /** The step whose thinking is still streaming in (the last entry of `thinking`), live only. */
       thinkingStep?: number;
@@ -145,11 +148,12 @@ function toTurns(doc: SessionDoc): Turn[] {
       });
     } else if (m.role === "assistant") {
       const turn = open();
-      if (m.thinking) turn.thinking.push(m.thinking);
+      // (a step that made calls: its thinking stands above its first call; otherwise above the answer)
+      if (m.thinking && !(m.tool_calls && m.tool_calls.length)) turn.thinking.push(m.thinking);
       for (const [i, call] of (m.tool_calls ?? []).entries()) {
         const fn = (call as any).function ?? call;
         // (what the model said before the calls stands above the first of them)
-        turn.tools.push({ id: String((call as any).id ?? ""), name: String(fn.name ?? "tool"), args: fn.arguments, narration: i === 0 && m.narration ? m.narration : undefined });
+        turn.tools.push({ id: String((call as any).id ?? ""), name: String(fn.name ?? "tool"), args: fn.arguments, narration: i === 0 && m.narration ? m.narration : undefined, thought: i === 0 && m.thinking ? m.thinking : undefined });
       }
       const failure = (m.meta as any)?.error;
       if (typeof failure === "string" && !(m.tool_calls && m.tool_calls.length)) {
@@ -193,6 +197,8 @@ function toTurns(doc: SessionDoc): Turn[] {
     const mine = cards.filter((c) => turn.tools.some((t) => t.id === c.call_id));
     if (!mine.length) continue;
     turn.cards = mine;
+    // (a card takes the place of its call: the thinking that led to it stays, above the card)
+    turn.thinking.unshift(...turn.tools.filter((t) => t.thought && mine.some((c) => c.call_id === t.id)).map((t) => t.thought!));
     turn.tools = turn.tools.filter((t) => !mine.some((c) => c.call_id === t.id));
     // (the waiting note of a card alone says nothing the card does not)
     if (turn.text === "Waiting for your answer." || turn.text === "Answered.") turn.text = "";
@@ -342,13 +348,17 @@ export function ChatPage() {
           } else if (type === "tool_call") {
             // Whatever was streamed before a tool call was said to the owner: it stays as text above the call.
             patchLast((t) => {
-              t.tools.push({ id: data.id, name: data.name, args: data.args, kind: data.kind, narration: t.text || undefined });
+              // (the thinking of this step moves to its first call, where it happened)
+              t.tools.push({ id: data.id, name: data.name, args: data.args, kind: data.kind, narration: t.text || undefined, thought: t.thinking.length ? t.thinking.join("\n\n") : undefined });
+              t.thinking = [];
               t.text = "";
               t.previewing = false;
             });
           } else if (type === "card") {
             patchLast((t) => {
               t.cards = [...(t.cards ?? []), data.card];
+              const call = t.tools.find((x) => x.id === data.card.call_id);
+              if (call?.thought) t.thinking = [...t.thinking, call.thought];
               t.tools = t.tools.filter((x) => x.id !== data.card.call_id);
             });
           } else if (type === "tool_progress") {
@@ -592,12 +602,16 @@ function AssistantMessage({
 }) {
   // Tool calls in runs: what the model said before a call starts a new run, so that text stands above it.
   const groups = turn.tools.reduce<ToolUse[][]>((all, t) => {
-    if (!all.length || t.narration) all.push([t]);
+    if (!all.length || t.narration || t.thought) all.push([t]);
     else all[all.length - 1].push(t);
     return all;
   }, []);
-  // The thinking: the newest step as a rolling preview while the model thinks, the rest in the closed fold.
-  const previewing = !!turn.live && !!turn.previewing && !turn.error && turn.thinking.length > 0;
+  // The thinking: that of a step with calls is folded above its first call; what is not followed by a call yet is the
+  // rolling preview under the "thinking…" label while the model thinks, a closed fold above the answer after.
+  // A turn that was stopped or failed stays `live` (its thread is kept as it was) but nothing of it is going on any more:
+  // no running tool, no "thinking…" label, no preview.
+  const active = !!turn.live && !turn.stopped && !turn.error;
+  const previewing = active && !!turn.previewing && turn.thinking.length > 0;
   const folded = previewing ? turn.thinking.slice(0, -1) : turn.thinking;
   // approvals this answer waits for, and older write tools whose result named a pending approval
   const approvals = Array.from(
@@ -605,7 +619,7 @@ function AssistantMessage({
   );
   return (
     <Message who="assistant">
-      {turn.live &&
+      {active &&
         turn.tools
           .filter((t) => t.ok === undefined)
           .map((t) => (
@@ -617,10 +631,9 @@ function AssistantMessage({
               <Meta>(big scans and slow services take a while)</Meta>
             </Inline>
           ))}
-      {folded.length > 0 && <ThinkingFold steps={folded} />}
-      {previewing && <ThinkingPreview text={turn.thinking[turn.thinking.length - 1]} />}
       {groups.map((group) => (
         <Column key={group[0].id + group[0].name} gap={2}>
+          {group[0].thought && <ThinkingFold steps={[group[0].thought]} />}
           {group[0].narration && <RunnableMarkdown text={group[0].narration} />}
           <Fold inline title={`used ${group.length === 1 ? "a tool" : `${group.length} tools`}: ${Array.from(new Set(group.map((t) => displayName(t.name)))).join(", ")}`}>
             {group.map((t) => (
@@ -639,6 +652,7 @@ function AssistantMessage({
           </Fold>
         </Column>
       ))}
+      {folded.length > 0 && <ThinkingFold steps={folded} />}
       {turn.cards?.map((card) => <PromptCard key={card.id} card={card} onAnswered={onCardAnswered} />)}
       {approvals.length > 0 && <ApprovalCards key={approvals.join(",")} items={approvals} />}
       {turn.waiting && turn.text ? (
@@ -647,16 +661,17 @@ function AssistantMessage({
         </Status>
       ) : turn.text ? (
         <RunnableMarkdown text={turn.text} onRun={turn.live ? undefined : onRun} />
-      ) : turn.live && !turn.error && turn.retry ? (
+      ) : active && turn.retry ? (
         <Status tone="warn" blink>
           answer broke off, asking again ({turn.retry.attempt} of {turn.retry.of})
         </Status>
-      ) : turn.live && !turn.error ? (
+      ) : active ? (
         <Status tone="info" blink>
           thinking…
         </Status>
       ) : null}
-      {turn.live && turn.text && !turn.stopped && !turn.error && (
+      {previewing && <ThinkingPreview text={turn.thinking[turn.thinking.length - 1]} />}
+      {active && turn.text && (
         <Status tone="info" blink>
           answering…
         </Status>

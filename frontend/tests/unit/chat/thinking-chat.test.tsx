@@ -65,7 +65,7 @@ describe("while the model thinks", () => {
     stream.close();
   });
 
-  it("keeps the thinking of every step, in order, in one fold", async () => {
+  it("keeps the thinking of a step that made a call above that call, and the last thinking above the answer", async () => {
     const stream = await ask();
     stream.send("thinking", { text: "First I look at df.", step: 1 });
     stream.send("tool_call", { id: "c1", name: "bash", args: { command: "df -h" }, kind: "read", step: 1 });
@@ -73,13 +73,94 @@ describe("while the model thinks", () => {
     stream.send("thinking", { text: "Forty percent is fine.", step: 2 });
     stream.send("token", { text: "All fine." });
     await screen.findByText("All fine.");
-    const fold = screen.getByText("thinking", { selector: "summary *, summary" }).closest("details")!;
-    expect(within(fold).getByText("step 1")).toBeInTheDocument();
-    expect(within(fold).getByText("step 2")).toBeInTheDocument();
-    const text = fold.textContent ?? "";
-    expect(text.indexOf("First I look at df.")).toBeLessThan(text.indexOf("Forty percent is fine."));
+    const folds = screen.getAllByText("thinking", { selector: "summary *, summary" }).map((s) => s.closest("details")!);
+    expect(folds).toHaveLength(2);
+    const tool = screen.getByText("used a tool: bash").closest("details")!;
+    const before = (a: Node, b: Node) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(folds[0]).toHaveTextContent("First I look at df.");
+    expect(folds[1]).toHaveTextContent("Forty percent is fine.");
+    expect(before(folds[0], tool)).toBe(true);
+    expect(before(tool, folds[1])).toBe(true);
+    expect(before(folds[1], screen.getByText("All fine."))).toBe(true);
     stream.send("done", DONE);
     stream.close();
+  });
+
+  it("places each thinking where it happened in a turn of several steps, the live one under the label", async () => {
+    const stream = await ask();
+    const call = (id: string, step: number) => stream.send("tool_call", { id, name: "bash", args: { command: `cmd-${id}` }, kind: "read", step });
+    const result = (id: string) => stream.send("tool_result", { id, name: "bash", ok: true, truncated: false, size: 1, preview: "ok" });
+    stream.send("thinking", { text: "Thought one.", step: 1 });
+    call("c1", 1);
+    result("c1");
+    stream.send("thinking", { text: "Thought two.", step: 2 });
+    stream.send("token", { text: "Narration two." });
+    call("c2", 2);
+    result("c2");
+    stream.send("thinking", { text: "Thought three, live.", step: 3 });
+    const preview = await screen.findByTestId("thinking-preview");
+    expect(preview).toHaveTextContent("Thought three, live.");
+    const before = (a: Node, b: Node) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const folds = screen.getAllByText("thinking", { selector: "summary *, summary" }).map((s) => s.closest("details")!);
+    // the closed ones are the two finished steps: nothing of the live thought is in a fold
+    expect(folds).toHaveLength(2);
+    for (const fold of folds) expect(fold).not.toHaveAttribute("open");
+    expect(folds[0]).toHaveTextContent("Thought one.");
+    expect(folds[1]).toHaveTextContent("Thought two.");
+    const tools = screen.getAllByText("used a tool: bash").map((s) => s.closest("details")!);
+    expect(tools).toHaveLength(2);
+    const narration = screen.getByText("Narration two.");
+    // thought one, tool one, thought two, its narration, tool two, then the label, then the live preview
+    const label = screen.getAllByText("thinking…").at(-1)!;
+    const order = [folds[0], tools[0], folds[1], narration, tools[1], label, preview];
+    for (let i = 1; i < order.length; i++) expect(before(order[i - 1], order[i]), `item ${i} follows item ${i - 1}`).toBe(true);
+    stream.send("done", DONE);
+    stream.close();
+  });
+});
+
+describe("once the turn has ended", () => {
+  const indicators = () => {
+    expect(screen.queryByText("thinking…")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("thinking-preview")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^running /)).not.toBeInTheDocument();
+    expect(screen.queryByText("answering…")).not.toBeInTheDocument();
+  };
+
+  it("Stop while the model thinks leaves no thinking label or preview, only the closed fold of what was thought", async () => {
+    const stream = await ask();
+    stream.send("thinking", { text: "First I look at df.", step: 1 });
+    stream.send("tool_call", { id: "c1", name: "bash", args: { command: "df -h" }, kind: "read", step: 1 });
+    stream.send("thinking", { text: "Waiting for the result.", step: 2 });
+    await screen.findByTestId("thinking-preview");
+    expect(screen.getByText("thinking…")).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "stop" }));
+    expect(await screen.findByText("stopped")).toBeInTheDocument();
+    indicators();
+    // what was thought stays, folded
+    const folds = screen.getAllByText("thinking", { selector: "summary *, summary" }).map((s) => s.closest("details")!);
+    expect(folds[0]).toHaveTextContent("First I look at df.");
+    for (const fold of folds) expect(fold).not.toHaveAttribute("open");
+  });
+
+  it("an error while the model thinks leaves no thinking label or preview either", async () => {
+    const stream = await ask();
+    stream.send("thinking", { text: "Let me think about the disk.", step: 1 });
+    await screen.findByTestId("thinking-preview");
+    stream.send("error", { message: "The model is unreachable." });
+    expect(await screen.findByText("The model is unreachable.")).toBeInTheDocument();
+    indicators();
+    stream.close();
+  });
+
+  it("a reload of a turn that ended in a call without a result shows no live indicator", async () => {
+    store([
+      msg({ role: "user", content: "how full is the disk?" }),
+      msg({ role: "assistant", content: null, thinking: "I should run df.", tool_calls: [{ id: "c1", type: "function", function: { name: "bash", arguments: '{"command":"df"}' } }] }),
+    ]);
+    renderChat("#/chat/s-x");
+    await screen.findByText("used a tool: bash");
+    indicators();
   });
 });
 
@@ -105,7 +186,7 @@ describe("what the model says before a tool call", () => {
 describe("a reload", () => {
   const call = (args: string) => [{ id: "c1", type: "function", function: { name: "bash", arguments: args } }];
 
-  it("shows the stored thinking in a closed fold above the answer", async () => {
+  it("shows the stored thinking of a step above its call and the last thinking above the answer, in closed folds", async () => {
     store([
       msg({ role: "user", content: "how full is the disk?" }),
       msg({ role: "assistant", content: null, tool_calls: call('{"command":"df -h /"}'), thinking: "I should run df first.", narration: "Let me check the root disk." }),
@@ -114,13 +195,36 @@ describe("a reload", () => {
     ]);
     renderChat("#/chat/s-x");
     expect(await screen.findByText("It is 40 % full.")).toBeInTheDocument();
-    const fold = screen.getByText("thinking", { selector: "summary *, summary" }).closest("details")!;
-    expect(fold).not.toHaveAttribute("open");
-    const text = fold.textContent ?? "";
-    expect(text).toContain("I should run df first.");
-    expect(text.indexOf("I should run df first.")).toBeLessThan(text.indexOf("Forty percent is fine."));
-    // the thinking is above the answer
-    expect(fold.compareDocumentPosition(screen.getByText("It is 40 % full.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const folds = screen.getAllByText("thinking", { selector: "summary *, summary" }).map((s) => s.closest("details")!);
+    expect(folds).toHaveLength(2);
+    for (const fold of folds) expect(fold).not.toHaveAttribute("open");
+    const before = (a: Node, b: Node) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(folds[0]).toHaveTextContent("I should run df first.");
+    expect(folds[1]).toHaveTextContent("Forty percent is fine.");
+    const tool = screen.getByText("used a tool: bash").closest("details")!;
+    // thought, narration, tool, thought, answer
+    const order = [folds[0], screen.getByText("Let me check the root disk."), tool, folds[1], screen.getByText("It is 40 % full.")];
+    for (let i = 1; i < order.length; i++) expect(before(order[i - 1], order[i]), `item ${i} follows item ${i - 1}`).toBe(true);
+  });
+
+  it("keeps each thinking in front of its own call over several steps", async () => {
+    const two = [{ id: "c2", type: "function", function: { name: "bash", arguments: '{"command":"du"}' } }];
+    store([
+      msg({ role: "user", content: "why?" }),
+      msg({ role: "assistant", content: null, tool_calls: call('{"command":"df"}'), thinking: "Thought one." }),
+      msg({ role: "tool", name: "bash", tool_call_id: "c1", content: "x", meta: { ok: true } }),
+      msg({ role: "assistant", content: null, tool_calls: two, thinking: "Thought two.", narration: "Narration two." }),
+      msg({ role: "tool", name: "bash", tool_call_id: "c2", content: "y", meta: { ok: true } }),
+      msg({ role: "assistant", content: "Done.", thinking: "Thought three." }),
+    ]);
+    renderChat("#/chat/s-x");
+    await screen.findByText("Done.");
+    const folds = screen.getAllByText("thinking", { selector: "summary *, summary" }).map((s) => s.closest("details")!);
+    const tools = screen.getAllByText("used a tool: bash").map((s) => s.closest("details")!);
+    expect(folds.map((f) => f.textContent)).toEqual([expect.stringContaining("Thought one."), expect.stringContaining("Thought two."), expect.stringContaining("Thought three.")]);
+    const before = (a: Node, b: Node) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const order = [folds[0], tools[0], folds[1], screen.getByText("Narration two."), tools[1], folds[2], screen.getByText("Done.")];
+    for (let i = 1; i < order.length; i++) expect(before(order[i - 1], order[i]), `item ${i} follows item ${i - 1}`).toBe(true);
   });
 
   it("shows the narration as text, and the arguments of the call (stored as a JSON string) as JSON", async () => {
