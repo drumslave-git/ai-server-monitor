@@ -14,6 +14,7 @@ from ai_server_monitor.chat.cards import (
     ASK_DESCRIPTION,
     Answer,
     Question,
+    ask_tool,
     check_answers,
     format_answers,
 )
@@ -149,6 +150,35 @@ def test_questions_sent_as_a_string_get_a_plain_error_and_the_tool_says_it_is_an
         assert "not a string holding JSON" in text and "Call ask_owner again" in text
         assert "JSON array of question objects" in ASK_DESCRIPTION
         assert '[{"text": "Which disk?"' in ASK_DESCRIPTION
+
+
+def test_the_schema_the_model_sees_has_no_refs() -> None:
+    schema = ask_tool().parameters
+    assert "$defs" not in schema and "$ref" not in json.dumps(schema)
+    item = schema["properties"]["questions"]["items"]
+    assert item["type"] == "object" and set(item["properties"]) == {"text", "kind", "options"}
+
+
+def test_the_live_chat_shapes(bootstrap: Bootstrap, models: ScriptedModels) -> None:
+    """What the model sent in the chat that failed (values invented): `questions` as text whose
+    JSON is broken (the options array closed with a brace) gets the plain error; the same
+    question as an array opens a card."""
+    opts = '"red", "green", "blue"'
+    broken = f'[{{"text": "Which colour?", "kind": "single", "options": [{opts}}}]'
+    with TestClient(make_app(bootstrap)) as client:
+        models.script = [tool("ask_owner", questions=broken), "Sorry, no card."]
+        events = ask(client, "pick a colour")
+        assert not any(e["type"] == "card" for e in events)
+        assert "must be a JSON array of question objects" in models.requests[-1]["text"]
+        models.script = [
+            tool(
+                "ask_owner",
+                questions=[{"text": "Which colour?", "kind": "single", "options": ["red", "blue"]}],
+            )
+        ]
+        events = ask(client, "pick a colour")
+        card = next(e for e in events if e["type"] == "card")["card"]
+        assert card["questions"][0]["text"] == "Which colour?"
 
 
 def test_the_open_card_and_the_waiting_run_survive_a_restart(
