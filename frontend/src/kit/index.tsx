@@ -165,10 +165,23 @@ export function Rail({
 }
 
 /** The phone's pages: one icon and a short word each, fixed at the foot of the screen.
- *  It stands in for the rail's list at phone width and is hidden beside it. */
+ *  It stands in for the rail's list at phone width and is hidden beside it. Where the words do not all fit it scrolls
+ *  sideways, with the current page in view. */
 export function BottomBar({ items, active }: { items: NavItem[]; active: string }) {
+  const bar = useRef<HTMLElement>(null);
+  // the pages do not all fit a narrow phone: the bar scrolls sideways, and the current page is brought to its middle
+  useLayoutEffect(() => {
+    const place = () => {
+      const nav = bar.current;
+      const current = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+      if (nav && current) nav.scrollLeft = current.offsetLeft - (nav.clientWidth - current.offsetWidth) / 2;
+    };
+    place();
+    // the words are wider once the fonts have loaded
+    void document.fonts?.ready.then(place);
+  }, [active]);
   return (
-    <nav className="fd-bottom" aria-label="Main">
+    <nav ref={bar} className="fd-bottom" aria-label="Main">
       {items.map((item) => (
         <a key={item.key} className="fd-bottom-item" href={item.href} aria-current={item.key === active ? "page" : undefined}>
           {item.icon && <Icon name={item.icon} size={20} />}

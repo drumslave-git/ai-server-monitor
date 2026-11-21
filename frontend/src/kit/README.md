@@ -28,7 +28,8 @@ The design kit with live previews of every component: https://claude.ai/artifact
 
 - `Shell` > `Rail` + `Main` (done once, in `App.tsx`; `Rail` takes `meters`, shown above the automation box
   beside the page and as a row of the top bar on a phone; on a phone its pages are the `BottomBar`, fixed
-  at the foot, the current one marked with `aria-current` and its own look). `Main` `resetOn` scrolls back
+  at the foot, the current one marked with `aria-current` and its own look; the nine words do not fit 320 or 390 px,
+  so it scrolls sideways and opens with the current page in view; a label is never cut or crowded against the window's edge). `Main` `resetOn` scrolls back
   to the top when the value changes (the route). A page starts with `PageHeader`, then `Panel`s or `Panes`.
 - The shell fills the window and the page scrolls inside `Main`, never the window. A page with a list
   beside its content uses `Panes` > `Pane side` (the list, `--pane-side` wide; `side="wide"`, `--pane-side-wide`, for rows that carry more) + `Pane`: each scrolls on
