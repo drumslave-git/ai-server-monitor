@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel, Field, ValidationError, model_validator
 from pydantic_ai import CallDeferred
 
-from ..agent.runtime import AgentTool
+from ..agent.runtime import AgentTool, ToolError
 
 if TYPE_CHECKING:
     from ..db import Database
@@ -23,7 +23,17 @@ ASK_DESCRIPTION = (
     "need a decision or a detail only the owner can give (which of several options, a value "
     "you cannot find out yourself). Each question is `single` (one of the options), `multi` "
     "(any of the options) or `text` (free text, no options); the owner can always write an "
-    "own answer to a choice question too. The answers come back as this tool's result."
+    "own answer to a choice question too. The answers come back as this tool's result. "
+    "`questions` is a JSON array of question objects, not a string holding JSON, for example "
+    '[{"text": "Which disk?", "kind": "single", "options": ["sda", "sdb"]}, '
+    '{"text": "Anything else?", "kind": "text"}].'
+)
+
+QUESTIONS_AS_STRING = (
+    "invalid arguments for ask_owner: `questions` is a string, but it must be a JSON array of "
+    'question objects (for example [{"text": "Which disk?", "kind": "single", "options": '
+    '["sda", "sdb"]}]), not a string holding JSON. Call ask_owner again with `questions` as an '
+    "array."
 )
 
 
@@ -61,6 +71,8 @@ class Answer(BaseModel):
 
 def ask_tool() -> AgentTool:
     async def handler(args: dict[str, Any]) -> Any:
+        if isinstance(args.get("questions"), str):  # (a model sent the array as JSON text)
+            raise ToolError(QUESTIONS_AS_STRING)
         Card.model_validate(args)  # a malformed card goes back to the model as the error text
         raise CallDeferred(kind="question")
 

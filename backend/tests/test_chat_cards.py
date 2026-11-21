@@ -3,6 +3,7 @@ continues when they come (web chat; Telegram has its own tests)."""
 
 from __future__ import annotations
 
+import json
 import time
 from typing import Any
 
@@ -10,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ai_server_monitor.chat.cards import (
+    ASK_DESCRIPTION,
     Answer,
     Question,
     check_answers,
@@ -128,6 +130,25 @@ def test_a_malformed_card_goes_back_to_the_model(
         assert not any(e["type"] == "card" for e in events)
         assert "needs options" in models.requests[-1]["text"]
         assert events[-1]["text"] == "Sorry, no card."
+
+
+def test_questions_sent_as_a_string_get_a_plain_error_and_the_tool_says_it_is_an_array(
+    bootstrap: Bootstrap, models: ScriptedModels
+) -> None:
+    with TestClient(make_app(bootstrap)) as client:
+        models.script = [
+            tool("ask_owner", questions=json.dumps(QUESTIONS)),
+            "Sorry, no card.",
+        ]
+        events = ask(client, "pick one")
+        assert not any(e["type"] == "card" for e in events)
+        result = next(e for e in events if e["type"] == "tool_result")
+        assert result["ok"] is False
+        text = models.requests[-1]["text"]
+        assert "must be a JSON array of question objects" in text
+        assert "not a string holding JSON" in text and "Call ask_owner again" in text
+        assert "JSON array of question objects" in ASK_DESCRIPTION
+        assert '[{"text": "Which disk?"' in ASK_DESCRIPTION
 
 
 def test_the_open_card_and_the_waiting_run_survive_a_restart(
