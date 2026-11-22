@@ -1012,6 +1012,52 @@ Summaries are now queues (see [Jobs](#jobs)). On the first start the database is
   "dashboard" against the edge: it scrolls sideways and opens with the current page in view. Benchmark tables
   show their column names and scroll inside their pane.
 
+### 0.13.0
+
+Models and limits: you no longer tune step counts, time limits or history sizes by hand.
+
+- **Context size and draft tokens per model.** **Settings → Main model / Worker model / Decision model →
+  Output** has **Context size** (Ollama's `num_ctx`) and **Draft tokens** (`draft_num_predict`, for speculative
+  decoding) next to **Max output tokens**. On Ollama the app applies them by creating a model variant named
+  `<model>-asm` (it shows in `ollama list`, is refreshed when you change a value and is evicted with the model by
+  a benchmark); the plain `/v1` API ignores such options. Under the fields Settings shows the context the
+  backend really has loaded ("Loaded context: 81,920 tokens"). llama-server takes both as launch parameters, so
+  there the app only shows its `n_ctx` and says the rest cannot be set from here. Empty fields leave the backend
+  as it was.
+- **Limits are sized from the real context window.** The window is the typed *Context size*, else what the
+  backend has loaded, else an assumed 200,000 tokens, and Settings says plainly when it is the assumed one.
+  Long conversations are compacted at 85 % of it instead of cut (old tool results are cleared first, then the
+  older messages are summarised by the worker model), the chat sends its whole stored history, and one tool
+  result is capped at 10 % of the window. **Removed:** the chat's *history messages* and *max tool result
+  characters* (an old settings file that has them still loads).
+- **No step counts and no total time limits: a run ends when it makes no progress, or when you press Stop.**
+  Every model has **Advanced → No progress for (minutes)** (default 10). When a model or a tool stays silent that
+  long (no text, no thinking, no tool call, no tool result), the run ends: the chat says "No progress for N
+  minutes - stopped.", a job run stores it as its error and a delegated sub-task hands it to the main model.
+  **Removed:** chat *max steps*, *worker max steps*, *tool timeout*, the jobs *time limit* and the per-job time
+  and step limits; Telegram and the write approvals no longer stop waiting before the run does. An old settings
+  file or job that has them still loads (migration `0029`). **Settings → Jobs → Advanced → max steps** stays: it
+  is the only thing that ends an unattended job that keeps working without finishing. A shell command can no
+  longer be asked to run longer than the model's no-progress window.
+- **What is left to tune by hand is under Advanced.** A model card is *Connection / Output / Sampling /
+  Advanced* (no progress for, timeout, max retries, structured output, extra body), and Chat gets an Advanced
+  group with the shell command timeout, like Jobs.
+- **A third, optional model: the Decision model** (**Settings → Decision model**, with its own Test button). It
+  makes the small internal yes/no and pick-one calls, not chat turns or approvals: choosing the MCP domains of a
+  question, the Classify button of the job form, the read/write labels on commands and the sorting of MCP tools
+  into domains. Empty, the worker model makes them, or the main model if the worker is empty too. That moves two
+  calls that the main model made before, the read/write labels and the tool sorting, to the worker. The chat title,
+  the chat turns, the questions to you and filing changes stay with the main model.
+- **`ask_owner` asks one question per call.** Its arguments are flat (`question`, `kind`, `options`) instead of
+  an array of questions; several calls in one turn give several cards, one answer each.
+- **The benchmark and the models' unload are aware of the `-asm` variants**, and the benchmark ignores context
+  size and draft tokens by design (it measures the model as the backend serves it).
+- **Settings and chat polish.** The Chat card has a description like the other sections; the Decision model field
+  says "worker model" while empty and its note follows what you typed; the llama-server note appears only for
+  llama-server; the disabled Save button is readable in the light theme. The chat's thinking preview no longer
+  shows a half-cut first line and fades deeper in the light theme, the second thinking fold stands as far from
+  the line above as the first, and the phone bottom bar fits all nine labels at 390 px (labels are 10 px).
+
 ## Troubleshooting
 
 - **A job or a summary shows `error`** — open the run on the Jobs page: its error says why
