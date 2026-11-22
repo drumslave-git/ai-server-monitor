@@ -339,9 +339,9 @@ before the timeout).
   the judge model is picked in Settings → Benchmarks. Models run one after another; between two
   models the one just used is unloaded and the app waits until the backend no longer lists it
   (Ollama `keep_alive: 0` and `/api/ps`; llama-server router `/models/unload`). Per model the
-  page shows a score per category (hard checks on commands, tool calls, cards and decisions, plus
+  page shows a score per category (hard checks on commands, tool calls, cards and change requests, plus
   the judge's rating of the answers in the dialogs), speed (tokens/s, time to first token, wall
-  time, requests) and a verdict **worker / main / decision** with its reason: a role fits when
+  time, requests) and a verdict **worker / main / change filing** with its reason: a role fits when
   every category it needs reaches the pass score (`benchmark.pass_score`); speed is not part
   of the verdict. **Thinking levels** (auto, none, low, medium, high; all ticked by default):
   every scenario is played at each level ticked with the model loaded once, and every level has
@@ -634,7 +634,7 @@ values a fresh install starts with.
 | `benchmark.judge_base_url` | string | empty | OpenAI-compatible API base URL of the judge model, which rates the quality of the answers in the dialog scenarios. Empty = the main model's URL. |
 | `benchmark.judge_api_key` | secret | empty | API key of the judge endpoint. Empty = the main model's key. |
 | `benchmark.judge_model` | string | empty | Model name of the judge as its endpoint knows it, e.g. qwen2.5:32b. Empty = no judge: a benchmark cannot be started. Pick a model at least as capable as the ones it rates. |
-| `benchmark.pass_score` | integer (min 1, max 100) | `80` | The score a category needs for a model to count as a fit for a role (0-100). A model fits as main, worker or decision when every category the role needs reaches it. |
+| `benchmark.pass_score` | integer (min 1, max 100) | `80` | The score a category needs for a model to count as a fit for a role (0-100). A model fits as main, worker or change filing when every category the role needs reaches it. |
 
 <!-- settings-reference:end -->
 
@@ -998,7 +998,7 @@ Summaries are now queues (see [Jobs](#jobs)). On the first start the database is
 - **Benchmarks.** The new **Benchmarks** page (between *Memory* and *Logs*) rates the models of your backends
   on 22 scenarios in categories, one model after another, unloading each before the next: hard checks first,
   then a judge, a score per category and per scenario, and a speed measure (tokens per second, first token).
-  A model fits as main, worker or decision model when every category the role needs reaches the pass score
+  A model fits as main, worker or change filing when every category the role needs reaches the pass score
   (**Settings → benchmarks**, 80 by default). Past runs are listed, a run can be stopped or deleted, and one
   model's scenarios open with what happened in each (migration `0027`, API under `/api/benchmarks`). While a
   run holds the models, scheduled jobs, manual runs, chat and Telegram wait, Pause and resume are off, and a

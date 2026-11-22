@@ -23,14 +23,14 @@ export function makeSetup(over: Partial<Setup> = {}): Setup {
     categories: [
       { id: "tools", label: "Tool calls", scenarios: 4, judged: false, played_as: "chat" },
       { id: "dialog_short", label: "Short dialogs", scenarios: 3, judged: true, played_as: "chat" },
-      { id: "decisions", label: "Decisions", scenarios: 2, judged: false, played_as: "chat" },
+      { id: "decisions", label: "Change requests", scenarios: 2, judged: false, played_as: "chat" },
       { id: "decide_domain", label: "Chat domain pick", scenarios: 14, judged: false, played_as: "decision" },
       { id: "decide_marks", label: "Command labels", scenarios: 17, judged: false, played_as: "decision" },
     ],
     roles: [
       { id: "worker", text: "Runs the jobs: reads output, calls tools, summarises.", categories: ["tools"], played_as: "chat" },
       { id: "main", text: "Talks to the owner and uses tools.", categories: ["tools", "dialog_short"], played_as: "chat" },
-      { id: "decision", text: "Decides what an alert needs.", categories: ["decisions"], played_as: "chat" },
+      { id: "decision", text: "Files change requests and asks before acting.", categories: ["decisions"], played_as: "chat" },
       { id: "decision_model", text: "Makes the small calls: domain picks, command labels.", categories: ["decide_domain", "decide_marks"], played_as: "decision" },
     ],
     ...over,
@@ -62,7 +62,7 @@ export function makeLevel(over: Partial<LevelRun> = {}): LevelRun {
     verdict: {
       worker: { fits: true, reason: "Tool calls reach the pass score (92 of 80)." },
       main: { fits: true, reason: "Tool calls and short dialogs reach the pass score." },
-      decision: { fits: true, reason: "Decisions reach the pass score (100 of 80)." },
+      decision: { fits: true, reason: "Change requests reach the pass score (100 of 80)." },
     },
     invalid: null,
     summary: { score: 91.9, pass_rate: 75, median_s: 12.4, tokens_out: 6100, reasoning_chars: 0, empty: 0, limit: 0, failed: 0, attempts: 1 },
@@ -124,7 +124,7 @@ export function makeRun(over: Partial<Run> = {}): Run {
         verdict: {
           worker: { fits: false, reason: "Tool calls score 50, the pass score is 80." },
           main: { fits: false, reason: "Tool calls score 50, the pass score is 80." },
-          decision: { fits: true, reason: "Decisions reach the pass score (80 of 80)." },
+          decision: { fits: true, reason: "Change requests reach the pass score (80 of 80)." },
         },
       }),
     ],
@@ -353,7 +353,7 @@ export function makeAttemptsRun(): Run {
         verdict: {
           worker: { fits: false, reason: "Tool calls score 75, the pass score is 80." },
           main: { fits: false, reason: "Tool calls score 75, the pass score is 80." },
-          decision: { fits: false, reason: "Decisions score 75, the pass score is 80." },
+          decision: { fits: false, reason: "Change requests score 75, the pass score is 80." },
         },
         summary: { score: 75, score_range: [55, 95], pass_rate: 50, median_s: 12.4, time_range: [9.1, 20], tokens_out: 18000, reasoning_chars: 0, empty: 1, limit: 0, failed: 0, attempts: 3 },
       }),

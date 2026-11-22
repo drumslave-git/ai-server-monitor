@@ -1,4 +1,4 @@
-# Decisions: whether to change the server. A change is only filed when the owner asked for one,
+# Change requests: whether to change the server. A change is only filed when the owner asked for one,
 # and it goes through `bash_write` (the owner approves it), never through the read-only `bash`.
 scenarios:
   - id: decision-asked-for-restart

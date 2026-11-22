@@ -347,7 +347,7 @@ async def test_migration_29_drops_the_two_job_columns_and_keeps_what_points_at_j
     db = Database(path)
     await db.connect()
     try:
-        assert await db.schema_version() == 33
+        assert await db.schema_version() == 34
         columns = {r["name"] for r in await db.fetchall("PRAGMA table_info(jobs)")}
         assert not {"timeout_s", "max_steps"} & columns
         assert {"slug", "prompt", "model", "notify", "retired"} <= columns  # the rest is there

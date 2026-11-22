@@ -228,7 +228,7 @@ def test_a_run_pdf_tells_the_run_in_full() -> None:
     assert "demo-large · none" in text and "demo-large · high" in text
     assert "worker fits: every category reaches the pass score" in text
     assert "main does not fit: Short dialogs are below it" in text
-    assert "decision not rated: no scenarios" in text
+    assert "change filing not rated: no scenarios" in text
     assert "92 (87–95)" in text  # the median of three attempts with its lowest and highest
     assert "42.5 (38.0–47.1) tok/s" in text
     assert "1 min 15 s · 12 requests" in text

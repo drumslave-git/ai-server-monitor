@@ -286,6 +286,10 @@ describe("a new run", () => {
     expect(within(row).getByText("Tool calls, Short dialogs")).toBeInTheDocument();
     const judged = screen.getByRole("cell", { name: "Short dialogs" }).closest("tr")!;
     expect(within(judged).getByText("checks and the judge")).toBeInTheDocument();
+    // the chat role that files change requests is named so, and its category is "Change requests" (not the decision model)
+    const filing = screen.getByRole("cell", { name: "change filing" }).closest("tr")!;
+    expect(within(filing).getByText("Change requests")).toBeInTheDocument();
+    expect(screen.getAllByRole("cell", { name: "decision model" }).length).toBeGreaterThan(0);
   });
 });
 
@@ -297,6 +301,7 @@ describe("a run", () => {
     const verdict = screen.getAllByRole("table")[0];
     expect(within(verdict).getByRole("link", { name: "test-large" })).toHaveAttribute("href", "#/benchmarks/2/21");
     expect(within(verdict).getByText("model 2/3: judge rates the dialogs")).toBeInTheDocument();
+    expect(within(verdict).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["model", "status", "level", "worker", "main", "change filing"]);
     expect(within(verdict).getByText("queued")).toBeInTheDocument();
     expect(within(verdict).getAllByText("fits").length).toBeGreaterThan(0);
   });
@@ -344,8 +349,8 @@ describe("a run", () => {
   it("shows '—' for a category a model has no score in", async () => {
     mockApi({ runs: [makeRun({ models: [makeModel({ scores: { tools: 70 } }), makeModel({ id: 12, scores: { tools: 70, decisions: 95 } })] })] });
     await renderPage(["1"]);
-    const row = screen.getByRole("cell", { name: "Decisions" }).closest("tr")!;
-    expect(within(row).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Decisions", "—", "95"]);
+    const row = screen.getByRole("cell", { name: "Change requests" }).closest("tr")!;
+    expect(within(row).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Change requests", "—", "95"]);
   });
 
   it("shows the speed of every model", async () => {

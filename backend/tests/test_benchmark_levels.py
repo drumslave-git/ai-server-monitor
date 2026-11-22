@@ -290,3 +290,40 @@ def _fresh_model_info() -> None:
     from ai_server_monitor.llm.modelinfo import clear_cache
 
     clear_cache()
+
+
+async def test_a_saved_verdict_reason_names_the_change_requests_category(tmp_path: Path) -> None:
+    path = tmp_path / "v33.db"
+    old = sqlite3.connect(path)
+    for _version, _name, sql in load_migrations()[:33]:
+        old.executescript(sql)
+    old.execute("PRAGMA user_version = 33")
+    old.execute(
+        "INSERT INTO benchmark_runs (id, status, started_at, judge, pass_score) "
+        "VALUES (1, 'done', 1.0, 'j', 80)"
+    )
+    old.execute(
+        "INSERT INTO benchmark_models (id, run_id, position, base_url, model, status, phase) "
+        "VALUES (1, 1, 1, 'u', 'demo-m', 'done', '')"
+    )
+    reasons = {
+        "decision": {"fits": False, "reason": "below 80: Decisions 40, Prompt cards 70"},
+        "main": {"fits": True, "reason": "every category reaches 80; weakest Tool calls 90"},
+    }
+    old.execute(
+        "INSERT INTO benchmark_levels (model_id, position, verdict) VALUES (1, 1, ?)",
+        (json.dumps(reasons),),
+    )
+    old.commit()
+    old.close()
+
+    db = Database(path)
+    await db.connect()
+    try:
+        row = await db.fetchone("SELECT verdict FROM benchmark_levels")
+        assert row is not None
+        got = json.loads(row["verdict"])
+        assert got["decision"]["reason"] == "below 80: Change requests 40, Prompt cards 70"
+        assert got["main"] == reasons["main"]
+    finally:
+        await db.close()

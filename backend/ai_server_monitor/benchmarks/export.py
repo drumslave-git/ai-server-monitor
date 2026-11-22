@@ -15,7 +15,7 @@ from fpdf import FPDF
 from fpdf.fonts import FontFace
 
 from .. import __version__
-from .score import LABELS
+from .score import LABELS, ROLE_LABELS
 
 FONT_DIR = Path(__file__).parent / "fonts"
 EXPORT_FORMAT = 1
@@ -265,7 +265,8 @@ def _fit_lines(level: dict[str, Any] | None, detail: bool) -> str:
     lines = []
     for role, fit in (level.get("verdict") or {}).items():
         word = "not rated" if fit["fits"] is None else "fits" if fit["fits"] else "does not fit"
-        lines.append(f"{role.replace('_', ' ')} {word}" + (f": {fit['reason']}" if detail else ""))
+        why = f": {fit['reason']}" if detail else ""
+        lines.append(f"{ROLE_LABELS.get(role, role)} {word}{why}")
     return "\n".join(lines) or "—"
 
 

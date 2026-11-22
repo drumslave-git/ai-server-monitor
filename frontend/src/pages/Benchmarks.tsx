@@ -48,7 +48,7 @@ import { useMatchMedia, useNow, usePoll } from "../ui";
 
 /* Which models fit which job. The owner picks models from the backends the app already uses, the benchmark plays the same
    scenarios against a made-up server with each of them in turn, and the page shows per model a score per category, its
-   speed and whether it fits as the main model, the worker or the decision model, with the reason. While a run goes,
+   speed and whether it fits as the main model, the worker or the one that files change requests, with the reason. While a run goes,
    everything else in the app is locked (see the notice on every page).
      #/benchmarks                 the list of runs, and the form for a new one (a phone shows the list only)
      #/benchmarks/new             the form for a new run
@@ -82,7 +82,9 @@ const PLAYED: { value: Played; label: string }[] = [
   { value: "decision", label: "decision model" },
 ];
 const playedLabel = (role: Played) => PLAYED.find((p) => p.value === role)?.label ?? role;
-const roleLabel = (id: string) => id.replace("_", " ");
+/** How a role is named: the id `decision` is the chat role that files change requests (the decision model has its own id). */
+const ROLE_LABELS: Record<string, string> = { decision: "change filing", decision_model: "decision model" };
+const roleLabel = (id: string) => ROLE_LABELS[id] ?? id;
 
 /** Below this width the page shows the list or the open run, not both (the width where the panes stand under each other). */
 const ONE_PANE = "(max-width: 760px)";
@@ -435,7 +437,7 @@ function RunView({ run, setup, now, onChanged }: { run: RunT; setup: Setup; now:
       </Panel>
       {chat.length > 0 && (
         <Panel title="Verdict" meta="can this model do the job?">
-          <Table stack head={["model", "status", "level", "worker", "main", "decision"]}>
+          <Table stack head={["model", "status", "level", "worker", "main", roleLabel("decision")]}>
             <tbody>
               {rowsOf(chat).map((r) => (
                 <Tr key={rowKey(r)}>
@@ -920,7 +922,7 @@ function fitText(role: string, fit: Schemas["Fit"] | undefined) {
   const verdict = fit.fits === null ? "not rated" : fit.fits ? "fits" : "does not fit";
   return (
     <Status key={role} tone={fit.fits === null ? "off" : fit.fits ? "ok" : "crit"} hollow={fit.fits === null}>
-      {`${role.replace("_", " ")} ${verdict}`}
+      {`${roleLabel(role)} ${verdict}`}
     </Status>
   );
 }

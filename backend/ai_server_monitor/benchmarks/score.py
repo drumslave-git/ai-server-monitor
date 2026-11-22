@@ -27,13 +27,23 @@ ROLES: dict[str, tuple[str, ...]] = {
     "decision": ("decision", "cards"),
 }
 """What each role needs: a worker runs topic jobs and sub-tasks, the main model talks to the owner
-and writes the summaries' notes, a decision model proposes changes and asks before acting."""
+and writes the summaries' notes, the `decision` role files change requests: it proposes changes
+and asks before acting."""
 
 ROLE_TEXT: dict[str, str] = {
     "worker": "runs topic jobs and sub-tasks",
     "main": "talks to the owner, keeps notes",
-    "decision": "proposes changes and asks before acting",
+    "decision": "files change requests and asks before acting",
 }
+
+ROLE_LABELS: dict[str, str] = {
+    "worker": "worker",
+    "main": "main",
+    "decision": "change filing",
+    "decision_model": "decision model",
+}
+"""How a role is named to the owner. The id `decision` (the chat role that files change requests)
+is kept in saved runs; it is not the decision model."""
 
 DECISION_MODEL = "decision_model"
 """The role of a model benchmarked as a decision model: it makes the app's small structured
@@ -48,7 +58,7 @@ LABELS: dict[str, str] = {
     "tools": "Tool calls",
     "cards": "Prompt cards",
     "marks": "Read/write marks",
-    "decision": "Decisions",
+    "decision": "Change requests",
     "memory": "Memory",
     "decide_domain": "Chat domain pick",
     "decide_job": "Job domain pick",

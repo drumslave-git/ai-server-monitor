@@ -1421,7 +1421,7 @@ export interface components {
             /**
              * Pass Score
              * @description The score a category needs for a model to count as a fit for a role (0-100). A model
-             *     fits as main, worker or decision when every category the role needs reaches it.
+             *     fits as main, worker or change filing when every category the role needs reaches it.
              * @default 80
              */
             pass_score: number;
