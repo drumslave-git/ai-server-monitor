@@ -71,6 +71,27 @@
   }
 }
 
+/* The light values whatever the system asks for: the box the charts are drawn in for a picture (saved as PDF) wears this class. It
+   holds the same values as the media query above (a test keeps the two lists equal). */
+.fd-light {
+  color-scheme: light;
+  --bg: #eef1ec;
+  --panel: #f8faf6;
+  --raised: #e1e7df;
+  --line: #c3cdc6;
+  --line-strong: #6b7a72;
+  --text: #111a16;
+  --dim: #4c5a53;
+  --ok-text: #3a6a00;
+  --warn-text: #8a5200;
+  --crit-text: #c01f3a;
+  --info-text: #0b5e9e;
+  --off: #7d8a83;
+  --fill-edge: rgba(10, 14, 13, 0.5);
+  --grid-dot: rgba(10, 14, 13, 0.11);
+  --focus: #111a16;
+}
+
 /* Every text size is in rem, so the root size (16px; Settings > general > root font size) scales all text.
    Display type (the logo, page titles, counters) is its former px size / 16 and keeps its size at 16px;
    the rest is its former px size / 14, so body text is 16px. */

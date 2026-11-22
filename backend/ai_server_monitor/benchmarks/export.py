@@ -16,7 +16,6 @@ from fpdf import FPDF
 from fpdf.fonts import FontFace
 
 from .. import __version__
-from .charts import level_charts
 from .score import LABELS, ROLE_LABELS
 
 FONT_DIR = Path(__file__).parent / "fonts"
@@ -39,6 +38,13 @@ TONES: dict[str, RGB] = {"ok": (22, 101, 52), "warn": (150, 84, 0), "crit": (176
 
 Cell = str | tuple[str, str | None]
 """A cell: its text, or its text with a tone (ok, warn, crit)."""
+
+Charts = dict[tuple[int, str | None], list[bytes]]
+"""The charts of the model page as PNG pictures, in the order the page shows them, by the model
+(its id in the run) and the thinking level they were drawn for. The page draws them (it sends
+them with the PDF request); this module only places them."""
+
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 _CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
@@ -287,11 +293,11 @@ def _fit_lines(level: dict[str, Any] | None, detail: bool) -> str:
 def _render(
     runs: Sequence[dict[str, Any]],
     stats: Sequence[dict[str, Any]],
-    series: dict[int, dict[str, Any]],
+    charts: Charts,
     title: str,
 ) -> bytes:
-    """One run is told in full; several are put side by side, a column each. `series` are the
-    hardware readings over time of each model (by model id), for the charts."""
+    """One run is told in full; several are put side by side, a column each. `charts` are the
+    pictures of the hardware readings over time that the page drew."""
     single = len(runs) == 1
     doc = _Doc(title)
     doc.alias_nb_pages()
@@ -437,7 +443,7 @@ def _render(
 
     # hardware and model info: what each run recorded
     _hardware(doc, runs, entries, head, widths)
-    _charts(doc, runs, series)
+    _charts(doc, runs, charts)
     _model_info(doc, runs, head)
 
     # scenarios
@@ -498,32 +504,54 @@ def _hardware_cells(h: dict[str, Any]) -> list[str]:
 
 
 CHART_WIDTH = 88.0
-CHART_HEIGHT = CHART_WIDTH * 2.5 / 4.6
+"""How wide a chart is on the page (mm): two stand side by side."""
 
 
-def _charts(doc: _Doc, runs: Sequence[dict[str, Any]], series: dict[int, dict[str, Any]]) -> None:
-    """The charts of the model page, for each level of each model: the load and the GPU power
-    over time. A run that kept no readings has none."""
+def png_size(png: bytes) -> tuple[int, int]:
+    """(width, height) in pixels of a PNG, from its header; ValueError if it is not a PNG."""
+    if len(png) < 24 or not png.startswith(PNG_SIGNATURE) or png[12:16] != b"IHDR":
+        raise ValueError("not a PNG picture")
+    return int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")
+
+
+def _charts(doc: _Doc, runs: Sequence[dict[str, Any]], charts: Charts) -> None:
+    """The charts of the model page, for each level of each model (the load and the GPU power
+    over time), as the page drew them. A PDF asked for without the charts says where they come
+    from; a run that kept no readings has none."""
     drawn: list[tuple[str, list[bytes]]] = []
+    kept = False
     for r in runs:
         for m in r["models"]:
-            for s in (series.get(m["id"]) or {}).get("levels", []):
-                pngs = level_charts(s)
+            for lv in m["levels"]:
+                kept = kept or bool(lv.get("hardware"))
+                pngs = charts.get((m["id"], lv["level"]), [])
                 if pngs:
-                    label = m["model"] + (f" · {s['level']}" if s["level"] else "")
+                    label = m["model"] + (f" · {lv['level']}" if lv["level"] else "")
                     drawn.append((f"Run #{r['id']} · {label}" if len(runs) > 1 else label, pngs))
     if not drawn:
+        if kept:
+            doc.heading(
+                "Hardware over time",
+                "the charts come from the page: save the PDF there to have them in it",
+            )
         return
     doc.heading("Hardware over time", "the readings taken while each level was played")
     for label, pngs in drawn:
-        if doc.will_page_break(CHART_HEIGHT + 12):
-            doc.add_page()
-        doc.set_font("body", "B", 9)
-        doc.multi_cell(0, 5, doc.clean(label), new_x="LMARGIN", new_y="NEXT")
-        top = doc.get_y() + 1
-        for i, png in enumerate(pngs):
-            doc.image(io.BytesIO(png), x=doc.l_margin + i * (CHART_WIDTH + 4), y=top, w=CHART_WIDTH)
-        doc.set_y(top + CHART_HEIGHT + 3)
+        sizes = [png_size(p) for p in pngs]
+        heights = [CHART_WIDTH * h / w for w, h in sizes]
+        for first in range(0, len(pngs), 2):
+            row = pngs[first : first + 2]
+            tall = max(heights[first : first + 2])
+            if doc.will_page_break(tall + 12):
+                doc.add_page()
+            if first == 0:
+                doc.set_font("body", "B", 9)
+                doc.multi_cell(0, 5, doc.clean(label), new_x="LMARGIN", new_y="NEXT")
+            top = doc.get_y() + 1
+            for i, png in enumerate(row):
+                x = doc.l_margin + i * (CHART_WIDTH + 4)
+                doc.image(io.BytesIO(png), x=x, y=top, w=CHART_WIDTH)
+            doc.set_y(top + tall + 3)
     doc.set_font("body", "", 8.5)
 
 
@@ -601,15 +629,18 @@ def _scenarios(
 
 
 def run_pdf(
-    run: dict[str, Any], stats: Sequence[dict[str, Any]], series: dict[int, dict[str, Any]]
+    run: dict[str, Any], stats: Sequence[dict[str, Any]], charts: Charts | None = None
 ) -> bytes:
     """`run["models"]` are model runs; `stats` the scenarios of the run (see `scenario_stats`);
-    `series` the hardware readings of each model (by model id)."""
-    return _render([run], stats, series, f"Benchmark run #{run['id']}")
+    `charts` the pictures the page drew of each model's hardware readings (none: no charts)."""
+    return _render([run], stats, charts or {}, f"Benchmark run #{run['id']}")
 
 
-def compare_pdf(comparison: dict[str, Any], series: dict[int, dict[str, Any]]) -> bytes:
+def compare_pdf(comparison: dict[str, Any], charts: Charts | None = None) -> bytes:
     ids = ", ".join(f"#{r['id']}" for r in comparison["runs"])
     return _render(
-        comparison["runs"], comparison["scenarios"], series, f"Benchmark runs {ids} side by side"
+        comparison["runs"],
+        comparison["scenarios"],
+        charts or {},
+        f"Benchmark runs {ids} side by side",
     )

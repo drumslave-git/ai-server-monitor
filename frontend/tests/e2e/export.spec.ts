@@ -1,9 +1,10 @@
-// Saving a run or a comparison as JSON or PDF: the two download links on the run and in the head of the comparison, and the
+// Saving a run or a comparison as JSON or PDF: the JSON link and the PDF button on the run and in the head of the comparison,
+// the pictures of the page's charts that the PDF button sends (light whatever the theme, sharp, with their lines drawn), and the
 // names of scenarios that wrap in their fold instead of being cut, at every width and in both themes. Nothing sticks out
-// sideways and the head keeps its save links whole. With SHOT_DIR set a shot of each state is kept.
+// sideways and the head keeps its save controls whole. With SHOT_DIR set a shot of each state is kept.
 import type { Locator, Page } from "@playwright/test";
 import { http, HttpResponse } from "msw";
-import { makeAttemptsRunWithSpread, makeBackends, makeComparison, makeLongNamesDetail, makeRun, makeRunningRun, makeSetup } from "../mocks/fixtures/benchmarks";
+import { makeAttemptsRunWithSpread, makeBackends, makeComparison, makeHardwareRun, makeHardwareSeries, makeLongNamesDetail, makeRun, makeRunningRun, makeSetup } from "../mocks/fixtures/benchmarks";
 import { expect, test } from "./fixtures";
 
 const routes = () => [
@@ -32,26 +33,26 @@ const noSidewaysScroll = async (page: Page) => {
   expect(wide, "the page does not scroll sideways").toBe(false);
 };
 
-/** The head of a panel: both save links are whole, inside the window and side by side. */
+/** The head of a panel: the JSON link and the PDF button are whole, inside the window and side by side. */
 const checkHead = async (page: Page, head: Locator) => {
   const json = head.getByRole("link", { name: "JSON" });
-  const pdf = head.getByRole("link", { name: "PDF" });
+  const pdf = head.getByRole("button", { name: "PDF" });
   await expect(json).toBeVisible();
   await expect(pdf).toBeVisible();
   const width = page.viewportSize()!.width;
   const first = (await json.boundingBox())!;
   const second = (await pdf.boundingBox())!;
-  expect(Math.abs(first.y - second.y), "the two save links stand on one line").toBeLessThan(8);
-  for (const link of [json, pdf]) {
-    const at = (await link.boundingBox())!;
-    expect(at.x, "a save link starts inside the window").toBeGreaterThanOrEqual(0);
-    expect(at.x + at.width, "a save link ends inside the window").toBeLessThanOrEqual(width);
-    expect(at.height, "a save link is one line").toBeLessThan(60);
-    expect(await link.evaluate((el) => el.scrollWidth <= el.clientWidth), "a save link is not cut").toBe(true);
+  expect(Math.abs(first.y - second.y), "the two save controls stand on one line").toBeLessThan(8);
+  for (const control of [json, pdf]) {
+    const at = (await control.boundingBox())!;
+    expect(at.x, "a save control starts inside the window").toBeGreaterThanOrEqual(0);
+    expect(at.x + at.width, "a save control ends inside the window").toBeLessThanOrEqual(width);
+    expect(at.height, "a save control is one line").toBeLessThan(60);
+    expect(await control.evaluate((el) => el.scrollWidth <= el.clientWidth), "a save control is not cut").toBe(true);
   }
 };
 
-test("the run has its save links beside 'save as' and they download the file", async ({ page, network }, info) => {
+test("the run has its save controls beside 'save as' and they download the file", async ({ page, network }, info) => {
   network.use(...routes());
   await page.goto("/#/benchmarks/7");
   const heading = page.getByRole("heading", { name: "Run #7" });
@@ -140,4 +141,119 @@ test("long scenario names wrap in their fold and are shown whole", async ({ page
   await noSidewaysScroll(page);
   await shot(page, "names", info.project.name);
   await shotOf(folds.first().locator("xpath=ancestor::section[1]"), "names-list", info.project.name);
+});
+
+/** What the page sent with the PDF request. */
+type Sent = { url: string; body: { charts: { model_id: number; level: string | null; image: string }[] } };
+
+const PDF_HEAD = { "content-type": "application/pdf", "content-disposition": 'attachment; filename="benchmark-run-8.pdf"' };
+
+const pdfRoutes = (sent: Sent[], answer: () => Response = () => new HttpResponse("%PDF-1.3", { headers: PDF_HEAD })) => [
+  http.get("/api/benchmarks/runs", () => HttpResponse.json({ items: [makeHardwareRun(), makeRun()] })),
+  http.get("/api/benchmarks/models/:id/hardware", () => HttpResponse.json(makeHardwareSeries())),
+  http.post("/api/benchmarks/runs/:id/export", async ({ request }) => {
+    sent.push({ url: new URL(request.url).pathname, body: (await request.json()) as Sent["body"] });
+    return answer();
+  }),
+  http.post("/api/benchmarks/compare/export", async ({ request }) => {
+    const url = new URL(request.url);
+    sent.push({ url: url.pathname + url.search, body: (await request.json()) as Sent["body"] });
+    return new HttpResponse("%PDF-1.3", { headers: { ...PDF_HEAD, "content-disposition": 'attachment; filename="benchmark-compare-8-9.pdf"' } });
+  }),
+];
+
+/** A picture the page sent, looked at in the browser: its size, its corner (the background) and how much of it is coloured or dark. */
+const look = (page: Page, image: string) =>
+  page.evaluate(async (b64) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${b64}`;
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = img.width;
+    canvas.height = img.height;
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(img, 0, 0);
+    const data = ctx.getImageData(0, 0, img.width, img.height).data;
+    let coloured = 0;
+    let key = 0;
+    let dark = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (Math.max(data[i], data[i + 1], data[i + 2]) - Math.min(data[i], data[i + 1], data[i + 2]) > 60) {
+        coloured += 1;
+        if (i / 4 >= (img.height - 45) * img.width) key += 1;
+      }
+      if (data[i] + data[i + 1] + data[i + 2] < 300) dark += 1;
+    }
+    return { width: img.width, height: img.height, corner: Array.from(ctx.getImageData(2, 2, 1, 1).data), coloured, dark, key };
+  }, image);
+
+test("the PDF button sends the page's own charts of every model and level, light and sharp, and downloads the file", async ({ page, network }, info) => {
+  const sent: Sent[] = [];
+  network.use(...routes());
+  network.use(...pdfRoutes(sent));
+  await page.goto("/#/benchmarks/8");
+  const heading = page.getByRole("heading", { name: "Run #8" });
+  await expect(heading).toBeVisible();
+  const head = heading.locator("xpath=ancestor::section[1]");
+  await checkHead(page, head);
+  const [download] = await Promise.all([page.waitForEvent("download"), head.getByRole("button", { name: "PDF" }).click()]);
+  expect(download.suggestedFilename()).toBe("benchmark-run-8.pdf");
+  expect(sent).toHaveLength(1);
+  expect(sent[0].url).toBe("/api/benchmarks/runs/8/export");
+  // both models were watched (the mock gives each the same series): the load and the power chart of each level; none is on screen
+  const charts = sent[0].body.charts;
+  expect(charts.map((c) => `${c.model_id}/${c.level}`)).toEqual(["81/none", "81/none", "81/high", "81/high", "82/none", "82/none", "82/high", "82/high"]);
+  for (const chart of charts) {
+    const seen = await look(page, chart.image);
+    expect(seen.width, "sharp: 440 CSS pixels at three device pixels each").toBe(440 * 3);
+    expect(seen.height).toBeGreaterThan(300);
+    expect(seen.corner, "white behind the chart, in a dark page too").toEqual([255, 255, 255, 255]);
+    expect(seen.coloured, "its lines are drawn").toBeGreaterThan(200);
+    expect(seen.dark, "its text is dark on the white").toBeGreaterThan(200);
+    expect(seen.key, "its key (the coloured swatches of the lines) is in the picture, at the bottom").toBeGreaterThan(200);
+  }
+  if (process.env.SHOT_DIR) {
+    const fs = await import("node:fs");
+    fs.writeFileSync(`${process.env.SHOT_DIR}/export-chart-load-${info.project.name}.png`, Buffer.from(charts[0].image, "base64"));
+    fs.writeFileSync(`${process.env.SHOT_DIR}/export-chart-power-${info.project.name}.png`, Buffer.from(charts[1].image, "base64"));
+  }
+  // nothing of the drawing is left behind
+  await expect(page.locator(".fd-light")).toHaveCount(0);
+  await expect(head.getByRole("button", { name: "PDF" })).toBeEnabled();
+  await noSidewaysScroll(page);
+});
+
+test("the comparison's PDF button sends the charts of the models of all its runs", async ({ page, network }) => {
+  const sent: Sent[] = [];
+  const first = makeHardwareRun();
+  const second = { ...makeHardwareRun(), id: 9, models: [{ ...makeHardwareRun().models[0], id: 91, run_id: 9 }] };
+  network.use(...routes());
+  network.use(...pdfRoutes(sent), http.get("/api/benchmarks/compare", () => HttpResponse.json({ ...makeComparison(), runs: [first, second] })));
+  await page.goto("/#/benchmarks/compare/8,9");
+  const heading = page.getByRole("heading", { name: "Runs side by side" });
+  await expect(heading).toBeVisible();
+  const head = heading.locator("xpath=ancestor::div[contains(@class,'fd-panel-head')][1]");
+  const [download] = await Promise.all([page.waitForEvent("download"), head.getByRole("button", { name: "PDF" }).click()]);
+  expect(download.suggestedFilename()).toBe("benchmark-compare-8-9.pdf");
+  expect(sent[0].url).toBe("/api/benchmarks/compare/export?ids=8&ids=9");
+  expect([...new Set(sent[0].body.charts.map((c) => c.model_id))]).toEqual([81, 82, 91]);
+  expect(sent[0].body.charts.every((c) => c.image.startsWith("iVBORw0KGgo")), "every picture is a PNG").toBe(true);
+});
+
+test("a refused PDF shows the server's words under the buttons and the button works again", async ({ page, network }, info) => {
+  network.use(...routes());
+  network.use(...pdfRoutes([], () => HttpResponse.json({ detail: "run 8 is still running: wait for it to finish or stop it" }, { status: 409 })));
+  await page.goto("/#/benchmarks/8");
+  const heading = page.getByRole("heading", { name: "Run #8" });
+  await expect(heading).toBeVisible();
+  const head = heading.locator("xpath=ancestor::section[1]");
+  await head.getByRole("button", { name: "PDF" }).click();
+  const message = head.getByText("run 8 is still running");
+  await expect(message).toBeVisible();
+  await expect(head.getByRole("button", { name: "PDF" })).toBeEnabled();
+  const box = (await message.boundingBox())!;
+  expect(box.x, "the message starts inside the window").toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width, "the message ends inside the window").toBeLessThanOrEqual(page.viewportSize()!.width);
+  await noSidewaysScroll(page);
+  await shotOf(head, "run-saves-error", info.project.name);
 });

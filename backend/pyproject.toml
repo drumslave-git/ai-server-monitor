@@ -31,7 +31,6 @@ dependencies = [
     "psutil>=7.2,<8",
     "fpdf2>=2.8,<3",
     "uharfbuzz>=0.50,<1",
-    "matplotlib>=3.9,<4",
 ]
 
 [project.optional-dependencies]

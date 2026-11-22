@@ -5,11 +5,14 @@ decision models, long names, text the font cannot draw). Every model, host and n
 from __future__ import annotations
 
 import asyncio
+import base64
 import io
+import itertools
 import json
 from typing import Any
 
 import pytest
+from PIL import Image
 from pypdf import PdfReader
 
 from ai_server_monitor.benchmarks import export
@@ -166,35 +169,24 @@ def _stat(
     }
 
 
-def _series(
-    *levels: str | None, power: bool = True, readings: int = 12, shift: int = 0
-) -> dict[str, Any]:
-    """The readings of one model over time, one series per level (an invented machine)."""
+_made = itertools.count()
 
-    def points(shift: int) -> list[dict[str, Any]]:  # each level has its own curve
-        return [
-            {
-                "t": i * 5.0,
-                "gpu_util": 20.0 + (i + shift) * 6,
-                "vram_used": 8_000_000_000 + i * 100_000_000,
-                "power_w": 80.0 + (i + shift) * 12 if power else None,
-                "cpu": 10.0 + i,
-                "ram_used": 7_000_000_000 + i * 50_000_000 if i % 4 else None,
-            }
-            for i in range(readings)
-        ]
 
-    return {
-        "levels": [
-            {
-                "level": level,
-                "vram_total": 25_769_803_776,
-                "ram_total": 34_359_738_368,
-                "points": points(shift + at),
-            }
-            for at, level in enumerate(levels)
-        ]
-    }
+def _png(width: int = 920, height: int = 500) -> bytes:
+    """A picture like the page's charts (invented: a flat colour, a new one each time, so the
+    PDF keeps every one instead of one shared copy), as a PNG."""
+    out = io.BytesIO()
+    n = next(_made)
+    Image.new("RGB", (width, height), (200 + n % 50, 230, 150 + n // 50 % 100)).save(
+        out, format="PNG"
+    )
+    return out.getvalue()
+
+
+def _charts(model_id: int, *levels: str | None, power: bool = True) -> export.Charts:
+    """The charts the page draws of one model: for each level the load and, with a GPU that
+    reports it, the power."""
+    return {(model_id, level): [_png() for _ in range(2 if power else 1)] for level in levels}
 
 
 def _images(pdf: bytes) -> int:
@@ -251,7 +243,7 @@ def test_a_run_pdf_tells_the_run_in_full() -> None:
         _stat(71, "none", "tools", 40.0, failed=2),
         _stat(71, "high", "chat", 88.0, score_range=None, attempts=1),
     ]
-    pdf = export.run_pdf(run, stats, {71: _series("none", "high")})
+    pdf = export.run_pdf(run, stats, _charts(71, "none", "high"))
     assert pdf.startswith(b"%PDF")
     reader = PdfReader(io.BytesIO(pdf))
     assert reader.metadata.title == "Benchmark run #7"
@@ -308,7 +300,7 @@ def test_a_run_pdf_of_a_run_from_before_says_what_was_not_recorded() -> None:
         error="the host restarted",
         status="interrupted",
     )
-    text = _flat(export.run_pdf(run, [], {}))
+    text = _flat(export.run_pdf(run, []))
     assert "as configured" in text and "1" in text
     assert "not recorded for this run" in text
     assert "the host restarted" in text
@@ -326,7 +318,7 @@ def test_a_run_pdf_of_a_run_from_before_says_what_was_not_recorded() -> None:
 def test_a_pdf_breaks_long_words_and_drops_control_characters() -> None:
     name = "demo-" + "x" * 90 + "\x00\x07 café"
     run = _run(4, [_model(41, name, [_level("none", 80)])])
-    text = _text(export.run_pdf(run, [], {}))
+    text = _text(export.run_pdf(run, []))
     assert "café" in text and "\x00" not in text and "\x07" not in text
     assert "x" * 30 in text.replace("\n", "")
 
@@ -348,28 +340,28 @@ SCRIPTS = {
 def test_a_pdf_shows_text_in_any_script_as_it_was_written(script: str) -> None:
     written = SCRIPTS[script]
     run = _run(4, [_model(41, f"demo {written} end", [_level("none", 80)])], judge=written)
-    text = _flat(export.run_pdf(run, [], {}))
+    text = _flat(export.run_pdf(run, []))
     assert f"demo {written} end" in text
     # no glyph is replaced by a question mark: the only ones are those of the PDF's own words
     plain = _run(4, [_model(41, "demo x end", [_level("none", 80)])], judge="x")
-    assert text.count("?") == _flat(export.run_pdf(plain, [], {})).count("?")
+    assert text.count("?") == _flat(export.run_pdf(plain, [])).count("?")
 
 
 def test_text_in_every_script_is_drawn_in_a_heading_in_bold_and_in_a_table_cell() -> None:
     every = " ".join(SCRIPTS.values())
     run = _run(4, [_model(41, every, [_level("none", 80)])])
-    text = _flat(export.run_pdf(run, [_stat(41, "none", "chat", 80.0, title=every)], {}))
+    text = _flat(export.run_pdf(run, [_stat(41, "none", "chat", 80.0, title=every)]))
     for written in SCRIPTS.values():  # in the heading, the verdicts, the scores, the scenarios
         assert text.count(written) >= 3, written
     plain = _run(4, [_model(41, "x", [_level("none", 80)])])
-    plain_text = _flat(export.run_pdf(plain, [_stat(41, "none", "chat", 80.0, title="x")], {}))
+    plain_text = _flat(export.run_pdf(plain, [_stat(41, "none", "chat", 80.0, title="x")]))
     assert text.count("?") == plain_text.count("?")
 
 
 def test_a_pdf_of_many_scenarios_runs_over_pages_and_repeats_the_heading_row() -> None:
     run = _run(5, [_model(51, "demo-many", [_level("none", 80)])])
     stats = [_stat(51, "none", f"s{i:03d}", 50 + i % 50) for i in range(150)]
-    pdf = export.run_pdf(run, stats, {})
+    pdf = export.run_pdf(run, stats)
     reader = PdfReader(io.BytesIO(pdf))
     assert len(reader.pages) >= 3
     pages = [page.extract_text() for page in reader.pages]
@@ -393,12 +385,12 @@ def test_a_comparison_pdf_puts_the_runs_side_by_side_a_column_each() -> None:
         _stat(21, "none", "only-b", 30.0),
         _stat(12, "auto", "case", 100.0),
     ]
-    series = {
-        11: _series("none"),
-        12: _series("auto", power=False, shift=3),
-        21: _series("none", shift=7),
+    charts = {
+        **_charts(11, "none"),
+        **_charts(12, "auto", power=False),
+        **_charts(21, "none"),
     }
-    pdf = export.compare_pdf({"runs": [a, b], "scenarios": stats}, series)
+    pdf = export.compare_pdf({"runs": [a, b], "scenarios": stats}, charts)
     reader = PdfReader(io.BytesIO(pdf))
     assert reader.metadata.title == "Benchmark runs #1, #2 side by side"
     text = _flat(pdf)
@@ -413,6 +405,40 @@ def test_a_comparison_pdf_puts_the_runs_side_by_side_a_column_each() -> None:
     assert "worker fits" in text and "worker fits:" not in text  # no reasons side by side
     assert "52 · 1 failed" in text and "Scenario only-b" in text
     assert "—" in text  # run 2 did not play the decision model
+
+
+def test_a_pdf_asked_for_without_charts_says_where_the_charts_come_from() -> None:
+    run = _run(7, [_model(71, "demo-large", [_level("none", 92), _level("high", 60)])])
+    pdf = export.run_pdf(run, [])
+    text = _flat(pdf)
+    assert "Hardware over time" in text and "the charts come from the page" in text
+    assert _images(pdf) == 0
+    # a run with no readings has no charts to miss
+    old = _run(3, [_model(11, "demo-old", [_level(None, 80, hardware=False)])])
+    assert "Hardware over time" not in _flat(export.run_pdf(old, []))
+    # with the charts the line is not there
+    assert "the charts come from the page" not in _flat(
+        export.run_pdf(run, [], _charts(71, "none", "high"))
+    )
+
+
+def test_charts_stand_two_by_two_under_their_model_and_level_and_run_over_pages() -> None:
+    levels = [f"level {i}" for i in range(12)]
+    run = _run(8, [_model(81, "demo-wide", [_level(lv, 80) for lv in levels])])
+    charts = _charts(81, *levels)
+    charts[(81, "level 3")] = [_png(), _png(), _png()]  # three: the third goes to a row of its own
+    charts[(999, "none")] = [_png()]  # a model that is not in the run has no place in it
+    pdf = export.run_pdf(run, [], charts)
+    assert _images(pdf) == 12 * 2 + 1
+    assert len(PdfReader(io.BytesIO(pdf)).pages) >= 3
+    assert "demo-wide · level 11" in _flat(pdf)
+
+
+def test_a_chart_is_a_png_whatever_its_size() -> None:
+    assert export.png_size(_png(40, 30)) == (40, 30)
+    for bad in (b"", b"GIF89a" + bytes(40), _png()[:20], export.PNG_SIGNATURE + bytes(10)):
+        with pytest.raises(ValueError, match="not a PNG"):
+            export.png_size(bad)
 
 
 # --------------------------------------------------------------------------- the files
@@ -509,6 +535,66 @@ def test_a_run_that_is_not_there_is_not_found(bootstrap: Bootstrap) -> None:
             assert got.status_code == 404
 
 
+def _model_ids(client: Any, run_id: int) -> list[int]:
+    return [m["id"] for m in client.get(f"/api/benchmarks/runs/{run_id}").json()["models"]]
+
+
+def _sent(model_id: int, *levels: str | None) -> dict[str, Any]:
+    """What the page sends with the PDF request: its charts, a load and a power chart a level."""
+    return {
+        "charts": [
+            {"model_id": model_id, "level": level, "image": base64.b64encode(_png()).decode()}
+            for level in levels
+            for _ in range(2)
+        ]
+    }
+
+
+def test_the_page_sends_its_charts_and_they_are_in_the_pdf(bootstrap: Bootstrap) -> None:
+    with _client(bootstrap, _backends()) as client:
+        [first, second] = _two_runs(client)
+        [model] = _model_ids(client, first)
+        url = f"/api/benchmarks/runs/{first}/export"
+        got = client.post(url, json=_sent(model, "none", "high"))
+        assert got.status_code == 200
+        assert got.headers["content-type"] == "application/pdf"
+        assert got.headers["content-disposition"] == (
+            f'attachment; filename="benchmark-run-{first}.pdf"'
+        )
+        assert _images(got.content) == 4
+        text = _flat(got.content)
+        assert "bench-a · none" in text and "Scenarios" in text
+        # the same run asked for with no body of charts: the tables only
+        assert _images(client.post(url, json={}).content) == 0
+        assert _images(client.get(url, params={"format": "pdf"}).content) == 0
+        # a comparison takes the charts of the models of its runs
+        [other] = _model_ids(client, second)
+        sent = _sent(model, "none")["charts"] + _sent(other, "none")["charts"]
+        both = client.post(
+            "/api/benchmarks/compare/export", params={"ids": [first, second]}, json={"charts": sent}
+        )
+        assert both.status_code == 200 and _images(both.content) == 4
+        assert both.headers["content-disposition"].endswith(f'-{first}-{second}.pdf"')
+
+
+def test_a_chart_that_is_not_a_png_picture_is_refused(bootstrap: Bootstrap) -> None:
+    with _client(bootstrap, _backends()) as client:
+        [first, second] = _two_runs(client)
+        [model] = _model_ids(client, first)
+        url = f"/api/benchmarks/runs/{first}/export"
+        text = base64.b64encode(b"not a picture").decode()
+        for image in (text, "###", 7):
+            bad = {"charts": [{"model_id": model, "level": "none", "image": image}]}
+            assert client.post(url, json=bad).status_code == 422
+        assert client.post(url, json={"charts": [{"level": "none"}]}).status_code == 422
+        both = {"ids": [first, second]}
+        bad = {"charts": [{"model_id": model, "image": text}]}
+        assert (
+            client.post("/api/benchmarks/compare/export", params=both, json=bad).status_code == 422
+        )
+        assert client.post("/api/benchmarks/runs/999/export", json={}).status_code == 404
+
+
 def test_a_comparison_is_saved_as_json_and_as_pdf(bootstrap: Bootstrap) -> None:
     with _client(bootstrap, _backends()) as client:
         [first, second] = _two_runs(client)
@@ -551,6 +637,15 @@ def test_a_run_still_going_cannot_be_saved_nor_compared_until_it_has_ended(
         assert got.status_code == 409 and f"Run #{running} is still running" in got.json()["detail"]
         both = {"ids": [first, running], "format": kind}
         assert client.get("/api/benchmarks/compare/export", params=both).status_code == 409
+        if kind == "pdf":
+            held = client.post(f"/api/benchmarks/runs/{running}/export", json={})
+            assert held.status_code == 409 and "is still running" in held.json()["detail"]
+            assert (
+                client.post(
+                    "/api/benchmarks/compare/export", params={"ids": [first, running]}, json={}
+                ).status_code
+                == 409
+            )
         assert client.get(
             f"/api/benchmarks/runs/{first}/export", params={"format": kind}
         ).is_success
@@ -561,3 +656,5 @@ def test_a_run_still_going_cannot_be_saved_nor_compared_until_it_has_ended(
             f"/api/benchmarks/runs/{running}/export", params={"format": kind}
         ).is_success
         assert client.get("/api/benchmarks/compare/export", params=both).is_success
+        if kind == "pdf":  # the page's own request (with its charts) is held back the same way
+            assert client.post(f"/api/benchmarks/runs/{running}/export", json={}).is_success

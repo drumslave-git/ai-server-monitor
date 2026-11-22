@@ -5,13 +5,9 @@ import { errorText } from "../jobs";
 import {
   Actions,
   Button,
-  Chart,
-  type ChartLine,
-  type ChartPoint,
   Checkbox,
   Chip,
   Code,
-  Column,
   Confirm,
   Empty,
   ErrorText,
@@ -44,6 +40,7 @@ import {
   type Tone,
 } from "../kit";
 import { useStream } from "../live";
+import { chartPictures, HardwareCharts } from "./HardwareCharts";
 import { useMatchMedia, useNow, usePoll } from "../ui";
 
 /* Which models fit which job. The owner picks models from the backends the app already uses, the benchmark plays the same
@@ -72,7 +69,6 @@ type Played = Schemas["Pick"]["role"];
 type Reading = Schemas["Reading"];
 type ModelFacts = Schemas["ModelFacts"];
 type HardwareSeries = Schemas["HardwareSeries"];
-type LevelSeries = Schemas["HardwareLevelSeries"];
 
 /** How a picked model is played: a chat model plays the chat, job and summary scenarios (the judge rates its dialogs), a
  *  decision model plays the small calls the app makes with it (which domains a request needs, read-only or write for a
@@ -429,7 +425,7 @@ function RunView({ run, setup, now, onChanged }: { run: RunT; setup: Setup; now:
           />
           <Actions>
             <Meta>save as</Meta>
-            <Saves href={`/api/benchmarks/runs/${run.id}/export`} waiting={live ? "A run can be saved once it has finished or been stopped." : undefined} />
+            <Saves href={`/api/benchmarks/runs/${run.id}/export`} models={run.models} waiting={live ? "A run can be saved once it has finished or been stopped." : undefined} />
           </Actions>
           {run.error && <ErrorText>{run.error}</ErrorText>}
           {error && <ErrorText>{error}</ErrorText>}
@@ -666,34 +662,6 @@ function factItems(facts: ModelFacts | null | undefined): [string, string][] {
   ];
 }
 
-const share = (used: number | null | undefined, total: number | null | undefined) => (used === null || used === undefined || !total ? null : (used / total) * 100);
-
-/** The readings of one level over time: the load in percent (GPU busy, its memory, the processor, the memory) and, where the
- *  GPU reports it, the power. A line with no reading at all is left out. */
-function HardwareCharts({ series }: { series: LevelSeries }) {
-  const load: ChartPoint[] = series.points.map((p) => ({
-    t: p.t,
-    gpu: p.gpu_util ?? null,
-    vram: share(p.vram_used, series.vram_total),
-    cpu: p.cpu ?? null,
-    ram: share(p.ram_used, series.ram_total),
-  }));
-  const power: ChartPoint[] = series.points.map((p) => ({ t: p.t, power: p.power_w ?? null }));
-  const lines: ChartLine[] = [
-    { key: "gpu", label: "GPU busy", tone: "ok" },
-    { key: "vram", label: "VRAM", tone: "info" },
-    { key: "cpu", label: "CPU", tone: "warn" },
-    { key: "ram", label: "RAM", tone: "text" },
-  ];
-  const seen = (points: ChartPoint[], key: string) => points.some((p) => p[key] !== null && p[key] !== undefined);
-  return (
-    <Column gap={4}>
-      <Chart label="Load" points={load} lines={lines.filter((l) => seen(load, l.key))} unit=" %" max={100} />
-      {seen(power, "power") && <Chart label="GPU power" points={power} lines={[{ key: "power", label: "power", tone: "warn" }]} unit=" W" />}
-    </Column>
-  );
-}
-
 // ---- one model -------------------------------------------------------------------------------------------------------------
 
 function ModelView({ run, modelId, setup }: { run: RunT; modelId: number; setup: Setup }) {
@@ -777,10 +745,13 @@ function ModelView({ run, modelId, setup }: { run: RunT; modelId: number; setup:
   );
 }
 
-/** A number with its name and unit stays on one line: only the space around the dot between two such parts may break. */
-/** Two download links that save what the page shows as a JSON or a PDF file; href is the export address without its format.
- *  waiting: a run still goes, so there is nothing to save yet; the links are off and the title says why. */
-function Saves({ href, waiting }: { href: string; waiting?: string }) {
+/** The JSON and the PDF of what the page shows; href is the export address without its format. The JSON is a plain download link.
+ *  The PDF takes the page's own charts: this draws the charts of every model in `models` and every level it has hardware readings
+ *  for (the ones not on screen too), as pictures, and sends them with the request; the server puts them in the file.
+ *  waiting: a run still goes, so there is nothing to save yet; the buttons are off and the title says why. */
+function Saves({ href, models, waiting }: { href: string; models: ModelRun[]; waiting?: string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const join = href.includes("?") ? "&" : "?";
   if (waiting)
     return (
@@ -792,14 +763,37 @@ function Saves({ href, waiting }: { href: string; waiting?: string }) {
         ))}
       </>
     );
+  const savePdf = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const charts: { model_id: number; level: string | null; image: string }[] = [];
+      for (const model of models.filter((m) => m.levels.some((l) => l.hardware))) {
+        const series = await api.get<HardwareSeries>(`/api/benchmarks/models/${model.id}/hardware`);
+        for (const level of series.levels) for (const image of await chartPictures(level)) charts.push({ model_id: model.id, level: level.level ?? null, image });
+      }
+      const { blob, name } = await api.file("POST", href, { charts });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = name;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <>
       <LinkButton icon="download" href={`${href}${join}format=json`} download>
         JSON
       </LinkButton>
-      <LinkButton icon="download" href={`${href}${join}format=pdf`} download>
+      <Button icon="download" disabled={busy} aria-busy={busy} title={busy ? "Drawing the charts and building the file…" : undefined} onClick={savePdf}>
         PDF
-      </LinkButton>
+      </Button>
+      {error && <ErrorText>{error}</ErrorText>}
     </>
   );
 }
@@ -975,7 +969,7 @@ function CompareView({ ids }: { ids: number[] }) {
     <Pane bare label="Comparison">
       <Panel title="Runs side by side" meta={`${c.runs.length} runs`} aside={
           <Actions>
-            <Saves href={`/api/benchmarks/compare/export?${query}`} waiting={c.runs.some((r) => r.status === "running") ? "A comparison can be saved once every run in it has finished or been stopped." : undefined} />
+            <Saves href={`/api/benchmarks/compare/export?${query}`} models={c.runs.flatMap((r) => r.models)} waiting={c.runs.some((r) => r.status === "running") ? "A comparison can be saved once every run in it has finished or been stopped." : undefined} />
             <LinkButton href={compareHref()}>pick other runs</LinkButton>
           </Actions>
         }

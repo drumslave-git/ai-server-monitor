@@ -7,9 +7,9 @@ import json
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import Base64Bytes, BaseModel, Field, field_validator
 
-from .export import compare_json, compare_pdf, run_json, run_pdf
+from .export import Charts, compare_json, compare_pdf, png_size, run_json, run_pdf
 from .runner import judge_config
 from .scenarios import CATEGORIES, DECIDE_CATEGORIES, JUDGED
 from .score import (
@@ -523,11 +523,65 @@ def _finished(run: dict) -> None:
         )
 
 
+class ChartImage(BaseModel):
+    """One chart of the model page, drawn by the page."""
+
+    model_id: int = Field(description="The model of the run the chart is of.")
+    level: str | None = Field(
+        default=None, description="The thinking level it was drawn for (none: as configured)."
+    )
+    image: Base64Bytes = Field(description="The picture: a PNG, base64 encoded.")
+
+    @field_validator("image")
+    @classmethod
+    def _png(cls, image: bytes) -> bytes:
+        try:
+            png_size(image)
+        except ValueError as e:
+            raise ValueError("the chart is not a PNG picture") from e
+        return image
+
+
+class SavedCharts(BaseModel):
+    charts: list[ChartImage] = Field(
+        default_factory=list,
+        description="The charts of the hardware readings, in the order the page shows them.",
+    )
+
+    def by_model(self) -> Charts:
+        out: Charts = {}
+        for c in self.charts:
+            out.setdefault((c.model_id, c.level), []).append(c.image)
+        return out
+
+
+async def _run_pdf(request: Request, run_id: int, charts: Charts) -> Response:
+    store = _service(request).store
+    run = await store.run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail=f"no benchmark run {run_id}")
+    _finished(run)
+    stats = await store.scenario_stats([run_id])
+    body = await asyncio.to_thread(
+        run_pdf, Run.model_validate(run).model_dump(mode="json"), stats, charts
+    )
+    return _file(body, "pdf", f"benchmark-run-{run_id}")
+
+
+@router.post("/api/benchmarks/runs/{run_id}/export", response_class=Response)
+async def export_run_pdf(request: Request, run_id: int, body: SavedCharts) -> Response:
+    """The run as a PDF with the charts the page drew of its hardware readings (409 while it
+    runs). The same file as `GET .../export?format=pdf`, which has no charts."""
+    return await _run_pdf(request, run_id, body.by_model())
+
+
 @router.get("/api/benchmarks/runs/{run_id}/export", response_class=Response)
 async def export_run(request: Request, run_id: int, kind: Saved = "json") -> Response:
     """The run as a file to save, once it has finished or been stopped (409 while it runs).
     JSON: everything stored (every scenario with its checks, rating and transcript, the hardware
-    readings). PDF: the tables and charts of the run page."""
+    readings). PDF: the tables of the run page, without its charts (the page sends those: POST)."""
+    if kind == "pdf":
+        return await _run_pdf(request, run_id, {})
     store = _service(request).store
     run = await store.run(run_id)
     if run is None:
@@ -535,12 +589,6 @@ async def export_run(request: Request, run_id: int, kind: Saved = "json") -> Res
     _finished(run)
     name = f"benchmark-run-{run_id}"
     hardware = await _readings(store, [run])
-    if kind == "pdf":
-        stats = await store.scenario_stats([run_id])
-        body = await asyncio.to_thread(
-            run_pdf, Run.model_validate(run).model_dump(mode="json"), stats, hardware
-        )
-        return _file(body, kind, name)
     details = []
     for m in run["models"]:
         detail = await store.model(m["id"])
@@ -550,19 +598,35 @@ async def export_run(request: Request, run_id: int, kind: Saved = "json") -> Res
     return _file(text.encode(), kind, name)
 
 
+async def _compare_pdf(request: Request, ids: list[int], charts: Charts) -> Response:
+    comparison = (await compare(request, ids)).model_dump(mode="json")
+    for run in comparison["runs"]:
+        _finished(run)
+    name = "benchmark-compare-" + "-".join(str(r["id"]) for r in comparison["runs"])
+    return _file(await asyncio.to_thread(compare_pdf, comparison, charts), "pdf", name)
+
+
+@router.post("/api/benchmarks/compare/export", response_class=Response)
+async def export_compare_pdf(
+    request: Request, ids: Annotated[list[int], Query(min_length=2)], body: SavedCharts
+) -> Response:
+    """The comparison as a PDF with the charts the page drew of the hardware readings of its
+    runs' models (409 if one of the runs is still going)."""
+    return await _compare_pdf(request, ids, body.by_model())
+
+
 @router.get("/api/benchmarks/compare/export", response_class=Response)
 async def export_compare(
     request: Request, ids: Annotated[list[int], Query(min_length=2)], kind: Saved = "json"
 ) -> Response:
     """The comparison of two or more runs as a file to save: the same data as the compare page
-    (409 if one of the runs is still going)."""
+    (409 if one of the runs is still going). PDF: without charts (the page sends those: POST)."""
+    if kind == "pdf":
+        return await _compare_pdf(request, ids, {})
     comparison = (await compare(request, ids)).model_dump(mode="json")
     for run in comparison["runs"]:
         _finished(run)
     name = "benchmark-compare-" + "-".join(str(r["id"]) for r in comparison["runs"])
-    if kind == "pdf":
-        hardware = await _readings(_service(request).store, comparison["runs"])
-        return _file(await asyncio.to_thread(compare_pdf, comparison, hardware), kind, name)
     return _file(
         json.dumps(compare_json(comparison), ensure_ascii=False, indent=2).encode(), kind, name
     )

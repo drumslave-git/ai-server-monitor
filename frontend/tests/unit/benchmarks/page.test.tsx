@@ -3,6 +3,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
+import { domToPng } from "modern-screenshot";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BenchmarksPage } from "../../../src/pages/Benchmarks";
 import {
@@ -34,6 +35,9 @@ import { installDialogBehaviour } from "../kit/part1-support";
 import { FakeEventSource, installFakeEventSource } from "../shell/fake-event-source";
 
 installFakeEventSource();
+
+// the picture of a chart is taken in a real browser (the end-to-end test); here it is a stand-in
+vi.mock("modern-screenshot", () => ({ domToPng: vi.fn() }));
 
 const COMPARE = "compare";
 
@@ -310,8 +314,9 @@ describe("a run", () => {
     mockApi();
     await renderPage(["1"]);
     expect(screen.getByRole("link", { name: "JSON" })).toHaveAttribute("href", "/api/benchmarks/runs/1/export?format=json");
-    expect(screen.getByRole("link", { name: "PDF" })).toHaveAttribute("href", "/api/benchmarks/runs/1/export?format=pdf");
-    expect(screen.getByRole("link", { name: "PDF" })).toHaveAttribute("download");
+    // the PDF is not a link: it takes the page's charts first (the tests of the PDF below)
+    expect(screen.getByRole("button", { name: "PDF" })).toBeEnabled();
+    expect(screen.queryByRole("link", { name: "PDF" })).not.toBeInTheDocument();
   });
 
   it("cannot save a run while it goes: the buttons are off and say why", async () => {
@@ -819,11 +824,9 @@ describe("compare runs", () => {
     await renderPage([COMPARE, "1,7"]);
     await screen.findByRole("heading", { name: "Runs side by side" });
     const json = screen.getByRole("link", { name: "JSON" });
-    const pdf = screen.getByRole("link", { name: "PDF" });
     expect(json).toHaveAttribute("href", "/api/benchmarks/compare/export?ids=1&ids=7&format=json");
-    expect(pdf).toHaveAttribute("href", "/api/benchmarks/compare/export?ids=1&ids=7&format=pdf");
     expect(json).toHaveAttribute("download");
-    expect(pdf).toHaveAttribute("download");
+    expect(screen.getByRole("button", { name: "PDF" })).toBeEnabled();
   });
 
   it("cannot save a comparison while one of its runs goes", async () => {
@@ -988,5 +991,187 @@ describe("hardware and model info", () => {
     const before = loads;
     act(() => FakeEventSource.current().emit("benchmark.progress", { run_id: 8, model_id: 81, status: "running", phase: "" }));
     await waitFor(() => expect(loads).toBeGreaterThan(before));
+  });
+});
+
+describe("saving a PDF with the page's charts", () => {
+  // happy-dom has no layout and no ResizeObserver (the charts measure themselves): this one reports the width of the box the
+  // pictures are drawn in, so the charts draw as they do in a browser
+  let downloads: { href: string; name: string }[];
+  let posts: { url: string; body: { charts: { model_id: number; level: string | null; image: string }[] } }[];
+  let picture: number;
+
+  beforeEach(() => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private report: (entries: unknown[], observer: unknown) => void) {}
+        observe(target: Element) {
+          this.report([{ target, contentRect: { width: 440, height: 176 } }], this);
+        }
+        disconnect() {}
+        unobserve() {}
+      },
+    );
+    downloads = [];
+    posts = [];
+    picture = 0;
+    vi.mocked(domToPng).mockImplementation(async () => `data:image/png;base64,PICTURE${(picture += 1)}`);
+    URL.createObjectURL = vi.fn(() => "blob:the-pdf");
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push({ href: this.href, name: this.download });
+    });
+  });
+  afterEach(() => {
+    vi.mocked(domToPng).mockReset();
+    vi.restoreAllMocks();
+  });
+
+  const PDF_HEAD = { "content-type": "application/pdf", "content-disposition": 'attachment; filename="benchmark-run-8.pdf"' };
+  const pdfApi = (reply: () => Response = () => new HttpResponse("%PDF-1.3", { headers: PDF_HEAD })) => {
+    server.use(
+      http.get("/api/benchmarks/models/:id/hardware", () => HttpResponse.json(makeHardwareSeries())),
+      http.post("/api/benchmarks/runs/:id/export", async ({ request }) => {
+        posts.push({ url: new URL(request.url).pathname, body: (await request.json()) as never });
+        return reply();
+      }),
+      http.post("/api/benchmarks/compare/export", async ({ request }) => {
+        const url = new URL(request.url);
+        posts.push({ url: url.pathname + url.search, body: (await request.json()) as never });
+        return new HttpResponse("%PDF-1.3", { headers: { ...PDF_HEAD, "content-disposition": 'attachment; filename="benchmark-compare-8-9.pdf"' } });
+      }),
+    );
+  };
+
+  it("draws the charts of every model and level in the run, sends them with the request and downloads the answer", async () => {
+    mockApi({ runs: [makeHardwareRun()] });
+    pdfApi();
+    await renderPage(["8"]);
+    await userEvent.click(screen.getByRole("button", { name: "PDF" }));
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    expect(downloads[0]).toEqual({ href: "blob:the-pdf", name: "benchmark-run-8.pdf" });
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:the-pdf");
+    expect(posts).toHaveLength(1);
+    expect(posts[0].url).toBe("/api/benchmarks/runs/8/export");
+    // each model with readings, each of its levels: the load and the power chart (the fixture's series has power at both levels)
+    expect(posts[0].body.charts.map((c) => [c.model_id, c.level])).toEqual([
+      [81, "none"],
+      [81, "none"],
+      [81, "high"],
+      [81, "high"],
+      [82, "none"],
+      [82, "none"],
+      [82, "high"],
+      [82, "high"],
+    ]);
+    // the text of each picture is what the library gave, without its data-URL head
+    expect(posts[0].body.charts.map((c) => c.image)).toEqual(Array.from({ length: 8 }, (_, i) => `PICTURE${i + 1}`));
+    // sharp, on white; and nothing of the drawing is left in the page
+    expect(domToPng).toHaveBeenCalledWith(expect.any(HTMLElement), { scale: 3, backgroundColor: "#ffffff" });
+    expect(document.querySelector(".fd-light")).toBeNull();
+  });
+
+  it("draws the charts in light colours whatever the page wears", async () => {
+    mockApi({ runs: [makeHardwareRun()] });
+    pdfApi();
+    const wore: string[] = [];
+    vi.mocked(domToPng).mockImplementation(async (node) => {
+      wore.push((node as unknown as HTMLElement).closest(".fd-light")?.className ?? "none");
+      return "data:image/png;base64,P";
+    });
+    await renderPage(["8"]);
+    await userEvent.click(screen.getByRole("button", { name: "PDF" }));
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    expect(wore.length).toBeGreaterThan(0);
+    expect([...new Set(wore)]).toEqual(["fd-light"]);
+  });
+
+  it("sends no charts for a run with no readings, and still downloads the PDF", async () => {
+    mockApi();
+    pdfApi();
+    await renderPage(["1"]);
+    await userEvent.click(screen.getByRole("button", { name: "PDF" }));
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    expect(posts[0].body).toEqual({ charts: [] });
+    expect(domToPng).not.toHaveBeenCalled();
+  });
+
+  it("is busy while it draws and builds the file", async () => {
+    mockApi({ runs: [makeHardwareRun()] });
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    pdfApi();
+    server.use(
+      http.post("/api/benchmarks/runs/:id/export", async () => {
+        await held;
+        return new HttpResponse("%PDF-1.3", { headers: PDF_HEAD });
+      }),
+    );
+    await renderPage(["8"]);
+    const button = screen.getByRole("button", { name: "PDF" });
+    await userEvent.click(button);
+    await waitFor(() => expect(button).toBeDisabled());
+    expect(button).toHaveAttribute("aria-busy", "true");
+    expect(button).toHaveAttribute("title", "Drawing the charts and building the file…");
+    release();
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(downloads).toHaveLength(1);
+  });
+
+  it("shows what the server said when it refuses, and lets the button be used again", async () => {
+    mockApi({ runs: [makeHardwareRun()] });
+    pdfApi(() => HttpResponse.json({ detail: "run 8 is still running" }, { status: 409 }));
+    await renderPage(["8"]);
+    await userEvent.click(screen.getByRole("button", { name: "PDF" }));
+    expect(await screen.findByText("run 8 is still running")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "PDF" })).toBeEnabled();
+    expect(downloads).toHaveLength(0);
+  });
+
+  it("shows an answer that is not JSON as its status, and a failure of the drawing as its message", async () => {
+    mockApi({ runs: [makeHardwareRun()] });
+    pdfApi(() => new HttpResponse("<html>bad gateway</html>", { status: 502 }));
+    await renderPage(["8"]);
+    await userEvent.click(screen.getByRole("button", { name: "PDF" }));
+    expect(await screen.findByText("HTTP 502")).toBeInTheDocument();
+    vi.mocked(domToPng).mockRejectedValue(new Error("the picture could not be taken"));
+    await userEvent.click(screen.getByRole("button", { name: "PDF" }));
+    expect(await screen.findByText("the picture could not be taken")).toBeInTheDocument();
+    expect(screen.queryByText("HTTP 502")).not.toBeInTheDocument();
+  });
+
+  it("gives up with a message when the charts never finish drawing", async () => {
+    mockApi({ runs: [makeHardwareRun()] });
+    pdfApi();
+    await renderPage(["8"]);
+    // a plot that is wider than the chart ever gets: the chart is never measured to its place
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(5000);
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"], shouldAdvanceTime: true });
+    try {
+      await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole("button", { name: "PDF" }));
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(await screen.findByText(/did not finish drawing/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+      width.mockRestore();
+    }
+    expect(posts).toHaveLength(0);
+    expect(document.querySelector(".fd-light")).toBeNull();
+  });
+
+  it("saves a comparison with the charts of the models of all its runs", async () => {
+    mockApi();
+    pdfApi();
+    const first = makeHardwareRun();
+    const second = { ...makeHardwareRun(), id: 9, models: [{ ...makeHardwareRun().models[0], id: 91, run_id: 9 }] };
+    server.use(http.get("/api/benchmarks/compare", () => HttpResponse.json({ ...makeComparison(), runs: [first, second] })));
+    await renderPage([COMPARE, "8,9"]);
+    await screen.findByRole("heading", { name: "Runs side by side" });
+    await userEvent.click(screen.getByRole("button", { name: "PDF" }));
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    expect(downloads[0].name).toBe("benchmark-compare-8-9.pdf");
+    expect(posts[0].url).toBe("/api/benchmarks/compare/export?ids=8&ids=9");
+    expect([...new Set(posts[0].body.charts.map((c) => c.model_id))]).toEqual([81, 82, 91]);
   });
 });

@@ -39,7 +39,25 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return data as T;
 }
 
+/** A file the server builds for a request (a PDF), with the name it gives it in Content-Disposition. */
+async function file(method: string, path: string, body: unknown): Promise<{ blob: Blob; name: string }> {
+  const response = await fetch(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!response.ok) {
+    const text = await response.text();
+    let data: { detail?: unknown } | null = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = null;
+    }
+    throw new ApiError(response.status, data?.detail ?? data);
+  }
+  const name = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1] ?? "download";
+  return { blob: await response.blob(), name };
+}
+
 export const api = {
+  file,
   get: <T>(path: string) => request<T>("GET", path),
   put: <T>(path: string, body: unknown) => request<T>("PUT", path, body),
   post: <T>(path: string, body: unknown) => request<T>("POST", path, body),
