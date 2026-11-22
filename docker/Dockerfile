@@ -33,8 +33,10 @@ RUN mkdir -p /app/backend/ai_server_monitor \
     && touch /app/backend/ai_server_monitor/__init__.py \
     && pip install /app/backend \
     && pip uninstall -y ai-server-monitor
-COPY backend/ai_server_monitor /app/backend/ai_server_monitor
-RUN pip install --no-deps /app/backend
+# The source is mounted for the install only, not copied: the package (with its fonts, scenarios and
+# migrations) is read from site-packages, so a COPY would keep a second copy of it in the image.
+RUN --mount=type=bind,source=backend/ai_server_monitor,target=/app/backend/ai_server_monitor \
+    pip install --no-deps /app/backend
 
 COPY --from=frontend /src/frontend/dist /app/static
 
