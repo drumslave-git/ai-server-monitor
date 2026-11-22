@@ -293,6 +293,7 @@ def test_a_decision_pick_plays_only_the_decision_cases_and_no_judge(bootstrap: B
         body = {
             "models": [{"base_url": BASE, "model": "small-m", "role": "decision"}],
             "levels": ["auto"],
+            "attempts": 1,
         }
         started = client.post("/api/benchmarks/runs", json=body)
         assert started.status_code == 202
@@ -333,6 +334,7 @@ def test_a_decision_only_run_needs_no_judge_but_a_chat_pick_does(bootstrap: Boot
         body = {
             "models": [{"base_url": BASE, "model": "small-m", "role": "decision"}],
             "levels": ["auto"],
+            "attempts": 1,
         }
         started = client.post("/api/benchmarks/runs", json=body)
         assert started.status_code == 202 and started.json()["judge"] == ""
@@ -357,6 +359,7 @@ def test_a_decision_model_that_answers_badly_fails_its_verdict_and_counts_invali
         body = {
             "models": [{"base_url": BASE, "model": "small-m", "role": "decision"}],
             "levels": ["auto"],
+            "attempts": 1,
         }
         run = _finished(client, client.post("/api/benchmarks/runs", json=body).json()["id"])
         [model] = run["models"]
@@ -391,6 +394,7 @@ def test_a_run_can_mix_both_roles_and_the_judge_serves_only_the_chat_model(
                 {"base_url": BASE, "model": "bench-a"},
             ],
             "levels": ["auto"],
+            "attempts": 1,
         }
         run = _finished(client, client.post("/api/benchmarks/runs", json=body).json()["id"])
         small, chat = run["models"]
@@ -428,6 +432,7 @@ def test_a_chat_pick_plays_todays_scenarios_and_never_the_decision_cases(
         body = {
             "models": [{"base_url": BASE, "model": "bench-a", "role": "chat"}],
             "levels": ["auto"],
+            "attempts": 1,
         }
         run = _finished(client, client.post("/api/benchmarks/runs", json=body).json()["id"])
         [model] = run["models"]

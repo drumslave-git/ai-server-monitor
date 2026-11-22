@@ -2,14 +2,23 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from .runner import judge_config
 from .scenarios import CATEGORIES, DECIDE_CATEGORIES, JUDGED
-from .score import DECISION_MODEL, DECISION_MODEL_TEXT, LABELS, LEVELS, ROLE_TEXT, ROLES
+from .score import (
+    DECISION_MODEL,
+    DECISION_MODEL_TEXT,
+    DEFAULT_ATTEMPTS,
+    LABELS,
+    LEVELS,
+    MAX_ATTEMPTS,
+    ROLE_TEXT,
+    ROLES,
+)
 from .service import BenchmarkService, CannotStart
 
 router = APIRouter()
@@ -60,6 +69,8 @@ class Setup(BaseModel):
     judge_base_url: str
     pass_score: int
     levels: list[Level] = Field(description="The thinking levels a run can play.")
+    default_attempts: int = Field(description="How many times each scenario is played, unless set.")
+    max_attempts: int = Field(description="The most attempts a run can ask for.")
     categories: list[Category]
     roles: list[Role]
     running_run_id: int | None
@@ -95,6 +106,7 @@ class ScenarioResult(BaseModel):
     category: str
     title: str
     score: float = Field(description="0-100")
+    attempt: int = Field(default=1, description="Which attempt of the scenario this is (from 1).")
     checks: list[CheckResult]
     judge: Rating | None = None
     transcript: str
@@ -110,17 +122,34 @@ class ScenarioResult(BaseModel):
     )
 
 
+Range = Annotated[list[float], Field(min_length=2, max_length=2)]
+"""[lowest, highest] over the attempts."""
+
+
 class LevelSummary(BaseModel):
+    """Each number is made per attempt and shown as the median over the attempts."""
+
     score: float | None = Field(default=None, description="0-100, mean of the scenarios.")
+    score_range: Range | None = Field(default=None, description="None: played once.")
     pass_rate: float | None = Field(
         default=None, description="0-100, share of scenarios that reach the pass score."
     )
     median_s: float | None = Field(default=None, description="Median time of a scenario.")
+    time_range: Range | None = Field(default=None, description="Of median_s; None: played once.")
     tokens_out: int
     reasoning_chars: int
-    empty: int = Field(description="Scenarios that ended with an empty answer.")
-    limit: int = Field(description="Scenarios cut off by the output limit.")
-    failed: int = Field(description="Scenarios that errored.")
+    empty: int = Field(description="Scenarios that ended with an empty answer (all attempts).")
+    limit: int = Field(description="Scenarios cut off by the output limit (all attempts).")
+    failed: int = Field(description="Scenarios that errored (all attempts).")
+    attempts: int = Field(default=1, description="How many times each scenario was played.")
+
+
+class Spread(BaseModel):
+    """The lowest and highest over the attempts; left out where fewer than two measured it."""
+
+    scores: dict[str, Range] = Field(description="Per category.")
+    tokens_per_s: Range | None = None
+    ttft_ms: Range | None = None
 
 
 class LevelRun(BaseModel):
@@ -136,6 +165,9 @@ class LevelRun(BaseModel):
         default=None, description="Decision model: replies that could not be used."
     )
     summary: LevelSummary | None = None
+    spread: Spread | None = Field(
+        default=None, description="Over the attempts (scores, speed); None: played once."
+    )
 
 
 class ModelRun(BaseModel):
@@ -170,12 +202,37 @@ class Run(BaseModel):
     levels: list[Level] | None = Field(
         default=None, description="The thinking levels ticked; None: an old run."
     )
+    attempts: int | None = Field(
+        default=None, description="Times each scenario was played; None: an old run (once)."
+    )
     error: str | None = None
     models: list[ModelRun]
 
 
 class RunList(BaseModel):
     items: list[Run]
+
+
+class ScenarioStat(BaseModel):
+    """One scenario of a model at a level over its attempts: median score and time, lowest and
+    highest, how many attempts."""
+
+    model_id: int
+    level: Level | None = None
+    scenario_id: str
+    category: str
+    title: str
+    score: float
+    score_range: Range | None = None
+    median_s: float
+    time_range: Range | None = None
+    attempts: int
+    failed: int
+
+
+class Comparison(BaseModel):
+    runs: list[Run] = Field(description="In the order asked for.")
+    scenarios: list[ScenarioStat] = Field(description="Of every model of these runs.")
 
 
 class Pick(BaseModel):
@@ -188,6 +245,12 @@ class StartRequest(BaseModel):
     models: list[Pick] = Field(description="Run one after another, in this order.")
     levels: list[Level] = Field(
         min_length=1, description="The thinking levels every model is played at."
+    )
+    attempts: int = Field(
+        default=DEFAULT_ATTEMPTS,
+        ge=1,
+        le=MAX_ATTEMPTS,
+        description="How many times each scenario is played; scores and speed are the median.",
     )
 
 
@@ -206,6 +269,8 @@ async def setup(request: Request) -> Setup:
         judge_base_url=judge_config(settings).base_url,
         pass_score=settings.benchmark.pass_score,
         levels=list(LEVELS),  # type: ignore[arg-type]
+        default_attempts=DEFAULT_ATTEMPTS,
+        max_attempts=MAX_ATTEMPTS,
         categories=[
             Category(
                 id=c,
@@ -244,6 +309,20 @@ async def list_runs(request: Request) -> RunList:
     return RunList(items=[Run.model_validate(r) for r in await _service(request).store.runs()])
 
 
+@router.get("/api/benchmarks/compare")
+async def compare(request: Request, ids: Annotated[list[int], Query(min_length=2)]) -> Comparison:
+    """Two or more runs side by side: each with its models, levels, scores, speed and verdicts,
+    and every scenario of every model over its attempts."""
+    store = _service(request).store
+    runs = []
+    for run_id in dict.fromkeys(ids):
+        run = await store.run(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail=f"no benchmark run {run_id}")
+        runs.append(Run.model_validate(run))
+    return Comparison(runs=runs, scenarios=await store.scenario_stats([r.id for r in runs]))
+
+
 @router.post("/api/benchmarks/runs", status_code=202)
 async def start_run(request: Request, body: StartRequest) -> Run:
     """Start a run over the picked models (one after another). It takes the benchmark lock:
@@ -251,7 +330,7 @@ async def start_run(request: Request, body: StartRequest) -> Run:
     service = _service(request)
     try:
         run_id = await service.begin(
-            [(p.base_url, p.model, p.role) for p in body.models], body.levels
+            [(p.base_url, p.model, p.role) for p in body.models], body.levels, body.attempts
         )
     except CannotStart as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None

@@ -1,6 +1,7 @@
-"""Benchmark runs in SQLite (migrations 0027, 0030, 0031): runs, their models (each played as a
+"""Benchmark runs in SQLite (migrations 0027, 0030-0032): runs, their models (each played as a
 chat model or as a decision model), the thinking levels a model was played at (each with its
-scores, speed and verdict), and the scenarios (or decision cases) it played at each level."""
+scores, speed and verdict), and the scenarios (or decision cases) it played at each level, once
+per attempt."""
 
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ from collections.abc import Sequence
 from typing import Any, Literal, NamedTuple
 
 from ..db import Database
+from .score import level_spread, scenario_stats
 
 Role = Literal["chat", "decision"]
 
@@ -33,13 +35,16 @@ def _run(row: Any) -> dict[str, Any]:
     return out
 
 
-LEVEL_JSON = ("scores", "speed", "verdict", "summary")
+LEVEL_JSON = ("scores", "speed", "verdict", "summary", "per_attempt")
 
 
 def _level(row: Any) -> dict[str, Any]:
+    """A level row with its JSON read; `spread` (lowest and highest over the attempts) is made
+    from the stored per-attempt numbers, which are not passed on."""
     out = dict(row)
     for key in LEVEL_JSON:
         out[key] = _loads(out[key])
+    out["spread"] = level_spread(out.pop("per_attempt") or [])
     return out
 
 
@@ -50,13 +55,20 @@ class BenchmarkStore:
     # ------------------------------------------------------------------ writing
 
     async def create_run(
-        self, models: Sequence[Pick], *, judge: str, pass_score: int, levels: Sequence[str]
+        self,
+        models: Sequence[Pick],
+        *,
+        judge: str,
+        pass_score: int,
+        levels: Sequence[str],
+        attempts: int = 1,
     ) -> int:
-        """A new run with its models queued, in order; `levels` are the thinking levels ticked."""
+        """A new run with its models queued, in order; `levels` are the thinking levels ticked and
+        `attempts` how many times each scenario is played."""
         run_id = await self.db.execute(
-            "INSERT INTO benchmark_runs (status, started_at, judge, pass_score, levels) "
-            "VALUES ('running', ?, ?, ?, ?)",
-            (time.time(), judge, pass_score, json.dumps(list(levels))),
+            "INSERT INTO benchmark_runs (status, started_at, judge, pass_score, levels, attempts) "
+            "VALUES ('running', ?, ?, ?, ?, ?)",
+            (time.time(), judge, pass_score, json.dumps(list(levels)), attempts),
         )
         await self.db.executemany(
             "INSERT INTO benchmark_models (run_id, position, base_url, model, role, status) "
@@ -88,7 +100,8 @@ class BenchmarkStore:
         )
 
     async def set_level(self, level_id: int, **fields: Any) -> None:
-        """Update a level row; JSON columns (scores, speed, verdict, summary) take Python values."""
+        """Update a level row; JSON columns (scores, speed, verdict, summary, per_attempt) take
+        Python values."""
         allowed = {*LEVEL_JSON, "invalid"}
         assert set(fields) <= allowed, set(fields) - allowed
         values = [json.dumps(v) if k in LEVEL_JSON else v for k, v in fields.items()]
@@ -99,7 +112,7 @@ class BenchmarkStore:
         await self.db.write(
             "INSERT INTO benchmark_scenarios (model_id, scenario_id, category, title, score, "
             "checks, judge, transcript, duration_s, error, level, reasoning_chars, tokens_out, "
-            "answer_issue) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "answer_issue, attempt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 model_id,
                 row["scenario_id"],
@@ -115,23 +128,25 @@ class BenchmarkStore:
                 row.get("reasoning_chars"),
                 row.get("tokens_out"),
                 row.get("answer_issue"),
+                row.get("attempt", 1),
             ),
         )
 
     async def update_scenario(
-        self, model_id: int, scenario_id: str, level: str | None, **fields: Any
+        self, model_id: int, scenario_id: str, level: str | None, *, attempt: int = 1, **fields: Any
     ) -> None:
-        """Set `score`, `judge` (a dict) or `error` of one stored scenario (played at `level`)."""
+        """Set `score`, `judge` (a dict) or `error` of one stored scenario (played at `level`, in
+        the given attempt)."""
         values = [json.dumps(v) if k == "judge" else v for k, v in fields.items()]
         sets = ", ".join(f"{k} = ?" for k in fields)
         await self.db.write(
             f"UPDATE benchmark_scenarios SET {sets} "
-            "WHERE model_id = ? AND scenario_id = ? AND level IS ?",
-            (*values, model_id, scenario_id, level),
+            "WHERE model_id = ? AND scenario_id = ? AND level IS ? AND attempt = ?",
+            (*values, model_id, scenario_id, level, attempt),
         )
 
     async def scenario_rows(self, model_id: int, level: str | None) -> list[dict[str, Any]]:
-        """The scenarios a model played at `level`, as stored."""
+        """The scenarios a model played at `level`, as stored (every attempt)."""
         rows = await self.db.fetchall(
             "SELECT * FROM benchmark_scenarios WHERE model_id = ? AND level IS ? ORDER BY id",
             (model_id, level),
@@ -195,6 +210,18 @@ class BenchmarkStore:
         for row in levels:
             by.setdefault(int(row["model_id"]), []).append(_level(row))
         return [{**dict(r), "levels": by.get(int(r["id"]), [])} for r in rows]
+
+    async def scenario_stats(self, run_ids: Sequence[int]) -> list[dict[str, Any]]:
+        """Per (model, level, scenario) of these runs, over its attempts (score.scenario_stats)."""
+        marks = ", ".join("?" * len(run_ids))
+        rows = await self.db.fetchall(
+            "SELECT s.model_id, s.level, s.scenario_id, s.category, s.title, s.score, "
+            "s.duration_s, s.error, s.attempt FROM benchmark_scenarios s "
+            f"JOIN benchmark_models m ON m.id = s.model_id WHERE m.run_id IN ({marks}) "
+            "ORDER BY s.id",
+            tuple(run_ids),
+        )
+        return scenario_stats(dict(r) for r in rows)
 
     async def model(self, model_id: int) -> dict[str, Any] | None:
         """One model of a run with every scenario it played."""

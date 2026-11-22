@@ -350,8 +350,16 @@ before the timeout).
   first level ticked, and the run says so. A table per level shows the score, the share of
   scenarios that pass, the median time of a scenario, tokens written, characters of reasoning
   and how many answers were empty, cut off by the output limit, or failed. A run from before
-  levels shows as one level "as configured" (migration `0031`). A model opens to every scenario
-  (under its level) with its checks, the judge's reason and the transcript. While a run goes, scheduled and manual runs, detached jobs, the web chat and
+  levels shows as one level "as configured" (migration `0031`). **Attempts per scenario** (3 by
+  default, 1 to 10): every scenario is played that many times at each level, one pass over all
+  scenarios after the other, with the model loaded once; the scores, the speed and the table per
+  level show the median over the attempts with the lowest and highest in brackets (counts of
+  empty, cut off and failed answers add up over all attempts), the verdict comes from the median,
+  and a scenario opens into its attempts. A run from before attempts counts as played once
+  (migration `0032`). **Compare runs**: tick two or more runs (*Compare runs* in the list) to see
+  their setup, verdicts, scores per category, speed, levels and every scenario side by side; a
+  model is matched across runs by its name, its role and its level (`GET /api/benchmarks/compare?ids=1&ids=2`).
+  A model opens to every scenario (under its level) with its checks, the judge's reason and the transcript. While a run goes, scheduled and manual runs, detached jobs, the web chat and
   Telegram are held back and pause/resume are off; the kill switch is restored when the run
   ends, also after a crash or restart. **Stop** ends a run at once, **Delete** removes it.
   The scenarios are YAML files in the repo (`backend/ai_server_monitor/benchmarks/`), not

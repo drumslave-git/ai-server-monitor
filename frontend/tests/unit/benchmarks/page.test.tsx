@@ -6,7 +6,10 @@ import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BenchmarksPage } from "../../../src/pages/Benchmarks";
 import {
+  makeAttemptsDetail,
+  makeAttemptsRunWithSpread,
   makeBackends,
+  makeComparison,
   makeDecisionDetail,
   makeDecisionOnlyRun,
   makeDetail,
@@ -27,6 +30,8 @@ import { installDialogBehaviour } from "../kit/part1-support";
 import { FakeEventSource, installFakeEventSource } from "../shell/fake-event-source";
 
 installFakeEventSource();
+
+const COMPARE = "compare";
 
 let dialogs: ReturnType<typeof installDialogBehaviour>;
 beforeEach(() => {
@@ -89,11 +94,11 @@ describe("the list of runs", () => {
     mockApi();
     await renderPage();
     const items = list().getAllByRole("link");
-    expect(items.map((a) => a.getAttribute("href"))).toEqual(["#/benchmarks/new", "#/benchmarks/2", "#/benchmarks/1", "#/benchmarks/3"]);
-    expect(within(items[1]).getByText("Run #2")).toBeInTheDocument();
-    expect(within(items[1]).getByText(/^3 models · /)).toBeInTheDocument();
-    expect(within(items[1]).getByText("running")).toBeInTheDocument();
-    expect(within(items[3]).getByText("error")).toBeInTheDocument();
+    expect(items.map((a) => a.getAttribute("href"))).toEqual(["#/benchmarks/new", "#/benchmarks/compare", "#/benchmarks/2", "#/benchmarks/1", "#/benchmarks/3"]);
+    expect(within(items[2]).getByText("Run #2")).toBeInTheDocument();
+    expect(within(items[2]).getByText(/^3 models · /)).toBeInTheDocument();
+    expect(within(items[2]).getByText("running")).toBeInTheDocument();
+    expect(within(items[4]).getByText("error")).toBeInTheDocument();
   });
 
   it("says '1 model' for a run of one", async () => {
@@ -149,6 +154,7 @@ describe("a new run", () => {
             { base_url: "http://llm.test:11434/v1", model: "test-small", role: "chat" },
           ],
           levels: ["auto", "none", "low", "medium", "high"],
+          attempts: 3,
         },
       },
     ]);
@@ -174,6 +180,7 @@ describe("a new run", () => {
         { base_url: "http://llm.test:11434/v1", model: "test-small", role: "decision" },
       ],
       levels: ["auto", "none", "low", "medium", "high"],
+      attempts: 3,
     });
   });
 
@@ -538,7 +545,7 @@ describe("on a phone", () => {
     phone();
     mockApi();
     const view = await renderPage();
-    expect(list().getAllByRole("link")).toHaveLength(4);
+    expect(list().getAllByRole("link")).toHaveLength(5);
     expect(screen.queryByRole("button", { name: "start run" })).not.toBeInTheDocument();
     view.unmount();
 
@@ -572,6 +579,7 @@ describe("thinking levels", () => {
     expect(state.seen[0].body).toEqual({
       models: [{ base_url: "http://llm.test:11434/v1", model: "test-large", role: "chat" }],
       levels: ["auto", "none", "medium", "high"],
+      attempts: 3,
     });
   });
 
@@ -661,5 +669,119 @@ describe("thinking levels", () => {
     await userEvent.setup().click(none.getByText("Looks at the disk usage"));
     expect(none.getByText("The model answered with nothing.")).toBeInTheDocument();
     expect(screen.getByText("none: 2 replies could not be used and counted as wrong.")).toBeInTheDocument();
+  });
+});
+
+describe("attempts per scenario", () => {
+  const field = () => screen.getByRole("spinbutton", { name: /^Attempts per scenario/ });
+
+  it("starts with the default of the setup and sends what is typed", async () => {
+    const state = mockApi();
+    await renderPage(["new"]);
+    const user = userEvent.setup();
+    expect(field()).toHaveValue(3);
+    await user.click(await screen.findByRole("checkbox", { name: "test-large" }));
+    await user.clear(field());
+    await user.type(field(), "5");
+    await user.click(screen.getByRole("button", { name: "start run" }));
+    await waitFor(() => expect(state.seen).toHaveLength(1));
+    expect(state.seen[0].body).toMatchObject({ attempts: 5 });
+  });
+
+  it.each(["0", "11", ""])("cannot start with %j attempts, and says what is allowed", async (typed) => {
+    mockApi();
+    await renderPage(["new"]);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("checkbox", { name: "test-large" }));
+    await user.clear(field());
+    if (typed) await user.type(field(), typed);
+    expect(screen.getByRole("button", { name: "start run" })).toBeDisabled();
+    expect(screen.getByText("A whole number from 1 to 10.")).toBeInTheDocument();
+  });
+
+  it("shows the median with the lowest and highest in the run's tables, and the number of attempts", async () => {
+    mockApi({ runs: [makeAttemptsRunWithSpread()] });
+    await renderPage(["7"]);
+    expect(screen.getByText("attempts per scenario")).toBeInTheDocument();
+    const panel = (title: string) => within(screen.getByRole("heading", { name: title }).closest("section")!);
+    expect(panel("Scores").getAllByRole("row")[1]).toHaveTextContent("75 (55–95)");
+    const levels = panel("Levels").getAllByRole("row")[1];
+    expect(levels).toHaveTextContent("75 (55–95)");
+    expect(levels).toHaveTextContent("12 s (9.1 s–20 s)");
+    expect(panel("Speed").getAllByRole("row")[1]).toHaveTextContent("42.5 (38.0–47.1) tok/s");
+    expect(screen.getAllByText(/the median of 3 attempts, the lowest and highest in brackets/).length).toBeGreaterThan(0);
+  });
+
+  it("shows no brackets for a run played once, and says an old run was played once", async () => {
+    mockApi({ runs: [makeRun({ attempts: null })] });
+    await renderPage(["1"]);
+    expect(screen.getByText("1 (played once)")).toBeInTheDocument();
+    expect(screen.queryByText(/lowest and highest/)).not.toBeInTheDocument();
+  });
+
+  it("opens a scenario into its attempts, each with its own transcript, and a scenario played once as before", async () => {
+    mockApi({ runs: [makeAttemptsRunWithSpread()] });
+    server.use(http.get("/api/benchmarks/models/:id", () => HttpResponse.json(makeAttemptsDetail())));
+    await renderPage(["7", "71"]);
+    await screen.findByRole("heading", { name: "test-large" });
+    const user = userEvent.setup();
+    const auto = within(screen.getByRole("region", { name: "played at auto" }));
+    await user.click(auto.getByText("Looks at the disk usage"));
+    expect(auto.getAllByText("3 attempts").length).toBeGreaterThan(0);
+    for (const n of [1, 2, 3]) expect(auto.getAllByText(`attempt ${n}`)).toHaveLength(2); // two scenarios, three attempts each
+    await user.click(auto.getAllByText("attempt 3")[0]);
+    expect(auto.getAllByText(/answer of attempt 3/).length).toBeGreaterThan(0);
+    expect(auto.getAllByText("75 (55–95)").length).toBeGreaterThan(0);
+  });
+});
+
+describe("compare runs", () => {
+  it("offers the runs to tick and goes to the comparison of the ticked ones", async () => {
+    mockApi();
+    await renderPage([COMPARE]);
+    const user = userEvent.setup();
+    const go = screen.getByRole("button", { name: "compare" });
+    expect(go).toBeDisabled();
+    await user.click(screen.getByRole("checkbox", { name: /^Run #1 /}));
+    expect(go).toBeDisabled();
+    await user.click(screen.getByRole("checkbox", { name: /^Run #3 /}));
+    expect(go).toBeEnabled();
+    await user.click(go);
+    expect(location.hash).toBe("#/benchmarks/compare/1,3");
+  });
+
+  it("puts the runs side by side: setup, verdicts, scores, speed, levels and scenarios", async () => {
+    mockApi();
+    server.use(http.get("/api/benchmarks/compare", ({ request }) => {
+      expect(new URL(request.url).searchParams.getAll("ids")).toEqual(["1", "7"]);
+      return HttpResponse.json(makeComparison());
+    }));
+    await renderPage([COMPARE, "1,7"]);
+    await screen.findByRole("heading", { name: "Runs side by side" });
+    const panel = (title: string) => within(screen.getByRole("heading", { name: title }).closest("section")!);
+    expect(panel("Runs side by side").getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["", "Run #1", "Run #7"]);
+    expect(panel("Runs side by side").getByText("attempts per scenario").closest("tr")).toHaveTextContent("13");
+    expect(panel("Verdicts").getAllByRole("row")[1]).toHaveTextContent("test-large");
+    expect(panel("Scores").getAllByRole("row").some((r) => /75 \(55–95\)/.test(r.textContent ?? ""))).toBe(true);
+    expect(panel("Speed").getAllByRole("row")[1]).toHaveTextContent("42.5 (38.0–47.1) tok/s");
+    expect(panel("Levels").getAllByRole("row")[1]).toHaveTextContent("75 (55–95)");
+    const scenario = panel("Scenarios").getAllByRole("row")[1];
+    expect(scenario).toHaveTextContent("Looks at the disk usage");
+    expect(scenario).toHaveTextContent("100");
+    expect(scenario).toHaveTextContent("75 (55–95)");
+    expect(screen.getByRole("link", { name: "pick other runs" })).toHaveAttribute("href", "#/benchmarks/compare");
+  });
+
+  it("shows the error when the comparison cannot be loaded", async () => {
+    mockApi();
+    server.use(http.get("/api/benchmarks/compare", () => HttpResponse.json({ detail: "no benchmark run 9" }, { status: 404 })));
+    await renderPage([COMPARE, "1,9"]);
+    expect(await screen.findByText(/no benchmark run 9/)).toBeInTheDocument();
+  });
+
+  it("asks for runs to tick while fewer than two are named", async () => {
+    mockApi();
+    await renderPage([COMPARE, "1"]);
+    expect(screen.getByRole("button", { name: "compare" })).toBeDisabled();
   });
 });

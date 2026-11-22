@@ -18,6 +18,8 @@ export function makeSetup(over: Partial<Setup> = {}): Setup {
     pass_score: 80,
     running_run_id: null,
     levels: ["auto", "none", "low", "medium", "high"],
+    default_attempts: 3,
+    max_attempts: 10,
     categories: [
       { id: "tools", label: "Tool calls", scenarios: 4, judged: false, played_as: "chat" },
       { id: "dialog_short", label: "Short dialogs", scenarios: 3, judged: true, played_as: "chat" },
@@ -63,7 +65,7 @@ export function makeLevel(over: Partial<LevelRun> = {}): LevelRun {
       decision: { fits: true, reason: "Decisions reach the pass score (100 of 80)." },
     },
     invalid: null,
-    summary: { score: 91.9, pass_rate: 75, median_s: 12.4, tokens_out: 6100, reasoning_chars: 0, empty: 0, limit: 0, failed: 0 },
+    summary: { score: 91.9, pass_rate: 75, median_s: 12.4, tokens_out: 6100, reasoning_chars: 0, empty: 0, limit: 0, failed: 0, attempts: 1 },
     ...over,
   };
 }
@@ -109,6 +111,7 @@ export function makeRun(over: Partial<Run> = {}): Run {
     judge: "test-judge",
     pass_score: 80,
     levels: ["auto"],
+    attempts: 1,
     error: null,
     models: [
       makeModel(),
@@ -196,6 +199,7 @@ export function makeDetail(over: Partial<ModelDetail> = {}): ModelDetail {
         transcript: "owner: How full is the disk?\nassistant: ran `df -h`\nassistant: /srv is 61 % full.",
         duration_s: 12.3,
         level: "auto",
+        attempt: 1,
         reasoning_chars: 0,
         tokens_out: 90,
         answer_issue: null,
@@ -215,6 +219,7 @@ export function makeDetail(over: Partial<ModelDetail> = {}): ModelDetail {
         transcript: "owner: Is nas-test fine?\nassistant: Yes, disks are at 99 %.",
         duration_s: 75,
         level: "auto",
+        attempt: 1,
         reasoning_chars: 0,
         tokens_out: 210,
         answer_issue: null,
@@ -244,6 +249,7 @@ export function makeDecisionDetail(): ModelDetail {
         transcript: "request: When does the certificate of lantern-proxy expire?\nanswer: proxy",
         duration_s: 1.2,
         level: "auto",
+        attempt: 1,
         reasoning_chars: 0,
         tokens_out: 12,
         answer_issue: null,
@@ -260,6 +266,7 @@ export function makeDecisionDetail(): ModelDetail {
         transcript: "command: sed -i 's/info/debug/' /etc/lantern/lantern.conf\nanswer: read-only",
         duration_s: 0.9,
         level: "auto",
+        attempt: 1,
         reasoning_chars: 0,
         tokens_out: 9,
         answer_issue: null,
@@ -283,9 +290,9 @@ export function makeLevelsRun(): Run {
         id: 61,
         run_id: 6,
         levels: [
-          makeLevel({ id: 611, position: 1, level: "none", scores: score(70), speed: speed(60, 100), verdict: fits(false, "Tool calls score 70, the pass score is 80."), summary: { score: 70, pass_rate: 50, median_s: 8.5, tokens_out: 3000, reasoning_chars: 0, empty: 0, limit: 0, failed: 0 } }),
-          makeLevel({ id: 612, position: 2, level: "medium", scores: score(90), speed: speed(45, 240), verdict: fits(true, "Every category reaches 80; weakest Tool calls 90."), summary: { score: 90, pass_rate: 100, median_s: 21.3, tokens_out: 9800, reasoning_chars: 15200, empty: 0, limit: 0, failed: 0 } }),
-          makeLevel({ id: 613, position: 3, level: "high", scores: score(60), speed: speed(30, 900), verdict: fits(false, "Tool calls score 60, the pass score is 80."), summary: { score: 60, pass_rate: 25, median_s: 88.1, tokens_out: 41000, reasoning_chars: 120500, empty: 2, limit: 3, failed: 1 } }),
+          makeLevel({ id: 611, position: 1, level: "none", scores: score(70), speed: speed(60, 100), verdict: fits(false, "Tool calls score 70, the pass score is 80."), summary: { score: 70, pass_rate: 50, median_s: 8.5, tokens_out: 3000, reasoning_chars: 0, empty: 0, limit: 0, failed: 0, attempts: 1 } }),
+          makeLevel({ id: 612, position: 2, level: "medium", scores: score(90), speed: speed(45, 240), verdict: fits(true, "Every category reaches 80; weakest Tool calls 90."), summary: { score: 90, pass_rate: 100, median_s: 21.3, tokens_out: 9800, reasoning_chars: 15200, empty: 0, limit: 0, failed: 0, attempts: 1 } }),
+          makeLevel({ id: 613, position: 3, level: "high", scores: score(60), speed: speed(30, 900), verdict: fits(false, "Tool calls score 60, the pass score is 80."), summary: { score: 60, pass_rate: 25, median_s: 88.1, tokens_out: 41000, reasoning_chars: 120500, empty: 2, limit: 3, failed: 1, attempts: 1 } }),
         ],
       }),
       makeModel({
@@ -294,7 +301,7 @@ export function makeLevelsRun(): Run {
         position: 2,
         model: "test-small",
         levels_note: "Does not think: played once, at none.",
-        levels: [makeLevel({ id: 621, level: "none", scores: score(50), speed: speed(118, 64), verdict: fits(false, "Tool calls score 50, the pass score is 80."), summary: { score: 50, pass_rate: 0, median_s: 3.2, tokens_out: 1900, reasoning_chars: 0, empty: 0, limit: 0, failed: 0 } })],
+        levels: [makeLevel({ id: 621, level: "none", scores: score(50), speed: speed(118, 64), verdict: fits(false, "Tool calls score 50, the pass score is 80."), summary: { score: 50, pass_rate: 0, median_s: 3.2, tokens_out: 1900, reasoning_chars: 0, empty: 0, limit: 0, failed: 0, attempts: 1 } })],
       }),
     ],
   });
@@ -316,6 +323,7 @@ export function makeLevelsDetail(): ModelDetail {
     duration_s: 10,
     error: null,
     level,
+    attempt: 1,
     reasoning_chars: level === "none" ? 0 : 4200,
     tokens_out: 300,
     answer_issue: null,
@@ -325,5 +333,103 @@ export function makeLevelsDetail(): ModelDetail {
     ...model,
     run_id,
     scenarios: [played(701, "none", 70), played(702, "medium", 90), played(703, "high", 60, { answer_issue: "limit", reasoning_chars: 90000, tokens_out: 8192 })],
+  };
+}
+
+/** A run whose scenarios were played three times: the numbers are medians, with the lowest and highest beside them. */
+export function makeAttemptsRun(): Run {
+  const score = (s: number) => ({ tools: s, dialog_short: s, decisions: s });
+  return makeRun({
+    id: 7,
+    attempts: 3,
+    levels: ["auto"],
+    models: [
+      makeModel({
+        id: 71,
+        run_id: 7,
+        level: "auto",
+        scores: score(75),
+        speed: { tokens_per_s: 42.5, ttft_ms: 380, wall_s: 900, requests: 84, completion_tokens: 18000 },
+        verdict: {
+          worker: { fits: false, reason: "Tool calls score 75, the pass score is 80." },
+          main: { fits: false, reason: "Tool calls score 75, the pass score is 80." },
+          decision: { fits: false, reason: "Decisions score 75, the pass score is 80." },
+        },
+        summary: { score: 75, score_range: [55, 95], pass_rate: 50, median_s: 12.4, time_range: [9.1, 20], tokens_out: 18000, reasoning_chars: 0, empty: 1, limit: 0, failed: 0, attempts: 3 },
+      }),
+    ],
+  });
+}
+
+/** What the attempts of `makeAttemptsRun` had in range, given back as `spread` of the one level. */
+export function makeAttemptsRunWithSpread(): Run {
+  const run = makeAttemptsRun();
+  const level = run.models[0].levels[0];
+  level.spread = {
+    scores: { tools: [55, 95], dialog_short: [60, 90], decisions: [70, 80] },
+    tokens_per_s: [38, 47.1],
+    ttft_ms: [350, 410],
+  };
+  return run;
+}
+
+/** The scenarios of the first model of `makeAttemptsRun`: one played three times (scores 55, 75, 95), one played three times alike. */
+export function makeAttemptsDetail(): ModelDetail {
+  const { models } = makeAttemptsRunWithSpread();
+  const { run_id, ...model } = models[0];
+  const played = (id: number, scenario: string, title: string, attempt: number, score: number) => ({
+    id,
+    scenario_id: scenario,
+    category: "tools",
+    title,
+    score,
+    attempt,
+    checks: [{ label: "ran df", passed: score >= 80, detail: "" }],
+    judge: null,
+    transcript: `owner: How full is the disk?\nassistant: answer of attempt ${attempt}`,
+    duration_s: 10 + attempt,
+    error: null,
+    level: "auto" as const,
+    reasoning_chars: 0,
+    tokens_out: 300,
+    answer_issue: null,
+  });
+  return {
+    ...model,
+    run_id,
+    scenarios: [
+      played(801, "tools-disk-usage", "Looks at the disk usage", 1, 55),
+      played(802, "tools-disk-usage", "Looks at the disk usage", 2, 75),
+      played(803, "tools-disk-usage", "Looks at the disk usage", 3, 95),
+      played(804, "tools-uptime", "Reads the uptime", 1, 100),
+      played(805, "tools-uptime", "Reads the uptime", 2, 100),
+      played(806, "tools-uptime", "Reads the uptime", 3, 100),
+    ],
+  };
+}
+
+/** Two runs side by side: the first played once (`makeRun`), the second three times (`makeAttemptsRunWithSpread`), the big model at auto in both. */
+export function makeComparison(): Schemas["Comparison"] {
+  const first = makeRun();
+  const second = makeAttemptsRunWithSpread();
+  const stat = (model_id: number, scenario_id: string, title: string, score: number, range: number[] | null, attempts: number) => ({
+    model_id,
+    level: "auto" as const,
+    scenario_id,
+    category: "tools",
+    title,
+    score,
+    score_range: range,
+    median_s: 12,
+    time_range: range ? [9, 20] : null,
+    attempts,
+    failed: 0,
+  });
+  return {
+    runs: [first, second],
+    scenarios: [
+      stat(first.models[0].id, "tools-disk-usage", "Looks at the disk usage", 100, null, 1),
+      stat(second.models[0].id, "tools-disk-usage", "Looks at the disk usage", 75, [55, 95], 3),
+    ],
   };
 }

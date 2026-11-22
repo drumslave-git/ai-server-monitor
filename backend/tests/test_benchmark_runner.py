@@ -103,6 +103,9 @@ def test_a_level_at_a_glance() -> None:
         "empty": 1,
         "limit": 1,
         "failed": 1,
+        "attempts": 1,
+        "score_range": None,
+        "time_range": None,
     }
     nothing = level_summary([], 80)
     assert nothing["score"] is None and nothing["pass_rate"] is None and nothing["median_s"] is None

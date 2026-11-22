@@ -1,11 +1,12 @@
 """Runs a benchmark: the owner's list of models, one after another, each on a free GPU.
 
-Per chat model: its scenarios run in scratch apps (`runner.play_scenarios`) -> the model is
-unloaded and the backend confirms it is gone -> the judge model rates the dialogs -> the verdict
-is computed and stored -> (after the last model of the run, and between models) the judge is
-unloaded too. Per decision model: its decision cases run in one scratch app (`decide.py`) -> the
-model is unloaded -> the verdict is stored; no judge. The whole run holds the benchmark lock
-(`lock.py`): nothing else uses the models.
+Per chat model: its scenarios run in scratch apps (`runner.play_scenarios`), as many times
+(attempts) as the run asked, at each thinking level ticked -> the model is unloaded and the
+backend confirms it is gone -> the judge model rates the dialogs of every attempt -> the verdict
+(from the median over the attempts) is computed and stored -> (after the last model of the run,
+and between models) the judge is unloaded too. Per decision model: its decision cases run in one
+scratch app per attempt (`decide.py`) -> the model is unloaded -> the verdict is stored; no judge.
+The whole run holds the benchmark lock (`lock.py`): nothing else uses the models.
 
 A model that fails (the backend errors, the judge gives no rating, it cannot be unloaded) is
 stored as failed with the reason, and the run goes on with the next one. Stop cancels the task.
@@ -26,9 +27,19 @@ from pydantic import SecretStr
 from ..agent.models import worker_config
 from ..llm.modelinfo import read_model_info
 from . import decide
-from .runner import JudgeFailed, Outcome, judge_config, judge_dialogs, play_scenarios
+from .runner import JudgeFailed, judge_config, judge_dialogs, play_scenarios
 from .scenarios import Scenario, load_scenarios
-from .score import LEVELS, category_scores, decision_verdict, level_summary, speed, verdict
+from .score import (
+    LEVELS,
+    MAX_ATTEMPTS,
+    aggregate_scores,
+    aggregate_speed,
+    category_scores,
+    decision_verdict,
+    level_summary,
+    speed,
+    verdict,
+)
 from .scratch import scratch_settings
 from .store import BenchmarkStore, Pick
 from .unload import POLL_S, list_models, unload
@@ -53,6 +64,19 @@ class Backend:
     base_url: str
     api_key: str
     used_by: list[str] = field(default_factory=list)
+
+
+@dataclass
+class _Played:
+    """A thinking level of a model while it plays: the stored level row, and for each attempt
+    made so far its outcomes and its speed."""
+
+    id: int
+    level: str
+    attempts: list[list[Any]] = field(default_factory=list)
+    speeds: list[dict[str, Any]] = field(default_factory=list)
+    invalid: int = 0
+    """Decision model: replies that could not be used, over all attempts."""
 
 
 class BenchmarkService:
@@ -138,11 +162,14 @@ class BenchmarkService:
             await asyncio.gather(task, return_exceptions=True)
 
     async def begin(
-        self, picks: Sequence[tuple[str, ...]], levels: Sequence[str] = ("auto",)
+        self,
+        picks: Sequence[tuple[str, ...]],
+        levels: Sequence[str] = ("auto",),
+        attempts: int = 1,
     ) -> int:
         """Start a run over `picks` ((base_url, model[, role]), in order; the role is "chat" when
         left out) at the thinking `levels` ticked (each model plays every scenario at each, in the
-        order of `LEVELS`); returns its id at once."""
+        order of `LEVELS`), `attempts` times over; returns its id at once."""
         app = self.app
         app.guard()  # a run is going (BenchmarkRunning) or the emergency stop is on: 409
         if not picks:
@@ -151,6 +178,8 @@ class BenchmarkService:
             raise CannotStart("Tick at least one thinking level.")
         if unknown_level := next((lv for lv in levels if lv not in LEVELS), None):
             raise CannotStart(f"Not a thinking level: {unknown_level}")
+        if not 1 <= attempts <= MAX_ATTEMPTS:
+            raise CannotStart(f"Attempts per scenario: 1 to {MAX_ATTEMPTS}.")
         ticked = [lv for lv in LEVELS if lv in levels]
         chosen = [Pick(*p) for p in picks]
         judge = app.settings.benchmark.judge_model.strip()
@@ -164,7 +193,11 @@ class BenchmarkService:
             raise CannotStart(BUSY)
         chosen = [p._replace(base_url=p.base_url.rstrip("/")) for p in chosen]
         run_id = await self.store.create_run(
-            chosen, judge=judge, pass_score=app.settings.benchmark.pass_score, levels=ticked
+            chosen,
+            judge=judge,
+            pass_score=app.settings.benchmark.pass_score,
+            levels=ticked,
+            attempts=attempts,
         )
         try:
             await app.benchmark_lock.acquire(run_id)
@@ -263,63 +296,59 @@ class BenchmarkService:
         await store.set_model(model_id, started_at=time.time())
         try:
             levels = await self._levels(run, entry, owner)
-            done, level = 0, levels[0]
+            attempts = int(run["attempts"] or 1)
+            done, level, attempt = 0, levels[0], 1
 
             async def playing(scenario_id: str) -> None:
                 nonlocal done
                 done += 1
                 kind = "case" if decision else "scenario"
                 where = f"thinking {level}, " if len(levels) > 1 else ""
-                total = len(scenarios) * len(levels)
-                text = f"model {n}/{of}: {where}{kind} {done}/{total} ({scenario_id})"
+                again = f"attempt {attempt}/{attempts}, " if attempts > 1 else ""
+                total = len(scenarios) * len(levels) * attempts
+                text = f"model {n}/{of}: {where}{again}{kind} {done}/{total} ({scenario_id})"
                 await self._phase(run_id, entry, "running", text)
 
             async def waiting(text: str) -> None:
                 await self._phase(run_id, entry, "running", f"model {n}/{of}: {text}")
 
             await self._phase(run_id, entry, "running", f"model {n}/{of}: starting")
-            played: list[tuple[int, str, list[Any]]] = []
+            played: list[_Played] = []
             for position, level in enumerate(levels, 1):
-                level_id = await store.add_level(model_id, position, level)
-                started = time.monotonic()
-                if decision:
-                    outcomes, calls = await decide.play_decisions(
-                        self.cases(),
-                        owner=owner,
-                        base_url=base_url,
-                        model=model,
-                        transport=app._llm_transport,
-                        progress=playing,
-                        level=level,  # type: ignore[arg-type]
-                    )
+                here = _Played(await store.add_level(model_id, position, level), level)
+                for attempt in range(1, attempts + 1):
+                    started = time.monotonic()
+                    if decision:
+                        outcomes, calls = await decide.play_decisions(
+                            self.cases(),
+                            owner=owner,
+                            base_url=base_url,
+                            model=model,
+                            transport=app._llm_transport,
+                            progress=playing,
+                            level=level,  # type: ignore[arg-type]
+                        )
+                        invalid = sum(1 for o in outcomes if o.invalid)
+                    else:
+                        outcomes = await play_scenarios(
+                            scenarios,
+                            owner=owner,
+                            base_url=base_url,
+                            model=model,
+                            transport=app._llm_transport,
+                            progress=playing,
+                            level=level,  # type: ignore[arg-type]
+                        )
+                        calls = [c for o in outcomes for c in o.llm_calls]
+                        invalid = None
                     for outcome in outcomes:
-                        await store.add_scenario(model_id, outcome.row())
-                    scores = category_scores((o.case.category, o.score) for o in outcomes)
-                    await store.set_level(
-                        level_id,
-                        scores=scores,
-                        speed=speed(calls, time.monotonic() - started),
-                        invalid=sum(1 for o in outcomes if o.invalid),
-                    )
-                else:
-                    outcomes = await play_scenarios(
-                        scenarios,
-                        owner=owner,
-                        base_url=base_url,
-                        model=model,
-                        transport=app._llm_transport,
-                        progress=playing,
-                        level=level,  # type: ignore[arg-type]
-                    )
-                    for outcome in outcomes:
-                        await store.add_scenario(model_id, outcome.row())
-                    calls = [c for o in outcomes for c in o.llm_calls]
-                    await store.set_level(
-                        level_id,
-                        scores=self._scores(outcomes),
-                        speed=speed(calls, time.monotonic() - started),
-                    )
-                played.append((level_id, level, outcomes))
+                        await store.add_scenario(model_id, {**outcome.row(), "attempt": attempt})
+                    here.attempts.append(outcomes)
+                    here.speeds.append(speed(calls, time.monotonic() - started))
+                    if invalid is not None:
+                        here.invalid += invalid
+                    await self._store_level(here, decision, model_id)
+                played.append(here)
 
             await self._phase(run_id, entry, "running", f"model {n}/{of}: unloading {model}")
             await unload(client, base_url, model, key, waiting=waiting, poll_s=self._poll())
@@ -328,25 +357,25 @@ class BenchmarkService:
                     run_id, entry, "judging", f"model {n}/{of}: judge rates the dialogs"
                 )
             pass_score = run["pass_score"]
-            for level_id, level, outcomes in played:
-                if decision:
-                    scores = category_scores((o.case.category, o.score) for o in outcomes)
-                    rated = decision_verdict(scores, pass_score)
-                else:
-                    await judge_dialogs(outcomes, owner=owner, transport=app._llm_transport)
-                    for outcome in outcomes:
-                        if outcome.judge is not None:
-                            await store.update_scenario(
-                                model_id,
-                                outcome.scenario.id,
-                                level,
-                                score=outcome.score,
-                                judge=outcome.judge,
-                            )
-                    scores = self._scores(outcomes)
-                    rated = verdict(scores, pass_score)
-                summary = level_summary(await store.scenario_rows(model_id, level), pass_score)
-                await store.set_level(level_id, scores=scores, verdict=rated, summary=summary)
+            for here in played:
+                if not decision:
+                    for k, outcomes in enumerate(here.attempts, 1):
+                        await judge_dialogs(outcomes, owner=owner, transport=app._llm_transport)
+                        for outcome in outcomes:
+                            if outcome.judge is not None:
+                                await store.update_scenario(
+                                    model_id,
+                                    outcome.scenario.id,
+                                    here.level,
+                                    attempt=k,
+                                    score=outcome.score,
+                                    judge=outcome.judge,
+                                )
+                scores = await self._store_level(here, decision, model_id)
+                rated = (decision_verdict if decision else verdict)(scores, pass_score)
+                rows = await store.scenario_rows(model_id, here.level)
+                summary = level_summary(rows, pass_score)
+                await store.set_level(here.id, verdict=rated, summary=summary)
             await store.set_model(model_id, status="done", phase="", finished_at=time.time())
         except asyncio.CancelledError:
             raise
@@ -361,8 +390,29 @@ class BenchmarkService:
                 {"run_id": run_id, "model_id": model_id, "status": "done", "phase": ""},
             )
 
+    async def _store_level(self, here: _Played, decision: bool, model_id: int) -> dict[str, float]:
+        """Store the level's numbers over the attempts played so far (the median of each
+        category's score and of the speed, with every attempt kept for the spread); returns the
+        scores."""
+        per_attempt = [
+            {"scores": self._scores(o, decision), "speed": sp}
+            for o, sp in zip(here.attempts, here.speeds, strict=True)
+        ]
+        scores = aggregate_scores(a["scores"] for a in per_attempt)
+        fields: dict[str, Any] = {
+            "scores": scores,
+            "speed": aggregate_speed(here.speeds),
+            "per_attempt": per_attempt,
+        }
+        if decision:
+            fields["invalid"] = here.invalid
+        await self.store.set_level(here.id, **fields)
+        return scores
+
     @staticmethod
-    def _scores(outcomes: list[Outcome]) -> dict[str, float]:
+    def _scores(outcomes: list[Any], decision: bool) -> dict[str, float]:
+        if decision:
+            return category_scores((o.case.category, o.score) for o in outcomes)
         return category_scores((o.scenario.category, o.score) for o in outcomes)
 
     async def _failed(self, run_id: int, entry: dict[str, Any], error: str) -> None:

@@ -184,6 +184,7 @@ def test_a_decision_model_is_played_at_each_level_with_a_verdict_for_each(
         body = {
             "models": [{"base_url": BASE, "model": "small-m", "role": "decision"}],
             "levels": ["none", "high", "none"],
+            "attempts": 1,
         }
         run = _finished(client, client.post("/api/benchmarks/runs", json=body).json()["id"])
         assert run["levels"] == ["none", "high"]  # each level once, in the page's order

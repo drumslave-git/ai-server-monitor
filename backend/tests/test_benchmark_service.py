@@ -108,8 +108,12 @@ def _finished(client: TestClient, run_id: int) -> dict[str, Any]:
     return _until(client, run_id, lambda r: r["status"] != "running")
 
 
-def _pick(*models: str, levels: tuple[str, ...] = ("auto",)) -> dict[str, Any]:
-    return {"models": [{"base_url": BASE, "model": m} for m in models], "levels": list(levels)}
+def _pick(*models: str, levels: tuple[str, ...] = ("auto",), attempts: int = 1) -> dict[str, Any]:
+    return {
+        "models": [{"base_url": BASE, "model": m} for m in models],
+        "levels": list(levels),
+        "attempts": attempts,
+    }
 
 
 def _app(client: TestClient) -> Any:

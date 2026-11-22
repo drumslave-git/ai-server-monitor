@@ -173,6 +173,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/benchmarks/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Compare
+         * @description Two or more runs side by side: each with its models, levels, scores, speed and verdicts,
+         *     and every scenario of every model over its attempts.
+         */
+        get: operations["compare_api_benchmarks_compare_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/benchmarks/models/{model_id}": {
         parameters: {
             query?: never;
@@ -1575,6 +1596,19 @@ export interface components {
             /** Domains */
             domains: string[];
         };
+        /** Comparison */
+        Comparison: {
+            /**
+             * Runs
+             * @description In the order asked for.
+             */
+            runs: components["schemas"]["Run"][];
+            /**
+             * Scenarios
+             * @description Of every model of these runs.
+             */
+            scenarios: components["schemas"]["ScenarioStat"][];
+        };
         /**
          * ConnectionTestResult
          * @description Outcome of a Settings → Test button.
@@ -2305,6 +2339,8 @@ export interface components {
                 [key: string]: number;
             } | null;
             speed?: components["schemas"]["Speed"] | null;
+            /** @description Over the attempts (scores, speed); None: played once. */
+            spread?: components["schemas"]["Spread"] | null;
             summary?: components["schemas"]["LevelSummary"] | null;
             /**
              * Verdict
@@ -2314,21 +2350,30 @@ export interface components {
                 [key: string]: components["schemas"]["Fit"];
             } | null;
         };
-        /** LevelSummary */
+        /**
+         * LevelSummary
+         * @description Each number is made per attempt and shown as the median over the attempts.
+         */
         LevelSummary: {
             /**
+             * Attempts
+             * @description How many times each scenario was played.
+             * @default 1
+             */
+            attempts: number;
+            /**
              * Empty
-             * @description Scenarios that ended with an empty answer.
+             * @description Scenarios that ended with an empty answer (all attempts).
              */
             empty: number;
             /**
              * Failed
-             * @description Scenarios that errored.
+             * @description Scenarios that errored (all attempts).
              */
             failed: number;
             /**
              * Limit
-             * @description Scenarios cut off by the output limit.
+             * @description Scenarios cut off by the output limit (all attempts).
              */
             limit: number;
             /**
@@ -2348,6 +2393,16 @@ export interface components {
              * @description 0-100, mean of the scenarios.
              */
             score?: number | null;
+            /**
+             * Score Range
+             * @description None: played once.
+             */
+            score_range?: number[] | null;
+            /**
+             * Time Range
+             * @description Of median_s; None: played once.
+             */
+            time_range?: number[] | null;
             /** Tokens Out */
             tokens_out: number;
         };
@@ -3143,6 +3198,11 @@ export interface components {
         };
         /** Run */
         Run: {
+            /**
+             * Attempts
+             * @description Times each scenario was played; None: an old run (once).
+             */
+            attempts?: number | null;
             /** Error */
             error?: string | null;
             /** Finished At */
@@ -3190,6 +3250,12 @@ export interface components {
              * @description Empty: it thought and said nothing. Limit: cut off by the limit.
              */
             answer_issue?: ("empty" | "limit") | null;
+            /**
+             * Attempt
+             * @description Which attempt of the scenario this is (from 1).
+             * @default 1
+             */
+            attempt: number;
             /** Category */
             category: string;
             /** Checks */
@@ -3227,6 +3293,35 @@ export interface components {
             tokens_out?: number | null;
             /** Transcript */
             transcript: string;
+        };
+        /**
+         * ScenarioStat
+         * @description One scenario of a model at a level over its attempts: median score and time, lowest and
+         *     highest, how many attempts.
+         */
+        ScenarioStat: {
+            /** Attempts */
+            attempts: number;
+            /** Category */
+            category: string;
+            /** Failed */
+            failed: number;
+            /** Level */
+            level?: ("auto" | "none" | "low" | "medium" | "high") | null;
+            /** Median S */
+            median_s: number;
+            /** Model Id */
+            model_id: number;
+            /** Scenario Id */
+            scenario_id: string;
+            /** Score */
+            score: number;
+            /** Score Range */
+            score_range?: number[] | null;
+            /** Time Range */
+            time_range?: number[] | null;
+            /** Title */
+            title: string;
         };
         /**
          * Settings
@@ -3387,6 +3482,11 @@ export interface components {
         Setup: {
             /** Categories */
             categories: components["schemas"]["Category"][];
+            /**
+             * Default Attempts
+             * @description How many times each scenario is played, unless set.
+             */
+            default_attempts: number;
             /** Judge Base Url */
             judge_base_url: string;
             /**
@@ -3399,6 +3499,11 @@ export interface components {
              * @description The thinking levels a run can play.
              */
             levels: ("auto" | "none" | "low" | "medium" | "high")[];
+            /**
+             * Max Attempts
+             * @description The most attempts a run can ask for.
+             */
+            max_attempts: number;
             /** Pass Score */
             pass_score: number;
             /** Roles */
@@ -3444,8 +3549,31 @@ export interface components {
             /** Wall S */
             wall_s: number;
         };
+        /**
+         * Spread
+         * @description The lowest and highest over the attempts; left out where fewer than two measured it.
+         */
+        Spread: {
+            /**
+             * Scores
+             * @description Per category.
+             */
+            scores: {
+                [key: string]: number[];
+            };
+            /** Tokens Per S */
+            tokens_per_s?: number[] | null;
+            /** Ttft Ms */
+            ttft_ms?: number[] | null;
+        };
         /** StartRequest */
         StartRequest: {
+            /**
+             * Attempts
+             * @description How many times each scenario is played; scores and speed are the median.
+             * @default 3
+             */
+            attempts: number;
             /**
              * Levels
              * @description The thinking levels every model is played at.
@@ -4145,6 +4273,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BackendList"];
+                };
+            };
+        };
+    };
+    compare_api_benchmarks_compare_get: {
+        parameters: {
+            query: {
+                ids: number[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Comparison"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

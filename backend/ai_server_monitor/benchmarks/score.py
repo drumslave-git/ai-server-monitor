@@ -8,11 +8,14 @@
   four `decide_*` categories (`decide.py`) and fits the one role `DECISION_MODEL`.
 - Speed is measured from the model's own requests, in the scratch app: tokens per second while
   it writes, time to the first token, and wall time of the whole run.
+- A run plays every scenario several times (attempts). A level's category scores and speed are the
+  median over the attempts, `spread` keeps the lowest and highest; the verdict is made from the
+  medians. Counts (empty, cut off, failed) add up over all attempts.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from statistics import median
 from typing import Any
 
@@ -132,25 +135,133 @@ def attempt_stats(calls: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
-def level_summary(rows: Iterable[Mapping[str, Any]], pass_score: int) -> dict[str, Any]:
-    """One thinking level at a glance, over the stored scenario rows played at it:
-    score (mean of the scenarios), pass_rate (share of scenarios reaching the pass score, 0-100),
-    median_s (median time of a scenario), tokens_out, reasoning_chars, empty / limit (scenarios
-    with that `answer_issue`) and failed (scenarios that errored)."""
-    items = list(rows)
-    scores = [float(r["score"]) for r in items]
-    times = [float(r.get("duration_s") or 0.0) for r in items]
-    passed = sum(1 for s in scores if s >= pass_score)
+DEFAULT_ATTEMPTS = 3
+"""How many times a run plays each scenario unless told otherwise (the owner's choice)."""
+MAX_ATTEMPTS = 10
+"""The most attempts a run can ask for: a guard against a typo, not a measured limit."""
+
+
+def spread(values: Iterable[float]) -> list[float] | None:
+    """[lowest, highest] of the values; None for fewer than two (nothing to spread)."""
+    items = list(values)
+    return [round(min(items), 1), round(max(items), 1)] if len(items) > 1 else None
+
+
+def aggregate_scores(per_attempt: Iterable[Mapping[str, float]]) -> dict[str, float]:
+    """{category: median over the attempts} from each attempt's {category: score}."""
+    by: dict[str, list[float]] = {}
+    for scores in per_attempt:
+        for category, score in scores.items():
+            by.setdefault(category, []).append(score)
+    return {c: round(median(by[c]), 1) for c in (*CATEGORIES, *DECIDE_CATEGORIES) if c in by}
+
+
+def _numbers(rows: Iterable[Mapping[str, Any]], key: str) -> list[float]:
+    return [float(r[key]) for r in rows if r.get(key) is not None]
+
+
+def aggregate_speed(per_attempt: Iterable[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """The speed of a level from each attempt's `speed()`: the median tokens per second and time
+    to the first token, and the wall time, requests and tokens summed. None without attempts."""
+    rows = list(per_attempt)
+    if not rows:
+        return None
+    rates, firsts = _numbers(rows, "tokens_per_s"), _numbers(rows, "ttft_ms")
     return {
-        "score": round(sum(scores) / len(scores), 1) if scores else None,
-        "pass_rate": round(100 * passed / len(scores), 1) if scores else None,
-        "median_s": round(median(times), 1) if times else None,
-        "tokens_out": sum(int(r.get("tokens_out") or 0) for r in items),
-        "reasoning_chars": sum(int(r.get("reasoning_chars") or 0) for r in items),
-        "empty": sum(1 for r in items if r.get("answer_issue") == "empty"),
-        "limit": sum(1 for r in items if r.get("answer_issue") == "limit"),
-        "failed": sum(1 for r in items if r.get("error")),
+        "tokens_per_s": round(median(rates), 1) if rates else None,
+        "ttft_ms": round(median(firsts)) if firsts else None,
+        "wall_s": round(sum(float(r["wall_s"]) for r in rows), 1),
+        "requests": sum(int(r["requests"]) for r in rows),
+        "completion_tokens": sum(int(r["completion_tokens"]) for r in rows),
     }
+
+
+def level_spread(per_attempt: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """[lowest, highest] over the attempts of each category's score, the tokens per second and the
+    time to the first token; None when the level was played once. Each entry is left out
+    (None) when fewer than two attempts measured it."""
+    if len(per_attempt) < 2:
+        return None
+    by: dict[str, list[float]] = {}
+    for attempt in per_attempt:
+        for category, score in (attempt.get("scores") or {}).items():
+            by.setdefault(category, []).append(score)
+    speeds = [a["speed"] for a in per_attempt if a.get("speed")]
+    return {
+        "scores": {c: s for c in (*CATEGORIES, *DECIDE_CATEGORIES) if (s := spread(by.get(c, [])))},
+        "tokens_per_s": spread(_numbers(speeds, "tokens_per_s")),
+        "ttft_ms": spread(_numbers(speeds, "ttft_ms")),
+    }
+
+
+def _by_attempt(rows: Iterable[Mapping[str, Any]]) -> list[list[Mapping[str, Any]]]:
+    """The stored scenario rows split into attempts, the first attempt first."""
+    by: dict[int, list[Mapping[str, Any]]] = {}
+    for row in rows:
+        by.setdefault(int(row.get("attempt") or 1), []).append(row)
+    return [by[k] for k in sorted(by)]
+
+
+def level_summary(rows: Iterable[Mapping[str, Any]], pass_score: int) -> dict[str, Any]:
+    """One thinking level at a glance, over the stored scenario rows played at it. Each number is
+    made per attempt (a pass over every scenario) and the median over the attempts is shown, with
+    the lowest and highest where there were several (`score_range`, `time_range`):
+    score (mean of the scenarios), pass_rate (share of scenarios reaching the pass score, 0-100),
+    median_s (median time of a scenario), tokens_out, reasoning_chars. `empty` / `limit`
+    (scenarios with that `answer_issue`) and `failed` (scenarios that errored) are counted over
+    all attempts; `attempts` says how many there were."""
+    passes = _by_attempt(rows)
+
+    def per_pass(pick: Callable[[list[Mapping[str, Any]]], float]) -> list[float]:
+        return [pick(p) for p in passes]
+
+    scores = per_pass(lambda p: mean(float(r["score"]) for r in p) or 0.0)
+    times = per_pass(lambda p: median(float(r.get("duration_s") or 0.0) for r in p))
+    rates = per_pass(lambda p: 100 * sum(1 for r in p if float(r["score"]) >= pass_score) / len(p))
+    tokens = per_pass(lambda p: sum(int(r.get("tokens_out") or 0) for r in p))
+    reasoning = per_pass(lambda p: sum(int(r.get("reasoning_chars") or 0) for r in p))
+    every = [r for p in passes for r in p]
+    return {
+        "score": round(median(scores), 1) if scores else None,
+        "pass_rate": round(median(rates), 1) if rates else None,
+        "median_s": round(median(times), 1) if times else None,
+        "tokens_out": round(median(tokens)) if tokens else 0,
+        "reasoning_chars": round(median(reasoning)) if reasoning else 0,
+        "empty": sum(1 for r in every if r.get("answer_issue") == "empty"),
+        "limit": sum(1 for r in every if r.get("answer_issue") == "limit"),
+        "failed": sum(1 for r in every if r.get("error")),
+        "attempts": len(passes),
+        "score_range": spread(scores),
+        "time_range": spread(times),
+    }
+
+
+def scenario_stats(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """One entry per (model, level, scenario) over its attempts, in the order first seen:
+    the median score and time, their lowest and highest, how many attempts, how many errored."""
+    by: dict[tuple[Any, Any, str], list[Mapping[str, Any]]] = {}
+    for row in rows:
+        by.setdefault((row["model_id"], row.get("level"), row["scenario_id"]), []).append(row)
+    out = []
+    for (model_id, level, scenario_id), items in by.items():
+        scores = [float(r["score"]) for r in items]
+        times = [float(r.get("duration_s") or 0.0) for r in items]
+        out.append(
+            {
+                "model_id": model_id,
+                "level": level,
+                "scenario_id": scenario_id,
+                "category": items[0]["category"],
+                "title": items[0]["title"],
+                "score": round(median(scores), 1),
+                "score_range": spread(scores),
+                "median_s": round(median(times), 1),
+                "time_range": spread(times),
+                "attempts": len(items),
+                "failed": sum(1 for r in items if r.get("error")),
+            }
+        )
+    return out
 
 
 def speed(calls: Iterable[Mapping[str, Any]], wall_s: float) -> dict[str, Any]:
