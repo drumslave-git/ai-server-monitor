@@ -587,15 +587,18 @@ describe("errors of the server", () => {
 });
 
 describe("the main model's form", () => {
-  it("puts its fields into Connection, Output, Sampling, Requests and Advanced", async () => {
+  it.each([
+    ["main", "#/settings/llm", "Main model"],
+    ["worker", "#/settings/worker", "Worker model"],
+  ])("puts the fields of the %s model into Connection, Output, Sampling and Advanced, which holds every limit left", async (_name, hash, heading) => {
     mockApi();
-    await open();
+    await open(hash, heading);
+    expect(screen.queryByRole("region", { name: "Requests" })).not.toBeInTheDocument();
     const rows: [string, string[]][] = [
       ["Connection", ["base url", "api key", "model"]],
       ["Output", ["max output tokens", "context size", "draft tokens", "reasoning effort"]],
       ["Sampling", ["temperature", "top p", "top k"]],
-      ["Requests", ["timeout", "no progress for", "max retries"]],
-      ["Advanced", ["structured output", "extra body"]],
+      ["Advanced", ["no progress for", "timeout", "max retries", "structured output", "extra body"]],
     ];
     for (const [title, labels] of rows) {
       const region = within(screen.getByRole("region", { name: title }));
@@ -905,6 +908,13 @@ describe("the chat section", () => {
     expect(field("command timeout")).toHaveValue("5m");
   });
 
+  it("has the shell command's time apart in an Advanced group, the same as the jobs section", async () => {
+    mockApi();
+    await open("#/settings/chat", "Chat");
+    const advanced = within(screen.getByRole("region", { name: "Advanced" }));
+    expect(advanced.getByLabelText(/^command timeout/)).toHaveValue("5m");
+  });
+
   it("still saves, without the removed keys", async () => {
     const api = mockApi();
     const { user } = await open("#/settings/chat", "Chat");
@@ -941,11 +951,11 @@ describe("the no-progress limit of a model", () => {
   it.each([
     ["the main model", "#/settings/llm", "Main model"],
     ["the worker model", "#/settings/worker", "Worker model"],
-  ])("sits in the Requests group of %s, in minutes, 10 by default", async (_name, hash, heading) => {
+  ])("sits in the Advanced group of %s, in minutes, 10 by default", async (_name, hash, heading) => {
     mockApi();
     await open(hash, heading);
-    const requests = within(screen.getByRole("region", { name: "Requests" }));
-    expect(requests.getByLabelText(/^no progress for \(minutes\)/)).toHaveValue(10);
+    const advanced = within(screen.getByRole("region", { name: "Advanced" }));
+    expect(advanced.getByLabelText(/^no progress for \(minutes\)/)).toHaveValue(10);
     expect(field("no progress for")).toBeInTheDocument();
   });
 

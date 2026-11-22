@@ -106,8 +106,8 @@ function modelGroups(profile: "main" | "worker", info: ModelInfo | null): FieldG
       ],
     },
     { title: "Sampling", fields: ["temperature", "top_p", "top_k"] },
-    { title: "Requests", fields: ["timeout", "no_progress_minutes", "max_retries"] },
-    { title: "Advanced", fields: ["structured_output", "extra_body"], wide: ["extra_body"] },
+    // what is left to tune by hand: the limits of a request and of a silent run, and the provider-specific switches
+    { title: "Advanced", fields: ["no_progress_minutes", "timeout", "max_retries", "structured_output", "extra_body"], wide: ["extra_body"] },
   ];
 }
 
@@ -118,6 +118,8 @@ const GROUPS: Record<string, FieldGroup[]> = {
     { title: "Language and display", fields: ["language", "root_font_size"] },
     { title: "Instructions", fields: ["instructions"], wide: ["instructions"] },
   ],
+  // the one limit of a chat shell command stands apart in Advanced, like the step guard of jobs
+  chat: [{ title: "Advanced", fields: ["command_timeout"] }],
   // the step guard of an unattended job is the only limit that is not "no progress": it stands apart
   jobs: [
     { title: "Runs", fields: ["max_concurrent_runs"] },
