@@ -765,6 +765,7 @@ dialog.fd-dialog-wide { width: min(560px, calc(100vw - 32px)); }
 }
 .fd-card-body { min-width: 0; display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-4); }
 /* closed with hidden="until-found": the browser keeps the box (to search in it), so it must take no room */
+.fd-card-body-flush { gap: 0; padding: 0; }
 .fd-card-body[hidden] { padding: 0; }
 
 /* Composer: one box; the text on its own top row, the toolbar under it inside the same box. The text grows

@@ -7,6 +7,8 @@ import { errorText } from "../jobs";
 import {
   Actions,
   Button,
+  Card,
+  Cards,
   Cells,
   Checkbox,
   Clamp,
@@ -22,8 +24,6 @@ import {
   Inline,
   Input,
   Legend,
-  List,
-  ListItem,
   Meta,
   Notice,
   PageHeader,
@@ -45,11 +45,11 @@ import {
 } from "../kit";
 
 /* All tools of the configured MCP servers, organised by domain (the area a person asks about).
-   The domains are listed on the left ("Not sorted" on top when a sorting failed); the open ones
-   show their tools on the right; on/off goes to the server's tool_filter (the same value as the
-   Settings table). Domains start open; the ones the owner closed are remembered in this browser
-   by domain name (a new or renamed domain starts open). While a search or filter is on, every
-   domain with matches is open and what is remembered stays as it was. */
+   Every domain is a card under the others ("Not sorted" on top when a sorting failed): its head shows the
+   counts and the bulk buttons, its header opens it to the tools; on/off goes to the server's tool_filter
+   (the same value as the Settings table). Domains start closed; the ones the owner opened are remembered
+   in this browser by domain name (a new or renamed domain starts closed). While a search or filter is on,
+   every domain with matches is open and what is remembered stays as it was. */
 
 type Page = components["schemas"]["McpToolsPage"];
 type Tool = components["schemas"]["McpTool"];
@@ -61,22 +61,22 @@ type Act = (p: Promise<unknown>) => Promise<unknown>;
 type Entry = { key: string; name: string; domain?: Domain; rows: Tool[]; all: Tool[] };
 
 const NEW_DOMAIN = "__new__";
-/** The "Not sorted" group's key among the closed names (no domain can be called this). */
+/** The "Not sorted" group's key among the opened names (no domain can be called this). */
 const UNSORTED = "(not sorted)";
-const CLOSED_KEY = "asm.mcp-tools.collapsed";
+const OPENED_KEY = "asm.mcp-tools.opened";
 
-function readClosed(): Set<string> {
+function readOpened(): Set<string> {
   try {
-    const stored = JSON.parse(localStorage.getItem(CLOSED_KEY) ?? "[]");
+    const stored = JSON.parse(localStorage.getItem(OPENED_KEY) ?? "[]");
     return new Set(Array.isArray(stored) ? stored.filter((n) => typeof n === "string") : []);
   } catch {
     return new Set();
   }
 }
 
-function writeClosed(names: Set<string>) {
+function writeOpened(names: Set<string>) {
   try {
-    localStorage.setItem(CLOSED_KEY, JSON.stringify([...names]));
+    localStorage.setItem(OPENED_KEY, JSON.stringify([...names]));
   } catch {
     /* no storage (private window, blocked): the state lasts until the page is left */
   }
@@ -96,8 +96,8 @@ export function McpToolsPage() {
   const [server, setServer] = useState("all");
   const [kind, setKind] = useState<Kind>("all");
   const [onOff, setOnOff] = useState<OnOff>("all");
-  const [closed, setClosedState] = useState<Set<string>>(readClosed);
-  const setClosed = (next: Set<string>) => { setClosedState(next); writeClosed(next); };
+  const [opened, setOpenedState] = useState<Set<string>>(readOpened);
+  const setOpened = (next: Set<string>) => { setOpenedState(next); writeOpened(next); };
   const [sortOpen, setSortOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -151,13 +151,11 @@ export function McpToolsPage() {
   const writesOn = tools.filter((t) => t.enabled && t.kind === "write").length;
   const nServers = new Set(tools.map((t) => t.server)).size;
   const down = servers.filter((s) => s.error);
-  const allNames = [UNSORTED, ...page.domains.map((d) => d.name)];
-  const anyClosed = allNames.some((n) => closed.has(n));
   /** Whether a domain is open: open with matches under a filter, else what the owner left it at. */
-  const isOpen = (name: string) => filtering || !closed.has(name);
+  const isOpen = (name: string) => filtering || opened.has(name);
   /** The owner opened or closed a domain: remembered, except under a filter (forced open). */
   const toggled = (name: string, open: boolean) => {
-    if (!filtering && open === closed.has(name)) setClosed(toggle(closed, name, open));
+    if (!filtering) setOpened(toggle(opened, name, open));
   };
   const toOn = shown.filter((t) => !t.enabled);
   const toOff = shown.filter((t) => t.enabled);
@@ -170,7 +168,7 @@ export function McpToolsPage() {
     if (filtering && rows.length === 0) continue;
     entries.push({ key: String(d.id), name: d.name, domain: d, rows, all: tools.filter((t) => t.domain_id === d.id) });
   }
-  const open = entries.filter((e) => isOpen(e.name));
+  const anyClosed = entries.some((e) => !opened.has(e.name));
 
   /** One cell per tool: read and on, then write and on, then off. */
   const cells: Cell[] = [...Array<Cell>(on - writesOn).fill("ok"), ...Array<Cell>(writesOn).fill("warn"), ...Array<Cell>(tools.length - on).fill("")];
@@ -209,7 +207,7 @@ export function McpToolsPage() {
           label={anyClosed ? "expand all" : "collapse all"}
           hint={filtering ? "Matches stay open while filtering" : undefined}
           disabled={filtering}
-          onClick={() => setClosed(anyClosed ? new Set() : new Set(allNames))}
+          onClick={() => setOpened(anyClosed ? new Set(entries.map((e) => e.name)) : new Set())}
         />
         <IconButton
           icon="selectAll"
@@ -241,23 +239,7 @@ export function McpToolsPage() {
       {servers.length === 0 ? (
         <Notice title="No MCP server is configured.">Add one under Settings → MCP servers.</Notice>
       ) : (
-        <Panes stack>
-          {entries.length > 0 && (
-            <Pane side label="Domains">
-              <List label="Domains">
-                {entries.map((e) => (
-                  <ListItem
-                    key={e.key}
-                    mono
-                    expanded={isOpen(e.name)}
-                    onClick={() => toggled(e.name, !isOpen(e.name))}
-                    title={e.domain ? e.name : "not sorted"}
-                    trailing={e.domain ? counts(e) : <Meta tone="warn">{counts(e)}</Meta>}
-                  />
-                ))}
-              </List>
-            </Pane>
-          )}
+        <Panes>
           <Pane bare label="Tools">
             <Panel pad>
               <Inline align="end" gap={4}>
@@ -297,24 +279,28 @@ export function McpToolsPage() {
                 <Empty>No tool matches.</Empty>
               </Panel>
             )}
-            {open.map((e) =>
-              e.domain && e.all.length === 0 ? (
-                <EmptyDomain key={e.key} domain={e.domain} act={act} />
-              ) : (
-                <Section
-                  key={e.key}
-                  title={e.domain ? e.name : "Not sorted"}
-                  description={e.domain ? e.domain.description : "These tools have no domain: they are not offered to the chat or to jobs."}
-                  count={e.rows}
-                  total={e.all}
-                  onSwitch={(to) => switchAll(e.rows, to)}
-                  domain={e.domain}
-                  act={act}
-                >
-                  {e.rows.map((t) => <ToolRow key={t.name} tool={t} domains={page.domains} servers={servers} act={act} reason={!e.domain} />)}
-                </Section>
-              ),
-            )}
+            <Cards>
+              {entries.map((e) =>
+                e.domain && e.all.length === 0 ? (
+                  <EmptyDomain key={e.key} domain={e.domain} open={isOpen(e.name)} onOpenChange={(to) => toggled(e.name, to)} act={act} />
+                ) : (
+                  <Section
+                    key={e.key}
+                    title={e.domain ? e.name : "Not sorted"}
+                    description={e.domain ? e.domain.description : "These tools have no domain: they are not offered to the chat or to jobs."}
+                    count={e.rows}
+                    total={e.all}
+                    onSwitch={(to) => switchAll(e.rows, to)}
+                    domain={e.domain}
+                    open={isOpen(e.name)}
+                    onOpenChange={(to) => toggled(e.name, to)}
+                    act={act}
+                  >
+                    {e.rows.map((t) => <ToolRow key={t.name} tool={t} domains={page.domains} servers={servers} act={act} reason={!e.domain} />)}
+                  </Section>
+                ),
+              )}
+            </Cards>
           </Pane>
         </Panes>
       )}
@@ -332,24 +318,18 @@ export function McpToolsPage() {
 
 function toggle(set: Set<string>, key: string, open: boolean): Set<string> {
   const next = new Set(set);
-  if (open) next.delete(key);
-  else next.add(key);
+  if (open) next.add(key);
+  else next.delete(key);
   return next;
 }
 
-/** A domain's line in the list: how many of its tools are on, and how many a filter shows. */
-function counts(e: Entry): string {
-  if (e.all.length === 0) return "no tools";
-  const on = `${e.all.filter((t) => t.enabled).length} of ${e.all.length} on`;
-  return e.rows.length !== e.all.length ? `${e.rows.length} shown · ${on}` : on;
-}
-
-/** An open domain (or the tools without one): its counts, its bulk buttons and its tools. */
+/** A domain (or the tools without one) as a card: the counts and the bulk buttons in its head, its tools when it is open. */
 function Section({
-  title, description, count, total, onSwitch, domain, act, children,
+  title, description, count, total, onSwitch, domain, open, onOpenChange, act, children,
 }: {
   title: string; description: string; count: Tool[]; total: Tool[];
-  onSwitch: (on: boolean) => void; domain?: Domain; act: Act; children: ReactNode;
+  onSwitch: (on: boolean) => void; domain?: Domain; open: boolean; onOpenChange: (open: boolean) => void;
+  act: Act; children: ReactNode;
 }) {
   const [editing, setEditing] = useState(false);
   const on = total.filter((t) => t.enabled).length;
@@ -357,60 +337,68 @@ function Section({
   // Under a search or filter the buttons act on the tools shown; the "on" count is the domain's.
   const part = count.length !== total.length;
   return (
-    <Panel
-      title={title}
-      meta={
-        <>
-          <Meta tone={on ? "ok" : "off"}>
-            {part ? `${count.length} shown · ${on} of ${total.length} on in this ${domain ? "domain" : "group"}` : `${on} of ${total.length} on`}
-          </Meta>
-          {" · "}
-          {total.length - writes} read · {writes} write
-          {domain && domain.used_by.length > 0 && <> · used by <UsedBy jobs={domain.used_by} /></>}
-        </>
-      }
-      aside={
-        <>
-          <IconButton small icon="selectAll" label={part ? "select shown" : "select all"} disabled={count.every((t) => t.enabled)} onClick={() => onSwitch(true)} />
-          <IconButton small icon="deselectAll" label={part ? "deselect shown" : "deselect all"} disabled={!count.some((t) => t.enabled)} onClick={() => onSwitch(false)} />
-          {domain && <IconButton small icon="rename" label={`Rename or describe ${domain.name}`} onClick={() => setEditing(true)} />}
-        </>
-      }
-    >
-      {description && (
-        <Pad>
-          <Text block dim={Boolean(domain)} tone={domain ? undefined : "warn"}>
-            {description}
-          </Text>
-        </Pad>
-      )}
-      <Table stack stickyHead head={["on", "tool", { label: "what it does", minWidth: "160px" }, "domain"]}>
-        <tbody>{children}</tbody>
-      </Table>
+    <>
+      <Card
+        flush
+        open={open}
+        onOpenChange={onOpenChange}
+        title={title}
+        meta={
+          <>
+            <Meta tone={domain ? (on ? "ok" : "off") : "warn"}>
+              {part ? `${count.length} shown · ${on} of ${total.length} on in this ${domain ? "domain" : "group"}` : `${on} of ${total.length} on`}
+            </Meta>
+            {" · "}
+            {total.length - writes} read · {writes} write
+            {domain && domain.used_by.length > 0 && <> · used by <UsedBy jobs={domain.used_by} /></>}
+          </>
+        }
+        aside={
+          <>
+            <IconButton small icon="selectAll" label={part ? "select shown" : "select all"} disabled={count.every((t) => t.enabled)} onClick={() => onSwitch(true)} />
+            <IconButton small icon="deselectAll" label={part ? "deselect shown" : "deselect all"} disabled={!count.some((t) => t.enabled)} onClick={() => onSwitch(false)} />
+            {domain && <IconButton small icon="rename" label={`Rename or describe ${domain.name}`} onClick={() => setEditing(true)} />}
+          </>
+        }
+      >
+        {description && (
+          <Pad>
+            <Text block dim={Boolean(domain)} tone={domain ? undefined : "warn"}>
+              {description}
+            </Text>
+          </Pad>
+        )}
+        <Table stack stickyHead head={["on", "tool", { label: "what it does", minWidth: "160px" }, "domain"]}>
+          <tbody>{children}</tbody>
+        </Table>
+      </Card>
       {editing && domain && <DomainEdit domain={domain} act={act} onClose={() => setEditing(false)} />}
-    </Panel>
+    </>
   );
 }
 
-function EmptyDomain({ domain, act }: { domain: Domain; act: Act }) {
+function EmptyDomain({ domain, open, onOpenChange, act }: { domain: Domain; open: boolean; onOpenChange: (open: boolean) => void; act: Act }) {
   const [editing, setEditing] = useState(false);
   return (
-    <Panel
-      title={domain.name}
-      meta={<>no tools{domain.used_by.length > 0 && <> · used by <UsedBy jobs={domain.used_by} /></>}</>}
-      aside={
-        <IconButton small icon="rename" label={`Rename or describe ${domain.name}`} onClick={() => setEditing(true)} />
-      }
-    >
-      {domain.description && (
+    <>
+      <Card
+        flush
+        open={open}
+        onOpenChange={onOpenChange}
+        title={domain.name}
+        meta={<>no tools{domain.used_by.length > 0 && <> · used by <UsedBy jobs={domain.used_by} /></>}</>}
+        aside={
+          <IconButton small icon="rename" label={`Rename or describe ${domain.name}`} onClick={() => setEditing(true)} />
+        }
+      >
         <Pad>
           <Text block dim>
-            {domain.description}
+            {domain.description || "No tools in this domain."}
           </Text>
         </Pad>
-      )}
+      </Card>
       {editing && <DomainEdit domain={domain} act={act} onClose={() => setEditing(false)} />}
-    </Panel>
+    </>
   );
 }
 

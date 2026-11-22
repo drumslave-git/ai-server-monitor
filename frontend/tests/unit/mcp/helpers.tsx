@@ -7,8 +7,10 @@ import { server } from "../../mocks/server";
 import { installDialogBehaviour } from "../kit/part1-support";
 import { toolsAnswered, watchGets, type GetSpy } from "../tools-answer";
 
-export const CLOSED_KEY = "asm.mcp-tools.collapsed";
+export const OPENED_KEY = "asm.mcp-tools.opened";
+const UNSORTED = "(not sorted)";
 
+let current: McpPage = mcpPage(); // what the last mockApi started from: its domains' names, for openAll
 let getSpy: GetSpy; // calls through: only to see when the page has been answered
 
 /** Every test starts with an empty browser storage and a <dialog> that behaves like a browser's. */
@@ -31,6 +33,7 @@ export type Seen = { method: string; path: string; body: unknown };
 /** The page is answered from `current.page` (change it to change what the next load shows); every request the
  *  page sends is recorded in `seen` (method, raw path, JSON body). The write calls answer with success. */
 export function mockApi(initial: McpPage = mcpPage()) {
+  current = initial;
   const state = { page: initial, seen: [] as Seen[], loads: 0 };
   const record = async (request: Request) => {
     const url = new URL(request.url);
@@ -72,16 +75,24 @@ export function mockApi(initial: McpPage = mcpPage()) {
   return state;
 }
 
-/** The page, rendered and loaded (its heading and the tool list are there). */
-export async function renderLoaded() {
+/** Every section (each domain and "Not sorted") remembered as opened, as if the owner had opened them all. Sections start
+ *  closed, so a test about what is inside them opens them first (renderLoaded does, unless told `collapsed`). */
+export function openAll() {
+  localStorage.setItem(OPENED_KEY, JSON.stringify([UNSORTED, ...current.domains.map((d) => d.name)]));
+}
+
+/** The page, rendered and loaded (its heading and the tool list are there). Every section is open, unless the test
+ *  stored its own opened sections or asks for `collapsed` (the state a new visitor sees: the heads only). */
+export async function renderLoaded({ collapsed }: { collapsed?: boolean } = {}) {
+  if (!collapsed && localStorage.getItem(OPENED_KEY) === null) openAll();
   const view = render(<McpToolsPage />);
-  await screen.findByRole("switch", { name: /test-main_list_hosts on/ });
+  await screen.findAllByRole("heading", { level: 3 });
   return view;
 }
 
-/** A panel (a domain's, or "Not sorted") by its title. */
+/** A section (a domain's, or "Not sorted") by its title. */
 export function panel(title: string) {
-  const section = screen.getByRole("heading", { level: 2, name: title }).closest("section");
+  const section = screen.getByRole("heading", { level: 3, name: title }).closest("section");
   if (!section) throw new Error(`no panel ${title}`);
   return within(section);
 }
@@ -93,8 +104,8 @@ export function row(name: string) {
   return within(tr);
 }
 
-/** The domains list on the left. */
-export const domainList = () => within(screen.getByRole("navigation", { name: "Domains" }));
+/** The button in a section's header that opens and closes it (its title). */
+export const header = (title: string) => screen.getByRole("heading", { level: 3, name: title }).querySelector("button")!;
 
 /** The (method, path, body) of what the page sent, without the GETs. */
 export const writes = (seen: Seen[]) => seen.map((s) => `${s.method} ${s.path}`);

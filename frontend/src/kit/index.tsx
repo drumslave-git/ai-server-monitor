@@ -2238,19 +2238,24 @@ export function Cards({ children }: { children: ReactNode }) {
   return <div className="fd-cards">{children}</div>;
 }
 
-/** A box for one of several things of the same kind (an MCP server, a header): its head is always seen,
+/** A box for one of several things of the same kind (an MCP server, a header, a domain): its head is always seen,
  *  its form opens and closes. Closed unless open is asked for: defaultOpen, or reveal (it has an error,
  *  it was just added; when reveal turns true the card opens). Searching the page for text inside opens it too.
+ *  open (with onOpenChange): the page keeps the state itself (remembers it, forces it open); the card then follows it.
  *  status: on or off; meta: a line beside the name; aside: its buttons (always reachable);
- *  below: under the head whether open or not (the outcome of a test). */
+ *  below: under the head whether open or not (the outcome of a test). flush: the body has no padding of its own
+ *  (a Table or ruled lines reach the card's edges; wrap prose in a Pad). */
 export function Card({
   title,
   status,
   meta,
   aside,
   defaultOpen,
+  open: openNow,
+  onOpenChange,
   reveal,
   focus,
+  flush,
   below,
   children,
 }: {
@@ -2259,13 +2264,21 @@ export function Card({
   meta?: ReactNode;
   aside?: ReactNode;
   defaultOpen?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  flush?: boolean;
   reveal?: boolean;
   /** The card a link points at: it opens and scrolls into view when it appears, its title below the page head that stays at the top. */
   focus?: boolean;
   below?: ReactNode;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(Boolean(defaultOpen || reveal || focus));
+  const [own, setOwn] = useState(Boolean(defaultOpen || reveal || focus));
+  const open = openNow ?? own;
+  const setOpen = (to: boolean) => {
+    setOwn(to);
+    onOpenChange?.(to);
+  };
   const bodyId = useId();
   const body = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLElement>(null);
@@ -2305,7 +2318,7 @@ export function Card({
         {aside && <div className="fd-card-aside">{aside}</div>}
       </div>
       {below}
-      <div id={bodyId} ref={body} className="fd-card-body">
+      <div id={bodyId} ref={body} className={cx("fd-card-body", flush && "fd-card-body-flush")}>
         {children}
       </div>
     </section>

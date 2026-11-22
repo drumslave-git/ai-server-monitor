@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { McpToolsPage } from "../../../src/pages/McpTools";
 import { makeDomain, makeServer, makeTool, mcpPage } from "../../mocks/fixtures/mcp";
 import { server } from "../../mocks/server";
-import { mockApi, panel, renderLoaded, row, setupBrowser, waitForLoads } from "./helpers";
+import { mockApi, openAll, panel, renderLoaded, row, setupBrowser, waitForLoads } from "./helpers";
 
 setupBrowser();
 
@@ -512,6 +512,7 @@ describe("Sorting that is already running", () => {
 describe("Pages with a single tool", () => {
   it("renders a tool of a server that is not in the server list without a server state", async () => {
     mockApi(mcpPage({ servers: [makeServer()], domains: [], tools: [makeTool({ server: "test-gone", tool: "old", domain_id: null, domain: null })] }));
+    openAll();
     render(<McpToolsPage />);
     const sw = await screen.findByRole("switch", { name: "test-gone_old on" });
     const r = within(sw.closest("tr")!);

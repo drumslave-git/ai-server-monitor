@@ -135,6 +135,10 @@ test.describe("Settings, a link followed inside the app", () => {
       ),
     );
     await page.goto("/#/mcp");
+    await expect(page.locator("main .fd-card").first()).toBeVisible(); // the sections start closed: open them all first
+    const filters = page.getByRole("button", { name: "filters", exact: true });
+    if (await filters.isVisible()) await filters.click(); // in a narrow window the tools fold
+    await page.getByRole("button", { name: "expand all" }).click();
     const link = page.getByRole("link", { name: "test-extra", exact: true }).first();
     await expect(link).toBeVisible();
     await link.click();

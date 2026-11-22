@@ -169,9 +169,8 @@ test.describe("Settings, pair names on a phone", () => {
   });
 });
 
-// The rail takes 212 px of a tablet: beside a list (300 px, or 440 for the runs) the other pane was left 184 px (MCP tools) or 44 px (a job's run)
+// The rail takes 212 px of a tablet: beside a list (440 px for the runs) the other pane was left 44 px (a job's run)
 const STACKED = [
-  { page: "MCP tools", hash: "#/mcp", list: "Domains", lead: "Tools" },
   { page: "a job's runs", hash: "#/jobs/test:disk", list: "Runs", lead: "Run" },
 ];
 for (const p of STACKED) {

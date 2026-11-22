@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { McpToolsPage } from "../../../src/pages/McpTools";
 import { makeDomain, makeServer, makeTool, mcpPage } from "../../mocks/fixtures/mcp";
 import { server } from "../../mocks/server";
-import { CLOSED_KEY, domainList, mockApi, panel, renderLoaded, row, setupBrowser, waitForLoads } from "./helpers";
+import { OPENED_KEY, header, mockApi, openAll, panel, renderLoaded, row, setupBrowser, waitForLoads } from "./helpers";
 
 setupBrowser();
 
@@ -19,6 +19,7 @@ describe("McpToolsPage: loading and errors", () => {
         return HttpResponse.json(mcpPage());
       }),
     );
+    openAll();
     render(<McpToolsPage />);
     expect(screen.getByRole("heading", { level: 1, name: "MCP tools" })).toBeInTheDocument();
     expect(screen.getByText("Loading…")).toBeInTheDocument();
@@ -106,9 +107,8 @@ describe("McpToolsPage: domains and tool rows", () => {
   it("lists the tools without a domain first, then the domains, with how many tools are on", async () => {
     mockApi();
     await renderLoaded();
-    const list = domainList().getAllByRole("button");
-    expect(list.map((b) => b.textContent)).toEqual(["not sorted1 of 2 on", "monitoring2 of 2 on", "storage0 of 2 on", "idleno tools"]);
-    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Not sorted", "monitoring", "storage", "idle"]);
+    expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Not sorted", "monitoring", "storage", "idle"]);
+    expect(screen.queryByRole("navigation", { name: "Domains" })).not.toBeInTheDocument();
   });
 
   it("explains why the tools without a domain are not offered, and gives each one's reason", async () => {
@@ -125,7 +125,6 @@ describe("McpToolsPage: domains and tool rows", () => {
     mockApi(mcpPage({ tools: [makeTool(), makeTool({ tool: "read_disk" })] }));
     await renderLoaded();
     expect(screen.queryByRole("heading", { name: "Not sorted" })).not.toBeInTheDocument();
-    expect(domainList().queryByRole("button", { name: /^not sorted/ })).not.toBeInTheDocument();
   });
 
   it("shows a domain's description, its on count, read and write counts and the jobs that use it as links", async () => {
@@ -133,11 +132,11 @@ describe("McpToolsPage: domains and tool rows", () => {
     await renderLoaded();
     const monitoring = panel("monitoring");
     expect(monitoring.getByText("Which hosts and services are up")).toBeInTheDocument();
-    const meta = screen.getByRole("heading", { level: 2, name: "monitoring" }).parentElement;
+    const meta = screen.getByRole("heading", { level: 3, name: "monitoring" }).parentElement;
     expect(meta).toHaveTextContent("2 of 2 on · 1 read · 1 write · used by Example job Other job");
     expect(monitoring.getByRole("link", { name: "Example job" })).toHaveAttribute("href", "#/jobs/example-job");
     expect(monitoring.getByRole("link", { name: "Other job" })).toHaveAttribute("href", "#/jobs/other-job");
-    expect(within(screen.getByRole("heading", { level: 2, name: "storage" }).parentElement!).queryByText(/used by/)).not.toBeInTheDocument();
+    expect(within(screen.getByRole("heading", { level: 3, name: "storage" }).parentElement!).queryByText(/used by/)).not.toBeInTheDocument();
   });
 
   it("shows a domain without tools as its own panel: no tools, its description, a way to rename it", async () => {
@@ -145,15 +144,16 @@ describe("McpToolsPage: domains and tool rows", () => {
     await renderLoaded();
     const idle = panel("idle");
     expect(idle.getByText("Reserved for later")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 2, name: "idle" }).parentElement).toHaveTextContent("no tools");
+    expect(screen.getByRole("heading", { level: 3, name: "idle" }).parentElement).toHaveTextContent("no tools");
     expect(idle.getByRole("button", { name: "Rename or describe idle" })).toBeInTheDocument();
     expect(idle.queryByRole("table")).not.toBeInTheDocument();
   });
 
   it("names the jobs that use a domain without tools", async () => {
     mockApi(mcpPage({ domains: [makeDomain({ id: 3, name: "idle", tools: 0, used_by: [{ slug: "example-job", name: "Example job" }] })], tools: [] }));
+    openAll();
     render(<McpToolsPage />);
-    const idle = within((await screen.findByRole("heading", { level: 2, name: "idle" })).closest("section")!);
+    const idle = within((await screen.findByRole("heading", { level: 3, name: "idle" })).closest("section")!);
     expect(idle.getByRole("link", { name: "Example job" })).toHaveAttribute("href", "#/jobs/example-job");
   });
 
@@ -227,6 +227,7 @@ describe("McpToolsPage: switching tools", () => {
 
   it("encodes server and tool names in the path", async () => {
     const api = mockApi(mcpPage({ servers: [makeServer({ name: "my server" })], domains: [], tools: [makeTool({ server: "my server", tool: "a/b c", domain_id: null, domain: null })] }));
+    openAll();
     render(<McpToolsPage />);
     await userEvent.setup().click(await screen.findByRole("switch", { name: "my server_a/b c on" }));
     await waitFor(() => expect(api.seen).toHaveLength(1));
@@ -305,6 +306,7 @@ describe("McpToolsPage: select and deselect all", () => {
     expect(screen.getByRole("button", { name: "deselect all (6)" })).toBeEnabled();
     unmount();
     mockApi(mcpPage({ tools: mcpPage().tools.map((t) => ({ ...t, enabled: false })) }));
+    openAll();
     render(<McpToolsPage />);
     expect(await screen.findByRole("button", { name: "deselect all (0)" })).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("button", { name: "select all (6)" })).toBeEnabled();
@@ -448,8 +450,8 @@ describe("McpToolsPage: search and filters", () => {
     mockApi();
     await renderLoaded();
     await userEvent.setup().type(screen.getByRole("searchbox", { name: "Search tools and descriptions" }), "disk");
-    expect(domainList().getAllByRole("button").map((b) => b.textContent)).toEqual(["storage1 shown · 0 of 2 on"]);
-    expect(screen.getByRole("heading", { level: 2, name: "storage" }).parentElement).toHaveTextContent("1 shown · 0 of 2 on in this domain");
+    expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["storage"]);
+    expect(screen.getByRole("heading", { level: 3, name: "storage" }).parentElement).toHaveTextContent("1 shown · 0 of 2 on in this domain");
     expect(screen.queryByRole("heading", { name: "idle" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "monitoring" })).not.toBeInTheDocument();
   });
@@ -458,7 +460,7 @@ describe("McpToolsPage: search and filters", () => {
     mockApi();
     await renderLoaded();
     await userEvent.setup().type(screen.getByRole("searchbox", { name: "Search tools and descriptions" }), "ping");
-    expect(screen.getByRole("heading", { level: 2, name: "Not sorted" }).parentElement).toHaveTextContent("1 shown · 1 of 2 on in this group");
+    expect(screen.getByRole("heading", { level: 3, name: "Not sorted" }).parentElement).toHaveTextContent("1 shown · 1 of 2 on in this group");
   });
 
   it("makes the bulk buttons act on the shown tools only", async () => {
@@ -495,139 +497,253 @@ describe("McpToolsPage: search and filters", () => {
   });
 });
 
-describe("McpToolsPage: opening and closing domains", () => {
-  it("starts with every domain open", async () => {
+
+describe("McpToolsPage: sections", () => {
+  const search = () => screen.getByRole("searchbox", { name: "Search tools and descriptions" });
+  const sections = ["Not sorted", "monitoring", "storage", "idle"];
+  const expanded = () => sections.filter((t) => screen.queryByRole("heading", { level: 3, name: t }) && header(t).getAttribute("aria-expanded") === "true");
+
+  it("has no list of domains beside the tools: the sections are the page", async () => {
     mockApi();
-    await renderLoaded();
-    for (const b of domainList().getAllByRole("button")) expect(b).toHaveAttribute("aria-expanded", "true");
+    await renderLoaded({ collapsed: true });
+    expect(screen.queryByRole("navigation", { name: "Domains" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Domains" })).not.toBeInTheDocument();
   });
 
-  it("closes a domain on a click in the list and remembers it by name", async () => {
+  it("starts with every section closed: the heads show, the tools do not", async () => {
     mockApi();
-    await renderLoaded();
-    await userEvent.setup().click(domainList().getByRole("button", { name: /^monitoring/ }));
-    expect(screen.queryByRole("heading", { level: 2, name: "monitoring" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("switch", { name: "test-main_list_hosts on" })).not.toBeInTheDocument();
-    expect(domainList().getByRole("button", { name: /^monitoring/ })).toHaveAttribute("aria-expanded", "false");
-    expect(JSON.parse(localStorage.getItem(CLOSED_KEY)!)).toEqual(["monitoring"]);
-    expect(screen.getByRole("heading", { level: 2, name: "storage" })).toBeInTheDocument();
+    await renderLoaded({ collapsed: true });
+    expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(sections);
+    for (const t of sections) expect(header(t)).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(localStorage.getItem(OPENED_KEY)).toBeNull();
   });
 
-  it("opens it again with a second click", async () => {
+  it("shows the counts in the head of a closed section", async () => {
     mockApi();
-    await renderLoaded();
+    await renderLoaded({ collapsed: true });
+    const head = (title: string) => screen.getByRole("heading", { level: 3, name: title }).closest(".fd-card-head");
+    expect(head("Not sorted")).toHaveTextContent("1 of 2 on · 1 read · 1 write");
+    expect(head("monitoring")).toHaveTextContent("2 of 2 on · 1 read · 1 write · used by Example job Other job");
+    expect(head("storage")).toHaveTextContent("0 of 2 on · 1 read · 1 write");
+    expect(head("idle")).toHaveTextContent("no tools");
+  });
+
+  it("opens a section from its header and closes it from there, and remembers which are open by name", async () => {
+    mockApi();
+    await renderLoaded({ collapsed: true });
     const user = userEvent.setup();
-    await user.click(domainList().getByRole("button", { name: /^monitoring/ }));
-    await user.click(domainList().getByRole("button", { name: /^monitoring/ }));
-    expect(screen.getByRole("heading", { level: 2, name: "monitoring" })).toBeInTheDocument();
-    expect(JSON.parse(localStorage.getItem(CLOSED_KEY)!)).toEqual([]);
+    await user.click(header("monitoring"));
+    expect(header("monitoring")).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("switch", { name: "test-main_list_hosts on" })).toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "test-main_read_disk on" })).not.toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem(OPENED_KEY)!)).toEqual(["monitoring"]);
+    await user.click(header("storage"));
+    expect(expanded()).toEqual(["monitoring", "storage"]);
+    await user.click(header("monitoring"));
+    expect(header("monitoring")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("switch", { name: "test-main_list_hosts on" })).not.toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem(OPENED_KEY)!)).toEqual(["storage"]);
   });
 
-  it("closes the group of tools without a domain under its own key", async () => {
+  it("opens the tools without a domain under its own key", async () => {
     mockApi();
-    await renderLoaded();
-    await userEvent.setup().click(domainList().getByRole("button", { name: /^not sorted/ }));
-    expect(screen.queryByRole("heading", { name: "Not sorted" })).not.toBeInTheDocument();
-    expect(JSON.parse(localStorage.getItem(CLOSED_KEY)!)).toEqual(["(not sorted)"]);
+    await renderLoaded({ collapsed: true });
+    await userEvent.setup().click(header("Not sorted"));
+    expect(screen.getByText("These tools have no domain: they are not offered to the chat or to jobs.")).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem(OPENED_KEY)!)).toEqual(["(not sorted)"]);
   });
 
-  it("closes a domain without tools too", async () => {
+  it("opens a domain without tools to its description", async () => {
     mockApi();
-    await renderLoaded();
-    await userEvent.setup().click(domainList().getByRole("button", { name: /^idle/ }));
-    expect(screen.queryByRole("heading", { name: "idle" })).not.toBeInTheDocument();
+    await renderLoaded({ collapsed: true });
+    expect(screen.getByText("Reserved for later")).not.toBeVisible();
+    await userEvent.setup().click(header("idle"));
+    expect(screen.getByText("Reserved for later")).toBeVisible();
+    expect(JSON.parse(localStorage.getItem(OPENED_KEY)!)).toEqual(["idle"]);
   });
 
-  it("starts with the domains the owner closed before still closed", async () => {
-    localStorage.setItem(CLOSED_KEY, JSON.stringify(["storage"]));
+  it("says so when a domain without tools has no description either", async () => {
+    mockApi(mcpPage({ domains: [makeDomain({ id: 3, name: "idle", description: "", tools: 0 })], tools: [] }));
+    await renderLoaded({ collapsed: true });
+    await userEvent.setup().click(header("idle"));
+    expect(screen.getByText("No tools in this domain.")).toBeInTheDocument();
+  });
+
+  it("starts with the sections the owner opened before still open, and a section it does not know closed", async () => {
+    localStorage.setItem(OPENED_KEY, JSON.stringify(["storage", "gone"]));
     mockApi();
     await renderLoaded();
-    expect(screen.queryByRole("heading", { level: 2, name: "storage" })).not.toBeInTheDocument();
-    expect(domainList().getByRole("button", { name: /^storage/ })).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByRole("heading", { level: 2, name: "monitoring" })).toBeInTheDocument();
+    expect(expanded()).toEqual(["storage"]);
+    expect(screen.getByRole("switch", { name: "test-main_read_disk on" })).toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "test-main_list_hosts on" })).not.toBeInTheDocument();
+  });
+
+  it("does not read the old key of closed sections: nothing opens because of it", async () => {
+    localStorage.setItem("asm.mcp-tools.collapsed", JSON.stringify([]));
+    mockApi();
+    await renderLoaded({ collapsed: true });
+    expect(expanded()).toEqual([]);
   });
 
   it("ignores a stored value that is not a list of names, or not JSON", async () => {
-    localStorage.setItem(CLOSED_KEY, JSON.stringify({ storage: true }));
+    localStorage.setItem(OPENED_KEY, JSON.stringify({ storage: true }));
     mockApi();
-    const { unmount } = await renderLoaded();
-    expect(screen.getByRole("heading", { level: 2, name: "storage" })).toBeInTheDocument();
+    const { unmount } = await renderLoaded({ collapsed: true });
+    expect(expanded()).toEqual([]);
     unmount();
-    localStorage.setItem(CLOSED_KEY, "{not json");
-    render(<McpToolsPage />);
-    expect(await screen.findByRole("heading", { level: 2, name: "storage" })).toBeInTheDocument();
+    localStorage.setItem(OPENED_KEY, "{not json");
+    await renderLoaded({ collapsed: true });
+    expect(expanded()).toEqual([]);
   });
 
   it("keeps only the names among the stored values", async () => {
-    localStorage.setItem(CLOSED_KEY, JSON.stringify(["storage", 7, null]));
+    localStorage.setItem(OPENED_KEY, JSON.stringify(["storage", 7, null]));
     mockApi();
-    await renderLoaded();
-    expect(screen.queryByRole("heading", { level: 2, name: "storage" })).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 2, name: "monitoring" })).toBeInTheDocument();
+    await renderLoaded({ collapsed: true });
+    expect(expanded()).toEqual(["storage"]);
   });
 
-  it("collapses all, then expands all, with one button", async () => {
+  it("expands all, then collapses all, with one button", async () => {
     mockApi();
-    await renderLoaded();
+    await renderLoaded({ collapsed: true });
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "collapse all" }));
-    expect(screen.queryAllByRole("heading", { level: 2 })).toHaveLength(0);
-    expect(JSON.parse(localStorage.getItem(CLOSED_KEY)!).sort()).toEqual(["(not sorted)", "idle", "monitoring", "storage"]);
-    // the tools panel (counters) stays when every domain is closed
-    expect(screen.getByRole("img", { name: /^6 tools/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "collapse all" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "expand all" }));
-    expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(4);
-    expect(JSON.parse(localStorage.getItem(CLOSED_KEY)!)).toEqual([]);
+    expect(expanded()).toEqual(sections);
+    expect(screen.getAllByRole("switch")).toHaveLength(6);
+    expect(JSON.parse(localStorage.getItem(OPENED_KEY)!).sort()).toEqual(["(not sorted)", "idle", "monitoring", "storage"]);
+    await user.click(screen.getByRole("button", { name: "collapse all" }));
+    expect(expanded()).toEqual([]);
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem(OPENED_KEY)!)).toEqual([]);
+    // the summary stays when every section is closed
+    expect(screen.getByRole("img", { name: /^6 tools/ })).toBeInTheDocument();
   });
 
-  it("offers expand all as soon as one domain is closed", async () => {
-    localStorage.setItem(CLOSED_KEY, JSON.stringify(["idle"]));
+  it("offers expand all as long as one section is closed", async () => {
+    localStorage.setItem(OPENED_KEY, JSON.stringify(["(not sorted)", "monitoring", "storage"]));
     mockApi();
     await renderLoaded();
     expect(screen.queryByRole("button", { name: "collapse all" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "expand all" })).toBeEnabled();
   });
 
-  it("forces the domains with matches open while filtering, and leaves what was remembered alone", async () => {
-    localStorage.setItem(CLOSED_KEY, JSON.stringify(["storage"]));
-    mockApi();
+  it("offers collapse all once every section is open, even with no 'Not sorted' group", async () => {
+    localStorage.setItem(OPENED_KEY, JSON.stringify(["monitoring"]));
+    mockApi(mcpPage({ domains: [makeDomain()], tools: [makeTool()] }));
     await renderLoaded();
-    const user = userEvent.setup();
-    await user.type(screen.getByRole("searchbox", { name: "Search tools and descriptions" }), "disk");
-    expect(screen.getByRole("heading", { level: 2, name: "storage" })).toBeInTheDocument();
-    expect(domainList().getByRole("button", { name: /^storage/ })).toHaveAttribute("aria-expanded", "true");
-    // clicking a domain does not change anything while filtering
-    await user.click(domainList().getByRole("button", { name: /^storage/ }));
-    expect(screen.getByRole("heading", { level: 2, name: "storage" })).toBeInTheDocument();
-    expect(JSON.parse(localStorage.getItem(CLOSED_KEY)!)).toEqual(["storage"]);
-    // the filter is off again: the remembered state is back
-    await user.clear(screen.getByRole("searchbox", { name: "Search tools and descriptions" }));
-    expect(screen.queryByRole("heading", { level: 2, name: "storage" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "collapse all" })).toBeEnabled();
   });
 
-  it("disables collapse all while filtering, with a hint why", async () => {
+  it("forces the sections with matches open while filtering, and leaves what was remembered alone", async () => {
+    mockApi();
+    await renderLoaded({ collapsed: true });
+    const user = userEvent.setup();
+    await user.type(search(), "disk");
+    expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["storage"]);
+    expect(header("storage")).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("switch", { name: "test-main_read_disk on" })).toBeInTheDocument();
+    // the header does not close it while filtering, and nothing is remembered
+    await user.click(header("storage"));
+    expect(header("storage")).toHaveAttribute("aria-expanded", "true");
+    expect(localStorage.getItem(OPENED_KEY)).toBeNull();
+    // the filter is off again: the remembered state (all closed) is back
+    await user.clear(search());
+    expect(expanded()).toEqual([]);
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+  });
+
+  it("forces open the section a filter matches also when the owner had opened others", async () => {
+    localStorage.setItem(OPENED_KEY, JSON.stringify(["monitoring"]));
     mockApi();
     await renderLoaded();
     const user = userEvent.setup();
-    expect(screen.getByRole("button", { name: "collapse all" })).toBeEnabled();
+    await user.type(search(), "disk");
+    expect(expanded()).toEqual(["storage"]);
+    await user.clear(search());
+    expect(expanded()).toEqual(["monitoring"]);
+  });
+
+  it("disables expand all while filtering, with a hint why", async () => {
+    mockApi();
+    await renderLoaded({ collapsed: true });
+    const user = userEvent.setup();
+    expect(screen.getByRole("button", { name: "expand all" })).toBeEnabled();
     await user.selectOptions(screen.getByRole("combobox", { name: "On or off" }), "on");
-    const button = screen.getByRole("button", { name: "collapse all" });
+    const button = screen.getByRole("button", { name: "expand all" });
     expect(button).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByText("Matches stay open while filtering")).toHaveAttribute("role", "tooltip");
     await user.click(button);
-    expect(JSON.parse(localStorage.getItem(CLOSED_KEY) ?? "[]")).toEqual([]);
+    expect(localStorage.getItem(OPENED_KEY)).toBeNull();
+  });
+
+  it("does not toggle a section when its bulk button is pressed, and the button still works", async () => {
+    const api = mockApi();
+    await renderLoaded({ collapsed: true });
+    await userEvent.setup().click(panel("storage").getByRole("button", { name: "select all" }));
+    await waitFor(() => expect(api.seen).toHaveLength(1));
+    expect(api.seen[0].body).toEqual({
+      enabled: true,
+      tools: [
+        { server: "test-main", tool: "read_disk" },
+        { server: "test-extra", tool: "purge_cache" },
+      ],
+    });
+    expect(header("storage")).toHaveAttribute("aria-expanded", "false");
+    expect(localStorage.getItem(OPENED_KEY)).toBeNull();
+  });
+
+  it("does not toggle an open section when its bulk button is pressed", async () => {
+    mockApi();
+    await renderLoaded({ collapsed: true });
+    const user = userEvent.setup();
+    await user.click(header("storage"));
+    await user.click(panel("storage").getByRole("button", { name: "select all" }));
+    expect(header("storage")).toHaveAttribute("aria-expanded", "true");
+    expect(JSON.parse(localStorage.getItem(OPENED_KEY)!)).toEqual(["storage"]);
+  });
+
+  it("does not toggle a section when a tool's switch is pressed", async () => {
+    const api = mockApi();
+    await renderLoaded({ collapsed: true });
+    const user = userEvent.setup();
+    await user.click(header("monitoring"));
+    await user.click(screen.getByRole("switch", { name: "test-main_list_hosts on" }));
+    await waitFor(() => expect(api.seen).toHaveLength(1));
+    expect(header("monitoring")).toHaveAttribute("aria-expanded", "true");
+    expect(JSON.parse(localStorage.getItem(OPENED_KEY)!)).toEqual(["monitoring"]);
+  });
+
+  it("does not toggle a section when its rename button is pressed", async () => {
+    mockApi();
+    await renderLoaded({ collapsed: true });
+    await userEvent.setup().click(panel("storage").getByRole("button", { name: "Rename or describe storage" }));
+    expect(await screen.findByRole("dialog", { name: "Domain storage" })).toBeInTheDocument();
+    expect(header("storage")).toHaveAttribute("aria-expanded", "false");
+    expect(localStorage.getItem(OPENED_KEY)).toBeNull();
+  });
+
+  it("does not toggle a domain without tools when its rename button is pressed, and the dialog opens", async () => {
+    mockApi();
+    await renderLoaded({ collapsed: true });
+    await userEvent.setup().click(panel("idle").getByRole("button", { name: "Rename or describe idle" }));
+    expect(await screen.findByRole("dialog", { name: "Domain idle" })).toBeInTheDocument();
+    expect(header("idle")).toHaveAttribute("aria-expanded", "false");
   });
 
   it("works when the browser has no storage", async () => {
     mockApi();
-    await renderLoaded();
+    await renderLoaded({ collapsed: true });
     const setItem = Storage.prototype.setItem;
     Storage.prototype.setItem = () => {
       throw new Error("blocked");
     };
     try {
-      await userEvent.setup().click(domainList().getByRole("button", { name: /^monitoring/ }));
-      expect(screen.queryByRole("heading", { level: 2, name: "monitoring" })).not.toBeInTheDocument();
+      await userEvent.setup().click(header("monitoring"));
+      expect(header("monitoring")).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByRole("switch", { name: "test-main_list_hosts on" })).toBeInTheDocument();
     } finally {
       Storage.prototype.setItem = setItem;
     }
