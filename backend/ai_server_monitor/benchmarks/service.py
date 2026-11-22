@@ -24,10 +24,12 @@ import httpx
 from pydantic import SecretStr
 
 from ..agent.models import worker_config
+from ..llm.modelinfo import read_model_info
 from . import decide
 from .runner import JudgeFailed, Outcome, judge_config, judge_dialogs, play_scenarios
 from .scenarios import Scenario, load_scenarios
-from .score import category_scores, decision_verdict, speed, verdict
+from .score import LEVELS, category_scores, decision_verdict, level_summary, speed, verdict
+from .scratch import scratch_settings
 from .store import BenchmarkStore, Pick
 from .unload import POLL_S, list_models, unload
 
@@ -135,13 +137,21 @@ class BenchmarkService:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
-    async def begin(self, picks: Sequence[tuple[str, ...]]) -> int:
+    async def begin(
+        self, picks: Sequence[tuple[str, ...]], levels: Sequence[str] = ("auto",)
+    ) -> int:
         """Start a run over `picks` ((base_url, model[, role]), in order; the role is "chat" when
-        left out); returns its id at once."""
+        left out) at the thinking `levels` ticked (each model plays every scenario at each, in the
+        order of `LEVELS`); returns its id at once."""
         app = self.app
         app.guard()  # a run is going (BenchmarkRunning) or the emergency stop is on: 409
         if not picks:
             raise CannotStart("Pick at least one model.")
+        if not levels:
+            raise CannotStart("Tick at least one thinking level.")
+        if unknown_level := next((lv for lv in levels if lv not in LEVELS), None):
+            raise CannotStart(f"Not a thinking level: {unknown_level}")
+        ticked = [lv for lv in LEVELS if lv in levels]
         chosen = [Pick(*p) for p in picks]
         judge = app.settings.benchmark.judge_model.strip()
         if not judge and any(p.role == "chat" for p in chosen):
@@ -154,7 +164,7 @@ class BenchmarkService:
             raise CannotStart(BUSY)
         chosen = [p._replace(base_url=p.base_url.rstrip("/")) for p in chosen]
         run_id = await self.store.create_run(
-            chosen, judge=judge, pass_score=app.settings.benchmark.pass_score
+            chosen, judge=judge, pass_score=app.settings.benchmark.pass_score, levels=ticked
         )
         try:
             await app.benchmark_lock.acquire(run_id)
@@ -226,6 +236,20 @@ class BenchmarkService:
             {"run_id": run_id, "model_id": entry["id"], "status": status, "phase": phase},
         )
 
+    async def _levels(self, run: dict[str, Any], entry: dict[str, Any], owner: Any) -> list[str]:
+        """The thinking levels this model is played at: the ones ticked, except for a model its
+        backend says does not think (Ollama lists the capabilities): `reasoning_effort` changes
+        nothing there, so it is played once, at the first level ticked, and the model says so."""
+        ticked: list[str] = list(run["levels"] or ["auto"])
+        if len(ticked) > 1:
+            cfg = scratch_settings(owner, entry["base_url"], entry["model"]).llm
+            info = await read_model_info(cfg, transport=self.app._llm_transport, force=True)
+            if info is not None and not info.thinks:
+                note = f"Does not think: played once, at {ticked[0]}."
+                await self.store.set_model(entry["id"], levels_note=note)
+                return ticked[:1]
+        return ticked
+
     async def _model(
         self, client: httpx.AsyncClient, run: dict[str, Any], entry: dict[str, Any], n: int, of: int
     ) -> None:
@@ -237,56 +261,93 @@ class BenchmarkService:
         decision = entry["role"] == "decision"
         scenarios = self.cases() if decision else self.scenarios()
         await store.set_model(model_id, started_at=time.time())
-        done = 0
         try:
+            levels = await self._levels(run, entry, owner)
+            done, level = 0, levels[0]
 
             async def playing(scenario_id: str) -> None:
                 nonlocal done
                 done += 1
                 kind = "case" if decision else "scenario"
-                text = f"model {n}/{of}: {kind} {done}/{len(scenarios)} ({scenario_id})"
+                where = f"thinking {level}, " if len(levels) > 1 else ""
+                total = len(scenarios) * len(levels)
+                text = f"model {n}/{of}: {where}{kind} {done}/{total} ({scenario_id})"
                 await self._phase(run_id, entry, "running", text)
-
-            await self._phase(run_id, entry, "running", f"model {n}/{of}: starting")
-            if decision:
-                await self._decide(client, run, entry, owner, playing, (n, of))
-                return
-            started = time.monotonic()
-            outcomes = await play_scenarios(
-                scenarios,
-                owner=owner,
-                base_url=base_url,
-                model=model,
-                transport=app._llm_transport,
-                progress=playing,
-            )
-            wall = time.monotonic() - started
-            for outcome in outcomes:
-                await store.add_scenario(model_id, outcome.row())
-            calls = [c for o in outcomes for c in o.llm_calls]
-            await store.set_model(model_id, scores=self._scores(outcomes), speed=speed(calls, wall))
 
             async def waiting(text: str) -> None:
                 await self._phase(run_id, entry, "running", f"model {n}/{of}: {text}")
 
+            await self._phase(run_id, entry, "running", f"model {n}/{of}: starting")
+            played: list[tuple[int, str, list[Any]]] = []
+            for position, level in enumerate(levels, 1):
+                level_id = await store.add_level(model_id, position, level)
+                started = time.monotonic()
+                if decision:
+                    outcomes, calls = await decide.play_decisions(
+                        self.cases(),
+                        owner=owner,
+                        base_url=base_url,
+                        model=model,
+                        transport=app._llm_transport,
+                        progress=playing,
+                        level=level,  # type: ignore[arg-type]
+                    )
+                    for outcome in outcomes:
+                        await store.add_scenario(model_id, outcome.row())
+                    scores = category_scores((o.case.category, o.score) for o in outcomes)
+                    await store.set_level(
+                        level_id,
+                        scores=scores,
+                        speed=speed(calls, time.monotonic() - started),
+                        invalid=sum(1 for o in outcomes if o.invalid),
+                    )
+                else:
+                    outcomes = await play_scenarios(
+                        scenarios,
+                        owner=owner,
+                        base_url=base_url,
+                        model=model,
+                        transport=app._llm_transport,
+                        progress=playing,
+                        level=level,  # type: ignore[arg-type]
+                    )
+                    for outcome in outcomes:
+                        await store.add_scenario(model_id, outcome.row())
+                    calls = [c for o in outcomes for c in o.llm_calls]
+                    await store.set_level(
+                        level_id,
+                        scores=self._scores(outcomes),
+                        speed=speed(calls, time.monotonic() - started),
+                    )
+                played.append((level_id, level, outcomes))
+
             await self._phase(run_id, entry, "running", f"model {n}/{of}: unloading {model}")
             await unload(client, base_url, model, key, waiting=waiting, poll_s=self._poll())
-            await self._phase(run_id, entry, "judging", f"model {n}/{of}: judge rates the dialogs")
-            await judge_dialogs(outcomes, owner=owner, transport=app._llm_transport)
-            for outcome in outcomes:
-                if outcome.judge is not None:
-                    await store.update_scenario(
-                        model_id, outcome.scenario.id, score=outcome.score, judge=outcome.judge
-                    )
-            scores = self._scores(outcomes)
-            await store.set_model(
-                model_id,
-                status="done",
-                phase="",
-                finished_at=time.time(),
-                scores=scores,
-                verdict=verdict(scores, run["pass_score"]),
-            )
+            if not decision:
+                await self._phase(
+                    run_id, entry, "judging", f"model {n}/{of}: judge rates the dialogs"
+                )
+            pass_score = run["pass_score"]
+            for level_id, level, outcomes in played:
+                if decision:
+                    scores = category_scores((o.case.category, o.score) for o in outcomes)
+                    rated = decision_verdict(scores, pass_score)
+                else:
+                    await judge_dialogs(outcomes, owner=owner, transport=app._llm_transport)
+                    for outcome in outcomes:
+                        if outcome.judge is not None:
+                            await store.update_scenario(
+                                model_id,
+                                outcome.scenario.id,
+                                level,
+                                score=outcome.score,
+                                judge=outcome.judge,
+                            )
+                    scores = self._scores(outcomes)
+                    rated = verdict(scores, pass_score)
+                summary = level_summary(await store.scenario_rows(model_id, level), pass_score)
+                await store.set_level(level_id, scores=scores, verdict=rated, summary=summary)
+            await store.set_model(model_id, status="done", phase="", finished_at=time.time())
         except asyncio.CancelledError:
             raise
         except JudgeFailed as exc:
@@ -299,57 +360,6 @@ class BenchmarkService:
                 "benchmark.progress",
                 {"run_id": run_id, "model_id": model_id, "status": "done", "phase": ""},
             )
-
-    async def _decide(
-        self,
-        client: httpx.AsyncClient,
-        run: dict[str, Any],
-        entry: dict[str, Any],
-        owner: Any,
-        playing: Any,
-        place: tuple[int, int],
-    ) -> None:
-        """A decision model: its cases in one scratch app, the model unloaded, the verdict."""
-        store, model_id, base_url, model = (
-            self.store,
-            entry["id"],
-            entry["base_url"],
-            entry["model"],
-        )
-        n, of = place
-        started = time.monotonic()
-        outcomes, calls = await decide.play_decisions(
-            self.cases(),
-            owner=owner,
-            base_url=base_url,
-            model=model,
-            transport=self.app._llm_transport,
-            progress=playing,
-        )
-        wall = time.monotonic() - started
-        for outcome in outcomes:
-            await store.add_scenario(model_id, outcome.row())
-        scores = category_scores((o.case.category, o.score) for o in outcomes)
-        invalid = sum(1 for o in outcomes if o.invalid)
-        await store.set_model(model_id, scores=scores, speed=speed(calls, wall), invalid=invalid)
-
-        async def waiting(text: str) -> None:
-            await self._phase(run["id"], entry, "running", f"model {n}/{of}: {text}")
-
-        await self._phase(run["id"], entry, "running", f"model {n}/{of}: unloading {model}")
-        key = owner.llm.api_key.get_secret_value()
-        await unload(client, base_url, model, key, waiting=waiting, poll_s=self._poll())
-        await store.set_model(
-            model_id,
-            status="done",
-            phase="",
-            finished_at=time.time(),
-            verdict=decision_verdict(scores, run["pass_score"]),
-        )
-        self.app.events.publish(
-            "benchmark.progress",
-            {"run_id": run["id"], "model_id": model_id, "status": "done", "phase": ""},
-        )
 
     @staticmethod
     def _scores(outcomes: list[Outcome]) -> dict[str, float]:

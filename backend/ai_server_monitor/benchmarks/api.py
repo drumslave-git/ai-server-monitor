@@ -9,13 +9,15 @@ from pydantic import BaseModel, Field
 
 from .runner import judge_config
 from .scenarios import CATEGORIES, DECIDE_CATEGORIES, JUDGED
-from .score import DECISION_MODEL, DECISION_MODEL_TEXT, LABELS, ROLE_TEXT, ROLES
+from .score import DECISION_MODEL, DECISION_MODEL_TEXT, LABELS, LEVELS, ROLE_TEXT, ROLES
 from .service import BenchmarkService, CannotStart
 
 router = APIRouter()
 
 RunStatus = Literal["running", "done", "stopped", "interrupted", "error"]
 ModelStatus = Literal["queued", "running", "judging", "done", "failed", "stopped"]
+Level = Literal["auto", "none", "low", "medium", "high"]
+"""A thinking level: the `reasoning_effort` sent to the model (auto = none sent)."""
 Played = Literal["chat", "decision"]
 """How a model is played: as a chat model (the scenarios) or as a decision model (the small
 structured calls the app makes with it)."""
@@ -57,6 +59,7 @@ class Setup(BaseModel):
     )
     judge_base_url: str
     pass_score: int
+    levels: list[Level] = Field(description="The thinking levels a run can play.")
     categories: list[Category]
     roles: list[Role]
     running_run_id: int | None
@@ -97,6 +100,42 @@ class ScenarioResult(BaseModel):
     transcript: str
     duration_s: float
     error: str | None = None
+    level: Level | None = Field(
+        default=None, description="The thinking level it was played at; None: an old run."
+    )
+    reasoning_chars: int | None = Field(default=None, description="Characters of reasoning.")
+    tokens_out: int | None = Field(default=None, description="Tokens the model wrote.")
+    answer_issue: Literal["empty", "limit"] | None = Field(
+        default=None, description="Empty: it thought and said nothing. Limit: cut off by the limit."
+    )
+
+
+class LevelSummary(BaseModel):
+    score: float | None = Field(default=None, description="0-100, mean of the scenarios.")
+    pass_rate: float | None = Field(
+        default=None, description="0-100, share of scenarios that reach the pass score."
+    )
+    median_s: float | None = Field(default=None, description="Median time of a scenario.")
+    tokens_out: int
+    reasoning_chars: int
+    empty: int = Field(description="Scenarios that ended with an empty answer.")
+    limit: int = Field(description="Scenarios cut off by the output limit.")
+    failed: int = Field(description="Scenarios that errored.")
+
+
+class LevelRun(BaseModel):
+    id: int
+    position: int
+    level: Level | None = Field(
+        default=None, description="None: an old run, played as configured then (not recorded)."
+    )
+    scores: dict[str, float] | None = Field(default=None, description="0-100 per category.")
+    speed: Speed | None = None
+    verdict: dict[str, Fit] | None = Field(default=None, description="Per role.")
+    invalid: int | None = Field(
+        default=None, description="Decision model: replies that could not be used."
+    )
+    summary: LevelSummary | None = None
 
 
 class ModelRun(BaseModel):
@@ -110,11 +149,9 @@ class ModelRun(BaseModel):
     phase: str = Field(description="What it is doing now (while running).")
     started_at: float | None = None
     finished_at: float | None = None
-    scores: dict[str, float] | None = Field(default=None, description="0-100 per category.")
-    speed: Speed | None = None
-    verdict: dict[str, Fit] | None = Field(default=None, description="Per role.")
-    invalid: int | None = Field(
-        default=None, description="Decision model: replies that could not be used."
+    levels: list[LevelRun] = Field(description="One per thinking level it was played at.")
+    levels_note: str | None = Field(
+        default=None, description="Why it was played at fewer levels than ticked."
     )
     error: str | None = None
 
@@ -130,6 +167,9 @@ class Run(BaseModel):
     finished_at: float | None = None
     judge: str
     pass_score: int
+    levels: list[Level] | None = Field(
+        default=None, description="The thinking levels ticked; None: an old run."
+    )
     error: str | None = None
     models: list[ModelRun]
 
@@ -146,6 +186,9 @@ class Pick(BaseModel):
 
 class StartRequest(BaseModel):
     models: list[Pick] = Field(description="Run one after another, in this order.")
+    levels: list[Level] = Field(
+        min_length=1, description="The thinking levels every model is played at."
+    )
 
 
 @router.get("/api/benchmarks/setup")
@@ -162,6 +205,7 @@ async def setup(request: Request) -> Setup:
         judge_model=settings.benchmark.judge_model.strip(),
         judge_base_url=judge_config(settings).base_url,
         pass_score=settings.benchmark.pass_score,
+        levels=list(LEVELS),  # type: ignore[arg-type]
         categories=[
             Category(
                 id=c,
@@ -206,7 +250,9 @@ async def start_run(request: Request, body: StartRequest) -> Run:
     jobs, chat and Telegram are held back until it ends."""
     service = _service(request)
     try:
-        run_id = await service.begin([(p.base_url, p.model, p.role) for p in body.models])
+        run_id = await service.begin(
+            [(p.base_url, p.model, p.role) for p in body.models], body.levels
+        )
     except CannotStart as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
     run = await service.store.run(run_id)

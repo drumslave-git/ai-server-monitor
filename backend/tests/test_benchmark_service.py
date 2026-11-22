@@ -49,6 +49,8 @@ class Backends:
         self.log: list[str] = []
         self.loaded: set[str] = set()
         self.hold: Callable[[str], Awaitable[None]] | None = None
+        self.capabilities: dict[str, list[str]] = {}
+        """Models Ollama's /api/show knows, with their capabilities; the others are not Ollama's."""
 
     def note(self, entry: str) -> None:
         if not self.log or self.log[-1] != entry:
@@ -63,6 +65,11 @@ class Backends:
             self.note(f"unload {model}")
             self.loaded.discard(model)
             return httpx.Response(200, json={"done": True})
+        if path == "/api/show":
+            caps = self.capabilities.get(json.loads(request.content)["model"])
+            if caps is None:
+                return httpx.Response(404, json={})
+            return httpx.Response(200, json={"capabilities": caps, "parameters": ""})
         if path == "/api/ps":
             return httpx.Response(200, json={"models": [{"name": m} for m in self.loaded]})
         if path == "/v1/chat/completions":
@@ -101,8 +108,8 @@ def _finished(client: TestClient, run_id: int) -> dict[str, Any]:
     return _until(client, run_id, lambda r: r["status"] != "running")
 
 
-def _pick(*models: str) -> dict[str, Any]:
-    return {"models": [{"base_url": BASE, "model": m} for m in models]}
+def _pick(*models: str, levels: tuple[str, ...] = ("auto",)) -> dict[str, Any]:
+    return {"models": [{"base_url": BASE, "model": m} for m in models], "levels": list(levels)}
 
 
 def _app(client: TestClient) -> Any:
@@ -147,10 +154,18 @@ def test_a_run_plays_each_model_then_unloads_it_then_judges(bootstrap: Bootstrap
             "unload judge",
         ]
         # 'up' scored 2/3 of its checks, the dialog 1 check + the judge's 0.5
-        assert a["scores"] == {"tools": 66.7, "dialog_short": 75.0}
-        assert a["speed"]["requests"] >= 3 and a["speed"]["wall_s"] >= 0
-        assert a["verdict"]["worker"]["fits"] is None  # topic and summary were not played
-        assert a["verdict"]["main"]["reason"].startswith("not rated")
+        assert run["levels"] == ["auto"]
+        [level] = a["levels"]
+        assert level["level"] == "auto" and a["levels_note"] is None
+        assert level["scores"] == {"tools": 66.7, "dialog_short": 75.0}
+        assert level["speed"]["requests"] >= 3 and level["speed"]["wall_s"] >= 0
+        assert level["verdict"]["worker"]["fits"] is None  # topic and summary were not played
+        assert level["verdict"]["main"]["reason"].startswith("not rated")
+        # the level at a glance: 'up' 66.7 and the dialog 75 pass nothing at 80
+        summary = level["summary"]
+        assert summary["score"] == pytest.approx(70.85, abs=0.06) and summary["pass_rate"] == 0.0
+        assert summary["failed"] == 0 and summary["empty"] == 0 and summary["limit"] == 0
+        assert summary["tokens_out"] >= 0 and summary["median_s"] >= 0
         assert a["finished_at"] and a["phase"] == ""
         detail = client.get(f"/api/benchmarks/models/{a['id']}").json()
         by_id = {s["scenario_id"]: s for s in detail["scenarios"]}
@@ -220,8 +235,9 @@ def test_a_model_the_judge_cannot_rate_fails_and_the_run_goes_on(bootstrap: Boot
         a, b = run["models"]
         assert run["status"] == "done"
         assert a["status"] == "failed" and "no rating" in a["error"]
-        assert a["verdict"] is None and a["scores"]["tools"] == 66.7  # hard-check scores kept
-        assert b["status"] == "done" and b["verdict"] is not None
+        assert a["levels"][0]["verdict"] is None  # no rating, no verdict
+        assert a["levels"][0]["scores"]["tools"] == 66.7  # hard-check scores kept
+        assert b["status"] == "done" and b["levels"][0]["verdict"] is not None
 
 
 def test_a_backend_that_errors_fails_that_model_only(bootstrap: Bootstrap) -> None:
@@ -234,7 +250,7 @@ def test_a_backend_that_errors_fails_that_model_only(bootstrap: Bootstrap) -> No
         run = _finished(client, run["id"])
         assert run["status"] == "done"
         gone = run["models"][1]
-        assert gone["scores"] == {"tools": 0.0, "dialog_short": 0.0}
+        assert gone["levels"][0]["scores"] == {"tools": 0.0, "dialog_short": 0.0}
 
 
 def test_a_run_that_cannot_start_says_why(bootstrap: Bootstrap) -> None:
@@ -244,8 +260,11 @@ def test_a_run_that_cannot_start_says_why(bootstrap: Bootstrap) -> None:
         assert no_judge.status_code == 409 and no_judge.json()["detail"] == NO_JUDGE
     with _client(bootstrap, backends) as client:
         _app(client).benchmarks._scenarios = _scenarios()
-        assert client.post("/api/benchmarks/runs", json={"models": []}).status_code == 409
-        other = {"models": [{"base_url": "http://elsewhere.test/v1", "model": "x"}]}
+        assert client.post("/api/benchmarks/runs", json=_pick()).status_code == 409
+        other = {
+            "models": [{"base_url": "http://elsewhere.test/v1", "model": "x"}],
+            "levels": ["auto"],
+        }
         assert client.post("/api/benchmarks/runs", json=other).status_code == 409
         _app(client).ctx.chat.busy = lambda: True
         busy = client.post("/api/benchmarks/runs", json=_pick("bench-a"))
@@ -259,7 +278,7 @@ def test_a_run_a_stop_left_behind_is_marked_interrupted(bootstrap: Bootstrap) ->
     with _client(bootstrap, backends) as client:
         store = _app(client).benchmarks.store
         run_id = client.portal.call(  # type: ignore[union-attr]
-            lambda: store.create_run([(BASE, "m")], judge="j", pass_score=80)
+            lambda: store.create_run([(BASE, "m")], judge="j", pass_score=80, levels=["auto"])
         )
     with _client(bootstrap, backends) as client:
         run = client.get(f"/api/benchmarks/runs/{run_id}").json()

@@ -290,42 +290,50 @@ def test_a_decision_pick_plays_only_the_decision_cases_and_no_judge(bootstrap: B
     with _client(bootstrap, backends) as client:
         _app(client).benchmarks._cases = [PICK, JOB, MARKS, SORT]
         _app(client).benchmarks._scenarios = _scenarios()
-        body = {"models": [{"base_url": BASE, "model": "small-m", "role": "decision"}]}
+        body = {
+            "models": [{"base_url": BASE, "model": "small-m", "role": "decision"}],
+            "levels": ["auto"],
+        }
         started = client.post("/api/benchmarks/runs", json=body)
         assert started.status_code == 202
         assert started.json()["models"][0]["role"] == "decision"
         run = _finished(client, started.json()["id"])
         assert run["status"] == "done"
         [model] = run["models"]
-        assert model["role"] == "decision" and model["invalid"] == 0
-        assert model["scores"] == {
+        [level] = model["levels"]
+        assert model["role"] == "decision" and level["invalid"] == 0 and level["level"] == "auto"
+        assert level["scores"] == {
             "decide_domain": 100.0,
             "decide_job": 100.0,
             "decide_marks": 100.0,
             "decide_sort": 100.0,
         }
-        assert model["verdict"] == {
+        assert level["verdict"] == {
             "decision_model": {
                 "fits": True,
                 "reason": "every category reaches 80; weakest Chat domain pick 100",
             }
         }
-        assert model["speed"]["requests"] >= 4 and model["phase"] == ""
+        assert level["speed"]["requests"] >= 4 and model["phase"] == ""
         # no chat scenario, no judge: only the decision model was asked, then unloaded
         assert backends.log == ["use small-m", "unload small-m"]
         assert len(decider.requests) == 4
         detail = client.get(f"/api/benchmarks/models/{model['id']}").json()
         assert {s["scenario_id"] for s in detail["scenarios"]} == {"pick", "job", "marks", "sort"}
         assert all(s["judge"] is None and s["score"] == 100.0 for s in detail["scenarios"])
+        assert {s["level"] for s in detail["scenarios"]} == {"auto"}
 
 
 def test_a_decision_only_run_needs_no_judge_but_a_chat_pick_does(bootstrap: Bootstrap) -> None:
     backends = Backends(**{"small-m": _decider(*RIGHT)})
     with _client(bootstrap, backends, judge_model="") as client:
         _app(client).benchmarks._cases = [PICK, JOB, MARKS, SORT]
-        chat = {"models": [{"base_url": BASE, "model": "bench-a"}]}
+        chat = {"models": [{"base_url": BASE, "model": "bench-a"}], "levels": ["auto"]}
         assert client.post("/api/benchmarks/runs", json=chat).status_code == 409
-        body = {"models": [{"base_url": BASE, "model": "small-m", "role": "decision"}]}
+        body = {
+            "models": [{"base_url": BASE, "model": "small-m", "role": "decision"}],
+            "levels": ["auto"],
+        }
         started = client.post("/api/benchmarks/runs", json=body)
         assert started.status_code == 202 and started.json()["judge"] == ""
         run = _finished(client, started.json()["id"])
@@ -346,17 +354,21 @@ def test_a_decision_model_that_answers_badly_fails_its_verdict_and_counts_invali
     backends = Backends(**{"small-m": decider})
     with _client(bootstrap, backends, pass_score=75) as client:
         _app(client).benchmarks._cases = [PICK, JOB, MARKS, SORT]
-        body = {"models": [{"base_url": BASE, "model": "small-m", "role": "decision"}]}
+        body = {
+            "models": [{"base_url": BASE, "model": "small-m", "role": "decision"}],
+            "levels": ["auto"],
+        }
         run = _finished(client, client.post("/api/benchmarks/runs", json=body).json()["id"])
         [model] = run["models"]
-        assert model["status"] == "done" and model["invalid"] == 1
-        assert model["scores"] == {
+        [level] = model["levels"]
+        assert model["status"] == "done" and level["invalid"] == 1
+        assert level["scores"] == {
             "decide_domain": 0.0,
             "decide_job": 0.0,
             "decide_marks": 100.0,
             "decide_sort": 100.0,
         }
-        fit = model["verdict"]["decision_model"]
+        fit = level["verdict"]["decision_model"]
         assert fit["fits"] is False and fit["reason"].startswith("below 75: Chat domain pick 0")
 
 
@@ -377,7 +389,8 @@ def test_a_run_can_mix_both_roles_and_the_judge_serves_only_the_chat_model(
             "models": [
                 {"base_url": BASE, "model": "small-m", "role": "decision"},
                 {"base_url": BASE, "model": "bench-a"},
-            ]
+            ],
+            "levels": ["auto"],
         }
         run = _finished(client, client.post("/api/benchmarks/runs", json=body).json()["id"])
         small, chat = run["models"]
@@ -392,9 +405,10 @@ def test_a_run_can_mix_both_roles_and_the_judge_serves_only_the_chat_model(
             "use judge",
             "unload judge",
         ]
-        assert chat["scores"] == {"tools": 66.7, "dialog_short": 75.0}
-        assert "main" in chat["verdict"] and "decision_model" not in chat["verdict"]
-        assert set(small["verdict"]) == {"decision_model"}
+        assert chat["levels"][0]["scores"] == {"tools": 66.7, "dialog_short": 75.0}
+        verdict = chat["levels"][0]["verdict"]
+        assert "main" in verdict and "decision_model" not in verdict
+        assert set(small["levels"][0]["verdict"]) == {"decision_model"}
 
 
 def test_a_chat_pick_plays_todays_scenarios_and_never_the_decision_cases(
@@ -411,11 +425,14 @@ def test_a_chat_pick_plays_todays_scenarios_and_never_the_decision_cases(
     with _client(bootstrap, backends) as client:
         _app(client).benchmarks._cases = [PICK]
         _app(client).benchmarks._scenarios = _scenarios()
-        body = {"models": [{"base_url": BASE, "model": "bench-a", "role": "chat"}]}
+        body = {
+            "models": [{"base_url": BASE, "model": "bench-a", "role": "chat"}],
+            "levels": ["auto"],
+        }
         run = _finished(client, client.post("/api/benchmarks/runs", json=body).json()["id"])
         [model] = run["models"]
-        assert model["role"] == "chat" and model["invalid"] is None
-        assert set(model["scores"]) == {"tools", "dialog_short"}
+        assert model["role"] == "chat" and model["levels"][0]["invalid"] is None
+        assert set(model["levels"][0]["scores"]) == {"tools", "dialog_short"}
         assert decider.requests == []
         detail = client.get(f"/api/benchmarks/models/{model['id']}").json()
         assert {s["scenario_id"] for s in detail["scenarios"]} == {"up", "chat"}
@@ -436,5 +453,5 @@ def test_the_page_offers_the_decision_cases_and_the_decision_role(bootstrap: Boo
         assert roles["decision_model"]["played_as"] == "decision"
         assert roles["main"]["played_as"] == "chat"
         # a role other than chat or decision is refused
-        bad = {"models": [{"base_url": BASE, "model": "m", "role": "judge"}]}
+        bad = {"models": [{"base_url": BASE, "model": "m", "role": "judge"}], "levels": ["auto"]}
         assert client.post("/api/benchmarks/runs", json=bad).status_code == 422

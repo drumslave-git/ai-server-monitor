@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from statistics import median
 from typing import Any
 
 from .scenarios import CATEGORIES, DECIDE_CATEGORIES
@@ -100,6 +101,56 @@ def verdict(scores: Mapping[str, float], pass_score: int) -> dict[str, dict[str,
 def decision_verdict(scores: Mapping[str, float], pass_score: int) -> dict[str, dict[str, Any]]:
     """{decision_model: {fits, reason}} from the category scores of a decision model."""
     return {DECISION_MODEL: fit(DECIDE_CATEGORIES, scores, pass_score)}
+
+
+LEVELS: tuple[str, ...] = ("auto", "none", "low", "medium", "high")
+"""The thinking levels a run can play: the `reasoning_effort` sent (auto = not sent)."""
+
+OWN_EFFORT_PURPOSES = frozenset({"chat_title"})
+"""Requests the app sends with its own fixed effort: they say nothing about the level played."""
+
+
+def attempt_stats(calls: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    """What one scenario took, from its traced requests: the characters of reasoning, the tokens
+    written, and `issue`: "limit" when a request was cut off by the output limit, "empty" when one
+    came back with neither words nor a tool call (the model thought and said nothing); else None."""
+    rows = [c for c in calls if c.get("purpose") not in OWN_EFFORT_PURPOSES]
+    issue = None
+    if any(c.get("finish_reason") == "length" for c in rows):
+        issue = "limit"
+    elif any(
+        c.get("status") in (None, "ok")
+        and not c.get("response_chars")
+        and not c.get("tool_calls_count")
+        for c in rows
+    ):
+        issue = "empty"
+    return {
+        "reasoning_chars": int(sum(c.get("reasoning_chars") or 0 for c in rows)),
+        "tokens_out": int(sum(c.get("completion_tokens") or 0 for c in rows)),
+        "issue": issue,
+    }
+
+
+def level_summary(rows: Iterable[Mapping[str, Any]], pass_score: int) -> dict[str, Any]:
+    """One thinking level at a glance, over the stored scenario rows played at it:
+    score (mean of the scenarios), pass_rate (share of scenarios reaching the pass score, 0-100),
+    median_s (median time of a scenario), tokens_out, reasoning_chars, empty / limit (scenarios
+    with that `answer_issue`) and failed (scenarios that errored)."""
+    items = list(rows)
+    scores = [float(r["score"]) for r in items]
+    times = [float(r.get("duration_s") or 0.0) for r in items]
+    passed = sum(1 for s in scores if s >= pass_score)
+    return {
+        "score": round(sum(scores) / len(scores), 1) if scores else None,
+        "pass_rate": round(100 * passed / len(scores), 1) if scores else None,
+        "median_s": round(median(times), 1) if times else None,
+        "tokens_out": sum(int(r.get("tokens_out") or 0) for r in items),
+        "reasoning_chars": sum(int(r.get("reasoning_chars") or 0) for r in items),
+        "empty": sum(1 for r in items if r.get("answer_issue") == "empty"),
+        "limit": sum(1 for r in items if r.get("answer_issue") == "limit"),
+        "failed": sum(1 for r in items if r.get("error")),
+    }
 
 
 def speed(calls: Iterable[Mapping[str, Any]], wall_s: float) -> dict[str, Any]:

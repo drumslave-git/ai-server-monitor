@@ -151,7 +151,7 @@ def test_everything_that_starts_something_is_refused_while_stopped(
             ("post", "/api/chat/sessions/x/run", {"command": "df"}),
             ("post", "/api/approvals/1", {"decision": "approve"}),
             ("post", "/api/approvals/1", {"decision": "reject"}),
-            ("post", "/api/benchmarks/runs", {"models": []}),
+            ("post", "/api/benchmarks/runs", {"models": [], "levels": ["auto"]}),
         ]:
             reply = getattr(client, method)(url, json=body)
             assert reply.status_code == 409, url

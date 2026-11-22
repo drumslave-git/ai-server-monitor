@@ -467,7 +467,8 @@ export interface paths {
         put?: never;
         /**
          * Emergency Release
-         * @description Release the emergency stop; the scheduler follows the pause switch again.
+         * @description Release the emergency stop; the scheduler follows the pause switch again. 409 while a
+         *     benchmark runs (it holds the stop on).
          */
         post: operations["emergency_release_api_emergency_release_post"];
         delete?: never;
@@ -488,7 +489,8 @@ export interface paths {
         /**
          * Emergency Stop
          * @description Emergency stop: cancel every run and chat turn in progress and refuse everything
-         *     until it is released. Works during a benchmark (which it stops). Survives a restart.
+         *     until it is released. A running benchmark has the stop on already (and holds it: it
+         *     cannot be released meanwhile; the run has its own Stop button). Survives a restart.
          */
         post: operations["emergency_stop_api_emergency_stop_post"];
         delete?: never;
@@ -2279,6 +2281,76 @@ export interface components {
              */
             top_p: number | "auto";
         };
+        /** LevelRun */
+        LevelRun: {
+            /** Id */
+            id: number;
+            /**
+             * Invalid
+             * @description Decision model: replies that could not be used.
+             */
+            invalid?: number | null;
+            /**
+             * Level
+             * @description None: an old run, played as configured then (not recorded).
+             */
+            level?: ("auto" | "none" | "low" | "medium" | "high") | null;
+            /** Position */
+            position: number;
+            /**
+             * Scores
+             * @description 0-100 per category.
+             */
+            scores?: {
+                [key: string]: number;
+            } | null;
+            speed?: components["schemas"]["Speed"] | null;
+            summary?: components["schemas"]["LevelSummary"] | null;
+            /**
+             * Verdict
+             * @description Per role.
+             */
+            verdict?: {
+                [key: string]: components["schemas"]["Fit"];
+            } | null;
+        };
+        /** LevelSummary */
+        LevelSummary: {
+            /**
+             * Empty
+             * @description Scenarios that ended with an empty answer.
+             */
+            empty: number;
+            /**
+             * Failed
+             * @description Scenarios that errored.
+             */
+            failed: number;
+            /**
+             * Limit
+             * @description Scenarios cut off by the output limit.
+             */
+            limit: number;
+            /**
+             * Median S
+             * @description Median time of a scenario.
+             */
+            median_s?: number | null;
+            /**
+             * Pass Rate
+             * @description 0-100, share of scenarios that reach the pass score.
+             */
+            pass_rate?: number | null;
+            /** Reasoning Chars */
+            reasoning_chars: number;
+            /**
+             * Score
+             * @description 0-100, mean of the scenarios.
+             */
+            score?: number | null;
+            /** Tokens Out */
+            tokens_out: number;
+        };
         /** LlmCall */
         LlmCall: {
             /**
@@ -2805,10 +2877,15 @@ export interface components {
             /** Id */
             id: number;
             /**
-             * Invalid
-             * @description Decision model: replies that could not be used.
+             * Levels
+             * @description One per thinking level it was played at.
              */
-            invalid?: number | null;
+            levels: components["schemas"]["LevelRun"][];
+            /**
+             * Levels Note
+             * @description Why it was played at fewer levels than ticked.
+             */
+            levels_note?: string | null;
             /** Model */
             model: string;
             /**
@@ -2828,14 +2905,6 @@ export interface components {
             run_id: number;
             /** Scenarios */
             scenarios: components["schemas"]["ScenarioResult"][];
-            /**
-             * Scores
-             * @description 0-100 per category.
-             */
-            scores?: {
-                [key: string]: number;
-            } | null;
-            speed?: components["schemas"]["Speed"] | null;
             /** Started At */
             started_at?: number | null;
             /**
@@ -2843,13 +2912,6 @@ export interface components {
              * @enum {string}
              */
             status: "queued" | "running" | "judging" | "done" | "failed" | "stopped";
-            /**
-             * Verdict
-             * @description Per role.
-             */
-            verdict?: {
-                [key: string]: components["schemas"]["Fit"];
-            } | null;
         };
         /**
          * ModelInfoResult
@@ -2899,10 +2961,15 @@ export interface components {
             /** Id */
             id: number;
             /**
-             * Invalid
-             * @description Decision model: replies that could not be used.
+             * Levels
+             * @description One per thinking level it was played at.
              */
-            invalid?: number | null;
+            levels: components["schemas"]["LevelRun"][];
+            /**
+             * Levels Note
+             * @description Why it was played at fewer levels than ticked.
+             */
+            levels_note?: string | null;
             /** Model */
             model: string;
             /**
@@ -2920,14 +2987,6 @@ export interface components {
             role: "chat" | "decision";
             /** Run Id */
             run_id: number;
-            /**
-             * Scores
-             * @description 0-100 per category.
-             */
-            scores?: {
-                [key: string]: number;
-            } | null;
-            speed?: components["schemas"]["Speed"] | null;
             /** Started At */
             started_at?: number | null;
             /**
@@ -2935,13 +2994,6 @@ export interface components {
              * @enum {string}
              */
             status: "queued" | "running" | "judging" | "done" | "failed" | "stopped";
-            /**
-             * Verdict
-             * @description Per role.
-             */
-            verdict?: {
-                [key: string]: components["schemas"]["Fit"];
-            } | null;
         };
         /** Note */
         Note: {
@@ -3099,6 +3151,11 @@ export interface components {
             id: number;
             /** Judge */
             judge: string;
+            /**
+             * Levels
+             * @description The thinking levels ticked; None: an old run.
+             */
+            levels?: ("auto" | "none" | "low" | "medium" | "high")[] | null;
             /** Models */
             models: components["schemas"]["ModelRun"][];
             /** Pass Score */
@@ -3128,6 +3185,11 @@ export interface components {
         };
         /** ScenarioResult */
         ScenarioResult: {
+            /**
+             * Answer Issue
+             * @description Empty: it thought and said nothing. Limit: cut off by the limit.
+             */
+            answer_issue?: ("empty" | "limit") | null;
             /** Category */
             category: string;
             /** Checks */
@@ -3139,6 +3201,16 @@ export interface components {
             /** Id */
             id: number;
             judge?: components["schemas"]["Rating"] | null;
+            /**
+             * Level
+             * @description The thinking level it was played at; None: an old run.
+             */
+            level?: ("auto" | "none" | "low" | "medium" | "high") | null;
+            /**
+             * Reasoning Chars
+             * @description Characters of reasoning.
+             */
+            reasoning_chars?: number | null;
             /** Scenario Id */
             scenario_id: string;
             /**
@@ -3148,6 +3220,11 @@ export interface components {
             score: number;
             /** Title */
             title: string;
+            /**
+             * Tokens Out
+             * @description Tokens the model wrote.
+             */
+            tokens_out?: number | null;
             /** Transcript */
             transcript: string;
         };
@@ -3317,6 +3394,11 @@ export interface components {
              * @description Empty: no judge picked; only a run of decision models only can start.
              */
             judge_model: string;
+            /**
+             * Levels
+             * @description The thinking levels a run can play.
+             */
+            levels: ("auto" | "none" | "low" | "medium" | "high")[];
             /** Pass Score */
             pass_score: number;
             /** Roles */
@@ -3364,6 +3446,11 @@ export interface components {
         };
         /** StartRequest */
         StartRequest: {
+            /**
+             * Levels
+             * @description The thinking levels every model is played at.
+             */
+            levels: ("auto" | "none" | "low" | "medium" | "high")[];
             /**
              * Models
              * @description Run one after another, in this order.

@@ -11,6 +11,9 @@ import {
   makeDecisionOnlyRun,
   makeDetail,
   makeFailedRun,
+  makeLevel,
+  makeLevelsDetail,
+  makeLevelsRun,
   makeMixedRun,
   makeModel,
   makeRun,
@@ -145,6 +148,7 @@ describe("a new run", () => {
             { base_url: "http://llm.test:11434/v1", model: "test-large", role: "chat" },
             { base_url: "http://llm.test:11434/v1", model: "test-small", role: "chat" },
           ],
+          levels: ["auto", "none", "low", "medium", "high"],
         },
       },
     ]);
@@ -169,6 +173,7 @@ describe("a new run", () => {
         { base_url: "http://llm.test:11434/v1", model: "test-large", role: "chat" },
         { base_url: "http://llm.test:11434/v1", model: "test-small", role: "decision" },
       ],
+      levels: ["auto", "none", "low", "medium", "high"],
     });
   });
 
@@ -476,18 +481,23 @@ describe("a model", () => {
     expect(screen.getByText(/said 99 %, the output had no such number/)).toBeInTheDocument();
     expect(screen.getByText("40 of 100 · Correct tone, but one figure was made up.")).toBeInTheDocument();
     expect(screen.getByText(/Yes, disks are at 99 %\./)).toBeInTheDocument();
-    expect(screen.getByText("1 min 15 s")).toBeInTheDocument();
+    expect(screen.getByText("1 min 15 s · 210 tokens out · 0 chars of reasoning")).toBeInTheDocument();
   });
 
-  it("shows the backend, the status and the speed of the model", async () => {
+  it("shows the backend, the status and the levels of the model", async () => {
     await open();
     expect(screen.getByText("http://llm.test:11434/v1")).toBeInTheDocument();
-    expect(screen.getByText(/42\.5 tok\/s · first token 380 ms · 5 min 12 s/)).toBeInTheDocument();
+    expect(screen.getByText("thinking levels")).toBeInTheDocument();
+    const table = within(screen.getByRole("table"));
+    expect(table.queryByRole("columnheader", { name: "model" })).not.toBeInTheDocument(); // one model: no name on every row
+    const row = table.getByRole("row", { name: /auto/ });
+    expect(row).toHaveTextContent("92"); // the score of the level
+    expect(row).toHaveTextContent("75 %"); // its pass rate
   });
 
   it("says so when no scenario has finished, and shows the error of the model", async () => {
     mockApi();
-    server.use(http.get("/api/benchmarks/models/:id", () => HttpResponse.json(makeDetail({ scenarios: [], speed: null, status: "failed", error: "backend went away" }))));
+    server.use(http.get("/api/benchmarks/models/:id", () => HttpResponse.json(makeDetail({ scenarios: [], levels: [], status: "failed", error: "backend went away" }))));
     await renderPage(["1", "11"]);
     expect(await screen.findByText("No scenario has finished for this model.")).toBeInTheDocument();
     expect(screen.getByText("backend went away")).toBeInTheDocument();
@@ -543,5 +553,113 @@ describe("on a phone", () => {
     mockApi();
     await renderPage(["1", "11"]);
     expect(screen.getByRole("link", { name: /run #1/ })).toHaveAttribute("href", "#/benchmarks/1");
+  });
+});
+
+describe("thinking levels", () => {
+  it("offers every level, all ticked, and sends the ones left ticked in the page's order", async () => {
+    const state = mockApi();
+    await renderPage(["new"]);
+    const user = userEvent.setup();
+    const group = within(screen.getByRole("group", { name: "Thinking levels" }));
+    for (const level of ["auto", "none", "low", "medium", "high"]) expect(group.getByRole("checkbox", { name: level })).toBeChecked();
+    await user.click(await screen.findByRole("checkbox", { name: "test-large" }));
+    await user.click(group.getByRole("checkbox", { name: "none" }));
+    await user.click(group.getByRole("checkbox", { name: "low" }));
+    await user.click(group.getByRole("checkbox", { name: "none" })); // ticked again: back in its place, not at the end
+    await user.click(screen.getByRole("button", { name: "start run" }));
+    await waitFor(() => expect(state.seen).toHaveLength(1));
+    expect(state.seen[0].body).toEqual({
+      models: [{ base_url: "http://llm.test:11434/v1", model: "test-large", role: "chat" }],
+      levels: ["auto", "none", "medium", "high"],
+    });
+  });
+
+  it("cannot start with no level ticked", async () => {
+    mockApi();
+    await renderPage(["new"]);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("checkbox", { name: "test-large" }));
+    expect(screen.getByRole("button", { name: "start run" })).toBeEnabled();
+    const group = within(screen.getByRole("group", { name: "Thinking levels" }));
+    for (const level of ["auto", "none", "low", "medium", "high"]) await user.click(group.getByRole("checkbox", { name: level }));
+    expect(screen.getByRole("button", { name: "start run" })).toBeDisabled();
+  });
+
+  it("shows a row per model and level in the verdict, the scores, the levels and the speed", async () => {
+    mockApi({ runs: [makeLevelsRun()] });
+    await renderPage(["6"]);
+    expect(screen.getByText("none, medium, high")).toBeInTheDocument();
+    const panel = (title: string) => within(screen.getByRole("heading", { name: title }).closest("section")!);
+    const rows = panel("Verdict").getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(4); // test-large at three levels, test-small once
+    expect(rows[0]).toHaveTextContent("none");
+    expect(rows[1]).toHaveTextContent("medium");
+    expect(rows[1]).toHaveTextContent("fits");
+    expect(rows[2]).toHaveTextContent("high");
+    expect(rows[2]).toHaveTextContent("does not fit");
+    expect(
+      panel("Scores")
+        .getAllByRole("columnheader")
+        .map((h) => h.textContent),
+    ).toEqual(["category", "test-large · none", "test-large · medium", "test-large · high", "test-small · none"]);
+    const high = panel("Levels")
+      .getAllByRole("row")
+      .find((r) => /test-large/.test(r.textContent ?? "") && /high/.test(r.textContent ?? ""))!;
+    expect(high).toHaveTextContent("60"); // score
+    expect(high).toHaveTextContent("25 %"); // pass rate
+    expect(high).toHaveTextContent("41,000"); // tokens out
+    expect(high).toHaveTextContent("120,500 chars"); // reasoning
+    expect(panel("Speed").getAllByRole("row")).toHaveLength(5);
+  });
+
+  it("says why a model was played at fewer levels than ticked", async () => {
+    mockApi({ runs: [makeLevelsRun()] });
+    await renderPage(["6"]);
+    expect(screen.getAllByText("Does not think: played once, at none.").length).toBeGreaterThan(0);
+  });
+
+  it("shows a run from before levels were recorded as one level 'as configured'", async () => {
+    const old = makeRun({ levels: null, models: [makeModel({ level: null })] });
+    mockApi({ runs: [old] });
+    await renderPage(["1"]);
+    expect(screen.getByText("as configured (not recorded)")).toBeInTheDocument();
+    expect(screen.getAllByText("as configured").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/· auto/)).not.toBeInTheDocument();
+  });
+
+  it("gives a model that has not started a row with a dash for its level", async () => {
+    mockApi({ runs: [makeRun({ models: [makeModel({ status: "queued", scores: null, speed: null, verdict: null })] })] });
+    await renderPage(["1"]);
+    const verdict = within(screen.getByRole("heading", { name: "Verdict" }).closest("section")!);
+    expect(verdict.getAllByRole("row")).toHaveLength(2);
+    expect(screen.queryByRole("heading", { name: "Levels" })).not.toBeInTheDocument();
+  });
+
+  it("shows the scenarios of a model under the level they were played at, with how each answer ended", async () => {
+    mockApi({ runs: [makeLevelsRun()] });
+    server.use(http.get("/api/benchmarks/models/:id", () => HttpResponse.json(makeLevelsDetail())));
+    await renderPage(["6", "61"]);
+    await screen.findByRole("heading", { name: "test-large" });
+    expect(screen.getByRole("region", { name: "played at none" })).toBeInTheDocument();
+    const user = userEvent.setup();
+    const high = within(screen.getByRole("region", { name: "played at high" }));
+    await user.click(high.getByText("Looks at the disk usage"));
+    expect(high.getByText("The answer was cut off by the output limit.")).toBeInTheDocument();
+    expect(high.getByText(/8,192 tokens out · 90,000 chars of reasoning/)).toBeInTheDocument();
+  });
+
+  it("names an empty answer, and shows the invalid replies of a level", async () => {
+    const detail = makeLevelsDetail();
+    detail.scenarios[0].answer_issue = "empty";
+    detail.levels[0] = makeLevel({ ...detail.levels[0], invalid: 2 });
+    mockApi({ runs: [makeLevelsRun()] });
+    server.use(http.get("/api/benchmarks/models/:id", () => HttpResponse.json(detail)));
+    await renderPage(["6", "61"]);
+    await screen.findByRole("heading", { name: "test-large" });
+    const none = within(screen.getByRole("region", { name: "played at none" }));
+    await userEvent.setup().click(none.getByText("Looks at the disk usage"));
+    expect(none.getByText("The model answered with nothing.")).toBeInTheDocument();
+    expect(screen.getByText("none: 2 replies could not be used and counted as wrong.")).toBeInTheDocument();
   });
 });

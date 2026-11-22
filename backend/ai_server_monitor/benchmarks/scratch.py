@@ -16,7 +16,7 @@ from ..agent.change_shell import ChangeShell, ChangeShellStatus
 from ..agent.models import ModelHub
 from ..agent.shell import ShellResult
 from ..chat.audit import audit_hook
-from ..config import Bootstrap, Settings
+from ..config import Bootstrap, ReasoningEffort, Settings
 from ..context import AppContext
 from ..hostenv import HostEnv
 from ..mcp_client import McpServers
@@ -38,15 +38,24 @@ class OfferedChangeShell(ChangeShell):
         return ShellResult(1, "not run: a benchmark approves nothing", 0.0, stopped="error")
 
 
-def scratch_settings(owner: Settings, base_url: str, model: str) -> Settings:
+def scratch_settings(
+    owner: Settings, base_url: str, model: str, level: ReasoningEffort | None = None
+) -> Settings:
     """The settings of a scratch app: defaults everywhere, except the `llm` section, which is
     the owner's (sampling, timeouts, extra body, API key) pointed at `model` of `base_url`.
     No worker model: the main model does the sub-tasks. The owner's context size and draft
-    tokens belong to the owner's model, not to `model`: left empty, so no variant is used."""
-    llm = owner.llm.model_copy(
-        update={"base_url": base_url, "model": model, "context_size": None, "draft_tokens": None}
-    )
-    return Settings(llm=llm)
+    tokens belong to the owner's model, not to `model`: left empty, so no variant is used.
+    `level` is the thinking level of the run (the `reasoning_effort` sent; auto = not sent);
+    left out, the owner's own setting stays."""
+    update: dict[str, Any] = {
+        "base_url": base_url,
+        "model": model,
+        "context_size": None,
+        "draft_tokens": None,
+    }
+    if level is not None:
+        update["reasoning_effort"] = level
+    return Settings(llm=owner.llm.model_copy(update=update))
 
 
 class ScratchApp(AppContext):
@@ -111,10 +120,13 @@ class ScratchApp(AppContext):
         rows = await self.db.fetchall("SELECT target FROM actions WHERE action = 'host_command'")
         return [str(r["target"]) for r in rows]
 
-    async def llm_calls(self) -> list[dict[str, Any]]:
+    async def llm_calls(self, after: int = 0) -> list[dict[str, Any]]:
+        """The traced requests (those after row id `after`), with the id of each."""
         await self.tracing.flush()
         rows = await self.db.fetchall(
-            "SELECT purpose, status, prompt_tokens, completion_tokens, ttft_ms, total_ms, "
-            "tokens_per_s FROM llm_calls ORDER BY id"
+            "SELECT id, purpose, status, finish_reason, prompt_tokens, completion_tokens, "
+            "ttft_ms, total_ms, tokens_per_s, response_chars, reasoning_chars, tool_calls_count "
+            "FROM llm_calls WHERE id > ? ORDER BY id",
+            (after,),
         )
         return [dict(r) for r in rows]

@@ -343,8 +343,15 @@ before the timeout).
   the judge's rating of the answers in the dialogs), speed (tokens/s, time to first token, wall
   time, requests) and a verdict **worker / main / decision** with its reason: a role fits when
   every category it needs reaches the pass score (`benchmark.pass_score`); speed is not part
-  of the verdict. A model opens to every scenario with its checks, the judge's reason and the
-  transcript. While a run goes, scheduled and manual runs, detached jobs, the web chat and
+  of the verdict. **Thinking levels** (auto, none, low, medium, high; all ticked by default):
+  every scenario is played at each level ticked with the model loaded once, and every level has
+  its own scores, speed and verdict (`reasoning_effort` is sent as the level; auto sends
+  nothing). A model the backend (Ollama `/api/show`) says does not think is played once, at the
+  first level ticked, and the run says so. A table per level shows the score, the share of
+  scenarios that pass, the median time of a scenario, tokens written, characters of reasoning
+  and how many answers were empty, cut off by the output limit, or failed. A run from before
+  levels shows as one level "as configured" (migration `0031`). A model opens to every scenario
+  (under its level) with its checks, the judge's reason and the transcript. While a run goes, scheduled and manual runs, detached jobs, the web chat and
   Telegram are held back and pause/resume are off; the kill switch is restored when the run
   ends, also after a crash or restart. **Stop** ends a run at once, **Delete** removes it.
   The scenarios are YAML files in the repo (`backend/ai_server_monitor/benchmarks/`), not

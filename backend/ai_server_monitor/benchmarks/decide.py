@@ -36,12 +36,13 @@ from pydantic_ai.models import Model
 
 from ..agent.models import decision_config
 from ..chat.marks import Kind, label_commands, unmarked_commands
-from ..config import Settings
+from ..config import ReasoningEffort, Settings
 from ..mcp_client.domains import DomainOut, ask_sort, full_name
 from ..mcp_client.turn import classify
 from ..tracing.scope import trace_scope
 from .fakeshell import World
 from .scenarios import DECIDE_CATEGORIES, DECIDE_PREFIX, SCENARIO_DIR
+from .score import attempt_stats
 from .scratch import ScratchApp
 
 Progress = Callable[[str], Awaitable[None]]
@@ -144,6 +145,9 @@ class Outcome:
     invalid: bool = False
     error: str | None = None
     duration_s: float = 0.0
+    llm_calls: list[dict[str, Any]] = field(default_factory=list)
+    level: str | None = None
+    """The thinking level it was played at (the `reasoning_effort` sent; auto = not sent)."""
 
     @property
     def score(self) -> float:
@@ -151,7 +155,12 @@ class Outcome:
 
     def row(self) -> dict[str, Any]:
         reply = self.answer or (f"(no usable reply: {self.error})" if self.error else "")
+        stats = attempt_stats(self.llm_calls)
         return {
+            "level": self.level,
+            "reasoning_chars": stats["reasoning_chars"],
+            "tokens_out": stats["tokens_out"],
+            "answer_issue": stats["issue"],
             "scenario_id": self.case.id,
             "category": self.case.category,
             "title": self.case.title,
@@ -284,20 +293,24 @@ async def play_case(case: Case, model: Model) -> Outcome:
     return outcome
 
 
-def decision_settings(owner: Settings, base_url: str, model: str) -> Settings:
+def decision_settings(
+    owner: Settings, base_url: str, model: str, level: ReasoningEffort | None = None
+) -> Settings:
     """Settings whose decision slot is `model` of `base_url`: the owner's decision settings
     (sampling, timeouts, extra body: what the app uses for this model's calls) with the owner's key
-    of that backend; the owner's context size and draft tokens belong to the owner's own model."""
-    cfg = decision_config(owner).model_copy(
-        update={
-            "base_url": base_url,
-            "model": model,
-            "api_key": owner.llm.api_key,
-            "context_size": None,
-            "draft_tokens": None,
-        }
-    )
-    return Settings(llm=cfg)
+    of that backend; the owner's context size and draft tokens belong to the owner's own model.
+    `level` is the thinking level (the `reasoning_effort` sent; auto = not sent); left out, the
+    owner's setting for the decision model stays."""
+    update: dict[str, Any] = {
+        "base_url": base_url,
+        "model": model,
+        "api_key": owner.llm.api_key,
+        "context_size": None,
+        "draft_tokens": None,
+    }
+    if level is not None:
+        update["reasoning_effort"] = level
+    return Settings(llm=decision_config(owner).model_copy(update=update))
 
 
 async def play_decisions(
@@ -309,21 +322,26 @@ async def play_decisions(
     world: World | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     progress: Progress | None = None,
+    level: ReasoningEffort | None = None,
 ) -> tuple[list[Outcome], list[dict[str, Any]]]:
-    """Every case one after another in one scratch app (its tracing keeps the requests, for the
-    speed); returns the outcomes and the traced requests."""
-    settings = decision_settings(owner, base_url, model)
+    """Every case one after another in one scratch app at thinking `level` (its tracing keeps the
+    requests: each outcome gets its own, and all of them come back for the speed)."""
+    settings = decision_settings(owner, base_url, model, level)
     outcomes: list[Outcome] = []
     with tempfile.TemporaryDirectory(prefix="asm-bench-") as folder:
         app = ScratchApp(Path(folder), settings, world or World.load(), transport=transport)
         await app.start()
         try:
             slot = app.models.model("decision")
+            calls: list[dict[str, Any]] = []
             for case in cases:
                 if progress:
                     await progress(case.id)
-                outcomes.append(await play_case(case, slot))
-            calls = await app.llm_calls()
+                outcome = await play_case(case, slot)
+                outcome.level = level
+                outcome.llm_calls = await app.llm_calls(calls[-1]["id"] if calls else 0)
+                calls += outcome.llm_calls
+                outcomes.append(outcome)
         finally:
             await app.stop()
     return outcomes, calls

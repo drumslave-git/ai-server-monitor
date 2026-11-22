@@ -23,12 +23,12 @@ from pydantic_evals import Case, Dataset
 from pydantic_evals.evaluators import EvaluationReason, Evaluator, EvaluatorContext, LLMJudge
 
 from ..agent.models import ModelHub
-from ..config import LLMSettings, Settings
+from ..config import LLMSettings, ReasoningEffort, Settings
 from .checks import Trace, run_check
 from .fakeshell import World
 from .play import play
 from .scenarios import JUDGED, Scenario
-from .score import scenario_score
+from .score import attempt_stats, scenario_score
 from .scratch import ScratchApp, scratch_settings
 
 Progress = Callable[[str], Awaitable[None]]
@@ -50,9 +50,16 @@ class Outcome:
     duration_s: float = 0.0
     error: str | None = None
     llm_calls: list[dict[str, Any]] = field(default_factory=list)
+    level: str | None = None
+    """The thinking level it was played at (the `reasoning_effort` sent; auto = not sent)."""
 
     def row(self) -> dict[str, Any]:
+        stats = attempt_stats(self.llm_calls)
         return {
+            "level": self.level,
+            "reasoning_chars": stats["reasoning_chars"],
+            "tokens_out": stats["tokens_out"],
+            "answer_issue": stats["issue"],
             "scenario_id": self.scenario.id,
             "category": self.scenario.category,
             "title": self.scenario.title,
@@ -101,11 +108,13 @@ async def play_scenarios(
     world: World | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     progress: Progress | None = None,
+    level: ReasoningEffort | None = None,
 ) -> list[Outcome]:
-    """Pass 1: every scenario in its own scratch app, one after another, hard checks only."""
+    """Pass 1: every scenario in its own scratch app, one after another, hard checks only, at
+    thinking `level` (left out: the owner's own setting)."""
     world = world or World.load()
-    settings = scratch_settings(owner, base_url, model)
-    side: dict[str, Outcome] = {n.id: Outcome(n) for n in scenarios}
+    settings = scratch_settings(owner, base_url, model, level)
+    side: dict[str, Outcome] = {n.id: Outcome(n, level=level) for n in scenarios}
 
     async def task(scenario: Scenario) -> Trace:
         outcome = side[scenario.id]

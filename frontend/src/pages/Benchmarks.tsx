@@ -88,6 +88,20 @@ function ModelStatus({ model }: { model: ModelRun }) {
 
 const numberOrDash = (n: number | null | undefined, unit: string, digits = 0) => (n === null || n === undefined ? "—" : `${n.toFixed(digits)} ${unit}`);
 
+type LevelRun = Schemas["LevelRun"];
+type Level = Setup["levels"][number];
+
+/** A level has no name in a run from before levels were recorded: it was played as configured then. */
+const levelLabel = (level: LevelRun["level"]) => level ?? "as configured";
+
+/** One row of a per-model table: a model at one of its levels (a model that has none yet gets one row with no level). */
+type Row = { model: ModelRun; level: LevelRun | null; first: boolean };
+const rowsOf = (models: ModelRun[]): Row[] =>
+  models.flatMap((model): Row[] => (model.levels.length === 0 ? [{ model, level: null, first: true }] : model.levels.map((level, i) => ({ model, level, first: i === 0 }))));
+const rowKey = (r: Row) => `${r.model.id}-${r.level?.id ?? 0}`;
+
+const count = (n: number) => n.toLocaleString("en-US");
+
 export function BenchmarksPage({ params }: { params: string[] }) {
   const [rawRun, rawModel] = params;
   const creating = rawRun === "new";
@@ -167,6 +181,7 @@ export function BenchmarksPage({ params }: { params: string[] }) {
 function NewRun({ setup }: { setup: Setup }) {
   const backends = usePoll(() => api.get<BackendList>("/api/benchmarks/backends"), 300_000);
   const [picked, setPicked] = useState<Pick[]>([]);
+  const [levels, setLevels] = useState<Level[]>(setup.levels);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const noJudge = setup.judge_model === "";
@@ -177,12 +192,14 @@ function NewRun({ setup }: { setup: Setup }) {
   const has = (p: Pick) => picked.some((x) => same(x, p));
   const toggle = (p: Pick, on: boolean) => setPicked(on ? [...picked, p] : picked.filter((x) => !same(x, p)));
   const play = (p: Pick, role: Played) => setPicked(picked.map((x) => (same(x, p) ? { ...x, role } : x)));
+  // the ticked levels stay in the order the page lists them, whatever order they were ticked in
+  const tick = (level: Level, on: boolean) => setLevels(setup.levels.filter((l) => (l === level ? on : levels.includes(l))));
 
   const start = async () => {
     setBusy(true);
     setError(null);
     try {
-      const run = await api.post<RunT>("/api/benchmarks/runs", { models: picked });
+      const run = await api.post<RunT>("/api/benchmarks/runs", { models: picked, levels });
       location.hash = runHref(run.id);
     } catch (e) {
       setError(errorText(e));
@@ -201,7 +218,7 @@ function NewRun({ setup }: { setup: Setup }) {
       }}
       foot={
         <SaveBar>
-          <Button variant="primary" icon="run" type="submit" disabled={busy || needsJudge || running || picked.length === 0}>
+          <Button variant="primary" icon="run" type="submit" disabled={busy || needsJudge || running || picked.length === 0 || levels.length === 0}>
             start run
           </Button>
           {picked.length > 0 && <Meta>{picked.length === 1 ? "1 model" : `${picked.length} models`}</Meta>}
@@ -251,6 +268,15 @@ function NewRun({ setup }: { setup: Setup }) {
             </Stack>
           </Labeled>
         )}
+        <Field label="Thinking levels" group>
+          {setup.levels.map((l) => (
+            <Checkbox key={l} label={l} checked={levels.includes(l)} onChange={(on) => tick(l, on)} />
+          ))}
+          <Meta block>
+            Every scenario is played at each level ticked, the model stays loaded for all of them. auto sends no reasoning effort; the others send it as
+            that. A model that does not think is played once, at the first level ticked. Each level gets its own scores, speed and verdict.
+          </Meta>
+        </Field>
         {error && <ErrorText>{error}</ErrorText>}
         <Fold title="How a model is rated">
           <Stack gap={2}>
@@ -338,6 +364,7 @@ function RunView({ run, setup, now, onChanged }: { run: RunT; setup: Setup; now:
             items={[
               ["judge", run.judge || "—"],
               ["pass score", `${run.pass_score} of 100`],
+              ["thinking levels", run.levels ? run.levels.join(", ") : "as configured (not recorded)"],
               ["models", decision.length === 0 ? String(chat.length) : `${chat.length} chat, ${decision.length} decision`],
             ]}
           />
@@ -347,19 +374,20 @@ function RunView({ run, setup, now, onChanged }: { run: RunT; setup: Setup; now:
       </Panel>
       {chat.length > 0 && (
         <Panel title="Verdict" meta="can this model do the job?">
-          <Table stack head={["model", "status", "worker", "main", "decision"]}>
+          <Table stack head={["model", "status", "level", "worker", "main", "decision"]}>
             <tbody>
-              {chat.map((m) => (
-                <Tr key={m.id}>
+              {rowsOf(chat).map((r) => (
+                <Tr key={rowKey(r)}>
                   <Td fill>
-                    <ModelCell run={run} model={m} />
+                    <ModelCell run={run} row={r} />
                   </Td>
                   <Td nowrap minWidth="7rem">
-                    <ModelStatus model={m} />
+                    <ModelStatus model={r.model} />
                   </Td>
+                  <Td nowrap>{r.level ? levelLabel(r.level.level) : "—"}</Td>
                   {(["worker", "main", "decision"] as const).map((role) => (
                     <Td key={role} wrap minWidth="12rem">
-                      <Fit fit={m.verdict?.[role]} />
+                      <Fit fit={r.level?.verdict?.[role]} />
                     </Td>
                   ))}
                 </Tr>
@@ -370,21 +398,22 @@ function RunView({ run, setup, now, onChanged }: { run: RunT; setup: Setup; now:
       )}
       {decision.length > 0 && (
         <Panel title="Decision models" meta="do they make the small calls right?">
-          <Table stack head={["model", "status", "decision model", "invalid replies"]}>
+          <Table stack head={["model", "status", "level", "decision model", "invalid replies"]}>
             <tbody>
-              {decision.map((m) => (
-                <Tr key={m.id}>
+              {rowsOf(decision).map((r) => (
+                <Tr key={rowKey(r)}>
                   <Td fill>
-                    <ModelCell run={run} model={m} />
+                    <ModelCell run={run} row={r} />
                   </Td>
                   <Td nowrap minWidth="7rem">
-                    <ModelStatus model={m} />
+                    <ModelStatus model={r.model} />
                   </Td>
+                  <Td nowrap>{r.level ? levelLabel(r.level.level) : "—"}</Td>
                   <Td wrap minWidth="12rem">
-                    <Fit fit={m.verdict?.decision_model} />
+                    <Fit fit={r.level?.verdict?.decision_model} />
                   </Td>
                   <Td nowrap minWidth="5rem">
-                    {m.invalid ?? "—"}
+                    {r.level?.invalid ?? "—"}
                   </Td>
                 </Tr>
               ))}
@@ -394,17 +423,23 @@ function RunView({ run, setup, now, onChanged }: { run: RunT; setup: Setup; now:
       )}
       <Scores title="Scores" run={run} models={chat} setup={setup} />
       <Scores title="Decision scores" run={run} models={decision} setup={setup} />
-      {run.models.some((m) => m.speed) && (
+      {run.models.some((m) => m.levels.some((l) => l.summary)) && (
+        <Panel title="Levels" meta="what each thinking level did, over its scenarios">
+          <LevelTable run={run} models={run.models} />
+        </Panel>
+      )}
+      {run.models.some((m) => m.levels.some((l) => l.speed)) && (
         <Panel title="Speed" meta="measured on the model’s own requests">
-          <Table head={["model", "tokens/s", "first token", "wall time", "requests"]} minWidth="30rem">
+          <Table head={["model", "level", "tokens/s", "first token", "wall time", "requests"]} minWidth="34rem">
             <tbody>
-              {run.models.map((m) => (
-                <Tr key={m.id}>
-                  <Td nowrap>{m.model}</Td>
-                  <Td nowrap>{numberOrDash(m.speed?.tokens_per_s, "tok/s", 1)}</Td>
-                  <Td nowrap>{numberOrDash(m.speed?.ttft_ms, "ms")}</Td>
-                  <Td nowrap>{m.speed ? seconds(m.speed.wall_s) : "—"}</Td>
-                  <Td nowrap>{m.speed?.requests ?? "—"}</Td>
+              {rowsOf(run.models).map((r) => (
+                <Tr key={rowKey(r)}>
+                  <Td nowrap>{r.model.model}</Td>
+                  <Td nowrap>{r.level ? levelLabel(r.level.level) : "—"}</Td>
+                  <Td nowrap>{numberOrDash(r.level?.speed?.tokens_per_s, "tok/s", 1)}</Td>
+                  <Td nowrap>{numberOrDash(r.level?.speed?.ttft_ms, "ms")}</Td>
+                  <Td nowrap>{r.level?.speed ? seconds(r.level.speed.wall_s) : "—"}</Td>
+                  <Td nowrap>{r.level?.speed?.requests ?? "—"}</Td>
                 </Tr>
               ))}
             </tbody>
@@ -420,34 +455,73 @@ function RunView({ run, setup, now, onChanged }: { run: RunT; setup: Setup; now:
   );
 }
 
-/** A model in a verdict table: its name (a link to its scenarios), what it is doing now, why it failed. */
-function ModelCell({ run, model }: { run: RunT; model: ModelRun }) {
+/** A model in a verdict table: its name (a link to its scenarios); on its first row what it is doing now, why it failed,
+ *  why it was played at fewer levels than ticked. */
+function ModelCell({ run, row }: { run: RunT; row: Row }) {
+  const { model } = row;
   return (
     <Stack gap={1}>
       <TitleLink href={runHref(run.id, model.id)} mono>
         {model.model}
       </TitleLink>
-      {model.phase && <Meta>{model.phase}</Meta>}
-      {model.error && <ErrorText>{model.error}</ErrorText>}
+      {row.first && model.phase && <Meta>{model.phase}</Meta>}
+      {row.first && model.levels_note && <Meta>{model.levels_note}</Meta>}
+      {row.first && model.error && <ErrorText>{model.error}</ErrorText>}
     </Stack>
   );
 }
 
-/** The score of every category the models played (0–100): green from the pass score up. */
+/** What each level of the models did over its scenarios: the score, how many scenarios pass, the median time of one,
+ *  the tokens written and characters of reasoning, and how many ended empty, were cut off by the output limit or failed. */
+function LevelTable({ run, models }: { run: RunT; models: ModelRun[] }) {
+  const several = models.length > 1; // the page of one model does not repeat its name on every row
+  return (
+    <Table
+      head={[...(several ? ["model"] : []), "level", "score", "pass rate", "median time", "tokens out", "reasoning", "empty", "cut off", "failed"]}
+      minWidth={several ? "52rem" : "44rem"}
+    >
+      <tbody>
+        {rowsOf(models).map((r) => {
+          const s = r.level?.summary;
+          return (
+            <Tr key={rowKey(r)}>
+              {several && <Td nowrap>{r.model.model}</Td>}
+              <Td nowrap>{r.level ? levelLabel(r.level.level) : "—"}</Td>
+              <Td nowrap tone={s?.score == null ? undefined : s.score >= run.pass_score ? "ok" : "crit"}>
+                {s?.score == null ? "—" : s.score.toFixed(0)}
+              </Td>
+              <Td nowrap>{numberOrDash(s?.pass_rate, "%")}</Td>
+              <Td nowrap>{s?.median_s == null ? "—" : seconds(s.median_s)}</Td>
+              <Td nowrap>{s ? count(s.tokens_out) : "—"}</Td>
+              <Td nowrap>{s ? `${count(s.reasoning_chars)} chars` : "—"}</Td>
+              <Td nowrap tone={s && s.empty > 0 ? "warn" : undefined}>{s ? s.empty : "—"}</Td>
+              <Td nowrap tone={s && s.limit > 0 ? "warn" : undefined}>{s ? s.limit : "—"}</Td>
+              <Td nowrap tone={s && s.failed > 0 ? "crit" : undefined}>{s ? s.failed : "—"}</Td>
+            </Tr>
+          );
+        })}
+      </tbody>
+    </Table>
+  );
+}
+
+/** The score of every category the models played at each level (0–100): green from the pass score up. */
 function Scores({ title, run, models, setup }: { title: string; run: RunT; models: ModelRun[]; setup: Setup }) {
-  const categories = setup.categories.filter((c) => models.some((m) => m.scores && c.id in m.scores));
+  const columns = rowsOf(models).filter((r) => r.level?.scores);
+  const categories = setup.categories.filter((c) => columns.some((r) => r.level?.scores && c.id in r.level.scores));
   if (categories.length === 0) return null;
+  const name = (r: Row) => (r.level?.level ? `${r.model.model} · ${r.level.level}` : r.model.model);
   return (
     <Panel title={title} meta={`0–100, the pass score is ${run.pass_score}`}>
-      <Table head={["category", ...models.map((m) => m.model)]} minWidth="30rem">
+      <Table head={["category", ...columns.map(name)]} minWidth="30rem">
         <tbody>
           {categories.map((c) => (
             <Tr key={c.id}>
               <Td nowrap>{c.label}</Td>
-              {models.map((m) => {
-                const score = m.scores?.[c.id];
+              {columns.map((r) => {
+                const score = r.level?.scores?.[c.id];
                 return (
-                  <Td key={m.id} nowrap minWidth="5rem" tone={score === undefined ? undefined : score >= run.pass_score ? "ok" : "crit"}>
+                  <Td key={rowKey(r)} nowrap minWidth="5rem" tone={score === undefined ? undefined : score >= run.pass_score ? "ok" : "crit"}>
                     {score === undefined ? "—" : score.toFixed(0)}
                   </Td>
                 );
@@ -481,6 +555,13 @@ function ModelView({ run, modelId, setup }: { run: RunT; modelId: number; setup:
   const m = detail.data;
   if (!m) return <Pane label="Model" bare>{detail.error ? <ErrorText>{detail.error}</ErrorText> : <Meta>Loading…</Meta>}</Pane>;
   const label = (id: string) => setup.categories.find((c) => c.id === id)?.label ?? id;
+  // the scenarios under the level they were played at, in the order of the model's levels
+  const groups: [LevelRun["level"], ModelDetail["scenarios"]][] = [];
+  for (const level of [...m.levels.map((l) => l.level), null]) {
+    if (groups.some(([g]) => g === level)) continue;
+    const scenarios = m.scenarios.filter((s) => (s.level ?? null) === level);
+    if (scenarios.length > 0) groups.push([level ?? null, scenarios]);
+  }
   return (
     <Pane
       label="Model"
@@ -494,40 +575,71 @@ function ModelView({ run, modelId, setup }: { run: RunT; modelId: number; setup:
             ["backend", m.base_url],
             ["played as", playedLabel(m.role)],
             ["status", <ModelStatus key="s" model={m} />],
-            ["speed", m.speed ? `${numberOrDash(m.speed.tokens_per_s, "tok/s", 1)} · first token ${numberOrDash(m.speed.ttft_ms, "ms")} · ${seconds(m.speed.wall_s)}` : "—"],
+            ["thinking levels", m.levels.length === 0 ? "—" : m.levels.map((l) => levelLabel(l.level)).join(", ")],
           ]}
         />
-        {m.role === "decision" && m.invalid !== null && m.invalid !== undefined && (
-          <Meta block>{`${m.invalid} ${m.invalid === 1 ? "reply" : "replies"} could not be used and counted as wrong.`}</Meta>
-        )}
+        {m.levels_note && <Meta block>{m.levels_note}</Meta>}
         {m.error && <ErrorText>{m.error}</ErrorText>}
+        {m.levels.some((l) => l.summary) && <LevelTable run={run} models={[m]} />}
+        {m.levels.map(
+          (l) =>
+            l.invalid !== null &&
+            l.invalid !== undefined && (
+              <Meta key={l.id} block>{`${m.levels.length > 1 ? `${levelLabel(l.level)}: ` : ""}${l.invalid} ${l.invalid === 1 ? "reply" : "replies"} could not be used and counted as wrong.`}</Meta>
+            ),
+        )}
         {m.scenarios.length === 0 && <Empty>{m.role === "decision" ? "No case has finished for this model." : "No scenario has finished for this model."}</Empty>}
       </Pad>
-      {m.scenarios.map((s) => (
-        <Fold key={s.id} title={s.title} tag={s.score.toFixed(0)} tagTone={s.score >= run.pass_score ? "ok" : "crit"}>
-          <Labeled label="category">
-            <Text>{label(s.category)}</Text>
-          </Labeled>
-          {s.error && <ErrorText>{s.error}</ErrorText>}
-          {s.checks.map((c, i) => (
-            <TestLine key={i} ok={c.passed}>
-              <Text>{c.label}</Text>
-              {c.detail && <Meta>{` ${c.detail}`}</Meta>}
-            </TestLine>
-          ))}
-          {s.judge && (
-            <Labeled label="judge">
-              <Text>{`${Math.round(s.judge.score * 100)} of 100 · ${s.judge.reason}`}</Text>
-            </Labeled>
+      {groups.map(([level, scenarios]) => (
+        <section key={level ?? "none"} aria-label={`played at ${levelLabel(level)}`}>
+          {groups.length > 1 && (
+            <Pad>
+              <Meta block>{`played at ${levelLabel(level)}`}</Meta>
+            </Pad>
           )}
-          <Labeled label="what happened">
-            <Code wrap maxHeight={320}>
-              {s.transcript}
-            </Code>
-          </Labeled>
-          <Meta>{seconds(s.duration_s)}</Meta>
-        </Fold>
+          {scenarios.map((s) => (
+            <ScenarioFold key={s.id} run={run} s={s} category={label(s.category)} />
+          ))}
+        </section>
       ))}
     </Pane>
+  );
+}
+
+/** One scenario of a model at one level: its checks, the judge's rating, how the answer ended and what happened. */
+function ScenarioFold({ run, s, category }: { run: RunT; s: ModelDetail["scenarios"][number]; category: string }) {
+  return (
+    <Fold title={s.title} tag={s.score.toFixed(0)} tagTone={s.score >= run.pass_score ? "ok" : "crit"}>
+      <Labeled label="category">
+        <Text>{category}</Text>
+      </Labeled>
+      {s.error && <ErrorText>{s.error}</ErrorText>}
+      {s.checks.map((c, i) => (
+        <TestLine key={i} ok={c.passed}>
+          <Text>{c.label}</Text>
+          {c.detail && <Meta>{` ${c.detail}`}</Meta>}
+        </TestLine>
+      ))}
+      {s.judge && (
+        <Labeled label="judge">
+          <Text>{`${Math.round(s.judge.score * 100)} of 100 · ${s.judge.reason}`}</Text>
+        </Labeled>
+      )}
+      {s.answer_issue && <ErrorText>{s.answer_issue === "limit" ? "The answer was cut off by the output limit." : "The model answered with nothing."}</ErrorText>}
+      <Labeled label="what happened">
+        <Code wrap maxHeight={320}>
+          {s.transcript}
+        </Code>
+      </Labeled>
+      <Meta>
+        {[
+          seconds(s.duration_s),
+          s.tokens_out == null ? null : `${count(s.tokens_out)} tokens out`,
+          s.reasoning_chars == null ? null : `${count(s.reasoning_chars)} chars of reasoning`,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      </Meta>
+    </Fold>
   );
 }

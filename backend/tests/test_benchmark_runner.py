@@ -19,7 +19,9 @@ from ai_server_monitor.benchmarks.runner import (
 from ai_server_monitor.benchmarks.scenarios import Scenario
 from ai_server_monitor.benchmarks.score import (
     ROLES,
+    attempt_stats,
     category_scores,
+    level_summary,
     scenario_score,
     speed,
     verdict,
@@ -65,6 +67,47 @@ def test_a_role_with_no_scenarios_is_not_rated() -> None:
     assert got["worker"]["fits"] is None and "not rated" in got["worker"]["reason"]
 
 
+def test_an_attempt_counts_reasoning_tokens_and_says_when_it_ended_badly() -> None:
+    ok = {"status": "ok", "finish_reason": "stop", "response_chars": 5, "completion_tokens": 10}
+    think = {**ok, "reasoning_chars": 300, "completion_tokens": 90}
+    assert attempt_stats([ok, think]) == {"reasoning_chars": 300, "tokens_out": 100, "issue": None}
+    cut = {**ok, "finish_reason": "length"}
+    assert attempt_stats([ok, cut])["issue"] == "limit"
+    silent = {"status": "ok", "finish_reason": "stop", "response_chars": 0, "completion_tokens": 50}
+    assert attempt_stats([silent])["issue"] == "empty"
+    # a reply that is only a tool call is not empty; the title request has its own effort
+    call_only = {**silent, "tool_calls_count": 1}
+    title = {**silent, "purpose": "chat_title", "reasoning_chars": 999}
+    assert attempt_stats([call_only, title]) == {
+        "reasoning_chars": 0,
+        "tokens_out": 50,
+        "issue": None,
+    }
+    assert attempt_stats([]) == {"reasoning_chars": 0, "tokens_out": 0, "issue": None}
+
+
+def test_a_level_at_a_glance() -> None:
+    rows = [
+        {"score": 100.0, "duration_s": 2.0, "tokens_out": 10, "reasoning_chars": 0},
+        {"score": 60.0, "duration_s": 6.0, "tokens_out": 20, "reasoning_chars": 50},
+        {"score": 80.0, "duration_s": 4.0, "answer_issue": "empty", "error": "boom"},
+        {"score": 0.0, "duration_s": 9.0, "answer_issue": "limit"},
+    ]
+    got = level_summary(rows, 80)
+    assert got == {
+        "score": 60.0,
+        "pass_rate": 50.0,  # 100 and 80 reach 80
+        "median_s": 5.0,
+        "tokens_out": 30,
+        "reasoning_chars": 50,
+        "empty": 1,
+        "limit": 1,
+        "failed": 1,
+    }
+    nothing = level_summary([], 80)
+    assert nothing["score"] is None and nothing["pass_rate"] is None and nothing["median_s"] is None
+
+
 def test_speed_counts_only_the_time_spent_writing() -> None:
     calls = [
         {"status": "ok", "ttft_ms": 500, "total_ms": 2500, "completion_tokens": 100},
@@ -96,42 +139,69 @@ async def store(tmp_path: Any) -> AsyncIterator[BenchmarkStore]:
 
 async def test_a_run_keeps_its_models_and_scenarios(store: BenchmarkStore) -> None:
     run_id = await store.create_run(
-        [("http://a/v1", "m1"), ("http://a/v1", "m2")], judge="j", pass_score=80
+        [("http://a/v1", "m1"), ("http://a/v1", "m2")],
+        judge="j",
+        pass_score=80,
+        levels=["auto", "high"],
     )
     run = await store.run(run_id)
     assert run and run["status"] == "running" and run["judge"] == "j"
+    assert run["levels"] == ["auto", "high"]
     assert [(m["position"], m["model"], m["status"]) for m in run["models"]] == [
         (1, "m1", "queued"),
         (2, "m2", "queued"),
     ]
     first = run["models"][0]["id"]
-    await store.set_model(
-        first, status="done", scores={"topic": 90.0}, verdict={"main": {"fits": True}}
+    await store.set_model(first, status="done", levels_note="played once")
+    auto = await store.add_level(first, 1, "auto")
+    high = await store.add_level(first, 2, "high")
+    await store.set_level(auto, scores={"topic": 90.0}, verdict={"main": {"fits": True}})
+    await store.set_level(high, scores={"topic": 10.0}, invalid=2, summary={"score": 10.0})
+    for level in ("auto", "high"):
+        await store.add_scenario(
+            first,
+            {
+                "scenario_id": "s",
+                "category": "topic",
+                "title": "T",
+                "score": 90.0,
+                "checks": [{"label": "ran: df", "passed": True, "detail": ""}],
+                "judge": None,
+                "transcript": "x",
+                "level": level,
+                "reasoning_chars": 40,
+                "tokens_out": 12,
+                "answer_issue": "empty" if level == "high" else None,
+            },
+        )
+    # the same scenario played at two levels is two rows; an update reaches only its level
+    await store.update_scenario(
+        first, "s", "auto", score=50.0, judge={"score": 0.5, "reason": "meh"}
     )
-    await store.add_scenario(
-        first,
-        {
-            "scenario_id": "s",
-            "category": "topic",
-            "title": "T",
-            "score": 90.0,
-            "checks": [{"label": "ran: df", "passed": True, "detail": ""}],
-            "judge": None,
-            "transcript": "x",
-        },
-    )
-    await store.update_scenario(first, "s", score=50.0, judge={"score": 0.5, "reason": "meh"})
     shown = await store.model(first)
-    assert shown and shown["scores"] == {"topic": 90.0} and shown["verdict"]["main"]["fits"]
-    scenario = shown["scenarios"][0]
+    assert shown and shown["levels_note"] == "played once"
+    first_level, second_level = shown["levels"]
+    assert first_level["level"] == "auto" and first_level["scores"] == {"topic": 90.0}
+    assert first_level["verdict"]["main"]["fits"] and first_level["summary"] is None
+    assert second_level["level"] == "high" and second_level["invalid"] == 2
+    assert second_level["summary"] == {"score": 10.0}
+    by_level = {s["level"]: s for s in shown["scenarios"]}
+    scenario = by_level["auto"]
     assert scenario["score"] == 50.0 and scenario["judge"]["reason"] == "meh"
-    assert scenario["checks"][0]["passed"] is True
+    assert scenario["checks"][0]["passed"] is True and scenario["reasoning_chars"] == 40
+    assert by_level["high"]["score"] == 90.0 and by_level["high"]["answer_issue"] == "empty"
+    rows = await store.scenario_rows(first, "high")
+    assert [r["level"] for r in rows] == ["high"]
+    listed = await store.runs()
+    assert [lv["level"] for lv in listed[0]["models"][0]["levels"]] == ["auto", "high"]
     assert await store.model(9999) is None and await store.run(9999) is None
     assert [r["id"] for r in await store.runs()] == [run_id]
 
 
 async def test_an_interrupted_run_marks_what_was_unfinished(store: BenchmarkStore) -> None:
-    run_id = await store.create_run([("u", "done"), ("u", "left")], judge="j", pass_score=80)
+    run_id = await store.create_run(
+        [("u", "done"), ("u", "left")], judge="j", pass_score=80, levels=["auto"]
+    )
     models = (await store.run(run_id) or {})["models"]
     await store.set_model(models[0]["id"], status="done")
     await store.mark_interrupted(run_id)
@@ -141,8 +211,9 @@ async def test_an_interrupted_run_marks_what_was_unfinished(store: BenchmarkStor
 
 
 async def test_deleting_a_run_takes_its_models_and_scenarios(store: BenchmarkStore) -> None:
-    run_id = await store.create_run([("u", "m")], judge="j", pass_score=80)
+    run_id = await store.create_run([("u", "m")], judge="j", pass_score=80, levels=["auto"])
     model_id = (await store.run(run_id) or {})["models"][0]["id"]
+    await store.add_level(model_id, 1, "auto")
     await store.add_scenario(
         model_id,
         {"scenario_id": "s", "category": "topic", "title": "T", "score": 1.0, "checks": []},
@@ -152,6 +223,7 @@ async def test_deleting_a_run_takes_its_models_and_scenarios(store: BenchmarkSto
     assert await store.model(model_id) is None
     rows = await store.db.fetchall("SELECT id FROM benchmark_scenarios")
     assert rows == []
+    assert await store.db.fetchall("SELECT id FROM benchmark_levels") == []
 
 
 # --------------------------------------------------------------------------- unload
