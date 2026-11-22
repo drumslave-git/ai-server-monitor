@@ -6,7 +6,7 @@ import os
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import httpx
 from fastapi import Body, FastAPI, HTTPException, Query, Request
@@ -19,10 +19,12 @@ from .actions.api import router as actions_router
 from .agent.models import Profile, decision_config, worker_config
 from .benchmarks.api import router as benchmarks_router
 from .benchmarks.lock import BenchmarkRunning
+from .benchmarks.runner import judge_config
 from .benchmarks.service import BenchmarkService
 from .chat.api import router as chat_router
 from .chat.engine import change_shell_offered
 from .config import (
+    BenchmarkSettings,
     Bootstrap,
     DecisionLLMSettings,
     LLMSettings,
@@ -80,6 +82,8 @@ def get_ctx(request: Request) -> AppContext:
 
 MODEL_SECTIONS: dict[Profile, str] = {"main": "llm", "worker": "worker", "decision": "decision"}
 """The settings section of each model profile."""
+TestProfile = Literal["main", "worker", "decision", "judge"]
+"""What the Test connection button can test: the three models, and the benchmark judge."""
 NO_OWN_MODEL = {
     "worker": "No worker model set: sub-tasks use the main model.",
     "decision": "No decision model set: the worker model makes these calls.",
@@ -303,15 +307,19 @@ def create_app(
 
     @app.post("/api/settings/test-llm")
     async def test_llm(
-        request: Request, body: JsonBody, profile: Profile = "main"
+        request: Request, body: JsonBody, profile: TestProfile = "main"
     ) -> dict[str, Any]:
         """Try the given (possibly unsaved) model settings: endpoint reachable, model listed,
         one native tool-call round trip, one structured answer (the decision model: only the
         structured answer, which is all it is asked for).
         `profile=worker` tests the worker model as the agents would use it (endpoint and key
         of the main model when its own base URL is empty); `profile=decision` the decision
-        model (endpoint and key of the worker model when its own base URL is empty)."""
+        model (endpoint and key of the worker model when its own base URL is empty);
+        `profile=judge` the benchmark judge (body: its base URL, key and model; the main
+        model's URL and key where they are empty), which makes only structured answers."""
         ctx = get_ctx(request)
+        if profile == "judge":
+            return await _test_judge(ctx, body)
         stored = getattr(ctx.settings, MODEL_SECTIONS[profile])
         current = stored.model_dump(mode="json", context={"reveal_secrets": True})
         try:
@@ -325,6 +333,21 @@ def create_app(
         if not cfg.configured:
             return {"ok": False, "error": "Set the base URL and model first."}
         return await check_model(cfg, ctx, profile=profile, transport=llm_transport)
+
+    async def _test_judge(ctx: AppContext, body: Any) -> dict[str, Any]:
+        stored = ctx.settings.benchmark
+        current = stored.model_dump(mode="json", context={"reveal_secrets": True})
+        try:
+            bench = BenchmarkSettings.model_validate(merge_secrets(body, current))
+        except ValidationError as exc:
+            raise _validation_error(exc) from exc
+        if not bench.judge_model.strip():
+            return {"ok": False, "error": "No judge model set: a benchmark cannot start."}
+        cfg = judge_config(ctx.settings.model_copy(update={"benchmark": bench}))
+        if not cfg.configured:
+            return {"ok": False, "error": "Set the base URL and model first."}
+        # the judge only gives structured ratings: the decision model's test (no tool call)
+        return await check_model(cfg, ctx, profile="decision", transport=llm_transport)
 
     @app.post("/api/settings/llm-model-info")
     async def llm_model_info(

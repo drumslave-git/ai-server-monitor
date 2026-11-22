@@ -1162,7 +1162,9 @@ export interface paths {
          *     structured answer, which is all it is asked for).
          *     `profile=worker` tests the worker model as the agents would use it (endpoint and key
          *     of the main model when its own base URL is empty); `profile=decision` the decision
-         *     model (endpoint and key of the worker model when its own base URL is empty).
+         *     model (endpoint and key of the worker model when its own base URL is empty);
+         *     `profile=judge` the benchmark judge (body: its base URL, key and model; the main
+         *     model's URL and key where they are empty), which makes only structured answers.
          */
         post: operations["test_llm_api_settings_test_llm_post"];
         delete?: never;
@@ -5670,7 +5672,7 @@ export interface operations {
     test_llm_api_settings_test_llm_post: {
         parameters: {
             query?: {
-                profile?: "main" | "worker" | "decision";
+                profile?: "main" | "worker" | "decision" | "judge";
             };
             header?: never;
             path?: never;

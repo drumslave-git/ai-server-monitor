@@ -149,6 +149,16 @@ const GROUPS: Record<string, FieldGroup[]> = {
     { title: "Runs", fields: ["max_concurrent_runs"] },
     { title: "Advanced", fields: ["max_steps"] },
   ],
+  // the judge is a model too: its test sits under its fields (see BenchmarkForm)
+  benchmark: [
+    {
+      title: "Judge",
+      fields: ["judge_base_url", "judge_api_key", "judge_model"],
+      test: true,
+      notes: ["Test connection checks the endpoint and model, then runs one structured answer with the values above (saved or not)."],
+    },
+    { title: "Fit", fields: ["pass_score"] },
+  ],
   logs: [
     { title: "Recording", fields: ["llm_trace", "store_bodies", "keep_app_log"] },
     { title: "Retention", fields: ["retention", "max_total_mb"] },
@@ -199,6 +209,20 @@ function ModelForm({ profile, schema, value, onChange, ctx, onModels }: {
       <ObjectFields schema={schema} value={value} onChange={onChange} path={section} ctx={form} slots={{ test }} />
     </>
   );
+}
+
+/** The Benchmarks form: the judge is a model, so its connection has the Test connection of a model (the judge's URL and
+    key, or the main model's where they are empty), and the models the endpoint lists suggest the Judge model field. */
+function BenchmarkForm({ schema, value, onChange, ctx, onModels }: {
+  schema: JsonSchema;
+  value: JsonObject;
+  onChange: (v: Json) => void;
+  ctx: FormContext;
+  onModels: (m: string[]) => void;
+}) {
+  const judge = { judge_base_url: value.judge_base_url ?? "", judge_api_key: value.judge_api_key ?? "", judge_model: value.judge_model ?? "" };
+  const test = useLlmTest("judge", judge, onModels);
+  return <ObjectFields schema={schema} value={value} onChange={onChange} path="benchmark" ctx={ctx} slots={{ test }} />;
 }
 
 export function SettingsPage() {
@@ -290,7 +314,7 @@ export function SettingsPage() {
   const ctx: FormContext = {
     defs,
     errors,
-    suggestions: { "llm.model": models, "worker.model": models, "decision.model": models },
+    suggestions: { "llm.model": models, "worker.model": models, "decision.model": models, "benchmark.judge_model": models },
     groups: GROUPS,
     focusEntry,
     // a server that signs in with OAuth has no bearer token (its headers stay: a server may want both)
@@ -392,6 +416,8 @@ export function SettingsPage() {
               ctx={ctx}
               onModels={setModels}
             />
+          ) : section === "benchmark" ? (
+            <BenchmarkForm key={section} schema={sectionSchema} value={values[section] as JsonObject} onChange={(v) => update(section, v)} ctx={ctx} onModels={setModels} />
           ) : (
             <ObjectFields schema={sectionSchema} value={values[section]} onChange={(v) => update(section, v)} path={section} ctx={ctx} />
           )}
@@ -404,7 +430,7 @@ export function SettingsPage() {
 /** The connection test of a model, for the Connection group: a "test connection" button, an ok / failed
     line, and a result that goes away as soon as the values it was run with are edited. It feeds the
     models the endpoint lists into the suggestions of the Model field. */
-function useLlmTest(profile: ModelProfile, llm: JsonObject, onModels: (m: string[]) => void): { actions: ReactNode; result: ReactNode } {
+function useLlmTest(profile: ModelProfile | "judge", llm: JsonObject, onModels: (m: string[]) => void): { actions: ReactNode; result: ReactNode } {
   type Line = { ok: boolean; text: string };
   const [result, setResult] = useState<(Line & { structured?: Line | null }) | null>(null);
   const [running, setRunning] = useState(false);

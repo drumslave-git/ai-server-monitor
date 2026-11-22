@@ -1,4 +1,4 @@
-// The connection tests sit under the fields they test (Settings → Main model, MCP servers, Outputs), in real Chromium
+// The connection tests sit under the fields they test (Settings → Main model, Benchmarks' judge, MCP servers, Outputs), in real Chromium
 // at the width of each project: the buttons and their result stay inside the Connection group (and the card), under
 // the last field, above the next group, and nothing pushes the page sideways.
 import { http, HttpResponse } from "msw";
@@ -52,6 +52,35 @@ test.describe("Settings, connection tests under their fields", () => {
     await expect(result).toBeVisible();
     await expectAbove(button, result);
     await expectInside(page, group, button);
+    await expectInside(page, group, result);
+    await expectNoSidewaysScroll(page);
+  });
+
+  test("judge: the test button and its result are in the Judge group, under the model field, above the Fit group", async ({ page, network }) => {
+    network.use(http.post("/api/settings/test-llm", () => HttpResponse.json({ ok: true, reply: "check-ab12cd", latency_s: 0.4, tool_call: false, structured_output: { ok: true, text: "Structured answer OK." } })));
+    await page.goto("/#/settings/benchmark");
+    const group = page.getByRole("region", { name: "Judge" });
+    const button = group.getByRole("button", { name: "test connection" });
+    await expect(button).toBeVisible();
+    await expectAbove(group.getByLabel(/^judge model/i), button);
+    await expectAbove(group, page.getByRole("region", { name: "Fit" }));
+    await button.click();
+    const result = group.getByText(/^Model replied/);
+    await expect(result).toBeVisible();
+    await expect(group.getByText("Structured answer OK.")).toBeVisible();
+    await expectAbove(button, result);
+    await expectInside(page, group, button);
+    await expectInside(page, group, result);
+    await expectNoSidewaysScroll(page);
+  });
+
+  test("judge: a failed test says so inside the Judge group", async ({ page, network }) => {
+    network.use(http.post("/api/settings/test-llm", () => HttpResponse.json({ ok: false, error: "The endpoint has no model named 'test-judge'." })));
+    await page.goto("/#/settings/benchmark");
+    const group = page.getByRole("region", { name: "Judge" });
+    await group.getByRole("button", { name: "test connection" }).click();
+    const result = group.getByText("The endpoint has no model named 'test-judge'.");
+    await expect(result).toBeVisible();
     await expectInside(page, group, result);
     await expectNoSidewaysScroll(page);
   });

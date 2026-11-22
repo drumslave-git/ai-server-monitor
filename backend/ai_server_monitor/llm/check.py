@@ -1,5 +1,6 @@
-"""The Settings "Test" button of the Main, Worker and Decision model sections: is the endpoint
-reachable, does it have the model, and does the model call a tool the way a real run needs it?
+"""The Settings "Test" button of the Main, Worker and Decision model sections and of the benchmark
+judge: is the endpoint reachable, does it have the model, and does the model call a tool the way
+a real run needs it?
 
 The tool-call part runs like a real run of that profile (`agent.runtime.run_agent`: streamed,
 the saved model settings, nothing forced): main = the chat's instructions and its own tools,
@@ -11,7 +12,8 @@ tools only the definitions are offered: they do nothing here.
 Then one small structured call the way the helper calls make it (domain classification, command
 marks, tool sorting: `agent.models.helper_output`), with the tested settings' "Structured
 output": the result's `structured_output` says whether it worked. The decision model makes only
-these calls, so its test is only this one (it fails when the structured answer fails)."""
+these calls, so its test is only this one (it fails when the structured answer fails); the judge
+only gives structured ratings, so it is tested the same way."""
 
 from __future__ import annotations
 

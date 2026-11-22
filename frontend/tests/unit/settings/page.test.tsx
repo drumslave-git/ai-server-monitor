@@ -1150,6 +1150,93 @@ describe("connection test of a model", () => {
   });
 });
 
+describe("connection test of the benchmark judge", () => {
+  const BENCHMARKS = "#/settings/benchmark";
+  const testButton = () => screen.getByRole("button", { name: "test connection" });
+  const judgeOpen = () => open(BENCHMARKS, "Benchmarks");
+  const judgeOk = { ...llmTestOk, tool_call: false, reply: "check-ab12cd" };
+
+  it("sits in the Judge group under its URL, key and model; the pass score is in a group of its own", async () => {
+    mockApi();
+    await judgeOpen();
+    const group = screen.getByRole("region", { name: "Judge" });
+    for (const name of ["judge base url", "judge api key", "judge model"]) {
+      expect(within(group).getByLabelText(new RegExp(`^${name}`, "i"), { selector: "input" })).toBeInTheDocument();
+    }
+    expect(within(group).getByRole("button", { name: "test connection" })).toBeInTheDocument();
+    expect(within(group).getByText(/Test connection checks the endpoint and model, then runs one structured answer/)).toBeInTheDocument();
+    const fit = screen.getByRole("region", { name: "Fit" });
+    expect(within(fit).getByLabelText(/^pass score/i)).toBeInTheDocument();
+    expect(within(fit).queryByRole("button", { name: /test/ })).not.toBeInTheDocument();
+  });
+
+  it("tests the judge with the values in the form (the key as the mask), and says what came back", async () => {
+    const api = mockApi((doc) => {
+      (doc.values.benchmark as JsonObject).judge_api_key = "********";
+    });
+    api.llmTest = judgeOk;
+    const { user } = await judgeOpen();
+    await user.type(field("judge model"), "-x"); // (unsaved values are tested)
+    await user.click(testButton());
+    expect(await screen.findByText("Model replied “check-ab12cd” in 0.42s.")).toBeInTheDocument();
+    expect(screen.getByText("Structured answer OK.")).toBeInTheDocument();
+    expect(api.tests).toHaveLength(1);
+    expect(api.tests[0].path).toBe("/api/settings/test-llm?profile=judge");
+    expect(api.tests[0].body).toEqual({ judge_base_url: "", judge_api_key: "********", judge_model: "test-judge-x" });
+  });
+
+  it("says failed with the error the test gives", async () => {
+    const api = mockApi();
+    api.llmTest = { ok: false, error: "The endpoint has no model named 'test-judge'." };
+    const { user } = await judgeOpen();
+    await user.click(testButton());
+    expect(await screen.findByText("The endpoint has no model named 'test-judge'.")).toBeInTheDocument();
+    expect(screen.getByText("failed")).toBeInTheDocument();
+  });
+
+  it("adds the models of the endpoint as suggestions for the Judge model field", async () => {
+    const api = mockApi();
+    api.llmTest = { ...judgeOk, models: ["alpha-7b", "beta-70b"] };
+    const { user } = await judgeOpen();
+    await user.click(testButton());
+    expect(await screen.findByText(/2 models available — suggestions added to the Model field\./)).toBeInTheDocument();
+    const list = field("judge model").getAttribute("list");
+    expect(list).toBeTruthy();
+    const options = Array.from(document.getElementById(list!)!.querySelectorAll("option")).map((o) => o.getAttribute("value"));
+    expect(options).toEqual(["alpha-7b", "beta-70b"]);
+  });
+
+  it("takes the result away when the judge's values are edited, not when the pass score is", async () => {
+    const api = mockApi();
+    api.llmTest = judgeOk;
+    const { user } = await judgeOpen();
+    await user.click(testButton());
+    await screen.findByText(/^Model replied/);
+    await user.clear(field("pass score"));
+    await user.type(field("pass score"), "70");
+    expect(screen.getByText(/^Model replied/)).toBeInTheDocument();
+    await user.type(field("judge base url"), "http://judge.test/v1");
+    expect(screen.queryByText(/^Model replied/)).not.toBeInTheDocument();
+    expect(off(testButton())).toBe(false);
+  });
+
+  it("shows testing… while it runs and takes only one test at a time", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const api = mockApi();
+    api.llmTest = async () => {
+      await gate;
+      return HttpResponse.json(judgeOk);
+    };
+    const { user } = await judgeOpen();
+    await user.click(testButton());
+    expect(off(await screen.findByRole("button", { name: "testing…" }))).toBe(true);
+    release();
+    await screen.findByText(/^Model replied/);
+    expect(api.tests).toHaveLength(1);
+  });
+});
+
 describe("other sections", () => {
   it("lists the MCP servers as cards, and a new server is saved with the others", async () => {
     const api = mockApi();
