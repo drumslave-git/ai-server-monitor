@@ -127,6 +127,10 @@ def test_a_run_plays_each_model_then_unloads_it_then_judges(bootstrap: Bootstrap
         # the lock is held while it runs
         assert client.get("/api/automation").json()["benchmark"]["run_id"] == run["id"]
         assert client.post("/api/chat", json={"message": "hi"}).status_code == 409
+        # the emergency stop is on for the whole run, held by the benchmark, and does not hold the
+        # run itself back (it plays in its own scratch apps)
+        stop = client.get("/api/emergency").json()
+        assert stop["active"] is True and stop["by"] == "benchmark"
         run = _finished(client, run["id"])
         assert run["status"] == "done" and run["finished_at"]
         a, b = run["models"]
@@ -156,6 +160,7 @@ def test_a_run_plays_each_model_then_unloads_it_then_judges(bootstrap: Bootstrap
         # the switch is back and everything works again
         after = client.get("/api/automation").json()
         assert after["paused"] is False and after["benchmark"]["active"] is False
+        assert after["emergency"] == {"active": False, "since": None, "by": None}
         assert client.get("/api/benchmarks/setup").json()["running_run_id"] is None
         # the page lists past runs and can delete one
         assert [r["id"] for r in client.get("/api/benchmarks/runs").json()["items"]] == [run["id"]]
@@ -179,6 +184,13 @@ def test_a_second_run_cannot_start_while_one_runs_and_stop_ends_it(bootstrap: Bo
         _until(client, run["id"], lambda r: "scenario 1/2" in r["models"][0]["phase"])
         again = client.post("/api/benchmarks/runs", json=_pick("bench-a"))
         assert again.status_code == 409 and again.json()["detail"] == MESSAGE
+        # the stop is on and stays on: pressing it changes nothing, releasing it is refused
+        held = client.get("/api/emergency").json()
+        assert held["active"] is True and held["by"] == "benchmark"
+        assert client.post("/api/emergency/stop").json()["emergency"] == held
+        released = client.post("/api/emergency/release")
+        assert released.status_code == 409 and released.json()["detail"] == MESSAGE
+        assert client.get("/api/emergency").json() == held
         assert client.delete(f"/api/benchmarks/runs/{run['id']}").status_code == 409
         assert client.post(f"/api/benchmarks/runs/{run['id'] + 1}/stop").status_code == 409
         stopped = client.post(f"/api/benchmarks/runs/{run['id']}/stop")
@@ -187,6 +199,7 @@ def test_a_second_run_cannot_start_while_one_runs_and_stop_ends_it(bootstrap: Bo
         assert run["status"] == "stopped" and run["error"] == "stopped by the owner"
         assert [m["status"] for m in run["models"]] == ["stopped", "stopped"]
         assert client.get("/api/automation").json()["benchmark"]["active"] is False
+        assert client.get("/api/emergency").json()["active"] is False  # the run's own Stop ends it
         assert client.post(f"/api/benchmarks/runs/{run['id']}/stop").status_code == 409
 
 

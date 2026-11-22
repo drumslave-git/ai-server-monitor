@@ -1,6 +1,7 @@
 // The emergency stop in real Chromium at each project's width: the two controls at the foot of the rail (on a phone in
 // the top bar) fit in the window, the confirmation opens inside it, and the notice on top of the page fits with its
-// release button in reach. The notice beats the pause notice, so one notice is on screen.
+// release button in reach. The notice beats the pause notice, so one notice is on screen. While a benchmark runs the
+// stop is on and its release button is off.
 import { http, HttpResponse } from "msw";
 import { automationRunning } from "../mocks/fixtures/shell";
 import { expect, test } from "./fixtures";
@@ -113,6 +114,34 @@ test.describe("while the emergency stop is on", () => {
     const box = page.getByRole("textbox", { name: "Message" });
     await expect(box).toBeDisabled();
     await expect(box).toHaveAttribute("placeholder", /Emergency stop is on/);
+    await expectNoSidewaysScroll(page);
+  });
+});
+
+test.describe("while a benchmark runs", () => {
+  const since = Math.floor(Date.now() / 1000) - 120;
+  test.beforeEach(({ network }) =>
+    network.use(answers({ ...automationRunning, benchmark: { active: true, run_id: 7, since }, emergency: { active: true, since, by: "benchmark" } })),
+  );
+
+  test("the stop is on, its release button is off with the reason, and one benchmark notice fits the window", async ({ page }) => {
+    await page.goto("/#/");
+    await expect(rail(page).getByText("emergency stop on"), "the lamp (hidden by design on a phone)").toHaveCount(1);
+    const release = rail(page).getByRole("button", { name: "release stop" });
+    await expect(release).toBeVisible();
+    await expect(release).toBeDisabled();
+    await expect(release).toHaveAttribute("title", /On while a benchmark runs/);
+    const width = page.viewportSize()!.width;
+    const b = (await release.boundingBox())!;
+    expect(b.x).toBeGreaterThanOrEqual(0);
+    expect(b.x + b.width).toBeLessThanOrEqual(width);
+    const notice = page.getByRole("status").filter({ hasText: "A benchmark is running" });
+    await expect(notice).toBeVisible();
+    await expect(page.getByRole("status")).toHaveCount(1);
+    await expect(notice.getByRole("button", { name: "release" })).toHaveCount(0);
+    const n = (await notice.boundingBox())!;
+    expect(n.x).toBeGreaterThanOrEqual(0);
+    expect(n.x + n.width).toBeLessThanOrEqual(width);
     await expectNoSidewaysScroll(page);
   });
 });

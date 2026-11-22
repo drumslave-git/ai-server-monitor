@@ -125,9 +125,12 @@ on, and a release follows the pause flag again. A restart while stopped stays st
 lock: persist, hold the scheduler, `JobRunner.cancel_every()` (every top-level run task, schedule, manual, llm or
 Telegram; a caller that did not ask for the cancel gets the stored run with `cancelled (emergency stop)`),
 `ChatEngine.cancel_all()` (a turn runs in its own task, so the web and Telegram turns are both cancelled and the
-turn is stored as an error), then `BenchmarkService.stop_run()` (the benchmark lock still restores the pause flag
-as it was; crash recovery runs with the stop on). The gate: `AppContext.guard()` (emergency, then the benchmark
-lock) at the entry points (manual run, chat, explain, run command, card answer, benchmark start) answers
+turn is stored as an error). A running benchmark turns the stop on itself (`by: benchmark`; the benchmark lock
+stores the stop as it was and puts it back when the run ends, or at the next start after a crash; a stop the owner
+had set stays on) and holds it: `release_emergency` is refused (409) while the lock is held, and /stop does nothing
+new. The run itself plays in scratch apps the stop does not reach and ends with its own Stop button. The gate:
+`AppContext.guard()` (the benchmark lock, then emergency) at the entry points (manual run, chat, explain, run
+command, card answer, benchmark start) answers `BenchmarkRunning` (a 409 with the benchmark message) or
 `EmergencyStopped`, a 409 with `emergency: true`; `guard_emergency()` alone sits where a benchmark's own runs pass
 too (the bash and bash_write tools, approval decisions). Telegram has a group -1 handler that answers one line
 while stopped, and `/stop` and `/release`. Hardware and LLM checks, and in-flight approved background actions,

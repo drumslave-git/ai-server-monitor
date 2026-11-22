@@ -83,6 +83,9 @@ export const useAutomation = () => useContext(Ctx);
 /** Why the buttons that start something are off while the emergency stop is on. */
 export const STOPPED_REASON = "Emergency stop is on: nothing runs until it is released.";
 
+/** Why the emergency stop cannot be released: a running benchmark turned it on and holds it until it ends. */
+export const BENCHMARK_STOP_REASON = "On while a benchmark runs: the stop returns to what it was when the run ends.";
+
 /** True while the emergency stop is on: the places that start a run, a chat turn or an answer disable themselves. */
 export const useStopped = () => useAutomation().state?.emergency.active === true;
 
@@ -117,7 +120,7 @@ export function AutomationSwitch() {
         {stopped ? "emergency stop on" : "emergency stop off"}
       </Status>
       {stopped ? (
-        <Button block disabled={busy} onClick={release}>
+        <Button block disabled={busy || state.benchmark.active} onClick={release} title={state.benchmark.active ? BENCHMARK_STOP_REASON : undefined}>
           release stop
         </Button>
       ) : (
@@ -127,7 +130,7 @@ export function AutomationSwitch() {
       )}
       {asking && (
         <Confirm title="Stop everything?" confirm="stop" onConfirm={stop} onClose={() => setAsking(false)}>
-          Every running job, chat answer and benchmark is cancelled, and nothing runs, answers or is approved, in the web app and in Telegram, until you release the stop.
+          Every running job and chat answer is cancelled, and nothing runs, answers or is approved, in the web app and in Telegram, until you release the stop.
         </Confirm>
       )}
     </>
@@ -138,7 +141,7 @@ export function AutomationSwitch() {
 export function AutomationNotice() {
   const { state, busy, error, resume, release } = useAutomation();
   if (!state) return null;
-  if (state.emergency.active) {
+  if (state.emergency.active && !state.benchmark.active) {
     return (
       <Notice
         tone="crit"
@@ -149,7 +152,7 @@ export function AutomationNotice() {
           </Button>
         }
       >
-        Nothing runs: no scheduled or manual job runs, no chat answers, no approvals, no Telegram replies. Running jobs, chat answers and benchmarks were cancelled.
+        Nothing runs: no scheduled or manual job runs, no chat answers, no approvals, no Telegram replies. Running jobs and chat answers were cancelled.
         {error && <ErrorText>{error}</ErrorText>}
       </Notice>
     );
@@ -160,7 +163,7 @@ export function AutomationNotice() {
         title={`A benchmark is running${state.benchmark.since ? ` since ${sinceText(state.benchmark.since)}` : ""}`}
         action={state.benchmark.run_id === null ? undefined : <LinkButton href={`#/benchmarks/${state.benchmark.run_id}`}>open the run</LinkButton>}
       >
-        The models are in use by the benchmark: scheduled jobs, manual runs, chat and the Telegram bot are held back until it ends. Pause and resume are off meanwhile.
+        The models are in use by the benchmark: scheduled jobs, manual runs, chat and the Telegram bot are held back until it ends. The emergency stop is on meanwhile, and pause, resume and release are off; the run has its own Stop button.
       </Notice>
     );
   }

@@ -85,8 +85,6 @@ class AppContext:
         """The global pause switch (persisted); a new schedule is built to match it."""
         self.emergency = EmergencyState()
         """The emergency stop (persisted): nothing runs while it is on (emergency.py)."""
-        self.benchmarks: Any = None
-        """The benchmark service (set by the app; the emergency stop stops its run)."""
         self.benchmark_lock = BenchmarkLock(self)
         """Held while a benchmark runs: nothing else uses the models (benchmarks/lock.py)."""
         self.interrupted_benchmark: int | None = None
@@ -297,10 +295,11 @@ class AppContext:
 
     def guard(self) -> None:
         """The one gate: whatever starts a model run or a command calls it first. Raises
-        `EmergencyStopped` while the emergency stop is on, `BenchmarkRunning` while a benchmark
-        holds the models."""
-        self.guard_emergency()
+        `BenchmarkRunning` while a benchmark holds the models (it has turned the emergency stop
+        on too, and the message that tells why comes first), `EmergencyStopped` while the
+        emergency stop is on."""
         self.benchmark_lock.guard()
+        self.guard_emergency()
 
     def guard_emergency(self) -> None:
         """Only the emergency stop: for the places a benchmark's own runs pass too (a command
@@ -351,8 +350,9 @@ class AppContext:
 
     async def engage_emergency(self, by: str = "ui") -> None:
         """Turn the emergency stop on: persist it, hold the scheduler, cancel every job run and
-        chat turn in progress and stop a running benchmark. Idempotent. Works during a
-        benchmark (unlike the pause switch)."""
+        chat turn in progress. Idempotent. A benchmark turns it on when it starts and holds it
+        on (`release_emergency` is refused meanwhile); the run itself has its own Stop button,
+        it is in scratch apps this stop does not reach."""
         async with self._lock:
             if self.emergency.active:
                 return
@@ -364,14 +364,13 @@ class AppContext:
             log.warning(
                 "emergency stop engaged by %s (cancelled runs: %s)", by, ", ".join(cancelled) or "-"
             )
-        # Outside the lock: the benchmark's end restores the pause switch (takes the lock).
-        if self.benchmarks is not None:
-            await self.benchmarks.stop_run()
         self.events.publish("automation.changed", await self.automation_status())
 
     async def release_emergency(self, by: str = "ui") -> None:
         """Turn the emergency stop off: the scheduler follows the pause switch again. Jobs
-        missed meanwhile run once when it is not paused. Idempotent."""
+        missed meanwhile run once when it is not paused. Idempotent. Refused (`BenchmarkRunning`)
+        while a benchmark holds the lock: the stop is on until the run ends."""
+        self.benchmark_lock.guard()
         async with self._lock:
             if not self.emergency.active:
                 return

@@ -142,7 +142,6 @@ def create_app(
         await ctx.start()
         benchmarks = BenchmarkService(ctx)
         app.state.benchmarks = benchmarks
-        ctx.benchmarks = benchmarks
         await benchmarks.start()
         try:
             yield
@@ -223,14 +222,16 @@ def create_app(
     @app.post("/api/emergency/stop")
     async def emergency_stop(request: Request) -> dict[str, Any]:
         """Emergency stop: cancel every run and chat turn in progress and refuse everything
-        until it is released. Works during a benchmark (which it stops). Survives a restart."""
+        until it is released. A running benchmark has the stop on already (and holds it: it
+        cannot be released meanwhile; the run has its own Stop button). Survives a restart."""
         ctx = get_ctx(request)
         await ctx.engage_emergency("ui")
         return await ctx.automation_status()
 
     @app.post("/api/emergency/release")
     async def emergency_release(request: Request) -> dict[str, Any]:
-        """Release the emergency stop; the scheduler follows the pause switch again."""
+        """Release the emergency stop; the scheduler follows the pause switch again. 409 while a
+        benchmark runs (it holds the stop on)."""
         ctx = get_ctx(request)
         await ctx.release_emergency("ui")
         return await ctx.automation_status()

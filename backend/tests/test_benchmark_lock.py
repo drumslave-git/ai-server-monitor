@@ -8,6 +8,7 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
+from ai_server_monitor.automation import EMERGENCY_KEY
 from ai_server_monitor.benchmarks.lock import KV_KEY, MESSAGE
 from ai_server_monitor.config import Bootstrap, Settings
 from ai_server_monitor.main import create_app
@@ -142,6 +143,22 @@ def test_a_crash_keeps_a_switch_that_was_on_before_the_run(bootstrap: Bootstrap)
         assert all(j["paused"] for j in client.get("/api/info").json()["jobs"])
 
 
+def test_a_lock_stored_before_the_stop_was_part_of_it_leaves_the_stop_alone(
+    bootstrap: Bootstrap,
+) -> None:
+    app = create_app(bootstrap, seed_settings=_settings())
+    with TestClient(app) as client:
+        db = app.state.ctx.db
+        _call(client, db.kv_set(KV_KEY, {"run_id": 5, "since": 1.0, "previous": {"paused": False}}))
+        _call(client, db.kv_set(EMERGENCY_KEY, {"active": True, "since": 2.0, "by": "ui"}))
+    app = create_app(bootstrap)
+    with TestClient(app) as client:
+        state = client.get("/api/automation").json()
+        assert app.state.ctx.interrupted_benchmark == 5
+        assert state["emergency"] == {"active": True, "since": 2.0, "by": "ui"}
+        assert _call(client, app.state.ctx.db.kv_get(KV_KEY)) is None
+
+
 def test_telegram_chat_and_run_tell_the_owner_a_benchmark_is_running(
     bootstrap: Bootstrap, models: ScriptedModels, shell: list[str]
 ) -> None:
@@ -153,6 +170,11 @@ def test_telegram_chat_and_run_tell_the_owner_a_benchmark_is_running(
         wait_for(lambda: MESSAGE in tg.texts())
         tg.feed(message("/run storage:usage"))
         wait_for(lambda: tg.texts().count(MESSAGE) == 2)
+        # the stop the benchmark holds is not the owner's: /stop and /release change nothing
+        for command in ("/stop", "/release"):
+            tg.feed(message(command))
+            wait_for(lambda: "until it ends" in tg.texts()[-1])
+        assert app.state.ctx.emergency.by == "benchmark"
         assert models.requests == [] and shell == []
         _call(client, app.state.ctx.benchmark_lock.release())
         time.sleep(0.1)

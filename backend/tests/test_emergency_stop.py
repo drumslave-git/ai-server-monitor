@@ -197,19 +197,22 @@ def test_the_tool_that_runs_a_command_is_refused_and_the_model_reads_why(
         assert run["status"] == "error"  # a job that could not look at anything cannot report
 
 
-def test_the_gate_raises_the_stop_before_the_benchmark_lock(bootstrap: Bootstrap) -> None:
+def test_the_gate_tells_about_the_benchmark_first_and_the_stop_it_holds(
+    bootstrap: Bootstrap,
+) -> None:
     app = create_app(bootstrap, seed_settings=_settings())
     with TestClient(app) as client:
         ctx = app.state.ctx
+        ctx.guard()  # nothing is on
         _call(client, ctx.benchmark_lock.acquire, 1)
         with pytest.raises(Exception, match="benchmark") as bench:
             ctx.guard()
         assert str(bench.value) == BENCH_MESSAGE
-        _stop(client)
-        with pytest.raises(EmergencyStopped):
-            ctx.guard()
-        with pytest.raises(EmergencyStopped):
+        with pytest.raises(EmergencyStopped):  # the places a benchmark's own runs pass too
             ctx.guard_emergency()
+        _call(client, ctx.benchmark_lock.release)
+        ctx.guard()
+        ctx.guard_emergency()
 
 
 # --------------------------------------------------------------------------- cancelling
@@ -301,59 +304,81 @@ def test_releasing_lets_a_stopped_chat_ask_again(
 # --------------------------------------------------------------------------- a benchmark
 
 
-def test_stopping_during_a_benchmark_stops_it_and_keeps_the_stop_on(
-    bootstrap: Bootstrap,
-) -> None:
+def test_a_benchmark_turns_the_stop_on_holds_it_and_puts_it_back(bootstrap: Bootstrap) -> None:
     app = create_app(bootstrap, seed_settings=_settings())
     with TestClient(app) as client:
         ctx = app.state.ctx
         client.post("/api/automation/pause")  # the owner's own switch, before the benchmark
         before = client.get("/api/automation").json()
-        stopped: list[bool] = []
-
-        class Fake:
-            """Stands for the service: its run ends when stopped, and then the lock lets go."""
-
-            async def stop_run(self) -> bool:
-                stopped.append(True)
-                await ctx.benchmark_lock.release()
-                return True
-
-        # the pause switch is refused during a benchmark, the stop is not
-        ctx.benchmarks = Fake()
         _call(client, ctx.benchmark_lock.acquire, 7)
+        state = client.get("/api/automation").json()
+        assert state["emergency"]["active"] is True and state["emergency"]["by"] == "benchmark"
+        assert state["benchmark"]["active"] is True
+        assert all(j["paused"] for j in client.get("/api/info").json()["jobs"])
+        # pressing the stop changes nothing, releasing it (and the pause switch) is refused
+        assert _stop(client)["emergency"] == state["emergency"]
+        released = client.post("/api/emergency/release")
+        assert released.status_code == 409 and released.json()["detail"] == BENCH_MESSAGE
         assert client.post("/api/automation/resume").status_code == 409
-        state = _stop(client)
-        assert stopped == [True]
-        assert state["emergency"]["active"] is True and state["benchmark"]["active"] is False
-        # the lock's restore put the pause switch back as it was, the stop stays on
-        assert state["paused"] is True and state["by"] == before["by"]
-        assert state["since"] == before["since"]
+        assert client.get("/api/emergency").json() == state["emergency"]
+        _call(client, ctx.benchmark_lock.release)
+        after = client.get("/api/automation").json()
+        assert after["emergency"] == {"active": False, "since": None, "by": None}
+        assert after["benchmark"]["active"] is False
+        # the pause switch is back as the owner had it, the stop as it was (off)
+        assert after["paused"] is True and after["by"] == before["by"]
+        assert after["since"] == before["since"]
         assert all(j["paused"] for j in client.get("/api/info").json()["jobs"])
-        assert client.post("/api/benchmarks/runs", json={"models": []}).status_code == 409
-        # releasing the stop does not resume what the owner paused
-        client.post("/api/emergency/release")
-        assert client.get("/api/automation").json()["paused"] is True
+        # and the stop works again by hand
+        assert _stop(client)["emergency"]["by"] == "ui"
+        assert client.post("/api/emergency/release").json()["emergency"]["active"] is False
+
+
+def test_a_stop_the_owner_set_before_the_benchmark_stays_on_after_it(
+    bootstrap: Bootstrap,
+) -> None:
+    app = create_app(bootstrap, seed_settings=_settings())
+    with TestClient(app) as client:
+        ctx = app.state.ctx
+        owners = _stop(client)["emergency"]
+        _call(client, ctx.benchmark_lock.acquire, 3)
+        assert client.get("/api/emergency").json() == owners  # still the owner's (by, since)
+        _call(client, ctx.benchmark_lock.release)
+        assert client.get("/api/emergency").json() == owners
         assert all(j["paused"] for j in client.get("/api/info").json()["jobs"])
 
 
-def test_a_stop_during_a_benchmark_that_crashes_is_recovered(bootstrap: Bootstrap) -> None:
+def test_a_crash_during_a_benchmark_puts_the_stop_back_at_the_next_start(
+    bootstrap: Bootstrap,
+) -> None:
     app = create_app(bootstrap, seed_settings=_settings())
     with TestClient(app) as client:
         ctx = app.state.ctx
         _call(client, ctx.benchmark_lock.acquire, 9)
-        # the stop is engaged (nothing stops the run: the process dies right after)
-        _call(client, ctx.engage_emergency, "ui")
-        assert _call(client, ctx.db.kv_get, KV_KEY)["run_id"] == 9
+        stored = _call(client, ctx.db.kv_get, KV_KEY)
+        assert stored["run_id"] == 9 and stored["previous_emergency"]["active"] is False
+        # the process dies here: the database keeps the lock and the stop it turned on
+        assert _call(client, ctx.db.kv_get, EMERGENCY_KEY)["by"] == "benchmark"
     app = create_app(bootstrap)
     with TestClient(app) as client:
         ctx = app.state.ctx
         state = client.get("/api/automation").json()
-        # the lock's leftovers are undone, the stop is still on
         assert ctx.interrupted_benchmark == 9 and state["benchmark"]["active"] is False
-        assert state["paused"] is False and state["emergency"]["active"] is True
-        assert all(j["paused"] for j in client.get("/api/info").json()["jobs"])
+        assert state["paused"] is False and state["emergency"]["active"] is False
+        assert not any(j["paused"] for j in client.get("/api/info").json()["jobs"])
         assert _call(client, ctx.db.kv_get, KV_KEY) is None
+        assert client.post("/api/jobs/storage:usage/run").status_code == 202
+
+
+def test_a_crash_keeps_a_stop_the_owner_set_before_the_run(bootstrap: Bootstrap) -> None:
+    app = create_app(bootstrap, seed_settings=_settings())
+    with TestClient(app) as client:
+        owners = _stop(client)["emergency"]
+        _call(client, app.state.ctx.benchmark_lock.acquire, 4)
+    app = create_app(bootstrap)
+    with TestClient(app) as client:
+        assert client.get("/api/emergency").json() == owners
+        assert all(j["paused"] for j in client.get("/api/info").json()["jobs"])
         client.post("/api/emergency/release")
         assert not any(j["paused"] for j in client.get("/api/info").json()["jobs"])
 

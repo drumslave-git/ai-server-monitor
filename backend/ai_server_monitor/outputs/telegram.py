@@ -56,6 +56,7 @@ from telegramify_markdown.converter import STANDARD_OPTIONS
 
 from ..actions import ActionError, Conflict, NotFound
 from ..actions.service import outcome_text
+from ..benchmarks.lock import BenchmarkRunning
 from ..chat import explain as explaining
 from ..chat.cards import Answer, answer_line
 from ..chat.engine import WAITING_FOR_CARD, CardClosed
@@ -559,8 +560,9 @@ class TelegramBot:
 
     async def _stopped_line(self, update: Update, chat_id: int) -> None:
         """While the emergency stop is on, everything but /stop and /release gets one line and
-        goes no further (a button press is answered with it)."""
-        if not self.app.emergency.active:
+        goes no further (a button press is answered with it). A stop a benchmark holds is not
+        the owner's: the benchmark's own message answers there (the handlers' gate)."""
+        if not self.app.emergency.active or self.app.benchmark_lock.active:
             return
         query = update.callback_query
         if query is not None:
@@ -625,8 +627,21 @@ class TelegramBot:
             markdown=False,
         )
 
+    async def _benchmark_holds_the_stop(self, chat_id: int) -> bool:
+        """A running benchmark has the emergency stop on until it ends: /stop and /release change
+        nothing then and say so."""
+        try:
+            self.app.benchmark_lock.guard()
+        except BenchmarkRunning as exc:
+            text = f"{exc} The emergency stop is on until it ends."
+            await self.send(chat_id, text, markdown=False)
+            return True
+        return False
+
     async def _stop(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         chat_id = update.effective_chat.id  # type: ignore[union-attr]
+        if await self._benchmark_holds_the_stop(chat_id):
+            return
         await self.app.engage_emergency("telegram")
         await self.send(
             chat_id,
@@ -637,6 +652,8 @@ class TelegramBot:
 
     async def _release(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         chat_id = update.effective_chat.id  # type: ignore[union-attr]
+        if await self._benchmark_holds_the_stop(chat_id):
+            return
         await self.app.release_emergency("telegram")
         await self.send(chat_id, "Emergency stop released.", markdown=False)
 

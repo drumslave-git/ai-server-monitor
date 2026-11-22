@@ -34,6 +34,13 @@ const stopped = (over: Partial<AutomationState> = {}): AutomationState => ({
   emergency: { active: true, since: Date.now() / 1000 - 120, by: "ui" },
   ...over,
 });
+/** What a running benchmark looks like: it has turned the stop on itself and holds it. */
+const benchmarking = (over: Partial<AutomationState> = {}): AutomationState => ({
+  ...running,
+  benchmark: { active: true, run_id: 7, since: Date.now() / 1000 - 60 },
+  emergency: { active: true, since: Date.now() / 1000 - 60, by: "benchmark" },
+  ...over,
+});
 const serve = (state: AutomationState) => server.use(http.get("/api/automation", () => HttpResponse.json(state)));
 
 function renderShell() {
@@ -123,11 +130,27 @@ describe("the control in the rail", () => {
     expect(screen.getByText("emergency stop off")).toBeInTheDocument();
   });
 
-  it("still stops while a benchmark runs (the pause button is off, this one is not)", async () => {
-    serve({ ...running, benchmark: { active: true, run_id: 7, since: Date.now() / 1000 - 60 } });
+  it("shows the stop ON while a benchmark runs, and the release button is off with the reason", async () => {
+    serve(benchmarking());
     renderShell();
-    expect(await screen.findByRole("button", { name: "pause automation" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "emergency stop" })).toBeEnabled();
+    expect(await screen.findByText("emergency stop on")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "pause automation" })).toBeDisabled();
+    const release = screen.getByRole("button", { name: "release stop" });
+    expect(release).toBeDisabled();
+    expect(release).toHaveAttribute("title", expect.stringContaining("On while a benchmark runs"));
+    expect(screen.queryByRole("button", { name: "emergency stop" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the release off during a benchmark also when the owner had set the stop before the run", async () => {
+    serve(benchmarking({ emergency: { active: true, since: Date.now() / 1000 - 900, by: "ui" } }));
+    renderShell();
+    expect(await screen.findByRole("button", { name: "release stop" })).toBeDisabled();
+  });
+
+  it("is released again by hand once the run is over", async () => {
+    serve(stopped());
+    renderShell();
+    expect(await screen.findByRole("button", { name: "release stop" })).toBeEnabled();
   });
 });
 
@@ -168,12 +191,15 @@ describe("the notice", () => {
     expect(screen.getAllByRole("status")).toHaveLength(1);
   });
 
-  it("takes precedence over the benchmark notice", async () => {
-    serve(stopped({ benchmark: { active: true, run_id: 7, since: Date.now() / 1000 - 60 } }));
+  it("gives way to the benchmark notice, which has no release button and says the stop is on meanwhile", async () => {
+    serve(benchmarking());
     renderShell();
     const notice = await screen.findByRole("status");
-    expect(notice).toHaveTextContent("Emergency stop on");
-    expect(screen.queryByText(/A benchmark is running/)).not.toBeInTheDocument();
+    expect(notice).toHaveTextContent("A benchmark is running");
+    expect(notice).toHaveTextContent("The emergency stop is on meanwhile");
+    expect(within(notice).queryByRole("button", { name: "release" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Emergency stop on since/)).not.toBeInTheDocument();
+    expect(screen.getAllByRole("status")).toHaveLength(1);
   });
 
   it("shows the reason inside the notice when the release failed", async () => {

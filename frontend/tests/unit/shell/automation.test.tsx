@@ -128,6 +128,16 @@ describe("while a benchmark runs", () => {
     expect(screen.getByRole("button", { name: "resume automation" })).toBeDisabled();
   });
 
+  it("shows the emergency stop on and its release button off, with the reason", async () => {
+    serve(benchmarking({ emergency: { active: true, since: Date.now() / 1000 - 300, by: "benchmark" } }));
+    renderAutomation();
+    await screen.findByRole("status");
+    expect(screen.getByText("emergency stop on")).toBeInTheDocument();
+    const release = screen.getByRole("button", { name: "release stop" });
+    expect(release).toBeDisabled();
+    expect(release).toHaveAttribute("title", expect.stringContaining("On while a benchmark runs"));
+  });
+
   it("has no link when the run is unknown", async () => {
     serve(benchmarking({ benchmark: { active: true, run_id: null, since: null } }));
     renderAutomation();
