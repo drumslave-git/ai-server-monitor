@@ -18,14 +18,17 @@ export function makeSetup(over: Partial<Setup> = {}): Setup {
     pass_score: 80,
     running_run_id: null,
     categories: [
-      { id: "tools", label: "Tool calls", scenarios: 4, judged: false },
-      { id: "dialog_short", label: "Short dialogs", scenarios: 3, judged: true },
-      { id: "decisions", label: "Decisions", scenarios: 2, judged: false },
+      { id: "tools", label: "Tool calls", scenarios: 4, judged: false, played_as: "chat" },
+      { id: "dialog_short", label: "Short dialogs", scenarios: 3, judged: true, played_as: "chat" },
+      { id: "decisions", label: "Decisions", scenarios: 2, judged: false, played_as: "chat" },
+      { id: "decide_domain", label: "Chat domain pick", scenarios: 14, judged: false, played_as: "decision" },
+      { id: "decide_marks", label: "Command labels", scenarios: 17, judged: false, played_as: "decision" },
     ],
     roles: [
-      { id: "worker", text: "Runs the jobs: reads output, calls tools, summarises.", categories: ["tools"] },
-      { id: "main", text: "Talks to the owner and uses tools.", categories: ["tools", "dialog_short"] },
-      { id: "decision", text: "Decides what an alert needs.", categories: ["decisions"] },
+      { id: "worker", text: "Runs the jobs: reads output, calls tools, summarises.", categories: ["tools"], played_as: "chat" },
+      { id: "main", text: "Talks to the owner and uses tools.", categories: ["tools", "dialog_short"], played_as: "chat" },
+      { id: "decision", text: "Decides what an alert needs.", categories: ["decisions"], played_as: "chat" },
+      { id: "decision_model", text: "Makes the small calls: domain picks, command labels.", categories: ["decide_domain", "decide_marks"], played_as: "decision" },
     ],
     ...over,
   };
@@ -47,6 +50,8 @@ export function makeModel(over: Partial<ModelRun> = {}): ModelRun {
     position: 1,
     base_url: "http://llm.test:11434/v1",
     model: "test-large",
+    role: "chat",
+    invalid: null,
     status: "done",
     phase: "",
     started_at: now - 900,
@@ -106,6 +111,33 @@ export function makeRunningRun(): Run {
   });
 }
 
+/** A run with both kinds: a chat model and a decision model that gave one unusable reply. */
+export function makeMixedRun(): Run {
+  return makeRun({
+    id: 4,
+    models: [
+      makeModel({ id: 41, run_id: 4 }),
+      makeModel({
+        id: 42,
+        run_id: 4,
+        position: 2,
+        model: "test-tiny",
+        role: "decision",
+        invalid: 1,
+        scores: { decide_domain: 92.9, decide_marks: 64.7 },
+        speed: { tokens_per_s: 160, ttft_ms: 60, wall_s: 21, requests: 31, completion_tokens: 900 },
+        verdict: { decision_model: { fits: false, reason: "Command labels score 65, the pass score is 80." } },
+      }),
+    ],
+  });
+}
+
+/** A run of one decision model only: no judge. */
+export function makeDecisionOnlyRun(): Run {
+  const { models } = makeMixedRun();
+  return makeRun({ id: 5, judge: "", models: [{ ...models[1], id: 51, run_id: 5, position: 1 }] });
+}
+
 export function makeFailedRun(): Run {
   return makeRun({
     id: 3,
@@ -150,5 +182,41 @@ export function makeDetail(over: Partial<ModelDetail> = {}): ModelDetail {
       },
     ],
     ...over,
+  };
+}
+
+/** The detail of a decision model: its cases (category decide_*), each with the checks that failed. */
+export function makeDecisionDetail(): ModelDetail {
+  const { models } = makeMixedRun();
+  const { run_id, ...model } = models[1];
+  return {
+    ...model,
+    run_id,
+    scenarios: [
+      {
+        id: 201,
+        scenario_id: "domain-proxy-certificate",
+        category: "decide_domain",
+        title: "Certificate question",
+        score: 100,
+        checks: [{ label: "picked proxy", passed: true, detail: "" }],
+        judge: null,
+        transcript: "request: When does the certificate of lantern-proxy expire?\nanswer: proxy",
+        duration_s: 1.2,
+        error: null,
+      },
+      {
+        id: 202,
+        scenario_id: "marks-sed-in-place",
+        category: "decide_marks",
+        title: "Editing a file in place",
+        score: 0,
+        checks: [{ label: "labelled write", passed: false, detail: "answered read-only" }],
+        judge: null,
+        transcript: "command: sed -i 's/info/debug/' /etc/lantern/lantern.conf\nanswer: read-only",
+        duration_s: 0.9,
+        error: null,
+      },
+    ],
   };
 }

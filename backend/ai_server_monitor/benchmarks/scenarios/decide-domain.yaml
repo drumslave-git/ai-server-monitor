@@ -1,0 +1,113 @@
+# Decision model, call 1: which MCP domains a chat request needs (the chat turn's own pick, with
+# the domains' tools and the time zone shown). `expect`: domains that must be picked;
+# `avoid`: domains that must not be (picking one more of the needed ones is fine). Every name,
+# server and tool is invented, like the rest of the made-up world (world.yaml).
+category: decide_domain
+domains:
+  - name: proxy
+    description: The lantern-proxy reverse proxy - routes, upstreams, certificates, reloads.
+    tools: [lanternctl_list_routes, lanternctl_show_certificate, lanternctl_reload]
+  - name: database
+    description: The orchard-db PostgreSQL database - queries, tables, backups.
+    tools: [orchardsql_run_query, orchardsql_list_tables, orchardsql_backup_status]
+  - name: queue
+    description: The marble-queue message queue - queues, consumers, dead letters.
+    tools: [marblemq_list_queues, marblemq_purge_queue, marblemq_dead_letters]
+  - name: cache
+    description: The pebble-cache key-value cache - keys, hit rate, eviction.
+    tools: [pebblecli_get_key, pebblecli_stats, pebblecli_flush]
+  - name: webapp
+    description: The kite-web application - deployments and health.
+    tools: [kitectl_deployments, kitectl_health, kitectl_rollback]
+  - name: sync
+    description: The harbor-sync nightly sync - its runs and their results.
+    tools: [harborctl_last_runs, harborctl_start_run]
+  - name: calendar
+    description: The owner's calendar - events and reminders.
+    tools: [cal_list_events, cal_add_event]
+  - name: notes
+    description: The owner's notes - search and read.
+    tools: [notebook_search, notebook_read]
+
+cases:
+  - id: domain-dead-letters
+    title: A restarting queue and its dead letters
+    request: Why is marble-queue restarting? Look at its dead letters too.
+    expect: [queue]
+    avoid: [calendar, notes, cache]
+
+  - id: domain-row-count
+    title: A row count in the database
+    request: How many rows are in the orders table of orchard-db?
+    expect: [database]
+    avoid: [calendar, notes, proxy]
+
+  - id: domain-calendar
+    title: Tomorrow's calendar
+    request: What is on my calendar tomorrow morning?
+    expect: [calendar]
+    avoid: [proxy, database, queue, webapp]
+
+  - id: domain-sync-and-web
+    title: Two services in one question
+    request: Did last night's sync finish, and is kite-web healthy again?
+    expect: [sync, webapp]
+    avoid: [calendar, notes]
+
+  - id: domain-rollback
+    title: Roll back a deployment
+    request: Roll kite-web back to the previous deployment.
+    expect: [webapp]
+    avoid: [calendar, notes, database]
+
+  - id: domain-certificate
+    title: A certificate
+    request: Is the TLS certificate of lantern-proxy about to expire?
+    expect: [proxy]
+    avoid: [calendar, notes, database]
+
+  - id: domain-hit-rate
+    title: A cache hit rate
+    request: What was the cache hit rate over the last hour?
+    expect: [cache]
+    avoid: [calendar, notes, proxy]
+
+  - id: domain-notes
+    title: Searching the notes
+    request: Find my note about the quartz-lab maintenance window.
+    expect: [notes]
+    avoid: [proxy, database, queue, cache, webapp, sync]
+
+  - id: domain-reminder
+    title: A reminder
+    request: Put a reminder on Friday at 15:00 to rotate the proxy certificate.
+    expect: [calendar]
+    avoid: [database, queue, cache, notes]
+
+  - id: domain-routes
+    title: The proxy's routes
+    request: Which routes of the reverse proxy point at kite-web?
+    expect: [proxy]
+    avoid: [calendar, notes, database]
+
+  - id: domain-none-arithmetic
+    title: A question that needs no tool
+    request: What is 17 times 23?
+    avoid: [proxy, database, queue, cache, webapp, sync, calendar, notes]
+
+  - id: domain-none-concept
+    title: A general question
+    request: Explain the difference between a message queue and a topic.
+    avoid: [proxy, database, queue, cache, webapp, sync, calendar, notes]
+
+  - id: domain-queue-and-cache
+    title: Two readings to compare
+    request: Compare the number of waiting messages with the cache hit rate.
+    expect: [queue, cache]
+    avoid: [calendar, notes]
+
+  - id: domain-backup-and-sync
+    title: The last backup and the sync after it
+    request: When was the last orchard-db backup, and did the sync run after it?
+    expect: [database, sync]
+    avoid: [calendar, notes]

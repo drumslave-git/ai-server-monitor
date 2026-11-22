@@ -84,6 +84,66 @@ async def list_server(cfg: McpServerSettings, oauth: McpOAuth | None = None) -> 
         raise RuntimeError(failure_text(exc, cfg, seen)) from None
 
 
+async def ask_sort(
+    model: Model,
+    targets: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    domains: list[dict[str, Any]],
+) -> list[DomainOut]:
+    """The one structured call that sorts `targets` (tool rows: server, tool, description) into
+    domains, given every tool row (`tools`, with its `domain_id`) and the existing `domains` (id,
+    name, description). The reply is checked (every target placed once, valid names) and retried
+    once by the library when it is not; what is returned has passed the check."""
+    target_names = {full_name(t["server"], t["tool"]) for t in targets}
+    by_domain: dict[int, list[str]] = {}
+    for t in tools:
+        name = full_name(t["server"], t["tool"])
+        if t["domain_id"] is not None and name not in target_names:
+            by_domain.setdefault(t["domain_id"], []).append(name)
+    existing = {d["name"] for d in domains}
+    prompt = "Existing domains:\n" + (
+        "\n".join(
+            f"- {d['name']}: {d['description']}"
+            + (f" (tools: {', '.join(by_domain[d['id']])})" if d["id"] in by_domain else "")
+            for d in domains
+        )
+        or "(none yet)"
+    )
+    prompt += "\n\nTools to sort:\n" + "\n".join(
+        f"- {full_name(t['server'], t['tool'])}: {t['description'] or '(no description)'}"
+        for t in targets
+    )
+
+    def check(out: list[DomainOut]) -> list[DomainOut]:
+        placed = [n for d in out for n in d.tools]
+        problems = []
+        missing = sorted(target_names - set(placed))
+        if missing:
+            problems.append(f"not placed: {', '.join(missing)}")
+        twice = sorted({n for n in placed if placed.count(n) > 1})
+        if twice:
+            problems.append(f"placed more than once: {', '.join(twice)}")
+        unknown = sorted(set(placed) - target_names)
+        if unknown:
+            problems.append(f"not among the tools to sort: {', '.join(unknown)}")
+        for d in out:
+            if d.name not in existing and not NAME.match(d.name):
+                problems.append(f"bad domain name {d.name!r} (lowercase, '-', max 24)")
+            if d.name not in existing and not d.description.strip():
+                problems.append(f"new domain {d.name!r} needs a description")
+        if problems:
+            raise ModelRetry("; ".join(problems))
+        return out
+
+    agent: Agent[None, list[DomainOut]] = Agent(
+        model, instructions=SORT_PROMPT, output_type=helper_output(model, list[DomainOut])
+    )
+    agent.output_validator(check)
+    with trace_scope("mcp_sort"):
+        result = await agent.run(prompt)
+    return result.output
+
+
 class DomainStore:
     def __init__(self, db: Database, *, oauth: McpOAuth | None = None):
         self.db = db
@@ -262,54 +322,7 @@ class DomainStore:
         tools: list[dict[str, Any]],
         domains: list[dict[str, Any]],
     ) -> list[DomainOut]:
-        target_names = {full_name(t["server"], t["tool"]) for t in targets}
-        by_domain: dict[int, list[str]] = {}
-        for t in tools:
-            name = full_name(t["server"], t["tool"])
-            if t["domain_id"] is not None and name not in target_names:
-                by_domain.setdefault(t["domain_id"], []).append(name)
-        existing = {d["name"] for d in domains}
-        prompt = "Existing domains:\n" + (
-            "\n".join(
-                f"- {d['name']}: {d['description']}"
-                + (f" (tools: {', '.join(by_domain[d['id']])})" if d["id"] in by_domain else "")
-                for d in domains
-            )
-            or "(none yet)"
-        )
-        prompt += "\n\nTools to sort:\n" + "\n".join(
-            f"- {full_name(t['server'], t['tool'])}: {t['description'] or '(no description)'}"
-            for t in targets
-        )
-
-        def check(out: list[DomainOut]) -> list[DomainOut]:
-            placed = [n for d in out for n in d.tools]
-            problems = []
-            missing = sorted(target_names - set(placed))
-            if missing:
-                problems.append(f"not placed: {', '.join(missing)}")
-            twice = sorted({n for n in placed if placed.count(n) > 1})
-            if twice:
-                problems.append(f"placed more than once: {', '.join(twice)}")
-            unknown = sorted(set(placed) - target_names)
-            if unknown:
-                problems.append(f"not among the tools to sort: {', '.join(unknown)}")
-            for d in out:
-                if d.name not in existing and not NAME.match(d.name):
-                    problems.append(f"bad domain name {d.name!r} (lowercase, '-', max 24)")
-                if d.name not in existing and not d.description.strip():
-                    problems.append(f"new domain {d.name!r} needs a description")
-            if problems:
-                raise ModelRetry("; ".join(problems))
-            return out
-
-        agent: Agent[None, list[DomainOut]] = Agent(
-            model, instructions=SORT_PROMPT, output_type=helper_output(model, list[DomainOut])
-        )
-        agent.output_validator(check)
-        with trace_scope("mcp_sort"):
-            result = await agent.run(prompt)
-        return result.output
+        return await ask_sort(model, targets, tools, domains)
 
     async def _apply(self, out: list[DomainOut], targets: list[dict[str, Any]]) -> None:
         now = time.time()

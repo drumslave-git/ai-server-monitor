@@ -26,9 +26,8 @@ from pydantic_ai import Agent, ModelRetry
 from pydantic_ai.exceptions import AgentRunError, UnexpectedModelBehavior
 from pydantic_ai.messages import TextPart
 from pydantic_ai.models.openai import OpenAIChatModelSettings
-from pydantic_ai.run import AgentRunResultEvent
 
-from ..agent.models import ModelHub, helper_output
+from ..agent.models import ModelHub
 from ..agent.output import scrub_output
 from ..agent.prompts import chat_prompt, host_line
 from ..agent.runtime import (
@@ -63,12 +62,10 @@ from .audit import record_call
 from .cards import Answer, Cards, Question, ask_tool, check_answers, format_answers, questions_of
 from .explain import Explain, host_zone
 from .marks import (
-    MARKS_SYSTEM,
     RUN_MARK,  # noqa: F401  (re-exported: the mark the Run endpoint reads)
-    Marks,
     add_marks,
     clean_stray_marks,
-    marks_prompt,
+    label_commands,
     read_only_marked,
     unmarked_commands,
 )
@@ -423,22 +420,8 @@ class ChatEngine:
             return answer, None
         try:
             model = self.app.models.model("decision")
-            agent: Agent[None, Marks] = Agent(
-                model, instructions=MARKS_SYSTEM, output_type=helper_output(model, Marks)
-            )
-            result = None
             with trace_scope("chat_marks", link_kind="chat", link_id=session_id, turn=trace_turn):
-                # streamed like the chat's own requests, but read whole before it is used, so
-                # an answer that breaks off is retried (agent.models.WholeBody)
-                async with agent.run_stream_events(marks_prompt(commands)) as stream:
-                    async for event in stream:
-                        if isinstance(event, AgentRunResultEvent):
-                            result = event.result
-            if result is None:
-                raise ValueError("no result")
-            kinds = result.output.kinds
-            if len(kinds) != len(commands):
-                raise ValueError(f"{len(kinds)} labels for {len(commands)} commands")
+                kinds = await label_commands(model, commands)
         except Exception as exc:  # the answer is kept either way: unmarked commands run as root
             log.warning(
                 "chat: %d command(s) of turn %s left unmarked, labelling failed (%s: %s)",

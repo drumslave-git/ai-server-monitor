@@ -264,7 +264,7 @@ def test_the_page_asks_what_it_can_pick_and_how_models_are_judged(bootstrap: Boo
         assert roles["decision"] == ["decision", "cards"]
         cats = {c["id"]: c for c in setup["categories"]}
         assert cats["dialog_long"]["judged"] is True and cats["tools"]["judged"] is False
-        assert sum(c["scenarios"] for c in setup["categories"]) == 22
+        assert sum(c["scenarios"] for c in setup["categories"] if c["played_as"] == "chat") == 22
         listed = client.get("/api/benchmarks/backends").json()["items"]
         assert listed == [
             {

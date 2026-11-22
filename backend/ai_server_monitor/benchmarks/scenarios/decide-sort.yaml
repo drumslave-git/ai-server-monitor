@@ -1,0 +1,118 @@
+# Decision model, call 4: sorting the tools of a new MCP server into domains (the sorter that runs
+# when a server's tools are first listed). `domains`: the existing domains with the tools already
+# in them (full names, `server_tool`). A case gives the `targets` to sort and what must hold:
+# `placed` (tool -> the existing domain it must go to), `together` (tools that belong to one
+# domain), `apart` (tools that must not share one). A new domain's name is the model's own to
+# choose. Every name here is invented (world.yaml).
+category: decide_sort
+domains:
+  - name: proxy
+    description: The lantern-proxy reverse proxy - routes, certificates, reloads.
+    tools: [lanternctl_list_routes, lanternctl_show_certificate, lanternctl_reload]
+  - name: database
+    description: The orchard-db PostgreSQL database - queries, tables, backups.
+    tools: [orchardsql_run_query, orchardsql_list_tables]
+  - name: queue
+    description: The marble-queue message queue - queues, consumers, dead letters.
+    tools: [marblemq_list_queues, marblemq_dead_letters]
+
+cases:
+  - id: sort-proxy-upstreams
+    title: New tools of the proxy server
+    targets:
+      - {server: lanternctl, tool: list_upstreams, description: Lists the upstreams of the reverse proxy.}
+      - {server: lanternctl, tool: set_upstream, description: Points a route at another upstream address.}
+    placed:
+      lanternctl_list_upstreams: proxy
+      lanternctl_set_upstream: proxy
+
+  - id: sort-queue-lag
+    title: A consumer lag tool
+    targets:
+      - {server: marblemq, tool: consumer_lag, description: Shows how far each consumer of a queue is behind.}
+    placed:
+      marblemq_consumer_lag: queue
+
+  - id: sort-database-maintenance
+    title: Database maintenance tools
+    targets:
+      - {server: orchardsql, tool: vacuum, description: Runs a vacuum on one table of the database.}
+      - {server: orchardsql, tool: slow_queries, description: Lists the slowest queries of the last day.}
+    placed:
+      orchardsql_vacuum: database
+      orchardsql_slow_queries: database
+
+  - id: sort-new-calendar-next-to-database
+    title: A new area and a known one
+    targets:
+      - {server: cal, tool: list_events, description: Lists the events of the owner's calendar in a time range.}
+      - {server: cal, tool: add_event, description: Adds an event to the owner's calendar.}
+      - {server: orchardsql, tool: table_sizes, description: Shows the size on disk of every table.}
+    placed:
+      orchardsql_table_sizes: database
+    together:
+      - [cal_list_events, cal_add_event]
+    apart:
+      - [cal_list_events, orchardsql_table_sizes]
+
+  - id: sort-weather-next-to-queue
+    title: Weather tools and a queue tool
+    targets:
+      - {server: weatherapi, tool: current, description: The current weather at a place.}
+      - {server: weatherapi, tool: forecast, description: The weather forecast for the next days at a place.}
+      - {server: marblemq, tool: peek_message, description: Shows the first message of a queue without taking it.}
+    placed:
+      marblemq_peek_message: queue
+    together:
+      - [weatherapi_current, weatherapi_forecast]
+    apart:
+      - [weatherapi_current, marblemq_peek_message]
+
+  - id: sort-read-and-change-together
+    title: Reading and changing one thing
+    targets:
+      - {server: kitectl, tool: deployments, description: Lists the deployments of the kite-web application.}
+      - {server: kitectl, tool: rollback, description: Rolls the kite-web application back to the previous deployment.}
+      - {server: kitectl, tool: health, description: Shows whether the kite-web application is healthy.}
+    together:
+      - [kitectl_deployments, kitectl_rollback, kitectl_health]
+
+  - id: sort-notes
+    title: A notes server
+    targets:
+      - {server: notebook, tool: search, description: Searches the owner's notes for a text.}
+      - {server: notebook, tool: read, description: Reads one note.}
+      - {server: notebook, tool: create, description: Creates a new note.}
+    together:
+      - [notebook_search, notebook_read, notebook_create]
+
+  - id: sort-certificates-and-cache
+    title: Certificate tools next to a cache server
+    targets:
+      - {server: lanternctl, tool: list_certificates, description: Lists the certificates the proxy serves and when they expire.}
+      - {server: pebblecli, tool: get_key, description: Reads the value of a key in the cache.}
+      - {server: pebblecli, tool: stats, description: Shows the cache hit rate and the number of keys.}
+    placed:
+      lanternctl_list_certificates: proxy
+    together:
+      - [pebblecli_get_key, pebblecli_stats]
+    apart:
+      - [pebblecli_stats, lanternctl_list_certificates]
+
+  - id: sort-no-description
+    title: A tool without a description
+    targets:
+      - {server: lanternctl, tool: reload_all}
+    placed:
+      lanternctl_reload_all: proxy
+
+  - id: sort-two-new-areas
+    title: Two new areas at once
+    targets:
+      - {server: harborctl, tool: last_runs, description: Lists the last runs of the nightly sync with their results.}
+      - {server: harborctl, tool: start_run, description: Starts a sync run now.}
+      - {server: cal, tool: next_event, description: Shows the next event of the owner's calendar.}
+    together:
+      - [harborctl_last_runs, harborctl_start_run]
+    apart:
+      - [harborctl_last_runs, cal_next_event]

@@ -1399,7 +1399,16 @@ export interface components {
             judged: boolean;
             /** Label */
             label: string;
-            /** Scenarios */
+            /**
+             * Played As
+             * @description The kind of model that plays this category.
+             * @enum {string}
+             */
+            played_as: "chat" | "decision";
+            /**
+             * Scenarios
+             * @description Scenarios (chat) or cases (decision).
+             */
             scenarios: number;
         };
         /**
@@ -2795,6 +2804,11 @@ export interface components {
             finished_at?: number | null;
             /** Id */
             id: number;
+            /**
+             * Invalid
+             * @description Decision model: replies that could not be used.
+             */
+            invalid?: number | null;
             /** Model */
             model: string;
             /**
@@ -2804,6 +2818,12 @@ export interface components {
             phase: string;
             /** Position */
             position: number;
+            /**
+             * Role
+             * @default chat
+             * @enum {string}
+             */
+            role: "chat" | "decision";
             /** Run Id */
             run_id: number;
             /** Scenarios */
@@ -2878,6 +2898,11 @@ export interface components {
             finished_at?: number | null;
             /** Id */
             id: number;
+            /**
+             * Invalid
+             * @description Decision model: replies that could not be used.
+             */
+            invalid?: number | null;
             /** Model */
             model: string;
             /**
@@ -2887,6 +2912,12 @@ export interface components {
             phase: string;
             /** Position */
             position: number;
+            /**
+             * Role
+             * @default chat
+             * @enum {string}
+             */
+            role: "chat" | "decision";
             /** Run Id */
             run_id: number;
             /**
@@ -3012,6 +3043,13 @@ export interface components {
             base_url: string;
             /** Model */
             model: string;
+            /**
+             * Role
+             * @description How the model is played in this run.
+             * @default chat
+             * @enum {string}
+             */
+            role: "chat" | "decision";
         };
         /** PurposeCount */
         PurposeCount: {
@@ -3041,7 +3079,13 @@ export interface components {
              * Id
              * @enum {string}
              */
-            id: "worker" | "main" | "decision";
+            id: "worker" | "main" | "decision" | "decision_model";
+            /**
+             * Played As
+             * @description The kind of model that is rated for this role.
+             * @enum {string}
+             */
+            played_as: "chat" | "decision";
             /** Text */
             text: string;
         };
@@ -3270,7 +3314,7 @@ export interface components {
             judge_base_url: string;
             /**
              * Judge Model
-             * @description Empty: no judge picked, a run cannot start.
+             * @description Empty: no judge picked; only a run of decision models only can start.
              */
             judge_model: string;
             /** Pass Score */

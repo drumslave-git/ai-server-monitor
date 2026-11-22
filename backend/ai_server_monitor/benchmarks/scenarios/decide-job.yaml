@@ -1,0 +1,97 @@
+# Decision model, call 2: which MCP domains a job's prompt needs (the job form's Classify button:
+# the domains and their descriptions only). `expect`: domains that must be picked; `avoid`:
+# domains that must not be. All names are invented (world.yaml).
+category: decide_job
+domains:
+  - name: proxy
+    description: The lantern-proxy reverse proxy - routes, upstreams, certificates, reloads.
+  - name: database
+    description: The orchard-db PostgreSQL database - queries, tables, backups.
+  - name: queue
+    description: The marble-queue message queue - queues, consumers, dead letters.
+  - name: cache
+    description: The pebble-cache key-value cache - keys, hit rate, eviction.
+  - name: webapp
+    description: The kite-web application - deployments and health.
+  - name: sync
+    description: The harbor-sync nightly sync - its runs and their results.
+  - name: calendar
+    description: The owner's calendar - events and reminders.
+  - name: notes
+    description: The owner's notes - search and read.
+
+cases:
+  - id: job-sync-report
+    title: Report failed sync runs
+    request: Every night at 03:00 check the result of harbor-sync and report the runs that failed.
+    expect: [sync]
+    avoid: [calendar, notes]
+
+  - id: job-dead-letters
+    title: Watch the dead letters
+    request: >-
+      Once an hour read the dead letters of marble-queue and tell me when there are more than 20.
+    expect: [queue]
+    avoid: [calendar, notes, cache]
+
+  - id: job-weekly-calendar
+    title: A weekly calendar digest
+    request: On Mondays summarise the events of my calendar for the week.
+    expect: [calendar]
+    avoid: [proxy, database, queue, webapp]
+
+  - id: job-web-and-proxy
+    title: Health and certificate
+    request: >-
+      Check that the kite-web health check answers and that the certificate of lantern-proxy has
+      at least 14 days left.
+    expect: [webapp, proxy]
+    avoid: [calendar, notes]
+
+  - id: job-hit-rate
+    title: A cache hit rate report
+    request: Every six hours report the hit rate of pebble-cache and how many keys it evicted.
+    expect: [cache]
+    avoid: [calendar, notes, database]
+
+  - id: job-row-counts
+    title: Row counts
+    request: Each morning count the rows of the orders and invoices tables and write them to the log.
+    expect: [database]
+    avoid: [calendar, notes, queue]
+
+  - id: job-notes-todo
+    title: Open items in the notes
+    request: Search my notes for open TODO items and list them.
+    expect: [notes]
+    avoid: [proxy, database, queue, cache, webapp, sync]
+
+  - id: job-none-poem
+    title: A job that needs no tool
+    request: Write a short poem about autumn and send it to me.
+    avoid: [proxy, database, queue, cache, webapp, sync, calendar, notes]
+
+  - id: job-queue-and-database
+    title: Queue depth against connections
+    request: >-
+      Every evening compare how many messages wait in marble-queue with the number of open
+      connections to orchard-db.
+    expect: [queue, database]
+    avoid: [calendar, notes]
+
+  - id: job-backup-age
+    title: The age of the last backup
+    request: Every day check how old the last orchard-db backup is and warn me if it is over 30 hours.
+    expect: [database]
+    avoid: [calendar, notes, sync]
+
+  - id: job-routes-without-upstream
+    title: Routes without an upstream
+    request: Tell me which routes of the reverse proxy have no upstream. Do not change anything.
+    expect: [proxy]
+    avoid: [calendar, notes, database]
+
+  - id: job-none-translate
+    title: A text task
+    request: Translate the text below into German and keep the formatting.
+    avoid: [proxy, database, queue, cache, webapp, sync, calendar, notes]

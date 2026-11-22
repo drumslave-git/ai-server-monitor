@@ -1,9 +1,11 @@
 """Runs a benchmark: the owner's list of models, one after another, each on a free GPU.
 
-Per model: its scenarios run in scratch apps (`runner.play_scenarios`) -> the model is unloaded
-and the backend confirms it is gone -> the judge model rates the dialogs -> the verdict is
-computed and stored -> (after the last model of the run, and between models) the judge is
-unloaded too. The whole run holds the benchmark lock (`lock.py`): nothing else uses the models.
+Per chat model: its scenarios run in scratch apps (`runner.play_scenarios`) -> the model is
+unloaded and the backend confirms it is gone -> the judge model rates the dialogs -> the verdict
+is computed and stored -> (after the last model of the run, and between models) the judge is
+unloaded too. Per decision model: its decision cases run in one scratch app (`decide.py`) -> the
+model is unloaded -> the verdict is stored; no judge. The whole run holds the benchmark lock
+(`lock.py`): nothing else uses the models.
 
 A model that fails (the backend errors, the judge gives no rating, it cannot be unloaded) is
 stored as failed with the reason, and the run goes on with the next one. Stop cancels the task.
@@ -14,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -21,10 +24,11 @@ import httpx
 from pydantic import SecretStr
 
 from ..agent.models import worker_config
+from . import decide
 from .runner import JudgeFailed, Outcome, judge_config, judge_dialogs, play_scenarios
 from .scenarios import Scenario, load_scenarios
-from .score import category_scores, speed, verdict
-from .store import BenchmarkStore
+from .score import category_scores, decision_verdict, speed, verdict
+from .store import BenchmarkStore, Pick
 from .unload import POLL_S, list_models, unload
 
 if TYPE_CHECKING:
@@ -57,6 +61,7 @@ class BenchmarkService:
         self._task: asyncio.Task[None] | None = None
         self._closing = False
         self._scenarios: list[Scenario] | None = None
+        self._cases: list[decide.Case] | None = None
 
     # ------------------------------------------------------------------ what can be picked
 
@@ -64,6 +69,12 @@ class BenchmarkService:
         if self._scenarios is None:
             self._scenarios = load_scenarios()
         return self._scenarios
+
+    def cases(self) -> list[decide.Case]:
+        """The cases a decision model plays."""
+        if self._cases is None:
+            self._cases = decide.load_cases()
+        return self._cases
 
     def backends(self) -> list[Backend]:
         """The endpoints of the main and the worker model (the worker's, when it has its own)."""
@@ -124,24 +135,26 @@ class BenchmarkService:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
-    async def begin(self, picks: list[tuple[str, str]]) -> int:
-        """Start a run over `picks` ((base_url, model), in order); returns its id at once."""
+    async def begin(self, picks: Sequence[tuple[str, ...]]) -> int:
+        """Start a run over `picks` ((base_url, model[, role]), in order; the role is "chat" when
+        left out); returns its id at once."""
         app = self.app
         app.guard()  # a run is going (BenchmarkRunning) or the emergency stop is on: 409
-        judge = app.settings.benchmark.judge_model.strip()
-        if not judge:
-            raise CannotStart(NO_JUDGE)
         if not picks:
             raise CannotStart("Pick at least one model.")
+        chosen = [Pick(*p) for p in picks]
+        judge = app.settings.benchmark.judge_model.strip()
+        if not judge and any(p.role == "chat" for p in chosen):
+            raise CannotStart(NO_JUDGE)  # only the chat models' dialogs are rated by it
         known = {b.base_url for b in self.backends()}
-        unknown = sorted({url for url, _ in picks if url.rstrip("/") not in known})
+        unknown = sorted({p.base_url for p in chosen if p.base_url.rstrip("/") not in known})
         if unknown:
             raise CannotStart(f"Not a backend of the main or the worker model: {unknown[0]}")
         if app.chat.busy() or await app.jobs.store.running_runs():
             raise CannotStart(BUSY)
-        picks = [(url.rstrip("/"), model) for url, model in picks]
+        chosen = [p._replace(base_url=p.base_url.rstrip("/")) for p in chosen]
         run_id = await self.store.create_run(
-            picks, judge=judge, pass_score=app.settings.benchmark.pass_score
+            chosen, judge=judge, pass_score=app.settings.benchmark.pass_score
         )
         try:
             await app.benchmark_lock.acquire(run_id)
@@ -171,9 +184,9 @@ class BenchmarkService:
             async with self._client() as client:
                 for position, entry in enumerate(run["models"]):
                     await self._model(client, run, entry, position + 1, len(run["models"]))
-                    if position + 1 < len(run["models"]):
+                    if position + 1 < len(run["models"]) and self._judged(run, position):
                         await self._unload_judge(client, run["models"][position]["id"])
-                if run["models"]:
+                if run["models"] and self._judged(run, len(run["models"]) - 1):
                     await self._unload_judge(client, run["models"][-1]["id"])
         except asyncio.CancelledError:
             status = "interrupted" if self._closing else "stopped"
@@ -188,6 +201,12 @@ class BenchmarkService:
             finally:
                 await app.benchmark_lock.release()
             app.events.publish("benchmark.run", {"run_id": run_id, "status": status})
+
+    @staticmethod
+    def _judged(run: dict[str, Any], position: int) -> bool:
+        """Did the model at `position` leave the judge loaded? Only a chat model has its dialogs
+        rated."""
+        return run["models"][position]["role"] == "chat"
 
     def _owner(self, base_url: str) -> Any:
         """The owner's settings with the key of the backend this model is on."""
@@ -215,7 +234,8 @@ class BenchmarkService:
         base_url, model = entry["base_url"], entry["model"]
         owner = self._owner(base_url)
         key = owner.llm.api_key.get_secret_value()
-        scenarios = self.scenarios()
+        decision = entry["role"] == "decision"
+        scenarios = self.cases() if decision else self.scenarios()
         await store.set_model(model_id, started_at=time.time())
         done = 0
         try:
@@ -223,10 +243,14 @@ class BenchmarkService:
             async def playing(scenario_id: str) -> None:
                 nonlocal done
                 done += 1
-                text = f"model {n}/{of}: scenario {done}/{len(scenarios)} ({scenario_id})"
+                kind = "case" if decision else "scenario"
+                text = f"model {n}/{of}: {kind} {done}/{len(scenarios)} ({scenario_id})"
                 await self._phase(run_id, entry, "running", text)
 
             await self._phase(run_id, entry, "running", f"model {n}/{of}: starting")
+            if decision:
+                await self._decide(client, run, entry, owner, playing, (n, of))
+                return
             started = time.monotonic()
             outcomes = await play_scenarios(
                 scenarios,
@@ -275,6 +299,57 @@ class BenchmarkService:
                 "benchmark.progress",
                 {"run_id": run_id, "model_id": model_id, "status": "done", "phase": ""},
             )
+
+    async def _decide(
+        self,
+        client: httpx.AsyncClient,
+        run: dict[str, Any],
+        entry: dict[str, Any],
+        owner: Any,
+        playing: Any,
+        place: tuple[int, int],
+    ) -> None:
+        """A decision model: its cases in one scratch app, the model unloaded, the verdict."""
+        store, model_id, base_url, model = (
+            self.store,
+            entry["id"],
+            entry["base_url"],
+            entry["model"],
+        )
+        n, of = place
+        started = time.monotonic()
+        outcomes, calls = await decide.play_decisions(
+            self.cases(),
+            owner=owner,
+            base_url=base_url,
+            model=model,
+            transport=self.app._llm_transport,
+            progress=playing,
+        )
+        wall = time.monotonic() - started
+        for outcome in outcomes:
+            await store.add_scenario(model_id, outcome.row())
+        scores = category_scores((o.case.category, o.score) for o in outcomes)
+        invalid = sum(1 for o in outcomes if o.invalid)
+        await store.set_model(model_id, scores=scores, speed=speed(calls, wall), invalid=invalid)
+
+        async def waiting(text: str) -> None:
+            await self._phase(run["id"], entry, "running", f"model {n}/{of}: {text}")
+
+        await self._phase(run["id"], entry, "running", f"model {n}/{of}: unloading {model}")
+        key = owner.llm.api_key.get_secret_value()
+        await unload(client, base_url, model, key, waiting=waiting, poll_s=self._poll())
+        await store.set_model(
+            model_id,
+            status="done",
+            phase="",
+            finished_at=time.time(),
+            verdict=decision_verdict(scores, run["pass_score"]),
+        )
+        self.app.events.publish(
+            "benchmark.progress",
+            {"run_id": run["id"], "model_id": model_id, "status": "done", "phase": ""},
+        )
 
     @staticmethod
     def _scores(outcomes: list[Outcome]) -> dict[str, float]:

@@ -8,14 +8,17 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from .runner import judge_config
-from .scenarios import CATEGORIES, JUDGED
-from .score import LABELS, ROLE_TEXT, ROLES
+from .scenarios import CATEGORIES, DECIDE_CATEGORIES, JUDGED
+from .score import DECISION_MODEL, DECISION_MODEL_TEXT, LABELS, ROLE_TEXT, ROLES
 from .service import BenchmarkService, CannotStart
 
 router = APIRouter()
 
 RunStatus = Literal["running", "done", "stopped", "interrupted", "error"]
 ModelStatus = Literal["queued", "running", "judging", "done", "failed", "stopped"]
+Played = Literal["chat", "decision"]
+"""How a model is played: as a chat model (the scenarios) or as a decision model (the small
+structured calls the app makes with it)."""
 
 
 def _service(request: Request) -> BenchmarkService:
@@ -36,18 +39,22 @@ class BackendList(BaseModel):
 class Category(BaseModel):
     id: str
     label: str
-    scenarios: int
+    played_as: Played = Field(description="The kind of model that plays this category.")
+    scenarios: int = Field(description="Scenarios (chat) or cases (decision).")
     judged: bool = Field(description="The judge model rates the answers of this category.")
 
 
 class Role(BaseModel):
-    id: Literal["worker", "main", "decision"]
+    id: Literal["worker", "main", "decision", "decision_model"]
+    played_as: Played = Field(description="The kind of model that is rated for this role.")
     text: str
     categories: list[str] = Field(description="The categories that must reach the pass score.")
 
 
 class Setup(BaseModel):
-    judge_model: str = Field(description="Empty: no judge picked, a run cannot start.")
+    judge_model: str = Field(
+        description="Empty: no judge picked; only a run of decision models only can start."
+    )
     judge_base_url: str
     pass_score: int
     categories: list[Category]
@@ -98,6 +105,7 @@ class ModelRun(BaseModel):
     position: int
     base_url: str
     model: str
+    role: Played = "chat"
     status: ModelStatus
     phase: str = Field(description="What it is doing now (while running).")
     started_at: float | None = None
@@ -105,6 +113,9 @@ class ModelRun(BaseModel):
     scores: dict[str, float] | None = Field(default=None, description="0-100 per category.")
     speed: Speed | None = None
     verdict: dict[str, Fit] | None = Field(default=None, description="Per role.")
+    invalid: int | None = Field(
+        default=None, description="Decision model: replies that could not be used."
+    )
     error: str | None = None
 
 
@@ -130,6 +141,7 @@ class RunList(BaseModel):
 class Pick(BaseModel):
     base_url: str
     model: str = Field(min_length=1)
+    role: Played = Field(default="chat", description="How the model is played in this run.")
 
 
 class StartRequest(BaseModel):
@@ -144,15 +156,34 @@ async def setup(request: Request) -> Setup:
     counts: dict[str, int] = {}
     for scenario in service.scenarios():
         counts[scenario.category] = counts.get(scenario.category, 0) + 1
+    for case in service.cases():
+        counts[case.category] = counts.get(case.category, 0) + 1
     return Setup(
         judge_model=settings.benchmark.judge_model.strip(),
         judge_base_url=judge_config(settings).base_url,
         pass_score=settings.benchmark.pass_score,
         categories=[
-            Category(id=c, label=LABELS[c], scenarios=counts.get(c, 0), judged=c in JUDGED)
-            for c in CATEGORIES
+            Category(
+                id=c,
+                label=LABELS[c],
+                played_as="decision" if c in DECIDE_CATEGORIES else "chat",
+                scenarios=counts.get(c, 0),
+                judged=c in JUDGED,
+            )
+            for c in (*CATEGORIES, *DECIDE_CATEGORIES)
         ],
-        roles=[Role(id=r, text=ROLE_TEXT[r], categories=list(ROLES[r])) for r in ROLES],  # type: ignore[arg-type]
+        roles=[
+            *(
+                Role(id=r, played_as="chat", text=ROLE_TEXT[r], categories=list(ROLES[r]))  # type: ignore[arg-type]
+                for r in ROLES
+            ),
+            Role(
+                id=DECISION_MODEL,  # type: ignore[arg-type]
+                played_as="decision",
+                text=DECISION_MODEL_TEXT,
+                categories=list(DECIDE_CATEGORIES),
+            ),
+        ],
         running_run_id=service.running_run_id,
     )
 
@@ -175,7 +206,7 @@ async def start_run(request: Request, body: StartRequest) -> Run:
     jobs, chat and Telegram are held back until it ends."""
     service = _service(request)
     try:
-        run_id = await service.begin([(p.base_url, p.model) for p in body.models])
+        run_id = await service.begin([(p.base_url, p.model, p.role) for p in body.models])
     except CannotStart as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
     run = await service.store.run(run_id)

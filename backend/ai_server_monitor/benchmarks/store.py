@@ -1,12 +1,25 @@
-"""Benchmark runs in SQLite (migration 0027): runs, their models, the scenarios of a model."""
+"""Benchmark runs in SQLite (migrations 0027, 0030): runs, their models (each played as a chat
+model or as a decision model), the scenarios (or decision cases) of a model."""
 
 from __future__ import annotations
 
 import json
 import time
-from typing import Any
+from collections.abc import Sequence
+from typing import Any, Literal, NamedTuple
 
 from ..db import Database
+
+Role = Literal["chat", "decision"]
+
+
+class Pick(NamedTuple):
+    """A model to run: where it is, its name, and how it is played (a chat model, or a decision
+    model with only the decision cases)."""
+
+    base_url: str
+    model: str
+    role: Role = "chat"
 
 
 def _loads(raw: Any) -> Any:
@@ -26,19 +39,17 @@ class BenchmarkStore:
 
     # ------------------------------------------------------------------ writing
 
-    async def create_run(
-        self, models: list[tuple[str, str]], *, judge: str, pass_score: int
-    ) -> int:
-        """A new run with its models queued, in order; `models` are (base_url, model)."""
+    async def create_run(self, models: Sequence[Pick], *, judge: str, pass_score: int) -> int:
+        """A new run with its models queued, in order."""
         run_id = await self.db.execute(
             "INSERT INTO benchmark_runs (status, started_at, judge, pass_score) "
             "VALUES ('running', ?, ?, ?)",
             (time.time(), judge, pass_score),
         )
         await self.db.executemany(
-            "INSERT INTO benchmark_models (run_id, position, base_url, model, status) "
-            "VALUES (?, ?, ?, ?, 'queued')",
-            [(run_id, i, url, model) for i, (url, model) in enumerate(models, 1)],
+            "INSERT INTO benchmark_models (run_id, position, base_url, model, role, status) "
+            "VALUES (?, ?, ?, ?, ?, 'queued')",
+            [(run_id, i, *Pick(*pick)) for i, pick in enumerate(models, 1)],
         )
         return run_id
 
@@ -58,6 +69,7 @@ class BenchmarkStore:
             "scores",
             "speed",
             "verdict",
+            "invalid",
             "error",
         }
         assert set(fields) <= allowed, set(fields) - allowed

@@ -5,7 +5,20 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BenchmarksPage } from "../../../src/pages/Benchmarks";
-import { makeBackends, makeDetail, makeFailedRun, makeModel, makeRun, makeRunningRun, makeSetup, type Run, type Setup } from "../../mocks/fixtures/benchmarks";
+import {
+  makeBackends,
+  makeDecisionDetail,
+  makeDecisionOnlyRun,
+  makeDetail,
+  makeFailedRun,
+  makeMixedRun,
+  makeModel,
+  makeRun,
+  makeRunningRun,
+  makeSetup,
+  type Run,
+  type Setup,
+} from "../../mocks/fixtures/benchmarks";
 import { server } from "../../mocks/server";
 import { installDialogBehaviour } from "../kit/part1-support";
 import { FakeEventSource, installFakeEventSource } from "../shell/fake-event-source";
@@ -129,12 +142,57 @@ describe("a new run", () => {
         path: "/api/benchmarks/runs",
         body: {
           models: [
-            { base_url: "http://llm.test:11434/v1", model: "test-large" },
-            { base_url: "http://llm.test:11434/v1", model: "test-small" },
+            { base_url: "http://llm.test:11434/v1", model: "test-large", role: "chat" },
+            { base_url: "http://llm.test:11434/v1", model: "test-small", role: "chat" },
           ],
         },
       },
     ]);
+  });
+
+  it("plays a picked model as a chat model unless it is switched to a decision model, and sends the role", async () => {
+    const state = mockApi();
+    await renderPage();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("checkbox", { name: "test-large" }));
+    await user.click(screen.getByRole("checkbox", { name: "test-small" }));
+    const large = screen.getByRole("radiogroup", { name: "how test-large is played" });
+    expect(within(large).getByRole("radio", { name: "chat model" })).toBeChecked();
+    expect(within(large).getByRole("radio", { name: "decision model" })).not.toBeChecked();
+    await user.click(within(screen.getByRole("radiogroup", { name: "how test-small is played" })).getByRole("radio", { name: "decision model" }));
+    expect(within(screen.getByRole("radiogroup", { name: "how test-small is played" })).getByRole("radio", { name: "decision model" })).toBeChecked();
+    expect(within(large).getByRole("radio", { name: "chat model" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "start run" }));
+    await waitFor(() => expect(state.seen).toHaveLength(1));
+    expect(state.seen[0].body).toEqual({
+      models: [
+        { base_url: "http://llm.test:11434/v1", model: "test-large", role: "chat" },
+        { base_url: "http://llm.test:11434/v1", model: "test-small", role: "decision" },
+      ],
+    });
+  });
+
+  it("keeps the role of a model when another is picked or taken off", async () => {
+    mockApi();
+    await renderPage();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("checkbox", { name: "test-large" }));
+    await user.click(within(screen.getByRole("radiogroup", { name: "how test-large is played" })).getByRole("radio", { name: "decision model" }));
+    await user.click(screen.getByRole("checkbox", { name: "test-small" }));
+    await user.click(screen.getByRole("checkbox", { name: "test-small" }));
+    expect(within(screen.getByRole("radiogroup", { name: "how test-large is played" })).getByRole("radio", { name: "decision model" })).toBeChecked();
+  });
+
+  it("lets a run of decision models alone start with no judge, and holds a chat model back", async () => {
+    const state = mockApi({ setup: makeSetup({ judge_model: "" }) });
+    await renderPage();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("checkbox", { name: "test-small" }));
+    expect(screen.getByRole("button", { name: "start run" })).toBeDisabled();
+    await user.click(within(screen.getByRole("radiogroup", { name: "how test-small is played" })).getByRole("radio", { name: "decision model" }));
+    expect(screen.getByRole("button", { name: "start run" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "start run" }));
+    await waitFor(() => expect(state.seen).toHaveLength(1));
   });
 
   it("takes a model off the list again, by its chip or its checkbox", async () => {
@@ -225,6 +283,16 @@ describe("a run", () => {
     expect(within(verdict).getByText("model 2/3: judge rates the dialogs")).toBeInTheDocument();
     expect(within(verdict).getByText("queued")).toBeInTheDocument();
     expect(within(verdict).getAllByText("fits").length).toBeGreaterThan(0);
+  });
+
+  it("puts the progress under the model name and keeps the status word on one line", async () => {
+    mockApi();
+    await renderPage(["2"]);
+    const verdict = screen.getAllByRole("table")[0];
+    const nameCell = within(verdict).getByRole("link", { name: "test-small" }).closest("td")!;
+    expect(within(nameCell).getByText("model 2/3: judge rates the dialogs")).toBeInTheDocument();
+    expect(within(verdict).getByText("judging").closest("td")).toHaveClass("fd-nowrap");
+    expect(within(verdict).getByText("queued").closest("td")).toHaveClass("fd-nowrap");
   });
 
   it("marks a model that does not fit, with the reason", async () => {
@@ -332,6 +400,61 @@ describe("a run", () => {
     await user.click(screen.getByRole("button", { name: "delete run" }));
     await user.click(within(await screen.findByRole("dialog", { name: "Delete run #1?" })).getByRole("button", { name: "delete" }));
     expect(await screen.findByText(/The run is in progress/)).toBeInTheDocument();
+  });
+});
+
+describe("a run with a decision model", () => {
+  it("lists the decision model apart from the chat models, with its fit and its unusable replies", async () => {
+    mockApi({ runs: [makeMixedRun()] });
+    await renderPage(["4"]);
+    expect(screen.getByText("1 chat, 1 decision")).toBeInTheDocument();
+    const [chat, decision] = screen.getAllByRole("table");
+    expect(within(chat).getByRole("link", { name: "test-large" })).toBeInTheDocument();
+    expect(within(chat).queryByRole("link", { name: "test-tiny" })).not.toBeInTheDocument();
+    expect(within(decision).getByRole("link", { name: "test-tiny" })).toHaveAttribute("href", "#/benchmarks/4/42");
+    expect(within(decision).getByText("does not fit")).toBeInTheDocument();
+    expect(within(decision).getByText("Command labels score 65, the pass score is 80.")).toBeInTheDocument();
+    expect(within(decision).getByRole("cell", { name: "1" })).toBeInTheDocument();
+  });
+
+  it("scores the decision categories in their own table, next to the chat scores", async () => {
+    mockApi({ runs: [makeMixedRun()] });
+    await renderPage(["4"]);
+    const chat = screen.getByRole("cell", { name: "Tool calls" }).closest("tr")!;
+    expect(within(chat).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Tool calls", "92"]);
+    const domain = screen.getByRole("cell", { name: "Chat domain pick" }).closest("tr")!;
+    expect(within(domain).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Chat domain pick", "93"]);
+    expect(screen.getByText("Decision scores")).toBeInTheDocument();
+    expect(domain.closest("table")).not.toBe(chat.closest("table"));
+  });
+
+  it("shows no chat verdict table for a run of decision models alone, and a dash for the judge", async () => {
+    mockApi({ runs: [makeDecisionOnlyRun()] });
+    await renderPage(["5"]);
+    expect(screen.queryByText("Verdict")).not.toBeInTheDocument();
+    expect(screen.getByText("Decision models")).toBeInTheDocument();
+    expect(screen.queryByText("Scores")).not.toBeInTheDocument();
+    expect(screen.getByText("judge").nextElementSibling).toHaveTextContent("—");
+  });
+
+  it("shows how the model is played, the unusable replies and its cases on the model's page", async () => {
+    mockApi({ runs: [makeMixedRun()] });
+    server.use(http.get("/api/benchmarks/models/:id", () => HttpResponse.json(makeDecisionDetail())));
+    await renderPage(["4", "42"]);
+    await screen.findByRole("heading", { name: "test-tiny" });
+    expect(screen.getByText("decision model")).toBeInTheDocument();
+    expect(screen.getByText("1 reply could not be used and counted as wrong.")).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByText("Editing a file in place"));
+    expect(screen.getByText(/labelled write/)).toBeInTheDocument();
+    expect(screen.getByText(/answered read-only/)).toBeInTheDocument();
+  });
+
+  it("says 'case' where a decision model has nothing finished", async () => {
+    mockApi({ runs: [makeMixedRun()] });
+    server.use(http.get("/api/benchmarks/models/:id", () => HttpResponse.json({ ...makeDecisionDetail(), scenarios: [] })));
+    await renderPage(["4", "42"]);
+    expect(await screen.findByText("No case has finished for this model.")).toBeInTheDocument();
   });
 });
 

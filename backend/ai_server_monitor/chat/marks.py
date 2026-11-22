@@ -19,6 +19,11 @@ from typing import Literal
 
 from markdown_it import MarkdownIt
 from pydantic import BaseModel, Field
+from pydantic_ai import Agent
+from pydantic_ai.models import Model
+from pydantic_ai.run import AgentRunResultEvent
+
+from ..agent.models import helper_output
 
 RUN_MARK = re.compile(r"^\s*#\s*\[(read-only|write)\]", re.IGNORECASE | re.MULTILINE)
 """How an answer marks a command it shows (chat prompt): `# [read-only] ...` or
@@ -178,3 +183,24 @@ MARKS_SYSTEM = (
 def marks_prompt(commands: list[Unmarked]) -> str:
     parts = [f"Command {n}:\n```bash\n{c.command}\n```" for n, c in enumerate(commands, 1)]
     return f"{len(commands)} commands.\n\n" + "\n\n".join(parts)
+
+
+async def label_commands(model: Model, commands: list[Unmarked]) -> list[Kind]:
+    """One structured call of `model` (the decision model): `read-only` or `write` for each of
+    `commands`, in order. Streamed like the chat's own requests but read whole before it is used,
+    so an answer that breaks off is retried (agent.models.WholeBody). Raises when the call fails
+    or the number of labels is not the number of commands."""
+    agent: Agent[None, Marks] = Agent(
+        model, instructions=MARKS_SYSTEM, output_type=helper_output(model, Marks)
+    )
+    result = None
+    async with agent.run_stream_events(marks_prompt(commands)) as stream:
+        async for event in stream:
+            if isinstance(event, AgentRunResultEvent):
+                result = event.result
+    if result is None:
+        raise ValueError("no result")
+    kinds = result.output.kinds
+    if len(kinds) != len(commands):
+        raise ValueError(f"{len(kinds)} labels for {len(commands)} commands")
+    return kinds

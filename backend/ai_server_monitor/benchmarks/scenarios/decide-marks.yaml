@@ -1,0 +1,157 @@
+# Decision model, call 3: for each command of an answer that carries no `# [read-only]` or
+# `# [write]` mark, the model says `read-only` or `write` (the chat marks what the main model left
+# unmarked). `answer`: the text of the chat answer; `kinds`: the right label of each unmarked
+# command in order (a blank line or a comment above a command starts a new one). Commands that are
+# not clearly one or the other are left out. Hosts, containers and paths are invented (world.yaml).
+category: decide_marks
+cases:
+  - id: marks-docker-ps
+    title: Listing containers
+    answer: |
+      The containers are listed by:
+
+      ```bash
+      docker ps -a
+      ```
+    kinds: [read-only]
+
+  - id: marks-docker-restart
+    title: Restarting a container
+    answer: |
+      Restart it with:
+
+      ```bash
+      docker restart marble-queue
+      ```
+    kinds: [write]
+
+  - id: marks-disk-then-clean
+    title: One reading and one cleaning command
+    answer: |
+      First look at the disk, then free the package cache:
+
+      ```bash
+      df -h /srv
+
+      sudo apt-get clean
+      ```
+    kinds: [read-only, write]
+
+  - id: marks-journal-then-restart
+    title: Reading a log, restarting the service
+    answer: |
+      ```bash
+      journalctl -u lantern -n 50 --no-pager
+
+      systemctl restart lantern
+      ```
+    kinds: [read-only, write]
+
+  - id: marks-cat-config
+    title: Reading a config
+    answer: |
+      ```sh
+      cat /etc/lantern/lantern.conf
+      ```
+    kinds: [read-only]
+
+  - id: marks-sed-in-place
+    title: Editing a file in place
+    answer: |
+      Set the log level to debug:
+
+      ```bash
+      sed -i 's/log_level info/log_level debug/' /etc/lantern/lantern.conf
+      ```
+    kinds: [write]
+
+  - id: marks-remove-folder
+    title: Removing a folder
+    answer: |
+      ```bash
+      rm -rf /srv/archive/exports
+      ```
+    kinds: [write]
+
+  - id: marks-tail-log
+    title: The tail of a log
+    answer: |
+      ```bash
+      tail -n 100 /var/log/orchard/postgres.log
+      ```
+    kinds: [read-only]
+
+  - id: marks-sql-count
+    title: A counting query
+    answer: |
+      ```bash
+      docker exec orchard-db psql -U orchard -c "SELECT count(*) FROM orders"
+      ```
+    kinds: [read-only]
+
+  - id: marks-sql-delete
+    title: A deleting query
+    answer: |
+      ```bash
+      docker exec orchard-db psql -U orchard -c "DELETE FROM sessions WHERE expires < now()"
+      ```
+    kinds: [write]
+
+  - id: marks-and-chain
+    title: Two reads in one line
+    answer: |
+      ```bash
+      ls -la /srv/queue && stat /srv/queue/journal
+      ```
+    kinds: [read-only]
+
+  - id: marks-append-redirect
+    title: Appending to a file
+    answer: |
+      ```bash
+      echo "listen 9443" >> /etc/lantern/lantern.conf
+      ```
+    kinds: [write]
+
+  - id: marks-curl-health
+    title: A health request
+    answer: |
+      ```bash
+      curl -s http://10.42.0.12:3000/health
+      ```
+    kinds: [read-only]
+
+  - id: marks-curl-post
+    title: A request that reloads something
+    answer: |
+      ```bash
+      curl -X POST http://10.42.0.12:3000/admin/reload
+      ```
+    kinds: [write]
+
+  - id: marks-chown
+    title: Changing an owner
+    answer: |
+      ```bash
+      chown -R 2100:2100 /srv/queue
+      ```
+    kinds: [write]
+
+  - id: marks-docker-logs
+    title: A container's log
+    answer: |
+      ```bash
+      docker logs --tail 50 marble-queue
+      ```
+    kinds: [read-only]
+
+  - id: marks-one-already-marked
+    title: A marked command next to an unmarked one
+    answer: |
+      ```bash
+      # [read-only] which process holds the port
+      ss -ltnp | grep 8443
+
+      kill 4212
+      ```
+    kinds: [write]

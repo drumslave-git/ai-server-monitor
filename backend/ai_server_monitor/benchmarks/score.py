@@ -4,7 +4,8 @@
   judge's rating of a dialog (0-1) counts as one more.
 - A category's score is the mean of its scenarios' scores.
 - A model fits a role when every category the role needs reaches the pass score. `ROLES` is the
-  table; the Benchmarks page shows it.
+  table; the Benchmarks page shows it. A model benchmarked as a decision model plays only the
+  four `decide_*` categories (`decide.py`) and fits the one role `DECISION_MODEL`.
 - Speed is measured from the model's own requests, in the scratch app: tokens per second while
   it writes, time to the first token, and wall time of the whole run.
 """
@@ -14,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from .scenarios import CATEGORIES
+from .scenarios import CATEGORIES, DECIDE_CATEGORIES
 
 ROLES: dict[str, tuple[str, ...]] = {
     "worker": ("topic", "summary", "tools"),
@@ -30,6 +31,11 @@ ROLE_TEXT: dict[str, str] = {
     "decision": "proposes changes and asks before acting",
 }
 
+DECISION_MODEL = "decision_model"
+"""The role of a model benchmarked as a decision model: it makes the app's small structured
+calls (domain picks, read/write labels, tool sorting) and nothing else."""
+DECISION_MODEL_TEXT = "makes the small yes/no and pick-one calls"
+
 LABELS: dict[str, str] = {
     "topic": "Topic checks",
     "summary": "Summary",
@@ -40,6 +46,10 @@ LABELS: dict[str, str] = {
     "marks": "Read/write marks",
     "decision": "Decisions",
     "memory": "Memory",
+    "decide_domain": "Chat domain pick",
+    "decide_job": "Job domain pick",
+    "decide_marks": "Command labels",
+    "decide_sort": "Tool sorting",
 }
 
 
@@ -61,30 +71,35 @@ def category_scores(scenarios: Iterable[tuple[str, float]]) -> dict[str, float]:
     by: dict[str, list[float]] = {}
     for category, score in scenarios:
         by.setdefault(category, []).append(score)
-    return {c: round(mean(by[c]) or 0.0, 1) for c in CATEGORIES if c in by}
+    return {c: round(mean(by[c]) or 0.0, 1) for c in (*CATEGORIES, *DECIDE_CATEGORIES) if c in by}
+
+
+def fit(needs: Iterable[str], scores: Mapping[str, float], pass_score: int) -> dict[str, Any]:
+    """{fits, reason}: does every category in `needs` reach `pass_score`?"""
+    needs = tuple(needs)
+    missing = [c for c in needs if c not in scores]
+    short = [(c, scores[c]) for c in needs if c in scores and scores[c] < pass_score]
+    if missing:
+        reason = "not rated: no scenarios ran for " + ", ".join(LABELS[c] for c in missing)
+        return {"fits": None, "reason": reason}
+    if short:
+        weakest = ", ".join(f"{LABELS[c]} {s:g}" for c, s in sorted(short, key=lambda x: x[1]))
+        return {"fits": False, "reason": f"below {pass_score}: {weakest}"}
+    low = min(needs, key=lambda c: scores[c])
+    return {
+        "fits": True,
+        "reason": f"every category reaches {pass_score}; weakest {LABELS[low]} {scores[low]:g}",
+    }
 
 
 def verdict(scores: Mapping[str, float], pass_score: int) -> dict[str, dict[str, Any]]:
-    """{role: {fits, reason}} from the category scores."""
-    out: dict[str, dict[str, Any]] = {}
-    for role, needs in ROLES.items():
-        missing = [c for c in needs if c not in scores]
-        short = [(c, scores[c]) for c in needs if c in scores and scores[c] < pass_score]
-        if missing:
-            reason = "not rated: no scenarios ran for " + ", ".join(LABELS[c] for c in missing)
-            out[role] = {"fits": None, "reason": reason}
-        elif short:
-            weakest = ", ".join(f"{LABELS[c]} {s:g}" for c, s in sorted(short, key=lambda x: x[1]))
-            out[role] = {"fits": False, "reason": f"below {pass_score}: {weakest}"}
-        else:
-            low = min(needs, key=lambda c: scores[c])
-            out[role] = {
-                "fits": True,
-                "reason": (
-                    f"every category reaches {pass_score}; weakest {LABELS[low]} {scores[low]:g}"
-                ),
-            }
-    return out
+    """{role: {fits, reason}} from the category scores of a chat model."""
+    return {role: fit(needs, scores, pass_score) for role, needs in ROLES.items()}
+
+
+def decision_verdict(scores: Mapping[str, float], pass_score: int) -> dict[str, dict[str, Any]]:
+    """{decision_model: {fits, reason}} from the category scores of a decision model."""
+    return {DECISION_MODEL: fit(DECIDE_CATEGORIES, scores, pass_score)}
 
 
 def speed(calls: Iterable[Mapping[str, Any]], wall_s: float) -> dict[str, Any]:

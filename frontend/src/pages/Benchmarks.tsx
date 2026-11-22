@@ -27,6 +27,7 @@ import {
   Panel,
   Panes,
   SaveBar,
+  Segmented,
   Stack,
   Status,
   Table,
@@ -56,6 +57,17 @@ type ModelRun = Schemas["ModelRun"];
 type ModelDetail = Schemas["ModelDetail"];
 type BackendList = Schemas["BackendList"];
 type Pick = Schemas["Pick"];
+type Played = Schemas["Pick"]["role"];
+
+/** How a picked model is played: a chat model plays the chat, job and summary scenarios (the judge rates its dialogs), a
+ *  decision model plays the small calls the app makes with it (which domains a request needs, read-only or write for a
+ *  command, sorting tools) and nothing else. */
+const PLAYED: { value: Played; label: string }[] = [
+  { value: "chat", label: "chat model" },
+  { value: "decision", label: "decision model" },
+];
+const playedLabel = (role: Played) => PLAYED.find((p) => p.value === role)?.label ?? role;
+const roleLabel = (id: string) => id.replace("_", " ");
 
 /** Below this width the page shows the list or the open run, not both (the width where the panes stand under each other). */
 const ONE_PANE = "(max-width: 760px)";
@@ -159,9 +171,12 @@ function NewRun({ setup }: { setup: Setup }) {
   const [busy, setBusy] = useState(false);
   const noJudge = setup.judge_model === "";
   const running = setup.running_run_id !== null;
+  const needsJudge = noJudge && picked.some((p) => p.role === "chat");
 
-  const has = (p: Pick) => picked.some((x) => x.base_url === p.base_url && x.model === p.model);
-  const toggle = (p: Pick, on: boolean) => setPicked(on ? [...picked, p] : picked.filter((x) => x.base_url !== p.base_url || x.model !== p.model));
+  const same = (a: Pick, b: Pick) => a.base_url === b.base_url && a.model === b.model;
+  const has = (p: Pick) => picked.some((x) => same(x, p));
+  const toggle = (p: Pick, on: boolean) => setPicked(on ? [...picked, p] : picked.filter((x) => !same(x, p)));
+  const play = (p: Pick, role: Played) => setPicked(picked.map((x) => (same(x, p) ? { ...x, role } : x)));
 
   const start = async () => {
     setBusy(true);
@@ -186,7 +201,7 @@ function NewRun({ setup }: { setup: Setup }) {
       }}
       foot={
         <SaveBar>
-          <Button variant="primary" icon="run" type="submit" disabled={busy || noJudge || running || picked.length === 0}>
+          <Button variant="primary" icon="run" type="submit" disabled={busy || needsJudge || running || picked.length === 0}>
             start run
           </Button>
           {picked.length > 0 && <Meta>{picked.length === 1 ? "1 model" : `${picked.length} models`}</Meta>}
@@ -201,7 +216,8 @@ function NewRun({ setup }: { setup: Setup }) {
         )}
         {noJudge ? (
           <Notice tone="warn" title="No judge model" action={<LinkButton href="#/settings/benchmark">open settings</LinkButton>}>
-            The judge rates how good the answers of the dialogs are. Pick one in Settings → Benchmarks before a run can start.
+            The judge rates how good the answers of the dialogs are. Pick one in Settings → Benchmarks before a run with a chat model can start; a run of
+            decision models alone needs none.
           </Notice>
         ) : (
           <KeyValue
@@ -217,19 +233,22 @@ function NewRun({ setup }: { setup: Setup }) {
           <Field key={b.base_url} label={`${b.base_url} · ${b.used_by.join(", ")}`} group>
             {b.error ? <ErrorText>{`Could not list the models: ${b.error}`}</ErrorText> : b.models.length === 0 ? <Meta>No models.</Meta> : null}
             {b.models.map((m) => (
-              <Checkbox key={m} label={m} checked={has({ base_url: b.base_url, model: m })} onChange={(on) => toggle({ base_url: b.base_url, model: m }, on)} />
+              <Checkbox key={m} label={m} checked={has({ base_url: b.base_url, model: m, role: "chat" })} onChange={(on) => toggle({ base_url: b.base_url, model: m, role: "chat" }, on)} />
             ))}
           </Field>
         ))}
         {picked.length > 0 && (
-          <Labeled label="run order">
-            <Actions>
+          <Labeled label="run order and role">
+            <Stack gap={2}>
               {picked.map((p, i) => (
-                <Chip key={`${p.base_url} ${p.model}`} label={`remove ${p.model}`} onRemove={() => toggle(p, false)}>
-                  {`${i + 1} · ${p.model}`}
-                </Chip>
+                <Actions key={`${p.base_url} ${p.model}`}>
+                  <Chip label={`remove ${p.model}`} onRemove={() => toggle(p, false)}>
+                    {`${i + 1} · ${p.model}`}
+                  </Chip>
+                  <Segmented label={`how ${p.model} is played`} options={PLAYED} value={p.role} onChange={(role) => play(p, role)} />
+                </Actions>
               ))}
-            </Actions>
+            </Stack>
           </Labeled>
         )}
         {error && <ErrorText>{error}</ErrorText>}
@@ -239,23 +258,28 @@ function NewRun({ setup }: { setup: Setup }) {
               Each scenario scores 0–100 from its checks (and the judge’s rating where a dialog has one); a category is the mean of its scenarios. A model fits a
               role when every category the role needs reaches the pass score. Speed is shown but is not part of the verdict.
             </Meta>
+            <Meta block>
+              A model picked as a decision model plays only the decision cases, no chat, job or summary scenarios, and no judge: each case is the app’s own small
+              call with fixed input, right or wrong, and a reply that cannot be used counts as wrong and is shown as invalid.
+            </Meta>
             <Table stack head={["role", "what it does", "needs"]}>
               <tbody>
                 {setup.roles.map((r) => (
                   <Tr key={r.id}>
-                    <Td nowrap>{r.id}</Td>
+                    <Td nowrap>{roleLabel(r.id)}</Td>
                     <Td wrap>{r.text}</Td>
                     <Td wrap>{r.categories.map((c) => setup.categories.find((x) => x.id === c)?.label ?? c).join(", ")}</Td>
                   </Tr>
                 ))}
               </tbody>
             </Table>
-            <Table stack head={["category", "scenarios", "rated by"]}>
+            <Table stack head={["category", "cases", "played by", "rated by"]}>
               <tbody>
                 {setup.categories.map((c) => (
                   <Tr key={c.id}>
                     <Td nowrap>{c.label}</Td>
                     <Td nowrap>{c.scenarios}</Td>
+                    <Td nowrap>{playedLabel(c.played_as)}</Td>
                     <Td nowrap>{c.judged ? "checks and the judge" : "checks"}</Td>
                   </Tr>
                 ))}
@@ -274,8 +298,8 @@ function RunView({ run, setup, now, onChanged }: { run: RunT; setup: Setup; now:
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const live = run.status === "running";
-  const label = (id: string) => setup.categories.find((c) => c.id === id)?.label ?? id;
-  const categories = setup.categories.filter((c) => run.models.some((m) => m.scores && c.id in m.scores));
+  const chat = run.models.filter((m) => m.role === "chat");
+  const decision = run.models.filter((m) => m.role === "decision");
 
   const stop = async () => {
     try {
@@ -312,63 +336,64 @@ function RunView({ run, setup, now, onChanged }: { run: RunT; setup: Setup; now:
           </Status>
           <KeyValue
             items={[
-              ["judge", run.judge],
+              ["judge", run.judge || "—"],
               ["pass score", `${run.pass_score} of 100`],
-              ["models", String(run.models.length)],
+              ["models", decision.length === 0 ? String(chat.length) : `${chat.length} chat, ${decision.length} decision`],
             ]}
           />
           {run.error && <ErrorText>{run.error}</ErrorText>}
           {error && <ErrorText>{error}</ErrorText>}
         </Pad>
       </Panel>
-      <Panel title="Verdict" meta="can this model do the job?">
-        <Table stack head={["model", "status", "worker", "main", "decision"]}>
-          <tbody>
-            {run.models.map((m) => (
-              <Tr key={m.id}>
-                <Td cut>
-                  <TitleLink href={runHref(run.id, m.id)} mono>
-                    {m.model}
-                  </TitleLink>
-                </Td>
-                <Td wrap>
-                  <Stack gap={1}>
-                    <ModelStatus model={m} />
-                    {m.phase && <Meta>{m.phase}</Meta>}
-                    {m.error && <ErrorText>{m.error}</ErrorText>}
-                  </Stack>
-                </Td>
-                {(["worker", "main", "decision"] as const).map((role) => (
-                  <Td key={role} wrap>
-                    <Fit fit={m.verdict?.[role]} />
-                  </Td>
-                ))}
-              </Tr>
-            ))}
-          </tbody>
-        </Table>
-      </Panel>
-      {categories.length > 0 && (
-        <Panel title="Scores" meta={`0–100, the pass score is ${run.pass_score}`}>
-          <Table head={["category", ...run.models.map((m) => m.model)]} minWidth="30rem">
+      {chat.length > 0 && (
+        <Panel title="Verdict" meta="can this model do the job?">
+          <Table stack head={["model", "status", "worker", "main", "decision"]}>
             <tbody>
-              {categories.map((c) => (
-                <Tr key={c.id}>
-                  <Td nowrap>{label(c.id)}</Td>
-                  {run.models.map((m) => {
-                    const score = m.scores?.[c.id];
-                    return (
-                      <Td key={m.id} nowrap tone={score === undefined ? undefined : score >= run.pass_score ? "ok" : "crit"}>
-                        {score === undefined ? "—" : score.toFixed(0)}
-                      </Td>
-                    );
-                  })}
+              {chat.map((m) => (
+                <Tr key={m.id}>
+                  <Td fill>
+                    <ModelCell run={run} model={m} />
+                  </Td>
+                  <Td nowrap minWidth="7rem">
+                    <ModelStatus model={m} />
+                  </Td>
+                  {(["worker", "main", "decision"] as const).map((role) => (
+                    <Td key={role} wrap minWidth="12rem">
+                      <Fit fit={m.verdict?.[role]} />
+                    </Td>
+                  ))}
                 </Tr>
               ))}
             </tbody>
           </Table>
         </Panel>
       )}
+      {decision.length > 0 && (
+        <Panel title="Decision models" meta="do they make the small calls right?">
+          <Table stack head={["model", "status", "decision model", "invalid replies"]}>
+            <tbody>
+              {decision.map((m) => (
+                <Tr key={m.id}>
+                  <Td fill>
+                    <ModelCell run={run} model={m} />
+                  </Td>
+                  <Td nowrap minWidth="7rem">
+                    <ModelStatus model={m} />
+                  </Td>
+                  <Td wrap minWidth="12rem">
+                    <Fit fit={m.verdict?.decision_model} />
+                  </Td>
+                  <Td nowrap minWidth="5rem">
+                    {m.invalid ?? "—"}
+                  </Td>
+                </Tr>
+              ))}
+            </tbody>
+          </Table>
+        </Panel>
+      )}
+      <Scores title="Scores" run={run} models={chat} setup={setup} />
+      <Scores title="Decision scores" run={run} models={decision} setup={setup} />
       {run.models.some((m) => m.speed) && (
         <Panel title="Speed" meta="measured on the model’s own requests">
           <Table head={["model", "tokens/s", "first token", "wall time", "requests"]} minWidth="30rem">
@@ -392,6 +417,46 @@ function RunView({ run, setup, now, onChanged }: { run: RunT; setup: Setup; now:
         </Confirm>
       )}
     </Pane>
+  );
+}
+
+/** A model in a verdict table: its name (a link to its scenarios), what it is doing now, why it failed. */
+function ModelCell({ run, model }: { run: RunT; model: ModelRun }) {
+  return (
+    <Stack gap={1}>
+      <TitleLink href={runHref(run.id, model.id)} mono>
+        {model.model}
+      </TitleLink>
+      {model.phase && <Meta>{model.phase}</Meta>}
+      {model.error && <ErrorText>{model.error}</ErrorText>}
+    </Stack>
+  );
+}
+
+/** The score of every category the models played (0–100): green from the pass score up. */
+function Scores({ title, run, models, setup }: { title: string; run: RunT; models: ModelRun[]; setup: Setup }) {
+  const categories = setup.categories.filter((c) => models.some((m) => m.scores && c.id in m.scores));
+  if (categories.length === 0) return null;
+  return (
+    <Panel title={title} meta={`0–100, the pass score is ${run.pass_score}`}>
+      <Table head={["category", ...models.map((m) => m.model)]} minWidth="30rem">
+        <tbody>
+          {categories.map((c) => (
+            <Tr key={c.id}>
+              <Td nowrap>{c.label}</Td>
+              {models.map((m) => {
+                const score = m.scores?.[c.id];
+                return (
+                  <Td key={m.id} nowrap minWidth="5rem" tone={score === undefined ? undefined : score >= run.pass_score ? "ok" : "crit"}>
+                    {score === undefined ? "—" : score.toFixed(0)}
+                  </Td>
+                );
+              })}
+            </Tr>
+          ))}
+        </tbody>
+      </Table>
+    </Panel>
   );
 }
 
@@ -427,12 +492,16 @@ function ModelView({ run, modelId, setup }: { run: RunT; modelId: number; setup:
         <KeyValue
           items={[
             ["backend", m.base_url],
+            ["played as", playedLabel(m.role)],
             ["status", <ModelStatus key="s" model={m} />],
             ["speed", m.speed ? `${numberOrDash(m.speed.tokens_per_s, "tok/s", 1)} · first token ${numberOrDash(m.speed.ttft_ms, "ms")} · ${seconds(m.speed.wall_s)}` : "—"],
           ]}
         />
+        {m.role === "decision" && m.invalid !== null && m.invalid !== undefined && (
+          <Meta block>{`${m.invalid} ${m.invalid === 1 ? "reply" : "replies"} could not be used and counted as wrong.`}</Meta>
+        )}
         {m.error && <ErrorText>{m.error}</ErrorText>}
-        {m.scenarios.length === 0 && <Empty>No scenario has finished for this model.</Empty>}
+        {m.scenarios.length === 0 && <Empty>{m.role === "decision" ? "No case has finished for this model." : "No scenario has finished for this model."}</Empty>}
       </Pad>
       {m.scenarios.map((s) => (
         <Fold key={s.id} title={s.title} tag={s.score.toFixed(0)} tagTone={s.score >= run.pass_score ? "ok" : "crit"}>

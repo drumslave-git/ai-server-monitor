@@ -34,6 +34,15 @@ Category = Literal[
     "memory",
 ]
 CATEGORIES: tuple[str, ...] = Category.__args__  # type: ignore[attr-defined]
+DECIDE_CATEGORIES: tuple[str, ...] = (
+    "decide_domain",
+    "decide_job",
+    "decide_marks",
+    "decide_sort",
+)
+"""The categories of a model benchmarked as a decision model, one per call it makes in the app
+(`decide.py`; their cases are the `decide-*.yaml` files, not scenarios)."""
+DECIDE_PREFIX = "decide-"
 JUDGED: frozenset[str] = frozenset({"dialog_short", "dialog_long"})
 """The judge rates only the answers of dialogs (the owner's decision)."""
 
@@ -151,10 +160,10 @@ class Scenario(_Strict):
 
 
 def load_scenarios(folder: Path = SCENARIO_DIR) -> list[Scenario]:
-    """Every scenario of `folder` (all YAML files but the world), in file and file order."""
+    """Every scenario of `folder` (all YAML files but the world and `decide-*`), in file order."""
     found: list[Scenario] = []
     for path in sorted(folder.glob("*.yaml")):
-        if path.name == WORLD_FILE.name:
+        if path.name == WORLD_FILE.name or path.name.startswith(DECIDE_PREFIX):
             continue
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         found.extend(Scenario.model_validate(item) for item in data.get("scenarios", []))
