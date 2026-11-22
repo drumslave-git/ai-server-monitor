@@ -715,7 +715,6 @@ describe("context size and draft tokens", () => {
     expect(field("context size")).toHaveAttribute("type", "number");
     expect(screen.getByText(/^Tokens the model loads with\./)).toBeInTheDocument();
     expect(screen.getByText(/^Speculative-decoding draft tokens per step/)).toBeInTheDocument();
-    expect(output().getByText(/^llama-server: both are launch parameters \(-c, --spec-draft-n-max\) and cannot be applied from here/)).toBeInTheDocument();
   });
 
   it("are fields of the worker model too, with the values it has", async () => {
@@ -723,7 +722,31 @@ describe("context size and draft tokens", () => {
     await open("#/settings/worker", "Worker model");
     expect(field("context size")).toHaveValue(4096);
     expect(field("draft tokens")).toHaveValue(3);
-    expect(output().getByText(/^llama-server: both are launch parameters/)).toBeInTheDocument();
+  });
+
+  it("name the llama-server gap only when the endpoint is llama-server", async () => {
+    const GAP = /^llama-server: both are launch parameters \(-c, --spec-draft-n-max\) and cannot be applied from here/;
+    const api = mockApi();
+    // (each with the line that says the read-back arrived, so that "no gap note" is read after it)
+    for (const [info, arrived, shown] of [
+      [modelInfoLlamaServer, "Loaded by llama-server (read-only): 16,384 tokens", true],
+      [modelInfoOllama, "Loaded context: 8,192 tokens", false],
+      [modelInfoUnavailable, /^Context unknown; compaction assumes 200,000 tokens\./, false],
+    ] as const) {
+      api.info = info;
+      const { unmount } = await open();
+      expect(await output().findByText(arrived, {}, wait)).toBeInTheDocument();
+      if (shown) expect(output().getByText(GAP)).toBeInTheDocument();
+      else expect(output().queryByText(/llama-server: both are launch parameters/)).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it("show the llama-server gap in the worker model's form too, when the worker's endpoint is llama-server", async () => {
+    const api = mockApi();
+    api.info = modelInfoLlamaServer;
+    await open("#/settings/worker", "Worker model");
+    expect(await output().findByText(/^llama-server: both are launch parameters/, {}, wait)).toBeInTheDocument();
   });
 
   it("are sent in the save as numbers, and as null when emptied", async () => {
@@ -1197,7 +1220,8 @@ describe("other sections", () => {
 });
 
 describe("the decision model's form", () => {
-  const FALLBACK = /Empty base URL and API key = the worker model's\. Empty model = the worker model makes these calls \(domain selection, read\/write marks, classification\)\./;
+  const EMPTY_NOTE = "Empty model = the worker model makes these calls (domain selection, read/write marks, classification).";
+  const FILLED_NOTE = "Empty base URL and API key = the worker model's.";
   const open_ = () => open("#/settings/decision", "Decision model");
 
   it("is a section after the worker model, with the schema's note and an icon, empty by default", async () => {
@@ -1209,11 +1233,32 @@ describe("the decision model's form", () => {
     expect(location.hash).toBe("#/settings/decision");
   });
 
-  it("says that an empty model and base URL are the worker model's, and the base URL asks for that endpoint", async () => {
+  it("says, while the model is empty, that the worker model makes the calls, and its fields ask for the worker model", async () => {
     mockApi();
     await open_();
-    expect(within(screen.getByRole("region", { name: "Connection" })).getByText(FALLBACK)).toBeInTheDocument();
+    const connection = within(screen.getByRole("region", { name: "Connection" }));
+    expect(connection.getByText(EMPTY_NOTE)).toBeInTheDocument();
+    expect(connection.queryByText(FILLED_NOTE)).not.toBeInTheDocument();
     expect(field("base url")).toHaveAttribute("placeholder", "worker model's endpoint");
+    expect(field("model")).toHaveAttribute("placeholder", "worker model");
+  });
+
+  it("says, once a model is typed, that an empty base URL and API key are the worker model's (the note follows the field)", async () => {
+    mockApi();
+    const { user } = await open_();
+    await user.type(field("model"), "tiny");
+    const connection = within(screen.getByRole("region", { name: "Connection" }));
+    expect(connection.getByText(FILLED_NOTE)).toBeInTheDocument();
+    expect(connection.queryByText(/Empty model/)).not.toBeInTheDocument();
+    await user.clear(field("model"));
+    expect(connection.getByText(EMPTY_NOTE)).toBeInTheDocument();
+    expect(connection.queryByText(FILLED_NOTE)).not.toBeInTheDocument();
+  });
+
+  it("gives the other models' model field no placeholder", async () => {
+    mockApi();
+    await open();
+    expect(field("model")).not.toHaveAttribute("placeholder");
   });
 
   it("says its test runs one structured answer, not a tool call", async () => {

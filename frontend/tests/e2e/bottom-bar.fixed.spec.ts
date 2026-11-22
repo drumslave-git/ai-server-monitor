@@ -1,6 +1,6 @@
 // The phone's bottom bar at the narrowest windows (320 and 390 px): all nine pages are there, every label stands whole in
-// its own item (none cut, none touching a neighbour or the window's edge), and the bar scrolls sideways to reach them all,
-// with the current page already in view. A fixed-width spec: it sets its own window widths, so it runs in the two
+// its own item (none cut, none touching a neighbour or the window's edge). At 390 px all nine stand in the window at once;
+// at 320 the bar scrolls sideways to reach them all, with the current page already in view. A fixed-width spec: it sets its own window widths, so it runs in the two
 // fixed-width projects (dark and light) only.
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
@@ -52,6 +52,21 @@ for (const width of WIDTHS) {
       const last = (await items(page)).at(-1)!;
       expect(last.right, `"${last.name}" clear of the right edge`).toBeLessThanOrEqual(width - EDGE);
     });
+
+    if (width === 390) {
+      test("all nine labels fit in the window at once: the bar has nothing to scroll and no label runs past its box", async ({ page }) => {
+        await open(page, width, "#/benchmarks");
+        const bar = await page.locator("nav.fd-bottom").evaluate((nav) => ({ scroll: nav.scrollWidth, client: nav.clientWidth, left: nav.scrollLeft }));
+        expect(bar.scroll, "the bar's content is no wider than the window").toBeLessThanOrEqual(bar.client);
+        expect(bar.left).toBe(0);
+        const cut = await page.locator("nav.fd-bottom a > span:not(.fd-count)").evaluateAll((spans) => spans.filter((s) => s.scrollWidth > s.clientWidth).map((s) => s.textContent));
+        expect(cut, "labels wider than their box").toEqual([]);
+        for (const i of await items(page)) {
+          expect(i.left, `"${i.name}" starts in the window`).toBeGreaterThanOrEqual(0);
+          expect(i.right, `"${i.name}" ends in the window`).toBeLessThanOrEqual(width);
+        }
+      });
+    }
 
     for (const [hash, name] of [["#/dashboard", "dashboard"], ["#/benchmarks", "benchmarks"], ["#/settings", "settings"]]) {
       test(`the current page (${name}) is whole in the window when the page opens`, async ({ page }) => {

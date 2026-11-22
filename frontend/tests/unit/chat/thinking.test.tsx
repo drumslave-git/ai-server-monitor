@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ThinkingFold, ThinkingPreview, ToolArguments, callArguments } from "../../../src/components/Thinking";
+import { tailSkip } from "../../../src/kit";
 
 describe("ThinkingPreview", () => {
   const tail = () => screen.getByTestId("thinking-preview").querySelector<HTMLElement>(".fd-tail")!;
@@ -43,6 +44,41 @@ describe("ThinkingPreview", () => {
       Object.defineProperty(HTMLElement.prototype, "offsetHeight", height);
       Object.defineProperty(HTMLElement.prototype, "clientHeight", client);
     }
+  });
+
+  it("leaves the top blank down to the bottom of the line its edge would cut, and nothing blank when the text fits", () => {
+    const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight")!;
+    const client = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight")!;
+    const rects = (Range.prototype as { getClientRects?: unknown }).getClientRects;
+    // (jsdom has no layout: the first line stands from -12.4 to 6.6 px, the window's top edge being 0, the next from 9.8 on)
+    Range.prototype.getClientRects = () => [{ top: -12.4, bottom: 6.6 }, { top: 9.8, bottom: 28.8 }] as unknown as DOMRectList;
+    try {
+      Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => 500 });
+      Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 213 });
+      const { unmount } = render(<ThinkingPreview text="a long thought" />);
+      expect(tail().style.getPropertyValue("--tail-skip")).toBe("7px");
+      unmount();
+      Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => 100 });
+      render(<ThinkingPreview text="a short thought" />);
+      expect(tail().style.getPropertyValue("--tail-skip")).toBe("0px");
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, "offsetHeight", height);
+      Object.defineProperty(HTMLElement.prototype, "clientHeight", client);
+      (Range.prototype as { getClientRects?: unknown }).getClientRects = rects;
+    }
+  });
+});
+
+describe("tailSkip", () => {
+  it("is the bottom of the lowest line that starts above the window's top edge and reaches below it", () => {
+    expect(tailSkip([{ top: -12.4, bottom: 6.6 }, { top: 9.8, bottom: 28.8 }])).toBe(7);
+    expect(tailSkip([{ top: -40, bottom: -21 }, { top: -17.7, bottom: 1.3 }, { top: 4.6, bottom: 23.6 }])).toBe(2);
+  });
+
+  it("is 0 when every line is whole in the window or wholly above it", () => {
+    expect(tailSkip([])).toBe(0);
+    expect(tailSkip([{ top: 0, bottom: 19 }, { top: 22.3, bottom: 41.3 }])).toBe(0);
+    expect(tailSkip([{ top: -30, bottom: -11 }, { top: 0.2, bottom: 19.2 }])).toBe(0);
   });
 });
 

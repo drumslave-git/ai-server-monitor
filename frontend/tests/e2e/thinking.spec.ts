@@ -38,6 +38,55 @@ async function expectInside(page: Page, what: Locator) {
   expect(w!.x + w!.width, "ends inside the window").toBeLessThanOrEqual(page.viewportSize()!.width);
 }
 
+/** The blank, in px, between the text above a fold's title and the title's own text (glyph boxes, so the line height does not count). */
+const gapAbove = (fold: Locator) =>
+  fold.evaluate((el) => {
+    const root = el.closest(".fd-pane-scroll")!;
+    const box = (n: Node) => {
+      const r = document.createRange();
+      r.selectNodeContents(n);
+      return r.getBoundingClientRect();
+    };
+    const title = el.querySelector("summary")!;
+    let above: Node | null = null;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!n.textContent?.trim()) continue;
+      if (title.contains(n)) return above ? box(n).top - box(above).bottom : null;
+      const fold = n.parentElement!.closest("details");
+      const drawn = !fold || fold.open || fold.querySelector(":scope > summary")!.contains(n); // (the text inside a closed fold is not drawn)
+      if (drawn && box(n).height > 0) above = n;
+    }
+    return null;
+  });
+
+/** What the preview's top edge does to its lines: the lines that stand across it, how far down the blank part reaches, and how opaque the first whole line is. */
+const topEdge = (tail: Locator) =>
+  tail.evaluate((node) => {
+    const el = node as HTMLElement;
+    const top = el.getBoundingClientRect().top;
+    const probe = document.createElement("div");
+    probe.style.cssText = "position:absolute;visibility:hidden;height:var(--fade-top)";
+    el.append(probe);
+    const fade = probe.getBoundingClientRect().height;
+    probe.remove();
+    const skip = parseFloat(el.style.getPropertyValue("--tail-skip") || "0");
+    const lines: { top: number; bottom: number }[] = [];
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!n.textContent?.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      for (const r of range.getClientRects()) if (!lines.some((l) => Math.abs(l.top - r.top) < 3)) lines.push({ top: r.top - top, bottom: r.bottom - top });
+    }
+    lines.sort((a, b) => a.top - b.top);
+    const across = lines.filter((l) => l.top < -0.5 && l.bottom > 0.5);
+    const firstWhole = lines.find((l) => l.top >= skip - 0.5)!;
+    // the mask is transparent down to `skip`, then rises over `fade` px to opaque: its alpha in the middle of the first line that is shown
+    const alpha = Math.min(1, Math.max(0, ((firstWhole.top + firstWhole.bottom) / 2 - skip) / fade));
+    return { skip, fade, across, firstWhole, alpha, light: matchMedia("(prefers-color-scheme: light)").matches, lh: parseFloat(getComputedStyle(el).lineHeight) };
+  });
+
 test.describe("Chat, thinking", () => {
   test("the preview is ten lines tall at most, has no scrollbar, fades at its edges and shows the newest text", async ({ page, network }) => {
     // (the stream ends without `done`: the turn stays as it was while the model thinks)
@@ -90,6 +139,24 @@ test.describe("Chat, thinking", () => {
     await expectNoSidewaysScroll(page);
   });
 
+  test("no line of the preview shows cut by its top edge, and the fade there is deep enough in either colour scheme", async ({ page, network }) => {
+    const thought = Array.from({ length: 40 }, (_, i) => `${i + 1}. **Step ${i + 1}**: ${LINE} See \`/var/log\`.`).join("\n\n");
+    network.use(http.post("/api/chat", () => sseResponse([["session", { session_id: "s-think" }], ["thinking", { text: thought, step: 1 }]])));
+    await page.goto("/#/chat/new");
+    await page.getByRole("textbox", { name: "Message" }).fill("why is the disk full?");
+    await page.getByRole("textbox", { name: "Message" }).press("Enter");
+    const tail = page.getByTestId("thinking-preview").locator(".fd-tail");
+    await expect(tail).toHaveClass(/fd-tail-cut/);
+    const edge = await topEdge(tail);
+    // a line that stands across the top edge lies wholly in the blank part of the mask (it is not there to be seen half)
+    for (const line of edge.across) expect(line.bottom, "a line across the edge is hidden whole").toBeLessThanOrEqual(edge.skip + 0.5);
+    expect(await tail.evaluate((el) => getComputedStyle(el).maskImage), "the mask is blank down to that line").toContain(`${edge.skip}px`);
+    // the first line shown is whole and already faded: a third of the way up at most in the dark, a fifth in the light (where it was a half in both)
+    expect(edge.firstWhole.top, "the first line shown starts inside the window").toBeGreaterThanOrEqual(edge.skip - 0.5);
+    expect(edge.alpha, `the first shown line's opacity (${edge.light ? "light" : "dark"})`).toBeLessThanOrEqual(edge.light ? 0.2 : 0.3);
+    expect(edge.fade / edge.lh, "the fade reaches over lines").toBeGreaterThanOrEqual(edge.light ? 2.95 : 1.95);
+  });
+
   test("in a streamed turn of several steps each thinking stands where it happened and the live one under the label", async ({ page, network }) => {
     const call = (id: string, step: number): [string, object] => ["tool_call", { id, name: "bash", args: { command: `cmd-${id}` }, kind: "read", step }];
     const result = (id: string): [string, object] => ["tool_result", { id, name: "bash", ok: true, truncated: false, size: 1, preview: "ok" }];
@@ -126,6 +193,11 @@ test.describe("Chat, thinking", () => {
       ys.push(await item.evaluate((el) => el.getBoundingClientRect().top + (el.closest(".fd-pane-scroll")?.scrollTop ?? 0)));
     }
     for (let i = 1; i < ys.length; i++) expect(ys[i], `item ${i} stands below item ${i - 1}`).toBeGreaterThan(ys[i - 1]);
+    // the second thinking fold stands as far under the tool above it as the first stands under its label
+    const [first, second] = [await gapAbove(folds.nth(0)), await gapAbove(folds.nth(1))];
+    expect(first, "text above the first fold").not.toBeNull();
+    expect(second, "text above the second fold").not.toBeNull();
+    expect(Math.abs(first! - second!), `gap above the first fold ${first}px, above the second ${second}px`).toBeLessThanOrEqual(1);
     await expectInside(page, preview);
     await expectNoSidewaysScroll(page);
   });
@@ -179,6 +251,12 @@ test.describe("Chat, thinking", () => {
     await expect(fold).toBeVisible();
     await expect(fold).not.toHaveAttribute("open", "");
     await expectInside(page, fold);
+    // the fold under the tool of the step above stands as far from it as the first fold stands from its label
+    const folds = page.locator("details", { has: page.locator("summary", { hasText: /^thinking$/ }) });
+    await expect(folds).toHaveCount(2);
+    const [first, last] = [await gapAbove(folds.first()), await gapAbove(folds.last())];
+    expect(first, "text above the first fold").not.toBeNull();
+    expect(Math.abs(first! - last!), `gap above the first fold ${first}px, above the last ${last}px`).toBeLessThanOrEqual(1);
     await fold.locator("summary").click();
     await expect(fold).toHaveAttribute("open", "");
     await expect(fold.getByText("Three gigabytes of logs is the answer.")).toBeVisible();

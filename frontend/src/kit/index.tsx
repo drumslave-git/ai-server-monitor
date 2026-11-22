@@ -1726,10 +1726,33 @@ export function Code({
   );
 }
 
+/** The boxes of the lines of the text inside `root`, in its coordinates (0 = the top edge of `root`). */
+function lineBoxes(root: HTMLElement): { top: number; bottom: number }[] {
+  const origin = root.getBoundingClientRect().top;
+  const boxes: { top: number; bottom: number }[] = [];
+  const range = document.createRange();
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!node.textContent?.trim()) continue;
+    range.selectNodeContents(node);
+    for (const r of range.getClientRects?.() ?? []) boxes.push({ top: r.top - origin, bottom: r.bottom - origin });
+  }
+  return boxes;
+}
+
+/** How far down from the top edge of a window nothing may show, so that no line is cut by that edge: the bottom of the
+ *  lowest line that starts above the edge and reaches below it (lines in the window's coordinates, 0 = its top). */
+export function tailSkip(lines: { top: number; bottom: number }[]): number {
+  let skip = 0;
+  for (const line of lines) if (line.top < -0.5 && line.bottom > 0.5) skip = Math.max(skip, line.bottom);
+  return Math.ceil(skip);
+}
+
 /** A window of at most `lines` lines onto the end of what is in it (a text that is still being written): it
  *  grows with its content up to that height, then shows the newest part and cuts the older. It has no
  *  scrollbar and does not scroll by wheel or touch. Its bottom edge fades out; its top edge fades out too
- *  once the content reaches past it (a short content is not faded). */
+ *  once the content reaches past it (a short content is not faded). No line shows cut: the part of the window that the
+ *  edge of the content would slice through stays blank, and the fade starts under it. */
 export function Tail({ lines, children }: { lines: number; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const [cut, setCut] = useState(false);
@@ -1737,7 +1760,10 @@ export function Tail({ lines, children }: { lines: number; children: ReactNode }
   useLayoutEffect(() => {
     const el = box.current;
     const body = el?.firstElementChild as HTMLElement | null | undefined;
-    if (el && body) setCut(body.offsetHeight > el.clientHeight);
+    if (!el || !body) return;
+    const over = body.offsetHeight > el.clientHeight;
+    setCut(over);
+    el.style.setProperty("--tail-skip", `${over ? tailSkip(lineBoxes(el)) : 0}px`);
   });
   return (
     <div ref={box} className={cx("fd-tail", cut && "fd-tail-cut")} style={{ "--tail-lines": lines } as CSSProperties}>

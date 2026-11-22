@@ -56,9 +56,18 @@ const MODEL_SECTION: Record<ModelProfile, string> = { main: "llm", worker: "work
 const INHERITS: Record<ModelProfile, string[]> = {
   main: [],
   worker: ["Empty base URL and API key = the main model's. Empty model = the main model does the sub-tasks too."],
-  decision: ["Empty base URL and API key = the worker model's. Empty model = the worker model makes these calls (domain selection, read/write marks, classification)."],
+  decision: [],
 };
+/** The decision model's note says only what applies: with no model the worker makes the calls (its endpoint and key are
+    not used); with one, an empty base URL and API key are the worker's. */
+const decisionNote = (model: string) =>
+  model.trim()
+    ? "Empty base URL and API key = the worker model's."
+    : "Empty model = the worker model makes these calls (domain selection, read/write marks, classification).";
 const BASE_URL_PLACEHOLDER: Partial<Record<ModelProfile, string>> = { worker: "main model's endpoint", decision: "worker model's endpoint" };
+const MODEL_PLACEHOLDER: Partial<Record<ModelProfile, string>> = { decision: "worker model" };
+/** Said under Output of a llama-server model only: the one backend whose context size and draft tokens are launch parameters. */
+const LLAMA_SERVER_GAP = "llama-server: both are launch parameters (-c, --spec-draft-n-max) and cannot be applied from here; the app only shows what the server loaded.";
 
 /** What the model of a profile reports about itself (Ollama only) and what its backend has loaded, re-read when its
     endpoint or model changes, and when its context size or draft tokens do (they decide the variant). The worker and the
@@ -94,8 +103,8 @@ function useModelInfo(profile: ModelProfile, model: JsonObject): ModelInfo | nul
 }
 
 /** The groups of a model's fields, the same for the main, the worker and the decision model. */
-function modelGroups(profile: ModelProfile, info: ModelInfo | null): FieldGroup[] {
-  const inherits = INHERITS[profile];
+function modelGroups(profile: ModelProfile, info: ModelInfo | null, modelName: string): FieldGroup[] {
+  const inherits = profile === "decision" ? [decisionNote(modelName)] : INHERITS[profile];
   const loaded = info && loadedContextLine(info);
   const assumed = info && assumedContextLine(info);
   return [
@@ -115,7 +124,7 @@ function modelGroups(profile: ModelProfile, info: ModelInfo | null): FieldGroup[
       title: "Output",
       fields: ["max_output_tokens", "context_size", "draft_tokens", "reasoning_effort"],
       notes: [
-        "llama-server: both are launch parameters (-c, --spec-draft-n-max) and cannot be applied from here; the app only shows what the server loaded.",
+        ...(info?.backend === "llama-server" ? [LLAMA_SERVER_GAP] : []),
         ...(loaded ? [loaded] : []),
         ...(assumed ? [assumed] : []),
       ],
@@ -171,8 +180,11 @@ function ModelForm({ profile, schema, value, onChange, ctx, onModels }: {
   const test = useLlmTest(profile, value, onModels);
   const form: FormContext = {
     ...ctx,
-    groups: { ...ctx.groups, [section]: modelGroups(profile, info) },
-    placeholders: BASE_URL_PLACEHOLDER[profile] ? { [`${section}.base_url`]: BASE_URL_PLACEHOLDER[profile]! } : undefined,
+    groups: { ...ctx.groups, [section]: modelGroups(profile, info, String(value.model ?? "")) },
+    placeholders: {
+      ...(BASE_URL_PLACEHOLDER[profile] && { [`${section}.base_url`]: BASE_URL_PLACEHOLDER[profile]! }),
+      ...(MODEL_PLACEHOLDER[profile] && { [`${section}.model`]: MODEL_PLACEHOLDER[profile]! }),
+    },
     // the owner's names of the two settings that are the backend's own parameters
     labels: {
       [`${section}.context_size`]: "context size (num_ctx)",
