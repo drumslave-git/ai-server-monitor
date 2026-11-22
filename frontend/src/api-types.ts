@@ -1525,7 +1525,10 @@ export interface components {
             /** Updated */
             updated: number;
         };
-        /** ChatSettings */
+        /**
+         * ChatSettings
+         * @description The chat page: how the shell commands the model runs for you behave.
+         */
         ChatSettings: {
             /**
              * Command Timeout

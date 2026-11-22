@@ -314,6 +314,8 @@ class JobsSettings(_Model):
 
 
 class ChatSettings(_Model):
+    """The chat page: how the shell commands the model runs for you behave."""
+
     command_timeout: Duration = timedelta(minutes=5)
     """How long one shell command may run when the model does not ask for longer (it may ask
     for up to its model's no-progress limit, e.g. for a disk walk)."""
