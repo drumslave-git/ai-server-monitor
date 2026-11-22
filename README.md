@@ -1073,6 +1073,47 @@ Models and limits: you no longer tune step counts, time limits or history sizes 
   shows a half-cut first line and fades deeper in the light theme, the second thinking fold stands as far from
   the line above as the first, and the phone bottom bar fits all nine labels at 390 px (labels are 10 px).
 
+### 0.14.0
+
+Benchmarks grow up: thinking levels, attempts, hardware readings, a compare view and saving a run as JSON or PDF.
+
+- **Thinking levels.** A run can play every scenario at each level you tick (auto, none, low, medium, high); `auto`
+  sends nothing, the others are sent as `reasoning_effort`. Each level has its own scores, speed, verdict and
+  results table. A model that Ollama's `/api/show` says does not think is played once, at the first level ticked,
+  and the run says so. Per attempt it records the level, the reasoning size and whether the reply was empty or cut
+  off by the output limit (migration `0031`; old runs show as one level, "as configured").
+- **Attempts per scenario** (default 3, at most 10). Scenarios are played pass-wise with the model loaded once.
+  Scores and speed are the median over the attempts with the lowest-highest in brackets, the empty, limit and failed
+  counts are pooled, and the verdict comes from the medians. The model page folds the attempts (migration `0032`;
+  an old run counts as played once).
+- **A compare view** (`#/benchmarks/compare`, or `GET /api/benchmarks/compare?ids=`) puts two or more runs side by
+  side: setup, verdicts, scores, speed, levels and scenarios.
+- **Hardware is watched while each level is played** (GPU, VRAM, power, CPU, RAM, every 2 s plus the start and
+  end of the level; migration `0033`). The run page has a Hardware table, the model page a fold with a chart per
+  level and the peaks. The model page also lists facts about the model: server and version, quantization,
+  context and the sampling values with where each came from (from Ollama's `/api/show`, `/api/version` and
+  `/api/ps`, and llama-server's `/props`).
+- **Decision models are benchmarked on their own.** A pick is a chat model or a decision model. A decision model
+  plays only the decision cases (chat domain choice, job Classify, read/write labels, MCP tool sorting; 53 invented
+  cases) with no judge, and the score is the share of correct cases per category (migration `0030`). A run of
+  decision models alone needs no judge. The chat category "Decisions" is now "Change requests" and the chat role
+  "decision" is "change filing" (ids kept, stored verdict reasons migrated).
+- **The emergency stop is ON while a run goes.** The run turns it on when it starts and puts it back to what it
+  was when it ends (also after a crash, at the next start). Release is refused (409) during a run and its button
+  says why; Telegram `/stop` and `/release` answer with the benchmark message. The run keeps going; stopping it
+  stays its own Stop button.
+- **Save a run or a comparison as JSON or PDF.** The PDF has the tables, the hardware and, for a comparison, the
+  hardware and model info; every script is drawn (Noto fallback fonts). The charts in it are the page's own
+  Recharts charts, drawn in the browser and posted with the export (`POST .../export`; `GET` gives the PDF without
+  charts, with a note, and the JSON). A running run cannot be saved (409, the buttons are off).
+- **Settings → Benchmarks:** the judge has a **Test connection** button like the model cards and its model field
+  suggests from the model list.
+- **MCP tools page:** no Domains side list; every domain, "Not sorted" and the empty domain is a collapsible
+  section, closed by default, with a filter that forces matches open and expand/collapse all.
+- **Image:** the backend source is mounted for the pip install instead of copied, and matplotlib is gone, so the
+  image went from 849 MB to 643 MB. The Verdict table no longer squeezes the status letter by letter, and
+  scenario names wrap instead of being cut.
+
 ## Troubleshooting
 
 - **A job or a summary shows `error`** — open the run on the Jobs page: its error says why
