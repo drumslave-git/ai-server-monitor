@@ -429,7 +429,7 @@ function RunView({ run, setup, now, onChanged }: { run: RunT; setup: Setup; now:
           />
           <Actions>
             <Meta>save as</Meta>
-            <Saves href={`/api/benchmarks/runs/${run.id}/export`} />
+            <Saves href={`/api/benchmarks/runs/${run.id}/export`} waiting={live ? "A run can be saved once it has finished or been stopped." : undefined} />
           </Actions>
           {run.error && <ErrorText>{run.error}</ErrorText>}
           {error && <ErrorText>{error}</ErrorText>}
@@ -778,9 +778,20 @@ function ModelView({ run, modelId, setup }: { run: RunT; modelId: number; setup:
 }
 
 /** A number with its name and unit stays on one line: only the space around the dot between two such parts may break. */
-/** Two download links that save what the page shows as a JSON or a PDF file; href is the export address without its format. */
-function Saves({ href }: { href: string }) {
+/** Two download links that save what the page shows as a JSON or a PDF file; href is the export address without its format.
+ *  waiting: a run still goes, so there is nothing to save yet; the links are off and the title says why. */
+function Saves({ href, waiting }: { href: string; waiting?: string }) {
   const join = href.includes("?") ? "&" : "?";
+  if (waiting)
+    return (
+      <>
+        {["JSON", "PDF"].map((name) => (
+          <Button key={name} icon="download" disabled title={waiting}>
+            {name}
+          </Button>
+        ))}
+      </>
+    );
   return (
     <>
       <LinkButton icon="download" href={`${href}${join}format=json`} download>
@@ -964,7 +975,7 @@ function CompareView({ ids }: { ids: number[] }) {
     <Pane bare label="Comparison">
       <Panel title="Runs side by side" meta={`${c.runs.length} runs`} aside={
           <Actions>
-            <Saves href={`/api/benchmarks/compare/export?${query}`} />
+            <Saves href={`/api/benchmarks/compare/export?${query}`} waiting={c.runs.some((r) => r.status === "running") ? "A comparison can be saved once every run in it has finished or been stopped." : undefined} />
             <LinkButton href={compareHref()}>pick other runs</LinkButton>
           </Actions>
         }

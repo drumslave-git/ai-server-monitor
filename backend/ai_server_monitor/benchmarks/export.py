@@ -5,6 +5,7 @@ row repeats on every page). Both take the plain dicts the API models dump to."""
 
 from __future__ import annotations
 
+import io
 import re
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
@@ -15,9 +16,17 @@ from fpdf import FPDF
 from fpdf.fonts import FontFace
 
 from .. import __version__
+from .charts import level_charts
 from .score import LABELS, ROLE_LABELS
 
 FONT_DIR = Path(__file__).parent / "fonts"
+FALLBACK_FONTS = [
+    ("arabic", "NotoSansArabic.ttf"),
+    ("cjk", "NotoSansSC.ttf"),  # Chinese, kana
+    ("hangul", "NotoSansKR.ttf"),
+    ("emoji", "NotoEmoji.ttf"),  # black and white
+]
+"""After DejaVu Sans (Latin, Greek, Cyrillic, Hebrew and more): the Noto fonts for what it lacks."""
 EXPORT_FORMAT = 1
 """The version of the JSON layout; raised when a key changes meaning."""
 
@@ -154,6 +163,12 @@ class _Doc(FPDF):
         self.set_auto_page_break(True, margin=16)
         self.add_font("body", "", str(FONT_DIR / "DejaVuSans.ttf"))
         self.add_font("body", "B", str(FONT_DIR / "DejaVuSans-Bold.ttf"))
+        # what DejaVu lacks is drawn from these, in this order; the Arabic one is shaped (joined
+        # letters, right to left) by HarfBuzz
+        for name, file in FALLBACK_FONTS:
+            self.add_font(name, "", str(FONT_DIR / file))
+        self.set_fallback_fonts([name for name, _ in FALLBACK_FONTS], exact_match=False)
+        self.set_text_shaping(True)
         self.set_title(title)
         self.set_author("AI Server Monitor")
         self.set_creator(f"AI Server Monitor {__version__}")
@@ -170,9 +185,8 @@ class _Doc(FPDF):
         )
 
     def clean(self, text: str) -> str:
-        """Text the font can draw: control characters go, a glyph the font lacks becomes ?."""
-        cmap = self.fonts["body"].cmap
-        return "".join(c if c in "\n\t " or ord(c) in cmap else "?" for c in _CTRL.sub("", text))
+        """Control characters go; every other character stays as the model wrote it."""
+        return _CTRL.sub("", text)
 
     def heading(self, text: str, note: str = "") -> None:
         # a heading is never left alone at the foot of a page
@@ -270,8 +284,14 @@ def _fit_lines(level: dict[str, Any] | None, detail: bool) -> str:
     return "\n".join(lines) or "—"
 
 
-def _render(runs: Sequence[dict[str, Any]], stats: Sequence[dict[str, Any]], title: str) -> bytes:
-    """One run is told in full; several are put side by side, a column each."""
+def _render(
+    runs: Sequence[dict[str, Any]],
+    stats: Sequence[dict[str, Any]],
+    series: dict[int, dict[str, Any]],
+    title: str,
+) -> bytes:
+    """One run is told in full; several are put side by side, a column each. `series` are the
+    hardware readings over time of each model (by model id), for the charts."""
     single = len(runs) == 1
     doc = _Doc(title)
     doc.alias_nb_pages()
@@ -415,50 +435,125 @@ def _render(runs: Sequence[dict[str, Any]], stats: Sequence[dict[str, Any]], tit
         doc.heading("Levels", "what each thinking level did, over its scenarios")
         doc.grid(head("model"), per_entry(level_text), widths)
 
-    # hardware and model info: what one run recorded
-    if single:
-        _hardware(doc, runs[0])
-        _model_info(doc, runs[0])
+    # hardware and model info: what each run recorded
+    _hardware(doc, runs, entries, head, widths)
+    _charts(doc, runs, series)
+    _model_info(doc, runs, head)
 
     # scenarios
     _scenarios(doc, runs, entries, stats, stat_key, head, widths)
     return bytes(doc.output())
 
 
-def _hardware(doc: _Doc, run: dict[str, Any]) -> None:
-    rows: list[list[Cell]] = []
-    for m in run["models"]:
-        for lv in m["levels"] or [None]:
+def _hardware(
+    doc: _Doc,
+    runs: Sequence[dict[str, Any]],
+    entries: list[dict[str, Any]],
+    head: Callable[[str], list[str]],
+    widths: list[float],
+) -> None:
+    """What the machine did while each level was played: a row of figures for one run, a line of
+    each figure in a column per run for several."""
+    levels = [lv for r in runs for m in r["models"] for lv in m["levels"] if lv.get("hardware")]
+    if not levels:
+        return
+    note = (
+        "the highest reading with the average in brackets; read on the whole machine "
+        "while the level was played"
+    )
+    if len(runs) == 1:
+        rows: list[list[Cell]] = []
+        for e in entries:
+            lv = _level_in(runs[0], e)
             h = lv.get("hardware") if lv else None
             if h:
-                rows.append(
-                    [
-                        f"{m['model']} · {lv['level']}" if lv["level"] else m["model"],
-                        _peak(h["gpu_util"], lambda x: f"{x:.0f} %"),
-                        _memory(h["vram_used"], h["vram_total"]),
-                        _peak(h["power_w"], lambda x: f"{x:.0f} W"),
-                        _peak(h["cpu"], lambda x: f"{x:.0f} %"),
-                        _memory(h["ram_used"], h["ram_total"]),
-                    ]
-                )
-    if rows:
-        doc.heading(
-            "Hardware",
-            "the highest reading with the average in brackets; read on the whole machine "
-            "while the level was played",
-        )
-        doc.grid(
-            ["model", "GPU busy", "VRAM", "GPU power", "CPU", "RAM"], rows, [2.4, 2, 2.4, 2, 2, 2.4]
-        )
+                rows.append([e["label"], *_hardware_cells(h)])
+        doc.heading("Hardware", note)
+        doc.grid(["model", *HARDWARE_COLUMNS], rows, [2.4, 2, 2.4, 2, 2, 2.4])
+        return
+    rows = []
+    for e in entries:
+        cells: list[Cell] = [e["label"]]
+        for r in runs:
+            lv = _level_in(r, e)
+            h = lv.get("hardware") if lv else None
+            lines = zip(HARDWARE_COLUMNS, _hardware_cells(h), strict=True) if h else []
+            cells.append("\n".join(f"{name} {value}" for name, value in lines) or "—")
+        rows.append(cells)
+    doc.heading("Hardware", note)
+    doc.grid(head("model"), rows, widths)
 
 
-def _model_info(doc: _Doc, run: dict[str, Any]) -> None:
-    rows: list[list[Cell]] = []
-    for m in run["models"]:
-        for i, (name, value) in enumerate(_facts(m.get("facts"))):
-            rows.append([m["model"] if i == 0 else "", name, value])
+HARDWARE_COLUMNS = ["GPU busy", "VRAM", "GPU power", "CPU", "RAM"]
+
+
+def _hardware_cells(h: dict[str, Any]) -> list[str]:
+    return [
+        _peak(h["gpu_util"], lambda x: f"{x:.0f} %"),
+        _memory(h["vram_used"], h["vram_total"]),
+        _peak(h["power_w"], lambda x: f"{x:.0f} W"),
+        _peak(h["cpu"], lambda x: f"{x:.0f} %"),
+        _memory(h["ram_used"], h["ram_total"]),
+    ]
+
+
+CHART_WIDTH = 88.0
+CHART_HEIGHT = CHART_WIDTH * 2.5 / 4.6
+
+
+def _charts(doc: _Doc, runs: Sequence[dict[str, Any]], series: dict[int, dict[str, Any]]) -> None:
+    """The charts of the model page, for each level of each model: the load and the GPU power
+    over time. A run that kept no readings has none."""
+    drawn: list[tuple[str, list[bytes]]] = []
+    for r in runs:
+        for m in r["models"]:
+            for s in (series.get(m["id"]) or {}).get("levels", []):
+                pngs = level_charts(s)
+                if pngs:
+                    label = m["model"] + (f" · {s['level']}" if s["level"] else "")
+                    drawn.append((f"Run #{r['id']} · {label}" if len(runs) > 1 else label, pngs))
+    if not drawn:
+        return
+    doc.heading("Hardware over time", "the readings taken while each level was played")
+    for label, pngs in drawn:
+        if doc.will_page_break(CHART_HEIGHT + 12):
+            doc.add_page()
+        doc.set_font("body", "B", 9)
+        doc.multi_cell(0, 5, doc.clean(label), new_x="LMARGIN", new_y="NEXT")
+        top = doc.get_y() + 1
+        for i, png in enumerate(pngs):
+            doc.image(io.BytesIO(png), x=doc.l_margin + i * (CHART_WIDTH + 4), y=top, w=CHART_WIDTH)
+        doc.set_y(top + CHART_HEIGHT + 3)
+    doc.set_font("body", "", 8.5)
+
+
+def _model_info(
+    doc: _Doc, runs: Sequence[dict[str, Any]], head: Callable[[str], list[str]]
+) -> None:
+    """What the backend says about each model and how it was run; for several runs, a column
+    each, the model found again in another run by its role and name."""
+    models = list(dict.fromkeys((m["role"], m["model"]) for r in runs for m in r["models"]))
+    if len(runs) == 1:
+        rows: list[list[Cell]] = []
+        for m in runs[0]["models"]:
+            for i, (name, value) in enumerate(_facts(m.get("facts"))):
+                rows.append([m["model"] if i == 0 else "", name, value])
+        doc.heading("Model info", "what the backend says about each model and how it was run")
+        doc.grid(["model", "", ""], rows, [3, 2, 5])
+        return
+    rows = []
+    for role, name in models:
+        facts = []
+        for r in runs:
+            m = next((x for x in r["models"] if x["role"] == role and x["model"] == name), None)
+            facts.append(dict(_facts(m.get("facts"))) if m else {})
+        fields = list(dict.fromkeys(f for per_run in facts for f in per_run))
+        for i, field in enumerate(fields):
+            rows.append(
+                [name if i == 0 else "", field, *(per_run.get(field, "—") for per_run in facts)]
+            )
     doc.heading("Model info", "what the backend says about each model and how it was run")
-    doc.grid(["model", "", ""], rows, [3, 2, 5])
+    doc.grid(["model", "", *head("")[1:]], rows, [2.2, 1.6, *(3 for _ in runs)])
 
 
 def _scenarios(
@@ -505,13 +600,16 @@ def _scenarios(
         doc.grid(head("scenario"), rows, widths)
 
 
-def run_pdf(run: dict[str, Any], stats: Sequence[dict[str, Any]]) -> bytes:
-    """`run["models"]` are model runs; `stats` the scenarios of the run (see `scenario_stats`)."""
-    return _render([run], stats, f"Benchmark run #{run['id']}")
+def run_pdf(
+    run: dict[str, Any], stats: Sequence[dict[str, Any]], series: dict[int, dict[str, Any]]
+) -> bytes:
+    """`run["models"]` are model runs; `stats` the scenarios of the run (see `scenario_stats`);
+    `series` the hardware readings of each model (by model id)."""
+    return _render([run], stats, series, f"Benchmark run #{run['id']}")
 
 
-def compare_pdf(comparison: dict[str, Any]) -> bytes:
+def compare_pdf(comparison: dict[str, Any], series: dict[int, dict[str, Any]]) -> bytes:
     ids = ", ".join(f"#{r['id']}" for r in comparison["runs"])
     return _render(
-        comparison["runs"], comparison["scenarios"], f"Benchmark runs {ids} side by side"
+        comparison["runs"], comparison["scenarios"], series, f"Benchmark runs {ids} side by side"
     )

@@ -306,12 +306,24 @@ describe("a run", () => {
     expect(within(verdict).getAllByText("fits").length).toBeGreaterThan(0);
   });
 
-  it("saves the run as JSON or PDF, finished or still going", async () => {
+  it("saves a finished run as JSON or PDF", async () => {
+    mockApi();
+    await renderPage(["1"]);
+    expect(screen.getByRole("link", { name: "JSON" })).toHaveAttribute("href", "/api/benchmarks/runs/1/export?format=json");
+    expect(screen.getByRole("link", { name: "PDF" })).toHaveAttribute("href", "/api/benchmarks/runs/1/export?format=pdf");
+    expect(screen.getByRole("link", { name: "PDF" })).toHaveAttribute("download");
+  });
+
+  it("cannot save a run while it goes: the buttons are off and say why", async () => {
     mockApi();
     await renderPage(["2"]);
-    expect(screen.getByRole("link", { name: "JSON" })).toHaveAttribute("href", "/api/benchmarks/runs/2/export?format=json");
-    expect(screen.getByRole("link", { name: "PDF" })).toHaveAttribute("href", "/api/benchmarks/runs/2/export?format=pdf");
-    expect(screen.getByRole("link", { name: "PDF" })).toHaveAttribute("download");
+    expect(screen.queryByRole("link", { name: "JSON" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "PDF" })).not.toBeInTheDocument();
+    for (const name of ["JSON", "PDF"]) {
+      const off = screen.getByRole("button", { name });
+      expect(off).toBeDisabled();
+      expect(off).toHaveAttribute("title", "A run can be saved once it has finished or been stopped.");
+    }
   });
 
   it("puts the progress under the model name and keeps the status word on one line", async () => {
@@ -812,6 +824,20 @@ describe("compare runs", () => {
     expect(pdf).toHaveAttribute("href", "/api/benchmarks/compare/export?ids=1&ids=7&format=pdf");
     expect(json).toHaveAttribute("download");
     expect(pdf).toHaveAttribute("download");
+  });
+
+  it("cannot save a comparison while one of its runs goes", async () => {
+    mockApi();
+    const first = makeComparison();
+    server.use(http.get("/api/benchmarks/compare", () => HttpResponse.json({ ...first, runs: [first.runs[0], makeRunningRun()] })));
+    await renderPage([COMPARE, "1,2"]);
+    await screen.findByRole("heading", { name: "Runs side by side" });
+    expect(screen.queryByRole("link", { name: "JSON" })).not.toBeInTheDocument();
+    for (const name of ["JSON", "PDF"]) {
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+      expect(screen.getByRole("button", { name })).toHaveAttribute("title", "A comparison can be saved once every run in it has finished or been stopped.");
+    }
+    expect(screen.getByRole("link", { name: "pick other runs" })).toBeInTheDocument();
   });
 
   it("shows the error when the comparison cannot be loaded", async () => {

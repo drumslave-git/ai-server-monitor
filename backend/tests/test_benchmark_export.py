@@ -4,6 +4,7 @@ decision models, long names, text the font cannot draw). Every model, host and n
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 from typing import Any
@@ -16,7 +17,15 @@ from ai_server_monitor.config import Bootstrap
 
 from .test_benchmark_attempts import _rating
 from .test_benchmark_runner import _scenarios
-from .test_benchmark_service import Backends, _answers, _app, _client, _finished, _pick
+from .test_benchmark_service import (
+    Backends,
+    _answers,
+    _app,
+    _client,
+    _finished,
+    _pick,
+    _until,
+)
 from .test_chat import FakeLLM, call
 
 # --------------------------------------------------------------------------- invented runs
@@ -157,6 +166,41 @@ def _stat(
     }
 
 
+def _series(
+    *levels: str | None, power: bool = True, readings: int = 12, shift: int = 0
+) -> dict[str, Any]:
+    """The readings of one model over time, one series per level (an invented machine)."""
+
+    def points(shift: int) -> list[dict[str, Any]]:  # each level has its own curve
+        return [
+            {
+                "t": i * 5.0,
+                "gpu_util": 20.0 + (i + shift) * 6,
+                "vram_used": 8_000_000_000 + i * 100_000_000,
+                "power_w": 80.0 + (i + shift) * 12 if power else None,
+                "cpu": 10.0 + i,
+                "ram_used": 7_000_000_000 + i * 50_000_000 if i % 4 else None,
+            }
+            for i in range(readings)
+        ]
+
+    return {
+        "levels": [
+            {
+                "level": level,
+                "vram_total": 25_769_803_776,
+                "ram_total": 34_359_738_368,
+                "points": points(shift + at),
+            }
+            for at, level in enumerate(levels)
+        ]
+    }
+
+
+def _images(pdf: bytes) -> int:
+    return sum(len(page.images) for page in PdfReader(io.BytesIO(pdf)).pages)
+
+
 def _text(pdf: bytes) -> str:
     reader = PdfReader(io.BytesIO(pdf))
     return "\n".join(page.extract_text() for page in reader.pages)
@@ -207,12 +251,15 @@ def test_a_run_pdf_tells_the_run_in_full() -> None:
         _stat(71, "none", "tools", 40.0, failed=2),
         _stat(71, "high", "chat", 88.0, score_range=None, attempts=1),
     ]
-    pdf = export.run_pdf(run, stats)
+    pdf = export.run_pdf(run, stats, {71: _series("none", "high")})
     assert pdf.startswith(b"%PDF")
     reader = PdfReader(io.BytesIO(pdf))
     assert reader.metadata.title == "Benchmark run #7"
     text = _flat(pdf)
     assert "Benchmark run #7" in text and "page 1 of" in text
+    # the charts of the model page, the load and the power, for each of the two levels
+    assert "Hardware over time" in text and _images(pdf) == 4
+    assert "demo-large · none" in text and "demo-large · high" in text
     assert "2023-11-14 22:13 UTC" in text  # started, in UTC
     for heading in (
         "Setup",
@@ -261,7 +308,7 @@ def test_a_run_pdf_of_a_run_from_before_says_what_was_not_recorded() -> None:
         error="the host restarted",
         status="interrupted",
     )
-    text = _flat(export.run_pdf(run, []))
+    text = _flat(export.run_pdf(run, [], {}))
     assert "as configured" in text and "1" in text
     assert "not recorded for this run" in text
     assert "the host restarted" in text
@@ -276,20 +323,53 @@ def test_a_run_pdf_of_a_run_from_before_says_what_was_not_recorded() -> None:
     assert "Scenarios" not in text
 
 
-def test_a_pdf_draws_only_what_the_font_has_and_breaks_long_words() -> None:
-    name = "demo-" + "x" * 90 + "\x00\x07 ก 漢 café"
+def test_a_pdf_breaks_long_words_and_drops_control_characters() -> None:
+    name = "demo-" + "x" * 90 + "\x00\x07 café"
     run = _run(4, [_model(41, name, [_level("none", 80)])])
-    pdf = export.run_pdf(run, [])
-    text = _text(pdf)
-    assert "café" in text and "\x00" not in text and "漢" not in text
-    assert "?" in text  # a glyph the font lacks
+    text = _text(export.run_pdf(run, [], {}))
+    assert "café" in text and "\x00" not in text and "\x07" not in text
     assert "x" * 30 in text.replace("\n", "")
+
+
+# invented text in the scripts a model writes; each is read back from the PDF
+SCRIPTS = {
+    "Cyrillic": "Тестовая модель",
+    "Greek": "δοκιμαστικό μοντέλο",
+    "Chinese": "示例模型名称",
+    "Japanese": "テストのモデル ひらがな",
+    "Korean": "시험 모델",
+    "Arabic": "نموذج تجريبي",
+    "Hebrew": "מודל לדוגמה",
+    "emoji": "😀🚀✅",
+}
+
+
+@pytest.mark.parametrize("script", SCRIPTS)
+def test_a_pdf_shows_text_in_any_script_as_it_was_written(script: str) -> None:
+    written = SCRIPTS[script]
+    run = _run(4, [_model(41, f"demo {written} end", [_level("none", 80)])], judge=written)
+    text = _flat(export.run_pdf(run, [], {}))
+    assert f"demo {written} end" in text
+    # no glyph is replaced by a question mark: the only ones are those of the PDF's own words
+    plain = _run(4, [_model(41, "demo x end", [_level("none", 80)])], judge="x")
+    assert text.count("?") == _flat(export.run_pdf(plain, [], {})).count("?")
+
+
+def test_text_in_every_script_is_drawn_in_a_heading_in_bold_and_in_a_table_cell() -> None:
+    every = " ".join(SCRIPTS.values())
+    run = _run(4, [_model(41, every, [_level("none", 80)])])
+    text = _flat(export.run_pdf(run, [_stat(41, "none", "chat", 80.0, title=every)], {}))
+    for written in SCRIPTS.values():  # in the heading, the verdicts, the scores, the scenarios
+        assert text.count(written) >= 3, written
+    plain = _run(4, [_model(41, "x", [_level("none", 80)])])
+    plain_text = _flat(export.run_pdf(plain, [_stat(41, "none", "chat", 80.0, title="x")], {}))
+    assert text.count("?") == plain_text.count("?")
 
 
 def test_a_pdf_of_many_scenarios_runs_over_pages_and_repeats_the_heading_row() -> None:
     run = _run(5, [_model(51, "demo-many", [_level("none", 80)])])
     stats = [_stat(51, "none", f"s{i:03d}", 50 + i % 50) for i in range(150)]
-    pdf = export.run_pdf(run, stats)
+    pdf = export.run_pdf(run, stats, {})
     reader = PdfReader(io.BytesIO(pdf))
     assert len(reader.pages) >= 3
     pages = [page.extract_text() for page in reader.pages]
@@ -313,13 +393,23 @@ def test_a_comparison_pdf_puts_the_runs_side_by_side_a_column_each() -> None:
         _stat(21, "none", "only-b", 30.0),
         _stat(12, "auto", "case", 100.0),
     ]
-    pdf = export.compare_pdf({"runs": [a, b], "scenarios": stats})
+    series = {
+        11: _series("none"),
+        12: _series("auto", power=False, shift=3),
+        21: _series("none", shift=7),
+    }
+    pdf = export.compare_pdf({"runs": [a, b], "scenarios": stats}, series)
     reader = PdfReader(io.BytesIO(pdf))
     assert reader.metadata.title == "Benchmark runs #1, #2 side by side"
     text = _flat(pdf)
     assert "Runs side by side" in text and "Run #1" in text and "Run #2" in text
     assert "demo-small (decision model) · auto" in text
-    assert "Hardware" not in text and "Model info" not in text  # what one run recorded
+    # what each run recorded: its hardware figures and model info in a column each, and the charts
+    assert "Hardware" in text and "GPU busy 98 % (avg 74 %)" in text
+    assert "VRAM 12.0 GB of 25.8 GB" in text
+    assert "Model info" in text and "Ollama 0.99.1" in text and "Q4_K_M" in text
+    assert "Hardware over time" in text and "Run #1 · demo-a · none" in text
+    assert "Run #2 · demo-a · none" in text and _images(pdf) == 5  # 2 + 1 (no power) + 2
     assert "worker fits" in text and "worker fits:" not in text  # no reasons side by side
     assert "52 · 1 failed" in text and "Scenario only-b" in text
     assert "—" in text  # run 2 did not play the decision model
@@ -443,10 +533,31 @@ def test_a_comparison_is_saved_as_json_and_as_pdf(bootstrap: Bootstrap) -> None:
 
 
 @pytest.mark.parametrize("kind", ["json", "pdf"])
-def test_a_run_still_going_can_be_saved_too(bootstrap: Bootstrap, kind: str) -> None:
-    with _client(bootstrap, _backends()) as client:
-        _app(client).benchmarks._scenarios = _scenarios()
-        run_id = client.post("/api/benchmarks/runs", json=_pick("bench-a")).json()["id"]
-        got = client.get(f"/api/benchmarks/runs/{run_id}/export", params={"format": kind})
-        assert got.status_code == 200
-        _finished(client, run_id)
+def test_a_run_still_going_cannot_be_saved_nor_compared_until_it_has_ended(
+    bootstrap: Bootstrap, kind: str
+) -> None:
+    release = asyncio.Event()
+    backends = _backends()
+
+    async def hold(model: str) -> None:
+        await release.wait()
+
+    with _client(bootstrap, backends) as client:
+        [first, _] = _two_runs(client)  # two runs that have ended
+        backends.hold = hold
+        running = client.post("/api/benchmarks/runs", json=_pick("bench-a")).json()["id"]
+        _until(client, running, lambda r: "scenario 1/" in r["models"][0]["phase"])
+        got = client.get(f"/api/benchmarks/runs/{running}/export", params={"format": kind})
+        assert got.status_code == 409 and f"Run #{running} is still running" in got.json()["detail"]
+        both = {"ids": [first, running], "format": kind}
+        assert client.get("/api/benchmarks/compare/export", params=both).status_code == 409
+        assert client.get(
+            f"/api/benchmarks/runs/{first}/export", params={"format": kind}
+        ).is_success
+        # stopped, it can be saved, and compared
+        assert client.post(f"/api/benchmarks/runs/{running}/stop").status_code == 200
+        _finished(client, running)
+        assert client.get(
+            f"/api/benchmarks/runs/{running}/export", params={"format": kind}
+        ).is_success
+        assert client.get("/api/benchmarks/compare/export", params=both).is_success

@@ -504,26 +504,47 @@ def _file(body: bytes, kind: Literal["json", "pdf"], name: str) -> Response:
     )
 
 
+async def _readings(store: BenchmarkStore, runs: list[dict]) -> dict[int, dict]:
+    """The hardware readings of every model of the runs, by model id."""
+    out = {}
+    for run in runs:
+        for m in run["models"]:
+            detail = await store.model(m["id"])
+            out[m["id"]] = (await _hardware_series(store, detail)).model_dump(mode="json")
+    return out
+
+
+def _finished(run: dict) -> None:
+    """A run that is still going cannot be saved: what it holds is not final."""
+    if run["status"] == "running":
+        raise HTTPException(
+            status_code=409,
+            detail=f"Run #{run['id']} is still running: save it once it has ended or been stopped.",
+        )
+
+
 @router.get("/api/benchmarks/runs/{run_id}/export", response_class=Response)
 async def export_run(request: Request, run_id: int, kind: Saved = "json") -> Response:
-    """The run as a file to save. JSON: everything stored (every scenario with its checks, rating
-    and transcript, the hardware readings). PDF: the tables of the run page."""
+    """The run as a file to save, once it has finished or been stopped (409 while it runs).
+    JSON: everything stored (every scenario with its checks, rating and transcript, the hardware
+    readings). PDF: the tables and charts of the run page."""
     store = _service(request).store
     run = await store.run(run_id)
     if run is None:
         raise HTTPException(status_code=404, detail=f"no benchmark run {run_id}")
+    _finished(run)
     name = f"benchmark-run-{run_id}"
+    hardware = await _readings(store, [run])
     if kind == "pdf":
         stats = await store.scenario_stats([run_id])
         body = await asyncio.to_thread(
-            run_pdf, Run.model_validate(run).model_dump(mode="json"), stats
+            run_pdf, Run.model_validate(run).model_dump(mode="json"), stats, hardware
         )
         return _file(body, kind, name)
-    details, hardware = [], {}
+    details = []
     for m in run["models"]:
         detail = await store.model(m["id"])
         details.append(ModelDetail.model_validate(detail).model_dump(mode="json"))
-        hardware[m["id"]] = (await _hardware_series(store, detail)).model_dump(mode="json")
     whole = {**Run.model_validate(run).model_dump(mode="json"), "models": details}
     text = json.dumps(run_json(whole, hardware), ensure_ascii=False, indent=2)
     return _file(text.encode(), kind, name)
@@ -533,11 +554,15 @@ async def export_run(request: Request, run_id: int, kind: Saved = "json") -> Res
 async def export_compare(
     request: Request, ids: Annotated[list[int], Query(min_length=2)], kind: Saved = "json"
 ) -> Response:
-    """The comparison of two or more runs as a file to save: the same data as the compare page."""
+    """The comparison of two or more runs as a file to save: the same data as the compare page
+    (409 if one of the runs is still going)."""
     comparison = (await compare(request, ids)).model_dump(mode="json")
+    for run in comparison["runs"]:
+        _finished(run)
     name = "benchmark-compare-" + "-".join(str(r["id"]) for r in comparison["runs"])
     if kind == "pdf":
-        return _file(await asyncio.to_thread(compare_pdf, comparison), kind, name)
+        hardware = await _readings(_service(request).store, comparison["runs"])
+        return _file(await asyncio.to_thread(compare_pdf, comparison, hardware), kind, name)
     return _file(
         json.dumps(compare_json(comparison), ensure_ascii=False, indent=2).encode(), kind, name
     )

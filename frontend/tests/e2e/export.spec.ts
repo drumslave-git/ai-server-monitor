@@ -3,13 +3,13 @@
 // sideways and the head keeps its save links whole. With SHOT_DIR set a shot of each state is kept.
 import type { Locator, Page } from "@playwright/test";
 import { http, HttpResponse } from "msw";
-import { makeAttemptsRunWithSpread, makeBackends, makeComparison, makeLongNamesDetail, makeRun, makeSetup } from "../mocks/fixtures/benchmarks";
+import { makeAttemptsRunWithSpread, makeBackends, makeComparison, makeLongNamesDetail, makeRun, makeRunningRun, makeSetup } from "../mocks/fixtures/benchmarks";
 import { expect, test } from "./fixtures";
 
 const routes = () => [
   http.get("/api/benchmarks/setup", () => HttpResponse.json(makeSetup())),
   http.get("/api/benchmarks/backends", () => HttpResponse.json(makeBackends())),
-  http.get("/api/benchmarks/runs", () => HttpResponse.json({ items: [makeAttemptsRunWithSpread(), makeRun()] })),
+  http.get("/api/benchmarks/runs", () => HttpResponse.json({ items: [makeAttemptsRunWithSpread(), makeRun(), makeRunningRun()] })),
   http.get("/api/benchmarks/models/:id", () => HttpResponse.json(makeLongNamesDetail())),
   http.get("/api/benchmarks/compare", () => HttpResponse.json(makeComparison())),
   http.get("/api/benchmarks/compare/export", () => new HttpResponse("{}", { headers: { "content-type": "application/json", "content-disposition": 'attachment; filename="benchmark-compare-1-7.json"' } })),
@@ -77,6 +77,45 @@ test("the comparison has its save links next to 'pick other runs'", async ({ pag
   await noSidewaysScroll(page);
   await shot(page, "compare", info.project.name);
   await shotOf(head, "compare-head", info.project.name);
+});
+
+/** The two save buttons are off, whole, side by side and say why in their title. */
+const checkOff = async (head: Locator, why: string) => {
+  const json = head.getByRole("button", { name: "JSON" });
+  const pdf = head.getByRole("button", { name: "PDF" });
+  for (const off of [json, pdf]) {
+    await expect(off).toBeVisible();
+    await expect(off).toBeDisabled();
+    await expect(off).toHaveAttribute("title", why);
+  }
+  await expect(head.getByRole("link", { name: "JSON" })).toHaveCount(0);
+  const first = (await json.boundingBox())!;
+  const second = (await pdf.boundingBox())!;
+  expect(Math.abs(first.y - second.y), "the two buttons stand on one line").toBeLessThan(8);
+};
+
+test("a run that goes cannot be saved: the buttons are off and say why", async ({ page, network }, info) => {
+  network.use(...routes());
+  await page.goto("/#/benchmarks/2");
+  const heading = page.getByRole("heading", { name: "Run #2" });
+  await expect(heading).toBeVisible();
+  const head = heading.locator("xpath=ancestor::section[1]");
+  await checkOff(head, "A run can be saved once it has finished or been stopped.");
+  await noSidewaysScroll(page);
+  await shotOf(head, "run-saves-off", info.project.name);
+});
+
+test("a comparison with a run that goes cannot be saved either", async ({ page, network }, info) => {
+  network.use(...routes());
+  network.use(http.get("/api/benchmarks/compare", () => HttpResponse.json({ ...makeComparison(), runs: [makeRun(), makeRunningRun()] })));
+  await page.goto("/#/benchmarks/compare/1,2");
+  const heading = page.getByRole("heading", { name: "Runs side by side" });
+  await expect(heading).toBeVisible();
+  const head = heading.locator("xpath=ancestor::div[contains(@class,'fd-panel-head')][1]");
+  await checkOff(head, "A comparison can be saved once every run in it has finished or been stopped.");
+  await expect(head.getByRole("link", { name: "pick other runs" })).toBeVisible();
+  await noSidewaysScroll(page);
+  await shotOf(head, "compare-head-off", info.project.name);
 });
 
 test("long scenario names wrap in their fold and are shown whole", async ({ page, network }, info) => {
