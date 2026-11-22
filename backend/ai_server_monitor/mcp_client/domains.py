@@ -1,5 +1,5 @@
 """MCP tool domains: where they are stored (`mcp_domains`, `mcp_tools`, `mcp_listings`) and how
-tools are sorted into them (one structured call of the main model).
+tools are sorted into them (one structured call of the decision model).
 
 A domain is an area a person asks about (an application, a device, a service), not a server.
 None is predefined. Every tool of a configured server is recorded as it was last listed; a tool
@@ -239,7 +239,7 @@ class DomainStore:
             if not targets:
                 return {"sorted": 0, "error": None}
             if model is None:
-                return await self._failed(targets, "the main model is not configured")
+                return await self._failed(targets, "the decision model is not configured")
             try:
                 out = await self._ask(model, targets, await self.tools(), await self.domains())
             except Exception as exc:

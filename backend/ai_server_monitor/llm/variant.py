@@ -2,7 +2,7 @@
 
 Ollama's `/v1` API takes neither `num_ctx` nor `draft_num_predict`; a model created with them as
 `parameters` carries them into every request. So when a model profile sets a context size or
-draft tokens (Settings → Main model / Worker model) and the endpoint is Ollama, the app creates
+draft tokens (Settings → Main / Worker / Decision model) and the endpoint is Ollama, the app creates
 the variant `<model>-asm` (`POST /api/create`, the base model's layers are reused) and sends its
 requests to that name. Everything users see keeps the base model's name.
 
@@ -18,7 +18,7 @@ from typing import Literal
 
 import httpx
 
-from ..agent.models import _is_ollama, worker_config
+from ..agent.models import _is_ollama, decision_config, worker_config
 from ..config import LLMSettings, Settings
 from .modelinfo import ollama_root
 
@@ -27,7 +27,7 @@ log = logging.getLogger(__name__)
 SUFFIX = "-asm"
 CREATE_TIMEOUT_S = 30.0
 
-Section = Literal["llm", "worker"]
+Section = Literal["llm", "worker", "decision"]
 
 
 class VariantError(Exception):
@@ -57,7 +57,8 @@ def served_model(cfg: LLMSettings) -> str:
 
 def wanted(settings: Settings) -> list[tuple[Section, LLMSettings]]:
     """The profiles that need a variant, as the agents use them (the worker with the main
-    model's endpoint and key where its own are empty; none when it is the main model)."""
+    model's endpoint and key where its own are empty, the decision model with the worker's; none
+    for a profile that has no model of its own)."""
     out: list[tuple[Section, LLMSettings]] = []
     if wants_variant(settings.llm):
         out.append(("llm", settings.llm))
@@ -65,6 +66,10 @@ def wanted(settings: Settings) -> list[tuple[Section, LLMSettings]]:
         worker = worker_config(settings)
         if wants_variant(worker):
             out.append(("worker", worker))
+    if settings.decision.model.strip():
+        decision = decision_config(settings)
+        if wants_variant(decision):
+            out.append(("decision", decision))
     return out
 
 

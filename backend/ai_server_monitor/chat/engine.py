@@ -414,7 +414,7 @@ class ChatEngine:
         self, answer: str, session_id: str, trace_turn: str
     ) -> tuple[str, dict[str, Any] | None]:
         """The answer with a mark on every command of its shell blocks (see `chat.marks`).
-        Commands without a valid one are labelled by one structured call of the main model
+        Commands without a valid one are labelled by one structured call of the decision model
         (Logs: purpose `chat_marks`); if it fails they stay unmarked, the log says so and the
         second value (stored as the answer's meta `unmarked`) says how many and why."""
         answer = clean_stray_marks(answer)
@@ -422,7 +422,7 @@ class ChatEngine:
         if not commands:
             return answer, None
         try:
-            model = self.app.models.model("main")
+            model = self.app.models.model("decision")
             agent: Agent[None, Marks] = Agent(
                 model, instructions=MARKS_SYSTEM, output_type=helper_output(model, Marks)
             )
@@ -525,7 +525,7 @@ class ChatEngine:
                 stack,
                 app.domains,
                 sort_model=app.sort_model(),
-                classify_model=app.models.model("worker"),
+                classify_model=app.models.model("decision"),
                 request=request,
                 keep=keep,
                 zone=zone,

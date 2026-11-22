@@ -573,7 +573,7 @@ export interface paths {
         put?: never;
         /**
          * Classify Domains
-         * @description The job form's "Classify" button: the worker model picks, among the domains with at
+         * @description The job form's "Classify" button: the decision model picks, among the domains with at
          *     least one enabled tool, the MCP domains a job's prompt needs (nothing is saved).
          */
         post: operations["classify_domains_api_jobs_classify_domains_post"];
@@ -976,7 +976,7 @@ export interface paths {
         /**
          * Sort
          * @description List the server (or all enabled servers) live and sort its tools into domains again
-         *     with the main model. The owner's placements stay unless `include_owner`; domain names
+         *     with the decision model. The owner's placements stay unless `include_owner`; domain names
          *     and descriptions the owner wrote always stay.
          */
         post: operations["sort_api_mcp_sort_post"];
@@ -1136,7 +1136,8 @@ export interface paths {
          *     sized from (typed Context size, else the loaded one, else the assumed 200,000).
          *     `profile=worker` asks about the worker model as the agents would use it (endpoint and
          *     key of the main model when its own base URL is empty, the main model when it has no
-         *     model).
+         *     model); `profile=decision` the same for the decision model (the worker model's endpoint
+         *     and key, the worker model when it has no model).
          */
         post: operations["llm_model_info_api_settings_llm_model_info_post"];
         delete?: never;
@@ -1157,9 +1158,11 @@ export interface paths {
         /**
          * Test Llm
          * @description Try the given (possibly unsaved) model settings: endpoint reachable, model listed,
-         *     one native tool-call round trip.
+         *     one native tool-call round trip, one structured answer (the decision model: only the
+         *     structured answer, which is all it is asked for).
          *     `profile=worker` tests the worker model as the agents would use it (endpoint and key
-         *     of the main model when its own base URL is empty).
+         *     of the main model when its own base URL is empty); `profile=decision` the decision
+         *     model (endpoint and key of the worker model when its own base URL is empty).
          */
         post: operations["test_llm_api_settings_test_llm_post"];
         delete?: never;
@@ -1584,6 +1587,142 @@ export interface components {
              * @default false
              */
             rest: boolean;
+        };
+        /**
+         * DecisionLLMSettings
+         * @description A small, fast model for the short internal calls that answer yes/no or pick one: which
+         *     MCP domains a request needs, whether a command is read-only or write, and sorting MCP tools
+         *     into domains. It does not answer chat questions, ask you anything or file changes. Empty
+         *     model = the worker model makes these calls (the main model when there is no worker model
+         *     either). Empty base URL = the worker model's endpoint and API key with this model name.
+         */
+        DecisionLLMSettings: {
+            /**
+             * Api Key
+             * Format: password
+             * @description API key, if the endpoint needs one.
+             * @default
+             */
+            api_key: string;
+            /**
+             * Base Url
+             * @description OpenAI-compatible API base URL, e.g. http://ollama:11434/v1, http://llama:8080/v1,
+             *     https://openrouter.ai/api/v1. Empty = the worker model's endpoint and API key (which are the
+             *     main model's when the worker has none of its own).
+             * @default
+             */
+            base_url: string;
+            /**
+             * Context Size
+             * @description Context window in tokens (Ollama's num_ctx). Empty = the backend decides: runs are then
+             *     sized from the context it has loaded, or assume 200,000 tokens when it does not say. On
+             *     Ollama it is applied through a model variant named `<model>-asm` that the app creates when
+             *     you save and at start-up; on llama-server it is a launch parameter and cannot be applied
+             *     here (the real n_ctx is shown read-only).
+             */
+            context_size?: number | null;
+            /**
+             * Draft Tokens
+             * @description How many tokens the draft model proposes per step of speculative decoding (Ollama's
+             *     draft_num_predict). Empty = the backend decides. Ollama only: applied through the model
+             *     variant `<model>-asm` like the context size; on llama-server it is a launch parameter and
+             *     cannot be applied here.
+             */
+            draft_tokens?: number | null;
+            /**
+             * Extra Body
+             * @description Extra provider-specific request fields (JSON), passed through verbatim.
+             */
+            extra_body?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Max Output Tokens
+             * @description Maximum tokens per answer, counting a thinking model's reasoning too. Too low and
+             *     a model that thinks long runs out before it writes the answer (shown as an error).
+             * @default 16384
+             */
+            max_output_tokens: number;
+            /**
+             * Max Retries
+             * @description How many times a failed model request is retried before giving up: no answer, a
+             *     timeout, a temporary error of the endpoint (HTTP 408, 409, 429, 5xx), or an answer that
+             *     breaks off part-way. A tool call the model asked for is never run again because of it. When
+             *     the chat's own answer breaks off after its first words are shown, the chat drops them and
+             *     the answer starts again.
+             * @default 2
+             */
+            max_retries: number;
+            /**
+             * Model
+             * @description Model name as the endpoint knows it, e.g. qwen2.5:14b or gpt-4o-mini.
+             * @default
+             */
+            model: string;
+            /**
+             * No Progress Minutes
+             * @description How long a run may stay silent - no text, no thinking, no tool call and no tool result -
+             *     before it is stopped, however far it has come (there is no step or time limit besides it, and
+             *     the Stop button). A model still reading a long prompt counts as silent, and so does a tool
+             *     that runs this long without a result.
+             * @default 10
+             */
+            no_progress_minutes: number;
+            /**
+             * Reasoning Effort
+             * @description How much a thinking model reasons before answering chat questions, sent as the API's
+             *     reasoning_effort (left out from then on if the endpoint rejects it). auto = not sent, the
+             *     model decides; none = no thinking (fast, shallower); low / medium / high = as the model
+             *     supports. Short helper calls (chat titles, tests) always ask for none.
+             * @default auto
+             * @enum {string}
+             */
+            reasoning_effort: "auto" | "none" | "low" | "medium" | "high";
+            /**
+             * Structured Output
+             * @description How the short helper calls get their structured answer: picking the MCP domains a chat
+             *     question needs, marking the commands of an answer read-only or write and sorting MCP tools
+             *     into domains (made by the decision model; by the worker model while none is set). json_schema
+             *     = the request carries the JSON schema (response_format) and the endpoint holds the model to
+             *     it; tool_call = the model is asked to call a final_result tool, which small models sometimes
+             *     skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test
+             *     connection button says so). Chat answers and job runs are not affected.
+             * @default json_schema
+             * @enum {string}
+             */
+            structured_output: "json_schema" | "tool_call";
+            /**
+             * Temperature
+             * @description Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent,
+             *     so the model's own default applies (for Ollama models it is shown above).
+             * @default auto
+             */
+            temperature: number | "auto";
+            /**
+             * Timeout
+             * Format: duration
+             * @description Per-request timeout. Local models on CPU can be slow.
+             * @default 3m
+             * @example 30s
+             * @example 5m
+             * @example 6h
+             * @example 30d
+             */
+            timeout: string;
+            /**
+             * Top K
+             * @description Only the this-many most likely words are considered at each step (0 = no limit). auto =
+             *     not sent, the model's own default applies. Not every endpoint honours it.
+             * @default auto
+             */
+            top_k: number | "auto";
+            /**
+             * Top P
+             * @description Nucleus sampling: only the most likely words that together cover this share of the
+             *     probability are considered. auto = not sent, the model's own default applies.
+             * @default auto
+             */
+            top_p: number | "auto";
         };
         /** DomainEdit */
         DomainEdit: {
@@ -2083,12 +2222,12 @@ export interface components {
             /**
              * Structured Output
              * @description How the short helper calls get their structured answer: picking the MCP domains a chat
-             *     question needs (worker model), marking the commands of an answer read-only or write and
-             *     sorting MCP tools into domains (main model). json_schema = the request carries the JSON
-             *     schema (response_format) and the endpoint holds the model to it; tool_call = the model is
-             *     asked to call a final_result tool, which small models sometimes skip by answering in
-             *     prose. Pick tool_call if the endpoint rejects response_format (the Test connection button
-             *     says so). Chat answers and job runs are not affected.
+             *     question needs, marking the commands of an answer read-only or write and sorting MCP tools
+             *     into domains (made by the decision model; by the worker model while none is set). json_schema
+             *     = the request carries the JSON schema (response_format) and the endpoint holds the model to
+             *     it; tool_call = the model is asked to call a final_result tool, which small models sometimes
+             *     skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test
+             *     connection button says so). Chat answers and job runs are not affected.
              * @default json_schema
              * @enum {string}
              */
@@ -2992,6 +3131,24 @@ export interface components {
             chat: components["schemas"]["ChatSettings"];
             /**
              * @default {
+             *       "api_key": "",
+             *       "base_url": "",
+             *       "extra_body": {},
+             *       "max_output_tokens": 16384,
+             *       "max_retries": 2,
+             *       "model": "",
+             *       "no_progress_minutes": 10,
+             *       "reasoning_effort": "auto",
+             *       "structured_output": "json_schema",
+             *       "temperature": "auto",
+             *       "timeout": "3m",
+             *       "top_k": "auto",
+             *       "top_p": "auto"
+             *     }
+             */
+            decision: components["schemas"]["DecisionLLMSettings"];
+            /**
+             * @default {
              *       "docker_hub_token": "",
              *       "docker_hub_user": "",
              *       "docker_url": "",
@@ -3545,12 +3702,12 @@ export interface components {
             /**
              * Structured Output
              * @description How the short helper calls get their structured answer: picking the MCP domains a chat
-             *     question needs (worker model), marking the commands of an answer read-only or write and
-             *     sorting MCP tools into domains (main model). json_schema = the request carries the JSON
-             *     schema (response_format) and the endpoint holds the model to it; tool_call = the model is
-             *     asked to call a final_result tool, which small models sometimes skip by answering in
-             *     prose. Pick tool_call if the endpoint rejects response_format (the Test connection button
-             *     says so). Chat answers and job runs are not affected.
+             *     question needs, marking the commands of an answer read-only or write and sorting MCP tools
+             *     into domains (made by the decision model; by the worker model while none is set). json_schema
+             *     = the request carries the JSON schema (response_format) and the endpoint holds the model to
+             *     it; tool_call = the model is asked to call a final_result tool, which small models sometimes
+             *     skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test
+             *     connection button says so). Chat answers and job runs are not affected.
              * @default json_schema
              * @enum {string}
              */
@@ -5473,7 +5630,7 @@ export interface operations {
     llm_model_info_api_settings_llm_model_info_post: {
         parameters: {
             query?: {
-                profile?: "main" | "worker";
+                profile?: "main" | "worker" | "decision";
             };
             header?: never;
             path?: never;
@@ -5510,7 +5667,7 @@ export interface operations {
     test_llm_api_settings_test_llm_post: {
         parameters: {
             query?: {
-                profile?: "main" | "worker";
+                profile?: "main" | "worker" | "decision";
             };
             header?: never;
             path?: never;

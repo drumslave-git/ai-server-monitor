@@ -140,7 +140,7 @@ async def get_tools(request: Request) -> McpToolsPage:
 @router.post("/api/mcp/sort")
 async def sort(request: Request, body: SortRequest) -> SortResult:
     """List the server (or all enabled servers) live and sort its tools into domains again
-    with the main model. The owner's placements stay unless `include_owner`; domain names
+    with the decision model. The owner's placements stay unless `include_owner`; domain names
     and descriptions the owner wrote always stay."""
     ctx = _ctx(request)
     servers = [s for s in ctx.settings.mcp.servers if s.enabled]

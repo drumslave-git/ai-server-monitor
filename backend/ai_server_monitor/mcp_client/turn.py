@@ -1,5 +1,5 @@
 """The MCP part of one chat turn: connect the servers, record and sort what they list, pick the
-request's domains (one call of the worker model) and give the agent one Pydantic AI `Toolset`
+request's domains (one call of the decision model) and give the agent one Pydantic AI `Toolset`
 capability per domain: picked and already loaded domains directly, the others deferred (the
 library adds `load_capability` and their catalog to the instructions).
 

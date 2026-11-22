@@ -9,6 +9,7 @@ const SECTION_ICONS: Record<string, IconName> = {
   general: "general",
   llm: "model",
   worker: "worker",
+  decision: "decision",
   chat: "chat",
   jobs: "jobs",
   storage: "storage",
@@ -48,10 +49,22 @@ function assumedContextLine(info: ModelInfo): string | null {
   return `Context unknown; compaction assumes ${info.context_window.toLocaleString()} tokens. Set Context size (num_ctx) to change it.`;
 }
 
+/** The three model slots: Settings section, what its empty fields mean (the note of its Connection group), and what its
+    Test connection runs (the decision model makes no tool calls, so its test is one structured answer). */
+type ModelProfile = "main" | "worker" | "decision";
+const MODEL_SECTION: Record<ModelProfile, string> = { main: "llm", worker: "worker", decision: "decision" };
+const INHERITS: Record<ModelProfile, string[]> = {
+  main: [],
+  worker: ["Empty base URL and API key = the main model's. Empty model = the main model does the sub-tasks too."],
+  decision: ["Empty base URL and API key = the worker model's. Empty model = the worker model makes these calls (domain selection, read/write marks, classification)."],
+};
+const BASE_URL_PLACEHOLDER: Partial<Record<ModelProfile, string>> = { worker: "main model's endpoint", decision: "worker model's endpoint" };
+
 /** What the model of a profile reports about itself (Ollama only) and what its backend has loaded, re-read when its
-    endpoint or model changes, and when its context size or draft tokens do (they decide the variant). The worker is
-    asked about as the agents use it: with the main model's endpoint when its own is empty, and the main model when it has none. */
-function useModelInfo(profile: "main" | "worker", model: JsonObject): ModelInfo | null {
+    endpoint or model changes, and when its context size or draft tokens do (they decide the variant). The worker and the
+    decision model are asked about as the agents use them: with the endpoint of the model they fall back to when their own
+    is empty, and that model when they have none. */
+function useModelInfo(profile: ModelProfile, model: JsonObject): ModelInfo | null {
   const [info, setInfo] = useState<ModelInfo | null>(null);
   const latest = useRef(model);
   latest.current = model;
@@ -80,9 +93,9 @@ function useModelInfo(profile: "main" | "worker", model: JsonObject): ModelInfo 
   return info;
 }
 
-/** The groups of a model's fields, the same for the main and the worker model. */
-function modelGroups(profile: "main" | "worker", info: ModelInfo | null): FieldGroup[] {
-  const inherits = profile === "worker" ? ["Empty base URL and API key = the main model's. Empty model = the main model does the sub-tasks too."] : [];
+/** The groups of a model's fields, the same for the main, the worker and the decision model. */
+function modelGroups(profile: ModelProfile, info: ModelInfo | null): FieldGroup[] {
+  const inherits = INHERITS[profile];
   const loaded = info && loadedContextLine(info);
   const assumed = info && assumedContextLine(info);
   return [
@@ -93,7 +106,9 @@ function modelGroups(profile: "main" | "worker", info: ModelInfo | null): FieldG
       notes: [
         ...inherits,
         ...(info?.available ? [modelDefaultsLine(info)] : []),
-        "Test connection checks the endpoint and model, then runs one tool call and one structured answer with the values above (saved or not).",
+        profile === "decision"
+          ? "Test connection checks the endpoint and model, then runs one structured answer with the values above (saved or not)."
+          : "Test connection checks the endpoint and model, then runs one tool call and one structured answer with the values above (saved or not).",
       ],
     },
     {
@@ -141,23 +156,23 @@ const GROUPS: Record<string, FieldGroup[]> = {
   ],
 };
 
-/** The form of a model: the main one and the worker one are the same groups of the same fields;
-    the worker only has its empty values mean "the main model's". */
+/** The form of a model: the main, the worker and the decision model are the same groups of the same fields;
+    the worker and the decision model only have their empty values mean those of the model before them. */
 function ModelForm({ profile, schema, value, onChange, ctx, onModels }: {
-  profile: "main" | "worker";
+  profile: ModelProfile;
   schema: JsonSchema;
   value: JsonObject;
   onChange: (v: Json) => void;
   ctx: FormContext;
   onModels: (m: string[]) => void;
 }) {
-  const section = profile === "main" ? "llm" : "worker";
+  const section = MODEL_SECTION[profile];
   const info = useModelInfo(profile, value);
   const test = useLlmTest(profile, value, onModels);
   const form: FormContext = {
     ...ctx,
     groups: { ...ctx.groups, [section]: modelGroups(profile, info) },
-    placeholders: profile === "worker" ? { "worker.base_url": "main model's endpoint" } : undefined,
+    placeholders: BASE_URL_PLACEHOLDER[profile] ? { [`${section}.base_url`]: BASE_URL_PLACEHOLDER[profile]! } : undefined,
     // the owner's names of the two settings that are the backend's own parameters
     labels: {
       [`${section}.context_size`]: "context size (num_ctx)",
@@ -257,12 +272,13 @@ export function SettingsPage() {
   }
 
   const defs = doc.schema.$defs ?? {};
+  const modelProfile = (Object.keys(MODEL_SECTION) as ModelProfile[]).find((p) => MODEL_SECTION[p] === section);
   const sectionSchema = resolve(doc.schema.properties![section], defs);
   const errorCount = (key: string) => Object.keys(errors).filter((p) => p === key || p.startsWith(`${key}.`)).length;
   const ctx: FormContext = {
     defs,
     errors,
-    suggestions: { "llm.model": models, "worker.model": models },
+    suggestions: { "llm.model": models, "worker.model": models, "decision.model": models },
     groups: GROUPS,
     focusEntry,
     // a server that signs in with OAuth has no bearer token (its headers stay: a server may want both)
@@ -354,10 +370,10 @@ export function SettingsPage() {
           onSubmit={(e) => { e.preventDefault(); void save(); }}
         >
           <SectionHead title={doc.sections[section]} note={sectionSchema.description} />
-          {section === "llm" || section === "worker" ? (
+          {modelProfile ? (
             <ModelForm
               key={section}
-              profile={section === "llm" ? "main" : "worker"}
+              profile={modelProfile}
               schema={sectionSchema}
               value={values[section] as JsonObject}
               onChange={(v) => update(section, v)}
@@ -376,7 +392,7 @@ export function SettingsPage() {
 /** The connection test of a model, for the Connection group: a "test connection" button, an ok / failed
     line, and a result that goes away as soon as the values it was run with are edited. It feeds the
     models the endpoint lists into the suggestions of the Model field. */
-function useLlmTest(profile: string, llm: JsonObject, onModels: (m: string[]) => void): { actions: ReactNode; result: ReactNode } {
+function useLlmTest(profile: ModelProfile, llm: JsonObject, onModels: (m: string[]) => void): { actions: ReactNode; result: ReactNode } {
   type Line = { ok: boolean; text: string };
   const [result, setResult] = useState<(Line & { structured?: Line | null }) | null>(null);
   const [running, setRunning] = useState(false);

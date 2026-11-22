@@ -11,6 +11,7 @@ export const READBACKS = [
   { name: "main model, Ollama not loaded", hash: "#/settings/llm", info: modelInfoOllamaIdle, line: "Not loaded now · Model's trained maximum: 32,768 tokens" },
   { name: "main model, Ollama not loaded: the window is assumed", hash: "#/settings/llm", info: modelInfoOllamaIdle, line: "Context unknown; compaction assumes 200,000 tokens. Set Context size (num_ctx) to change it." },
   { name: "worker model, a backend that says nothing: the window is assumed", hash: "#/settings/worker", info: modelInfoUnavailable, line: "Context unknown; compaction assumes 200,000 tokens. Set Context size (num_ctx) to change it." },
+  { name: "decision model, Ollama loaded through a variant", hash: "#/settings/decision", info: modelInfoOllamaVariant, line: "Loaded context: 8,192 tokens (variant test-main-asm)" },
   { name: "worker model, llama-server", hash: "#/settings/worker", info: modelInfoLlamaServer, line: "Loaded by llama-server (read-only): 16,384 tokens" },
 ] as const;
 

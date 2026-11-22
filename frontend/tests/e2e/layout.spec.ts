@@ -30,6 +30,7 @@ const PAGES: { name: string; hash: string; head: boolean; use?: () => AnyHandler
   { name: "Benchmarks, a run in progress", hash: "#/benchmarks/2", head: true },
   { name: "Benchmarks, one model", hash: "#/benchmarks/1/11", head: true },
   { name: "Settings", hash: "#/settings", head: true },
+  { name: "Settings, Decision model", hash: "#/settings/decision", head: true },
   { name: "Settings, Chat (an Advanced group alone)", hash: "#/settings/chat", head: true },
   { name: "Settings, MCP server card", hash: "#/settings/mcp/test-main", head: true },
   { name: "Logs, LLM calls", hash: "#/logs", head: true },

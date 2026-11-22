@@ -64,7 +64,10 @@ docker compose up -d
 3. **Worker model** (`worker`): a smaller model for the topic jobs and `delegate`. Leave it
    empty to use the main model for everything; an empty base URL means the main model's
    endpoint and key.
-4. Optional: **Outputs** → Telegram (bot token, allowed chat ids);
+4. Optional: **Decision model** (`decision`): a small, fast model for the short yes/no and pick-one
+   calls (which MCP domains a request needs, whether a command is read-only or write, sorting MCP
+   tools into domains). Leave it empty and the worker model makes them.
+5. Optional: **Outputs** → Telegram (bot token, allowed chat ids);
    **MCP servers**; **Approvals** (whether changing commands are allowed).
 
 The jobs start on their schedules; **Jobs** → *Run now* runs one at once.
@@ -109,14 +112,17 @@ defaults fit the compose file): `ASM_DATA_DIR` (`/data`), `ASM_PORT` (`8080`), `
 
 ## Models
 
-Two model settings, both any OpenAI-compatible endpoint:
+Three model settings, all any OpenAI-compatible endpoint:
 
 | | Used for | Setting |
 |---|---|---|
 | **Main model** | chat, the summaries, chat titles | `llm` |
 | **Worker model** | the topic jobs, `delegate` sub-tasks from the chat and the summaries | `worker` (empty model = the main model) |
+| **Decision model** | the short internal yes/no and pick-one calls: which MCP domains a request needs, read-only or write marks on the commands of an answer, sorting MCP tools into domains | `decision` (empty model = the worker model) |
 
-- **Native tool calling is required** for both. There is no fallback for models that cannot call
+- **Native tool calling is required** for the main and the worker model. The decision model only
+  answers structured questions (its **Test connection** checks that); it never answers chat
+  questions, asks you anything or files a change. There is no fallback for models that cannot call
   tools. A chat answer that is only a tool call written as text (e.g. `bash[ARGS]{...}`) is sent
   back once; written like that again it is stored with a note to pick another model. Nothing
   is ever run from text.
@@ -242,7 +248,7 @@ before the timeout).
   tools back to sorting; a server renamed in Settings is sorted afresh (your placements under
   the old name are gone). A tool whose sorting failed is listed under *Not sorted* with the
   reason and is not offered.
-- **Chat**: the worker model picks the domains each question needs; their tools are given to
+- **Chat**: the decision model picks the domains each question needs; their tools are given to
   the main model, which can load any other domain during the answer (`load_capability`);
   domains loaded earlier in the conversation stay. The line under the answer says which
   domains it had, and which servers could not be reached.
@@ -276,7 +282,7 @@ before the timeout).
   conversations* below). Commands in an answer have a **Run** button: **Run** for a command
   marked `# [read-only]` (read-only shell), **Run (changes the server)** for `# [write]` and
   **Run (may change the server)** for an unmarked one (both run as root on that click, logged
-  in Approvals). The model does not write these marks itself: one extra call of the main model
+  in Approvals). The model does not write these marks itself: one extra call of the decision model
   labels every command without a valid mark before the answer is stored, and a mark line the
   model put outside a code block (shown as a heading) is turned into plain text. When the model
   fails in the middle of a turn ("The language model failed: …"), the error is stored with the
@@ -492,7 +498,7 @@ values a fresh install starts with.
 | `llm.no_progress_minutes` | integer | `10` | How long a run may stay silent - no text, no thinking, no tool call and no tool result - before it is stopped, however far it has come (there is no step or time limit besides it, and the Stop button). A model still reading a long prompt counts as silent, and so does a tool that runs this long without a result. |
 | `llm.max_retries` | integer (min 0, max 10) | `2` | How many times a failed model request is retried before giving up: no answer, a timeout, a temporary error of the endpoint (HTTP 408, 409, 429, 5xx), or an answer that breaks off part-way. A tool call the model asked for is never run again because of it. When the chat's own answer breaks off after its first words are shown, the chat drops them and the answer starts again. |
 | `llm.extra_body` | map | empty | Extra provider-specific request fields (JSON), passed through verbatim. |
-| `llm.structured_output` | json_schema / tool_call | `json_schema` | How the short helper calls get their structured answer: picking the MCP domains a chat question needs (worker model), marking the commands of an answer read-only or write and sorting MCP tools into domains (main model). json_schema = the request carries the JSON schema (response_format) and the endpoint holds the model to it; tool_call = the model is asked to call a final_result tool, which small models sometimes skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test connection button says so). Chat answers and job runs are not affected. |
+| `llm.structured_output` | json_schema / tool_call | `json_schema` | How the short helper calls get their structured answer: picking the MCP domains a chat question needs, marking the commands of an answer read-only or write and sorting MCP tools into domains (made by the decision model; by the worker model while none is set). json_schema = the request carries the JSON schema (response_format) and the endpoint holds the model to it; tool_call = the model is asked to call a final_result tool, which small models sometimes skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test connection button says so). Chat answers and job runs are not affected. |
 
 ### Worker model (`worker`)
 
@@ -512,7 +518,27 @@ values a fresh install starts with.
 | `worker.no_progress_minutes` | integer | `10` | How long a run may stay silent - no text, no thinking, no tool call and no tool result - before it is stopped, however far it has come (there is no step or time limit besides it, and the Stop button). A model still reading a long prompt counts as silent, and so does a tool that runs this long without a result. |
 | `worker.max_retries` | integer (min 0, max 10) | `2` | How many times a failed model request is retried before giving up: no answer, a timeout, a temporary error of the endpoint (HTTP 408, 409, 429, 5xx), or an answer that breaks off part-way. A tool call the model asked for is never run again because of it. When the chat's own answer breaks off after its first words are shown, the chat drops them and the answer starts again. |
 | `worker.extra_body` | map | empty | Extra provider-specific request fields (JSON), passed through verbatim. |
-| `worker.structured_output` | json_schema / tool_call | `json_schema` | How the short helper calls get their structured answer: picking the MCP domains a chat question needs (worker model), marking the commands of an answer read-only or write and sorting MCP tools into domains (main model). json_schema = the request carries the JSON schema (response_format) and the endpoint holds the model to it; tool_call = the model is asked to call a final_result tool, which small models sometimes skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test connection button says so). Chat answers and job runs are not affected. |
+| `worker.structured_output` | json_schema / tool_call | `json_schema` | How the short helper calls get their structured answer: picking the MCP domains a chat question needs, marking the commands of an answer read-only or write and sorting MCP tools into domains (made by the decision model; by the worker model while none is set). json_schema = the request carries the JSON schema (response_format) and the endpoint holds the model to it; tool_call = the model is asked to call a final_result tool, which small models sometimes skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test connection button says so). Chat answers and job runs are not affected. |
+
+### Decision model (`decision`)
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `decision.base_url` | string | empty | OpenAI-compatible API base URL, e.g. http://ollama:11434/v1, http://llama:8080/v1, https://openrouter.ai/api/v1. Empty = the worker model's endpoint and API key (which are the main model's when the worker has none of its own). |
+| `decision.api_key` | secret | empty | API key, if the endpoint needs one. |
+| `decision.model` | string | empty | Model name as the endpoint knows it, e.g. qwen2.5:14b or gpt-4o-mini. |
+| `decision.max_output_tokens` | integer (min 64) | `16384` | Maximum tokens per answer, counting a thinking model's reasoning too. Too low and a model that thinks long runs out before it writes the answer (shown as an error). |
+| `decision.context_size` | integer | empty | Context window in tokens (Ollama's num_ctx). Empty = the backend decides: runs are then sized from the context it has loaded, or assume 200,000 tokens when it does not say. On Ollama it is applied through a model variant named `&lt;model>-asm` that the app creates when you save and at start-up; on llama-server it is a launch parameter and cannot be applied here (the real n_ctx is shown read-only). |
+| `decision.draft_tokens` | integer | empty | How many tokens the draft model proposes per step of speculative decoding (Ollama's draft_num_predict). Empty = the backend decides. Ollama only: applied through the model variant `&lt;model>-asm` like the context size; on llama-server it is a launch parameter and cannot be applied here. |
+| `decision.reasoning_effort` | auto / none / low / medium / high | `auto` | How much a thinking model reasons before answering chat questions, sent as the API's reasoning_effort (left out from then on if the endpoint rejects it). auto = not sent, the model decides; none = no thinking (fast, shallower); low / medium / high = as the model supports. Short helper calls (chat titles, tests) always ask for none. |
+| `decision.temperature` | number or auto | `auto` | Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent, so the model's own default applies (for Ollama models it is shown above). |
+| `decision.top_p` | number or auto | `auto` | Nucleus sampling: only the most likely words that together cover this share of the probability are considered. auto = not sent, the model's own default applies. |
+| `decision.top_k` | integer or auto | `auto` | Only the this-many most likely words are considered at each step (0 = no limit). auto = not sent, the model's own default applies. Not every endpoint honours it. |
+| `decision.timeout` | duration | `3m` | Per-request timeout. Local models on CPU can be slow. |
+| `decision.no_progress_minutes` | integer | `10` | How long a run may stay silent - no text, no thinking, no tool call and no tool result - before it is stopped, however far it has come (there is no step or time limit besides it, and the Stop button). A model still reading a long prompt counts as silent, and so does a tool that runs this long without a result. |
+| `decision.max_retries` | integer (min 0, max 10) | `2` | How many times a failed model request is retried before giving up: no answer, a timeout, a temporary error of the endpoint (HTTP 408, 409, 429, 5xx), or an answer that breaks off part-way. A tool call the model asked for is never run again because of it. When the chat's own answer breaks off after its first words are shown, the chat drops them and the answer starts again. |
+| `decision.extra_body` | map | empty | Extra provider-specific request fields (JSON), passed through verbatim. |
+| `decision.structured_output` | json_schema / tool_call | `json_schema` | How the short helper calls get their structured answer: picking the MCP domains a chat question needs, marking the commands of an answer read-only or write and sorting MCP tools into domains (made by the decision model; by the worker model while none is set). json_schema = the request carries the JSON schema (response_format) and the endpoint holds the model to it; tool_call = the model is asked to call a final_result tool, which small models sometimes skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test connection button says so). Chat answers and job runs are not affected. |
 
 ### Chat (`chat`)
 
@@ -895,7 +921,7 @@ Summaries are now queues (see [Jobs](#jobs)). On the first start the database is
   refuses a card the web card says "Not sent to Telegram: …" with Telegram's error (migration
   `0026`, event `chat.card.telegram`); the card can still be answered in the web chat.
 - **Settings sections have icons instead of letters.** Each section of the list (general, model,
-  worker, chat, jobs, storage, logs, approvals, outputs, MCP) shows an icon before its name.
+  worker, decision, chat, jobs, storage, logs, approvals, outputs, MCP) shows an icon before its name.
 - **Every cut text has a tooltip with the whole text.** Where the UI cuts a text with an ellipsis
   (chat names, job and call titles, the titles of folds and cards), resting the mouse on it or
   moving the keyboard focus onto it shows the whole text. A touch screen has no hover, so a phone

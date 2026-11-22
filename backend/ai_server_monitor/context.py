@@ -98,7 +98,7 @@ class AppContext:
         self._cancelled: list[str] = []
         """The scheduled runs the last pause cancelled."""
         self.models = ModelHub(self.settings, tracing=self.tracing, transport=llm_transport)
-        """The agents' models (main, worker), rebuilt with every settings change."""
+        """The agents' models (main, worker, decision), rebuilt with every settings change."""
         self.change_shell = ChangeShell()
         """A root shell on the host for approved changing commands (probed at start)."""
         self.oauth = McpOAuth(self.db)
@@ -166,8 +166,9 @@ class AppContext:
         log.info("stopped")
 
     def sort_model(self) -> Any:
-        """The model that sorts MCP tools into domains: main (None when not configured)."""
-        return self.models.model("main") if self.models.configured("main") else None
+        """The model that sorts MCP tools into domains: the decision model (the worker's while
+        none is set; None when not configured)."""
+        return self.models.model("decision") if self.models.configured("decision") else None
 
     async def mcp_settings_saved(self) -> None:
         """After a save in Settings: forget the tools of removed servers, then list the enabled

@@ -1,5 +1,5 @@
-"""The Settings "Test" button of the Main and Worker model sections: is the endpoint reachable,
-does it have the model, and does the model call a tool the way a real run needs it?
+"""The Settings "Test" button of the Main, Worker and Decision model sections: is the endpoint
+reachable, does it have the model, and does the model call a tool the way a real run needs it?
 
 The tool-call part runs like a real run of that profile (`agent.runtime.run_agent`: streamed,
 the saved model settings, nothing forced): main = the chat's instructions and its own tools,
@@ -10,7 +10,8 @@ tools only the definitions are offered: they do nothing here.
 
 Then one small structured call the way the helper calls make it (domain classification, command
 marks, tool sorting: `agent.models.helper_output`), with the tested settings' "Structured
-output": the result's `structured_output` says whether it worked."""
+output": the result's `structured_output` says whether it worked. The decision model makes only
+these calls, so its test is only this one (it fails when the structured answer fails)."""
 
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ from pydantic import BaseModel
 from pydantic_ai import Agent
 from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError, UnexpectedModelBehavior
 
-from ..agent.models import ModelHub, helper_output
+from ..agent.models import ModelHub, Profile, helper_output
 from ..agent.runtime import AgentConfig, AgentTool, run_agent
 from ..config import LLMSettings, Settings
 from ..tracing import trace_scope
@@ -128,11 +129,12 @@ async def check_model(
     cfg: LLMSettings,
     app: AppContext,
     *,
-    profile: Literal["main", "worker"] = "main",
+    profile: Profile = "main",
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any]:
     """{ok, reply, latency_s, models, model_listed, tool_call} or {ok: False, error, ...}.
-    `cfg` is the model to test (for the worker already merged with the main endpoint)."""
+    `cfg` is the model to test (for the worker or decision model already merged with the
+    endpoint it inherits)."""
     hub = ModelHub(
         Settings(llm=cfg.model_copy(update={"max_retries": 0})),
         tracing=app.tracing,
@@ -157,6 +159,8 @@ async def check_model(
             }
 
         word = f"check-{secrets.token_hex(3)}"
+        if profile == "decision":
+            return await _decision_test(model, cfg, word, models, listed)
         agent_cfg, prompt = _test_config(app, profile, model, word, cfg.no_progress_minutes)
         called = False
         printed: str | None = None
@@ -202,14 +206,34 @@ async def check_model(
             "models": models[:100] if models else None,
             "model_listed": listed,
             "tool_call": True,
-            "structured_output": await _structured(model, cfg, word),
+            "structured_output": (await _structured(model, cfg, word))[0],
         }
     finally:
         await hub.aclose()
 
 
-async def _structured(model: Any, cfg: LLMSettings, word: str) -> dict[str, Any]:
-    """{ok, text}: one structured answer (`Echo`) asked for the way the helper calls ask."""
+async def _decision_test(
+    model: Any, cfg: LLMSettings, word: str, models: list[str] | None, listed: bool | None
+) -> dict[str, Any]:
+    """The test of the decision model: one structured answer, no tool call."""
+    started = time.monotonic()
+    structured, answered = await _structured(model, cfg, word)
+    if not structured["ok"]:
+        return {**_base(models, listed), "error": structured["text"]}
+    return {
+        "ok": True,
+        "reply": answered,
+        "latency_s": round(time.monotonic() - started, 2),
+        "models": models[:100] if models else None,
+        "model_listed": listed,
+        "tool_call": False,
+        "structured_output": structured,
+    }
+
+
+async def _structured(model: Any, cfg: LLMSettings, word: str) -> tuple[dict[str, Any], str]:
+    """({ok, text}, the word the model answered): one structured answer (`Echo`) asked for the
+    way the helper calls ask."""
     mode = MODES[cfg.structured_output]
     agent: Agent[None, Echo] = Agent(
         model,
@@ -218,13 +242,13 @@ async def _structured(model: Any, cfg: LLMSettings, word: str) -> dict[str, Any]
     )
     try:
         with trace_scope("test"):
-            await agent.run(f"The word is {word}.")
+            result = await agent.run(f"The word is {word}.")
     except Exception as exc:
         text = f"structured output failed ({mode}): {type(exc).__name__}: {str(exc)[:300]}"
         if cfg.structured_output == "json_schema":
             text += '. Set "Structured output" to tool_call if this endpoint does not support it.'
-        return {"ok": False, "text": text}
-    return {"ok": True, "text": f"structured output OK ({mode})"}
+        return {"ok": False, "text": text}, ""
+    return {"ok": True, "text": f"structured output OK ({mode})"}, result.output.word
 
 
 def _base(models: list[str] | None, listed: bool | None) -> dict[str, Any]:

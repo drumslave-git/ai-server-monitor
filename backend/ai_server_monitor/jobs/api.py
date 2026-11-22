@@ -99,7 +99,7 @@ class ClassifyResult(BaseModel):
 
 @router.post("/api/jobs/classify-domains")
 async def classify_domains(request: Request, body: ClassifyRequest) -> ClassifyResult:
-    """The job form's "Classify" button: the worker model picks, among the domains with at
+    """The job form's "Classify" button: the decision model picks, among the domains with at
     least one enabled tool, the MCP domains a job's prompt needs (nothing is saved)."""
     ctx = _ctx(request)
     tools = await page(ctx)
@@ -108,7 +108,7 @@ async def classify_domains(request: Request, body: ClassifyRequest) -> ClassifyR
     if not domains:
         return ClassifyResult(domains=[])
     try:
-        picked = await classify(ctx.models.model("worker"), domains, body.prompt)
+        picked = await classify(ctx.models.model("decision"), domains, body.prompt)
     except Exception as exc:
         raise HTTPException(
             status_code=502, detail=f"classification failed: {type(exc).__name__}: {exc}"

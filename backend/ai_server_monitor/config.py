@@ -264,12 +264,12 @@ class LLMSettings(_Model):
     """Extra provider-specific request fields (JSON), passed through verbatim."""
     structured_output: Literal["json_schema", "tool_call"] = "json_schema"
     """How the short helper calls get their structured answer: picking the MCP domains a chat
-    question needs (worker model), marking the commands of an answer read-only or write and
-    sorting MCP tools into domains (main model). json_schema = the request carries the JSON
-    schema (response_format) and the endpoint holds the model to it; tool_call = the model is
-    asked to call a final_result tool, which small models sometimes skip by answering in
-    prose. Pick tool_call if the endpoint rejects response_format (the Test connection button
-    says so). Chat answers and job runs are not affected."""
+    question needs, marking the commands of an answer read-only or write and sorting MCP tools
+    into domains (made by the decision model; by the worker model while none is set). json_schema
+    = the request carries the JSON schema (response_format) and the endpoint holds the model to
+    it; tool_call = the model is asked to call a final_result tool, which small models sometimes
+    skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test
+    connection button says so). Chat answers and job runs are not affected."""
 
     @property
     def configured(self) -> bool:
@@ -284,6 +284,19 @@ class WorkerLLMSettings(LLMSettings):
     base_url: OptionalHttpUrl = ""
     """OpenAI-compatible API base URL, e.g. http://ollama:11434/v1, http://llama:8080/v1,
     https://openrouter.ai/api/v1. Empty = the main model's endpoint and API key."""
+
+
+class DecisionLLMSettings(LLMSettings):
+    """A small, fast model for the short internal calls that answer yes/no or pick one: which
+    MCP domains a request needs, whether a command is read-only or write, and sorting MCP tools
+    into domains. It does not answer chat questions, ask you anything or file changes. Empty
+    model = the worker model makes these calls (the main model when there is no worker model
+    either). Empty base URL = the worker model's endpoint and API key with this model name."""
+
+    base_url: OptionalHttpUrl = ""
+    """OpenAI-compatible API base URL, e.g. http://ollama:11434/v1, http://llama:8080/v1,
+    https://openrouter.ai/api/v1. Empty = the worker model's endpoint and API key (which are the
+    main model's when the worker has none of its own)."""
 
 
 class JobsSettings(_Model):
@@ -534,6 +547,7 @@ class Settings(_Model):
     general: GeneralSettings = GeneralSettings()
     llm: LLMSettings = LLMSettings()
     worker: WorkerLLMSettings = WorkerLLMSettings()
+    decision: DecisionLLMSettings = DecisionLLMSettings()
     chat: ChatSettings = ChatSettings()
     jobs: JobsSettings = JobsSettings()
     storage: StorageSettings = StorageSettings()

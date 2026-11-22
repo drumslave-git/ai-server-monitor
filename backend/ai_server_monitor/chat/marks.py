@@ -2,10 +2,10 @@
 
 The chat prompt asks for them; the web UI labels its Run button by them and the run endpoint
 picks the shell by them (`RUN_MARK`). A model does not always write them, so after a chat
-answer is final the commands of its shell blocks without a valid mark are given to the main
-model once more (`classify`, structured output: `read-only` or `write` per command) and the
-mark is written into the answer before it is stored (`add_marks`). If that call fails, the
-commands stay unmarked: their button says "may change the server".
+answer is final the commands of its shell blocks without a valid mark are given to the
+decision model once more (`classify`, structured output: `read-only` or `write` per command)
+and the mark is written into the answer before it is stored (`add_marks`). If that call fails,
+the commands stay unmarked: their button says "may change the server".
 
 Blocks are found with markdown-it (CommonMark, as the UI's `marked`); `command_groups` is the
 same split as `commandGroups` in `frontend/src/components/RunnableMarkdown.tsx`.

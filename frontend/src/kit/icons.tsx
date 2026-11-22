@@ -19,6 +19,7 @@ import {
   Copy,
   Dashboard,
   DataBase,
+  DecisionTree,
   DocumentAdd,
   Download,
   Edit,
@@ -61,6 +62,7 @@ export const GLYPHS = {
   general: SettingsAdjust,
   model: MachineLearningModel,
   worker: Bot,
+  decision: DecisionTree,
   storage: DataBase,
   outputs: SendAlt,
   // actions

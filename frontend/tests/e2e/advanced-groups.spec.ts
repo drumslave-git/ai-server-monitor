@@ -1,4 +1,4 @@
-// Settings: what is left to tune by hand sits in an Advanced group (the main and worker model, Chat, Jobs): every field of
+// Settings: what is left to tune by hand sits in an Advanced group (the main, worker and decision model, Chat, Jobs): every field of
 // it is whole inside the group, and nothing scrolls sideways, at the width of each project.
 import { expect, test } from "./fixtures";
 import { expectNoSidewaysScroll } from "./polish-support";
@@ -6,6 +6,7 @@ import { expectNoSidewaysScroll } from "./polish-support";
 const GROUPS = [
   { name: "main model", hash: "#/settings/llm", labels: [/^no progress for \(minutes\)/, /^timeout/, /^max retries/, /^structured output/, /^extra body/] },
   { name: "worker model", hash: "#/settings/worker", labels: [/^no progress for \(minutes\)/, /^timeout/, /^max retries/, /^structured output/, /^extra body/] },
+  { name: "decision model", hash: "#/settings/decision", labels: [/^no progress for \(minutes\)/, /^timeout/, /^max retries/, /^structured output/, /^extra body/] },
   { name: "chat", hash: "#/settings/chat", labels: [/^command timeout/] },
   { name: "jobs", hash: "#/settings/jobs", labels: [/^max steps/] },
 ];

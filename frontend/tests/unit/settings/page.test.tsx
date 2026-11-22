@@ -136,7 +136,7 @@ describe("sections", () => {
     await open();
     const nav = within(screen.getByRole("navigation", { name: "Settings sections" }));
     expect(nav.getAllByRole("link").map((a) => a.textContent)).toEqual([
-      "general", "main model", "worker model", "chat", "jobs", "data retention", "logs", "approvals", "outputs", "mcp servers", "benchmarks",
+      "general", "main model", "worker model", "decision model", "chat", "jobs", "data retention", "logs", "approvals", "outputs", "mcp servers", "benchmarks",
     ]);
     expect(nav.getByRole("link", { name: "main model" })).toHaveAttribute("href", "#/settings/llm");
     expect(nav.getByRole("link", { name: "mcp servers" })).toHaveAttribute("href", "#/settings/mcp");
@@ -369,7 +369,7 @@ describe("edit, discard, save", () => {
     expect(await screen.findByText("Saved and applied.")).toBeInTheDocument();
     expect(api.puts).toHaveLength(1);
     const body = api.puts[0] as JsonObject;
-    expect(Object.keys(body).sort()).toEqual(["approvals", "benchmark", "chat", "general", "jobs", "llm", "logs", "mcp", "outputs", "storage", "worker"]);
+    expect(Object.keys(body).sort()).toEqual(["approvals", "benchmark", "chat", "decision", "general", "jobs", "llm", "logs", "mcp", "outputs", "storage", "worker"]);
     expect((body.llm as JsonObject).model).toBe("test-main-v2");
     expect((body.chat as JsonObject).command_timeout).toBe("30m");
     expect((body.worker as JsonObject).model).toBe("test-worker");
@@ -590,6 +590,7 @@ describe("the main model's form", () => {
   it.each([
     ["main", "#/settings/llm", "Main model"],
     ["worker", "#/settings/worker", "Worker model"],
+    ["decision", "#/settings/decision", "Decision model"],
   ])("puts the fields of the %s model into Connection, Output, Sampling and Advanced, which holds every limit left", async (_name, hash, heading) => {
     mockApi();
     await open(hash, heading);
@@ -1192,5 +1193,95 @@ describe("other sections", () => {
     await screen.findByText("Saved and applied.");
     expect((api.puts[0] as { logs: JsonObject }).logs.store_bodies).toBe(false);
     expect((api.puts[0] as { logs: JsonObject }).logs.llm_trace).toBe(true);
+  });
+});
+
+describe("the decision model's form", () => {
+  const FALLBACK = /Empty base URL and API key = the worker model's\. Empty model = the worker model makes these calls \(domain selection, read\/write marks, classification\)\./;
+  const open_ = () => open("#/settings/decision", "Decision model");
+
+  it("is a section after the worker model, with the schema's note and an icon, empty by default", async () => {
+    mockApi();
+    await open_();
+    expect(screen.getByText(/^A small, fast model for the short internal calls/)).toBeInTheDocument();
+    expect(field("model")).toHaveValue("");
+    expect(field("base url")).toHaveValue("");
+    expect(location.hash).toBe("#/settings/decision");
+  });
+
+  it("says that an empty model and base URL are the worker model's, and the base URL asks for that endpoint", async () => {
+    mockApi();
+    await open_();
+    expect(within(screen.getByRole("region", { name: "Connection" })).getByText(FALLBACK)).toBeInTheDocument();
+    expect(field("base url")).toHaveAttribute("placeholder", "worker model's endpoint");
+  });
+
+  it("says its test runs one structured answer, not a tool call", async () => {
+    mockApi();
+    await open_();
+    const group = within(screen.getByRole("region", { name: "Connection" }));
+    expect(group.getByText("Test connection checks the endpoint and model, then runs one structured answer with the values above (saved or not).")).toBeInTheDocument();
+    expect(group.queryByText(/one tool call/)).not.toBeInTheDocument();
+  });
+
+  it("tests the decision profile with the values in the form", async () => {
+    const api = mockApi();
+    const { user } = await open_();
+    await user.type(field("model"), "tiny");
+    await user.click(screen.getByRole("button", { name: "test connection" }));
+    await screen.findByText(/^Model replied/);
+    expect(api.tests[0].path).toBe("/api/settings/test-llm?profile=decision");
+    expect(api.tests[0].body).toMatchObject({ base_url: "", model: "tiny" });
+  });
+
+  it("shows the test's failure when no model is set", async () => {
+    const api = mockApi();
+    api.llmTest = { ok: false, error: "No decision model set: the worker model makes these calls." };
+    const { user } = await open_();
+    await user.click(screen.getByRole("button", { name: "test connection" }));
+    expect(await screen.findByText("No decision model set: the worker model makes these calls.")).toBeInTheDocument();
+  });
+
+  it("asks what the backend loaded as the decision profile, even with no model typed (the worker's is then shown)", async () => {
+    const api = mockApi();
+    api.info = modelInfoOllamaVariant;
+    await open_();
+    const output = within(screen.getByRole("region", { name: "Output" }));
+    expect(await output.findByText("Loaded context: 8,192 tokens (variant test-main-asm)", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(api.infos[0].path).toBe("/api/settings/llm-model-info?profile=decision");
+    expect(api.infos[0].body).toMatchObject({ model: "", context_size: null });
+  });
+
+  it("offers the models a test found as suggestions for its model", async () => {
+    const api = mockApi();
+    api.llmTest = { ...llmTestOk, models: ["tiny-a", "tiny-b"] };
+    const { user } = await open_();
+    await user.click(screen.getByRole("button", { name: "test connection" }));
+    await screen.findByText(/^Model replied/);
+    const list = field("model").getAttribute("list");
+    expect(list).toBeTruthy();
+    expect([...document.querySelectorAll(`datalist#${list} option`)].map((o) => o.getAttribute("value"))).toEqual(["tiny-a", "tiny-b"]);
+  });
+
+  it("is saved in its own part of the save, with the context size as a number", async () => {
+    const api = mockApi();
+    const { user } = await open_();
+    await user.type(field("model"), "tiny");
+    await user.type(field("context size"), "2048");
+    await user.click(save());
+    await screen.findByText("Saved and applied.");
+    expect(api.puts[0]).toMatchObject({ decision: { model: "tiny", context_size: 2048 }, worker: { model: "test-worker" } });
+  });
+
+  it("shows the error the server found in it, in the section list and at the field", async () => {
+    const api = mockApi();
+    api.put = () => HttpResponse.json({ detail: [{ loc: ["decision", "model"], msg: "Ollama refused: no such model", type: "value_error" }] }, { status: 422 });
+    const { user } = await open("#/settings/llm", "Main model");
+    await user.click(link("main model"));
+    await user.type(field("model"), "-x");
+    await user.click(save());
+    await screen.findByRole("heading", { name: "Decision model" });
+    expect(screen.getByText("Ollama refused: no such model")).toBeInTheDocument();
+    expect(link("decision model 1")).toBeInTheDocument();
   });
 });

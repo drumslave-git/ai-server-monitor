@@ -1,5 +1,6 @@
-"""The two model profiles as Pydantic AI models: `main` (Settings → Main model, the stored
-`llm` section) and `worker` (Settings → Worker model; falls back to the main model).
+"""The model profiles as Pydantic AI models: `main` (Settings → Main model, the stored
+`llm` section), `worker` (Settings → Worker model; falls back to the main model) and `decision`
+(Settings → Decision model, for the short yes/no and pick-one calls; falls back to the worker).
 
 Every request goes through our own httpx client whose transport is the tracing transport, so
 each call lands in `llm_calls` (bodies, tokens, timing) whatever agent made it.
@@ -50,22 +51,34 @@ from ..tracing.scope import CallGroup, trace_call
 
 log = logging.getLogger(__name__)
 
-Profile = Literal["main", "worker"]
+Profile = Literal["main", "worker", "decision"]
 NO_KEY = "not-needed"
 """The OpenAI SDK insists on a key; local servers ignore it."""
+
+
+def _effective(own: LLMSettings, fallback: LLMSettings) -> LLMSettings:
+    """`own` when a model is set (endpoint and key taken from `fallback` when its base URL is
+    empty), else `fallback`."""
+    if not own.model.strip():
+        return fallback
+    data = own.model_dump()
+    if not own.base_url.strip():
+        data["base_url"] = fallback.base_url
+        data["api_key"] = fallback.api_key
+    return LLMSettings.model_validate(data)
 
 
 def worker_config(settings: Settings) -> LLMSettings:
     """The worker model's effective settings: its own when a model is set (endpoint and key
     taken from the main model when its base URL is empty), else the main model's."""
-    worker = settings.worker
-    if not worker.model.strip():
-        return settings.llm
-    data = worker.model_dump()
-    if not worker.base_url.strip():
-        data["base_url"] = settings.llm.base_url
-        data["api_key"] = settings.llm.api_key
-    return LLMSettings.model_validate(data)
+    return _effective(settings.worker, settings.llm)
+
+
+def decision_config(settings: Settings) -> LLMSettings:
+    """The decision model's effective settings: its own when a model is set (endpoint and key
+    taken from the worker model's effective settings when its base URL is empty), else the
+    worker model's."""
+    return _effective(settings.decision, worker_config(settings))
 
 
 def _is_ollama(base_url: str) -> bool:
@@ -407,34 +420,41 @@ class ModelHub:
         self._configs: dict[Profile, LLMSettings] = {
             "main": settings.llm,
             "worker": worker_config(settings),
+            "decision": decision_config(settings),
         }
+        # No decision model of its own: the profile is the worker's (same config, same model)
+        self._decision_is_worker = not settings.decision.model.strip()
         self._tracing = tracing
         self._transport = transport
         self._models: dict[Profile, OpenAIChatModel] = {}
         self._clients: list[httpx.AsyncClient] = []
 
+    def _slot(self, profile: Profile) -> Profile:
+        return "worker" if profile == "decision" and self._decision_is_worker else profile
+
     def config(self, profile: Profile) -> LLMSettings:
-        return self._configs[profile]
+        return self._configs[self._slot(profile)]
 
     def configured(self, profile: Profile = "main") -> bool:
-        return self._configs[profile].configured
+        return self.config(profile).configured
 
     def name(self, profile: Profile) -> str:
-        return self._configs[profile].model
+        return self.config(profile).model
 
     def model(self, profile: Profile) -> OpenAIChatModel:
-        if profile not in self._models:
-            self._models[profile] = self._build(self._configs[profile], profile)
-        return self._models[profile]
+        slot = self._slot(profile)
+        if slot not in self._models:
+            self._models[slot] = self._build(self._configs[slot], slot)
+        return self._models[slot]
 
     def settings(self, profile: Profile) -> ModelSettings:
-        return model_settings(self._configs[profile])
+        return model_settings(self.config(profile))
 
     def window(self, profile: Profile) -> Any:
         """A `WindowResolver` of the profile for one run (see `llm/window.py`)."""
         from ..llm.window import WindowResolver  # (llm.window imports this module)
 
-        return WindowResolver(self._configs[profile], transport=self._transport)
+        return WindowResolver(self.config(profile), transport=self._transport)
 
     def _build(self, cfg: LLMSettings, profile: Profile) -> OpenAIChatModel:
         transport = self._transport

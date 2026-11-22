@@ -12,7 +12,7 @@ describe("icons", () => {
   });
 
   it("names the icons the README promises: every page, every settings section, the actions", () => {
-    const needed: IconName[] = ["dashboard", "jobs", "approvals", "chat", "mcp", "logs", "settings", "general", "model", "worker", "storage", "outputs", "run", "copy", "save", "discard", "close", "moveUp", "moveDown", "filter", "send", "stop"];
+    const needed: IconName[] = ["dashboard", "jobs", "approvals", "chat", "mcp", "logs", "settings", "general", "model", "worker", "decision", "storage", "outputs", "run", "copy", "save", "discard", "close", "moveUp", "moveDown", "filter", "send", "stop"];
     for (const name of needed) expect(names, name).toContain(name);
   });
 

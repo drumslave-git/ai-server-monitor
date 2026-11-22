@@ -6,7 +6,7 @@ import os
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 import httpx
 from fastapi import Body, FastAPI, HTTPException, Query, Request
@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 from . import __version__, api_models
 from .actions.api import router as actions_router
-from .agent.models import worker_config
+from .agent.models import Profile, decision_config, worker_config
 from .benchmarks.api import router as benchmarks_router
 from .benchmarks.lock import BenchmarkRunning
 from .benchmarks.service import BenchmarkService
@@ -24,6 +24,7 @@ from .chat.api import router as chat_router
 from .chat.engine import change_shell_offered
 from .config import (
     Bootstrap,
+    DecisionLLMSettings,
     LLMSettings,
     Settings,
     WorkerLLMSettings,
@@ -55,6 +56,7 @@ SECTION_TITLES = {
     "general": "General",
     "llm": "Main model",
     "worker": "Worker model",
+    "decision": "Decision model",
     "chat": "Chat",
     "jobs": "Jobs",
     "storage": "Data retention",
@@ -76,8 +78,20 @@ def get_ctx(request: Request) -> AppContext:
     return request.app.state.ctx
 
 
-def _effective_worker(ctx: AppContext, own: LLMSettings) -> LLMSettings:
-    """The given (possibly unsaved) worker settings as the agents would use them."""
+MODEL_SECTIONS: dict[Profile, str] = {"main": "llm", "worker": "worker", "decision": "decision"}
+"""The settings section of each model profile."""
+NO_OWN_MODEL = {
+    "worker": "No worker model set: sub-tasks use the main model.",
+    "decision": "No decision model set: the worker model makes these calls.",
+}
+
+
+def _effective(ctx: AppContext, profile: Profile, own: LLMSettings) -> LLMSettings:
+    """The given (possibly unsaved) settings of the worker or decision model as the agents
+    would use them."""
+    if profile == "decision":
+        decision = DecisionLLMSettings.model_validate(own.model_dump())
+        return decision_config(ctx.settings.model_copy(update={"decision": decision}))
     worker = WorkerLLMSettings.model_validate(own.model_dump())
     return worker_config(ctx.settings.model_copy(update={"worker": worker}))
 
@@ -289,30 +303,32 @@ def create_app(
 
     @app.post("/api/settings/test-llm")
     async def test_llm(
-        request: Request, body: JsonBody, profile: Literal["main", "worker"] = "main"
+        request: Request, body: JsonBody, profile: Profile = "main"
     ) -> dict[str, Any]:
         """Try the given (possibly unsaved) model settings: endpoint reachable, model listed,
-        one native tool-call round trip.
+        one native tool-call round trip, one structured answer (the decision model: only the
+        structured answer, which is all it is asked for).
         `profile=worker` tests the worker model as the agents would use it (endpoint and key
-        of the main model when its own base URL is empty)."""
+        of the main model when its own base URL is empty); `profile=decision` the decision
+        model (endpoint and key of the worker model when its own base URL is empty)."""
         ctx = get_ctx(request)
-        stored = ctx.settings.worker if profile == "worker" else ctx.settings.llm
+        stored = getattr(ctx.settings, MODEL_SECTIONS[profile])
         current = stored.model_dump(mode="json", context={"reveal_secrets": True})
         try:
             cfg = LLMSettings.model_validate(merge_secrets(body, current))
         except ValidationError as exc:
             raise _validation_error(exc) from exc
-        if profile == "worker":
+        if profile != "main":
             if not cfg.model.strip():
-                return {"ok": False, "error": "No worker model set: sub-tasks use the main model."}
-            cfg = _effective_worker(ctx, cfg)
+                return {"ok": False, "error": NO_OWN_MODEL[profile]}
+            cfg = _effective(ctx, profile, cfg)
         if not cfg.configured:
             return {"ok": False, "error": "Set the base URL and model first."}
         return await check_model(cfg, ctx, profile=profile, transport=llm_transport)
 
     @app.post("/api/settings/llm-model-info")
     async def llm_model_info(
-        request: Request, body: JsonBody, profile: Literal["main", "worker"] = "main"
+        request: Request, body: JsonBody, profile: Profile = "main"
     ) -> api_models.ModelInfoResult:
         """What the model named in the given (possibly unsaved) LLM settings reports about
         itself: its own sampling defaults, capabilities and context length (Ollama only; anything
@@ -324,16 +340,17 @@ def create_app(
         sized from (typed Context size, else the loaded one, else the assumed 200,000).
         `profile=worker` asks about the worker model as the agents would use it (endpoint and
         key of the main model when its own base URL is empty, the main model when it has no
-        model)."""
+        model); `profile=decision` the same for the decision model (the worker model's endpoint
+        and key, the worker model when it has no model)."""
         ctx = get_ctx(request)
-        stored = ctx.settings.worker if profile == "worker" else ctx.settings.llm
+        stored = getattr(ctx.settings, MODEL_SECTIONS[profile])
         current = stored.model_dump(mode="json", context={"reveal_secrets": True})
         try:
             cfg = LLMSettings.model_validate(merge_secrets(body, current))
         except ValidationError as exc:
             raise _validation_error(exc) from exc
-        if profile == "worker":
-            cfg = _effective_worker(ctx, cfg)
+        if profile != "main":
+            cfg = _effective(ctx, profile, cfg)
         info = await read_model_info(cfg, transport=llm_transport)
         backend, loaded = await read_loaded(cfg, transport=llm_transport)
         window = choose_window(cfg, loaded)
