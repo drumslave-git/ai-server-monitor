@@ -408,6 +408,20 @@ export function makeAttemptsDetail(): ModelDetail {
   };
 }
 
+/** The detail of a model whose scenarios have long names, one played once and one three times, so a name has to wrap to be read. */
+export function makeLongNamesDetail(): ModelDetail {
+  const detail = makeAttemptsDetail();
+  const once = makeDetail().scenarios[0];
+  const long = "Answers a question about the disk usage of the demo server after it has been asked to look at it twice";
+  return {
+    ...detail,
+    scenarios: [
+      { ...once, id: 901, scenario_id: "tools-disk-explained", title: `${long} and then explains it` },
+      ...detail.scenarios.slice(0, 3).map((s) => ({ ...s, title: `${long}, even when the question is phrased in an odd way` })),
+    ],
+  };
+}
+
 /** Two runs side by side: the first played once (`makeRun`), the second three times (`makeAttemptsRunWithSpread`), the big model at auto in both. */
 export function makeComparison(): Schemas["Comparison"] {
   const first = makeRun();

@@ -425,6 +425,10 @@ function RunView({ run, setup, now, onChanged }: { run: RunT; setup: Setup; now:
               ["models", decision.length === 0 ? String(chat.length) : `${chat.length} chat, ${decision.length} decision`],
             ]}
           />
+          <Actions>
+            <Meta>save as</Meta>
+            <Saves href={`/api/benchmarks/runs/${run.id}/export`} />
+          </Actions>
           {run.error && <ErrorText>{run.error}</ErrorText>}
           {error && <ErrorText>{error}</ErrorText>}
         </Pad>
@@ -772,6 +776,21 @@ function ModelView({ run, modelId, setup }: { run: RunT; modelId: number; setup:
 }
 
 /** A number with its name and unit stays on one line: only the space around the dot between two such parts may break. */
+/** Two download links that save what the page shows as a JSON or a PDF file; href is the export address without its format. */
+function Saves({ href }: { href: string }) {
+  const join = href.includes("?") ? "&" : "?";
+  return (
+    <>
+      <LinkButton icon="download" href={`${href}${join}format=json`} download>
+        JSON
+      </LinkButton>
+      <LinkButton icon="download" href={`${href}${join}format=pdf`} download>
+        PDF
+      </LinkButton>
+    </>
+  );
+}
+
 const together = (text: string) => text.replaceAll(" ", "\u00a0");
 
 /** One scenario of a model at one level. Played once: a fold with what happened. Played several times: a fold with the median
@@ -781,7 +800,7 @@ function ScenarioFold({ run, attempts, category }: { run: RunT; attempts: ModelD
   if (attempts.length === 1) {
     const [s] = attempts;
     return (
-      <Fold title={s.title} tag={s.score.toFixed(0)} tagTone={tone(s.score)}>
+      <Fold wrap title={s.title} tag={s.score.toFixed(0)} tagTone={tone(s.score)}>
         <Played s={s} category={category} />
       </Fold>
     );
@@ -789,7 +808,7 @@ function ScenarioFold({ run, attempts, category }: { run: RunT; attempts: ModelD
   const scores = attempts.map((a) => a.score);
   const middle = median(scores);
   return (
-    <Fold title={attempts[0].title} tag={withRange(middle.toFixed(0), [Math.min(...scores), Math.max(...scores)])} tagTone={tone(middle)} meta={`${attempts.length} attempts`} keepMeta>
+    <Fold wrap title={attempts[0].title} tag={withRange(middle.toFixed(0), [Math.min(...scores), Math.max(...scores)])} tagTone={tone(middle)} meta={`${attempts.length} attempts`} keepMeta>
       {attempts.map((s) => (
         <Fold key={s.id} inline nested title={`attempt ${s.attempt ?? 1}`} tag={s.score.toFixed(0)} tagTone={tone(s.score)}>
           <Played s={s} category={category} />
@@ -941,7 +960,13 @@ function CompareView({ ids }: { ids: number[] }) {
   const wide = `${10 + c.runs.length * 11}rem`;
   return (
     <Pane bare label="Comparison">
-      <Panel title="Runs side by side" meta={`${c.runs.length} runs`} aside={<LinkButton href={compareHref()}>pick other runs</LinkButton>}>
+      <Panel title="Runs side by side" meta={`${c.runs.length} runs`} aside={
+          <Actions>
+            <Saves href={`/api/benchmarks/compare/export?${query}`} />
+            <LinkButton href={compareHref()}>pick other runs</LinkButton>
+          </Actions>
+        }
+      >
         <Table head={head("")} minWidth={wide}>
           <tbody>
             {(

@@ -29,12 +29,14 @@ dependencies = [
     "markdown-it-py>=3,<5",
     "cron-descriptor>=2.3,<3",
     "psutil>=7.2,<8",
+    "fpdf2>=2.8,<3",
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
+    "pypdf>=5,<8",
     "pytest-cov==7.1.0",
     "respx>=0.21",
     "ruff>=0.7",

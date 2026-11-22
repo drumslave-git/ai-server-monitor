@@ -301,6 +301,14 @@ describe("a run", () => {
     expect(within(verdict).getAllByText("fits").length).toBeGreaterThan(0);
   });
 
+  it("saves the run as JSON or PDF, finished or still going", async () => {
+    mockApi();
+    await renderPage(["2"]);
+    expect(screen.getByRole("link", { name: "JSON" })).toHaveAttribute("href", "/api/benchmarks/runs/2/export?format=json");
+    expect(screen.getByRole("link", { name: "PDF" })).toHaveAttribute("href", "/api/benchmarks/runs/2/export?format=pdf");
+    expect(screen.getByRole("link", { name: "PDF" })).toHaveAttribute("download");
+  });
+
   it("puts the progress under the model name and keeps the status word on one line", async () => {
     mockApi();
     await renderPage(["2"]);
@@ -787,6 +795,18 @@ describe("compare runs", () => {
     expect(pieces.some((p) => /^median \d+(\.\d+)? s \(\d+(\.\d+)? s–\d+(\.\d+)? s\)$/.test(p ?? ""))).toBe(true);
     expect(pieces.some((p) => /^[\d,]+ tokens out$/.test(p ?? ""))).toBe(true);
     expect(text).toMatch(/score 75 \(55–95\) · pass \d+ %/);
+  });
+
+  it("saves the comparison as JSON or PDF, for the runs named in the address", async () => {
+    mockApi();
+    await renderPage([COMPARE, "1,7"]);
+    await screen.findByRole("heading", { name: "Runs side by side" });
+    const json = screen.getByRole("link", { name: "JSON" });
+    const pdf = screen.getByRole("link", { name: "PDF" });
+    expect(json).toHaveAttribute("href", "/api/benchmarks/compare/export?ids=1&ids=7&format=json");
+    expect(pdf).toHaveAttribute("href", "/api/benchmarks/compare/export?ids=1&ids=7&format=pdf");
+    expect(json).toHaveAttribute("download");
+    expect(pdf).toHaveAttribute("download");
   });
 
   it("shows the error when the comparison cannot be loaded", async () => {

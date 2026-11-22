@@ -693,6 +693,20 @@ describe("Fold", () => {
     expect(plain.className).toBe("fd-fold");
   });
 
+  it("wrap is marked, so a long title wraps instead of being cut", () => {
+    const { container } = render(
+      <>
+        <Fold title="A long scenario name" wrap>
+          body
+        </Fold>
+        <Fold title="Plain">body</Fold>
+      </>,
+    );
+    const [wrapped, plain] = Array.from(container.querySelectorAll("details"));
+    expect(wrapped).toHaveClass("fd-fold-wrap");
+    expect(plain).not.toHaveClass("fd-fold-wrap");
+  });
+
   it("onToggle gets the new state when it opens and closes", () => {
     const onToggle = vi.fn();
     const { container } = render(

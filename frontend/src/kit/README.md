@@ -53,7 +53,7 @@ The design kit with live previews of every component: https://claude.ai/artifact
   `column`, `sticky` (the composer of a thread) and `current`. A `Fold` directly in a panel has the panel's
   gutter on its head and body; a `Fold` inside a `Pad` has none (the Pad's is enough), so put no `Pad` in a
   Fold's body. A `Fold` in the body of another takes `nested` (indented under the title of the outer one, its own body one step
-  further); `keepMeta` keeps a short meta ("3 attempts") from being cut: the title gives way instead. A panel head whose `aside` is icon buttons inside `Actions` keeps them on the title line: the `meta` gives way (wraps).
+  further); `keepMeta` keeps a short meta ("3 attempts") from being cut: the title gives way instead; `wrap` is for a title that is the row's main text (a scenario's name): it wraps onto more lines instead of being cut. A panel head whose `aside` is icon buttons inside `Actions` keeps them on the title line: the `meta` gives way (wraps).
 - Controls: `Button` (`primary`, `warn` for what changes the server, `danger` for what deletes,
   `link`; `icon` puts an icon before the word), `LinkButton` (also `icon`), `IconButton` (an icon alone:
   `label` is its accessible name and its hint, `hint` a longer one, `count` a number beside the icon,

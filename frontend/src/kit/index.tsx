@@ -1879,7 +1879,8 @@ export function setIconButton(button: HTMLElement, icon: IconName, label: string
 /** A section that opens. inline: a small one inside running text. Leave open undefined to let the reader toggle it.
  *  Its head is one line: a long title or meta is cut with an ellipsis.
  *  nested: stands in the body of another Fold, indented under its title (head and body both). keepMeta: the meta is a short fact
- *  that must stay readable ("3 attempts"): it is never cut, the title gives way instead. */
+ *  that must stay readable ("3 attempts"): it is never cut, the title gives way instead.
+ *  wrap: the title is the row's main text (a scenario's name): a long one wraps onto more lines instead of being cut. */
 export function Fold({
   title,
   meta,
@@ -1890,6 +1891,7 @@ export function Fold({
   inline,
   nested,
   keepMeta,
+  wrap,
   children,
 }: {
   title: ReactNode;
@@ -1901,11 +1903,12 @@ export function Fold({
   inline?: boolean;
   nested?: boolean;
   keepMeta?: boolean;
+  wrap?: boolean;
   children: ReactNode;
 }) {
   return (
     <details
-      className={cx("fd-fold", inline && "fd-fold-inline", nested && "fd-fold-nested", keepMeta && "fd-fold-keep-meta")}
+      className={cx("fd-fold", inline && "fd-fold-inline", nested && "fd-fold-nested", keepMeta && "fd-fold-keep-meta", wrap && "fd-fold-wrap")}
       open={open}
       onToggle={onToggle && ((e) => onToggle(e.currentTarget.open))}
     >
