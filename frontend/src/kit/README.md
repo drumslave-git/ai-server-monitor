@@ -52,7 +52,8 @@ The design kit with live previews of every component: https://claude.ai/artifact
   padded parts (`Pad`; `pad` on the panel when the whole body is one), in any order. `Row` takes
   `column`, `sticky` (the composer of a thread) and `current`. A `Fold` directly in a panel has the panel's
   gutter on its head and body; a `Fold` inside a `Pad` has none (the Pad's is enough), so put no `Pad` in a
-  Fold's body. A panel head whose `aside` is icon buttons inside `Actions` keeps them on the title line: the `meta` gives way (wraps).
+  Fold's body. A `Fold` in the body of another takes `nested` (indented under the title of the outer one, its own body one step
+  further); `keepMeta` keeps a short meta ("3 attempts") from being cut: the title gives way instead. A panel head whose `aside` is icon buttons inside `Actions` keeps them on the title line: the `meta` gives way (wraps).
 - Controls: `Button` (`primary`, `warn` for what changes the server, `danger` for what deletes,
   `link`; `icon` puts an icon before the word), `LinkButton` (also `icon`), `IconButton` (an icon alone:
   `label` is its accessible name and its hint, `hint` a longer one, `count` a number beside the icon,
@@ -67,7 +68,7 @@ The design kit with live previews of every component: https://claude.ai/artifact
 - Status: `Status` (a lamp plus a word; never colour alone), `Lamp`, `Tag`, `Count`, `Counter`.
 - Data: `Schedule` and `Lane` (time as cells), `Meter` (an amount out of a maximum shared by the list;
   `fluid`), `Gauge` (one reading now with its label and value, for `Rail` `meters`), `Bar` (a span on a
-  shared axis: queued, first part, rest), `Axis`, `Cells`, `Code`
+  shared axis: queued, first part, rest), `Axis`, `Chart` (a line chart of readings over time, drawn with recharts: `points` in seconds from the start, one `lines` entry per line with its `tone`, `unit` appended to the numbers, `max` a known ceiling such as 100 for a percentage, `digits`; hover, focus or touch shows the values at that moment; the key under it is plain HTML), `Cells`, `Code`
   (`maxHeight` scrolls inside), `Tail` (`lines`: a window onto the end of a text still being written; no scrollbar, no scrolling, fades out at its edges), `Command` (`action`: its icon buttons at the right end of its first line; the code wraps before them), `KeyValue`, and `Table` with `Tr` and `Td`: `head` names the
   columns, `stack` turns each row into a block of labelled cells where the table is narrower than
   640px (otherwise it scrolls sideways inside itself), `stickyHead` keeps the column names at the top of

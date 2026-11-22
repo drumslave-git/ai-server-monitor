@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from .context import AppContext
 
 GPU_QUERY = (
-    "nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total "
+    "nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total,power.draw "
     "--format=csv,noheader,nounits"
 )
 MIB = 1024 * 1024
@@ -28,14 +28,15 @@ psutil.cpu_percent(interval=None)
 
 
 def parse_gpus(output: str) -> list[GpuUse]:
-    """One GPU per line of `GPU_QUERY`'s output: "name, util %, used MiB, total MiB". A line
-    whose numbers cannot be read (e.g. "[N/A]") is left out."""
+    """One GPU per line of `GPU_QUERY`'s output: "name, util %, used MiB, total MiB, power W". A
+    line whose utilization or memory cannot be read (e.g. "[N/A]") is left out; a power that
+    cannot be read (a GPU that does not report it) leaves only the power empty."""
     gpus = []
     for line in output.splitlines():
-        parts = line.rsplit(",", 3)
-        if len(parts) != 4:
+        parts = line.rsplit(",", 4)
+        if len(parts) != 5:
             continue
-        name, util, used, total = (p.strip() for p in parts)
+        name, util, used, total, power = (p.strip() for p in parts)
         try:
             gpus.append(
                 GpuUse(
@@ -43,11 +44,19 @@ def parse_gpus(output: str) -> list[GpuUse]:
                     util_percent=float(util),
                     vram_used=int(float(used) * MIB),
                     vram_total=int(float(total) * MIB),
+                    power_w=_watts(power),
                 )
             )
         except ValueError:
             continue
     return gpus
+
+
+def _watts(text: str) -> float | None:
+    try:
+        return float(text)
+    except ValueError:
+        return None
 
 
 async def gpu_use(app: AppContext) -> list[GpuUse]:

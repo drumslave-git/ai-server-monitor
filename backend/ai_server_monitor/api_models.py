@@ -86,6 +86,8 @@ class GpuUse(BaseModel):
     """Bytes."""
     vram_total: int
     """Bytes."""
+    power_w: float | None = None
+    """Watts drawn now; null when the GPU does not report it."""
 
 
 class HardwareResponse(BaseModel):

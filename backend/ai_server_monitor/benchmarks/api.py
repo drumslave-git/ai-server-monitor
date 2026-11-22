@@ -152,6 +152,27 @@ class Spread(BaseModel):
     ttft_ms: Range | None = None
 
 
+class Reading(BaseModel):
+    """One hardware reading over a thinking level, summed up."""
+
+    avg: float
+    peak: float
+
+
+class LevelHardware(BaseModel):
+    """What the host did while a level was played (readings every few seconds, all programs
+    together); a reading the host could not give is None (no GPU, no power report)."""
+
+    n: int = Field(description="How many readings.")
+    gpu_util: Reading | None = Field(default=None, description="% busy; the busiest GPU.")
+    vram_used: Reading | None = Field(default=None, description="Bytes, all GPUs together.")
+    vram_total: int | None = Field(default=None, description="Bytes, all GPUs together.")
+    power_w: Reading | None = Field(default=None, description="Watts, all GPUs together.")
+    cpu: Reading | None = Field(default=None, description="% of all CPUs.")
+    ram_used: Reading | None = Field(default=None, description="Bytes: total minus available.")
+    ram_total: int | None = None
+
+
 class LevelRun(BaseModel):
     id: int
     position: int
@@ -168,6 +189,41 @@ class LevelRun(BaseModel):
     spread: Spread | None = Field(
         default=None, description="Over the attempts (scores, speed); None: played once."
     )
+    hardware: LevelHardware | None = Field(
+        default=None, description="None: not recorded (a run from before)."
+    )
+
+
+SamplingSource = Literal["set", "model", "ollama", "server"]
+
+
+class SamplingValue(BaseModel):
+    """The value a sampling parameter had in the run, and where it comes from."""
+
+    setting: float | Literal["auto"] = Field(description="What the app was set to.")
+    value: float | None = Field(description="None: the server's own default, not reported.")
+    source: SamplingSource = Field(
+        description="set: the owner's number. model: the model's own default. ollama: Ollama's "
+        "built-in default. server: the server's, which it does not report."
+    )
+    text: str = Field(description='e.g. "0.8 (Ollama default)".')
+
+
+class ModelFacts(BaseModel):
+    """What the backend says about the model (None: it did not say)."""
+
+    backend: Literal["ollama", "llama-server"] | None = None
+    version: str | None = None
+    quantization: str | None = None
+    parameter_size: str | None = None
+    context_max: int | None = Field(default=None, description="The model's largest context.")
+    context_loaded: int | None = Field(
+        default=None, description="The context the backend loaded it with."
+    )
+    sampling: dict[str, SamplingValue] = Field(
+        description="temperature, top_p and top_k as used in the run."
+    )
+    gpus: list[str] = Field(description="The GPUs of the host, as they are named.")
 
 
 class ModelRun(BaseModel):
@@ -185,7 +241,32 @@ class ModelRun(BaseModel):
     levels_note: str | None = Field(
         default=None, description="Why it was played at fewer levels than ticked."
     )
+    facts: ModelFacts | None = Field(
+        default=None, description="None: not recorded (a run from before)."
+    )
     error: str | None = None
+
+
+class HardwarePoint(BaseModel):
+    t: float = Field(description="Seconds since the first reading of the level.")
+    gpu_util: float | None = None
+    vram_used: int | None = None
+    power_w: float | None = None
+    cpu: float | None = None
+    ram_used: int | None = None
+
+
+class HardwareLevelSeries(BaseModel):
+    level: Level | None = None
+    vram_total: int | None = None
+    ram_total: int | None = None
+    points: list[HardwarePoint]
+
+
+class HardwareSeries(BaseModel):
+    """The readings of a model, one series per thinking level (for the chart)."""
+
+    levels: list[HardwareLevelSeries]
 
 
 class ModelDetail(ModelRun):
@@ -373,3 +454,32 @@ async def get_model(request: Request, model_id: int) -> ModelDetail:
     if model is None:
         raise HTTPException(status_code=404, detail=f"no benchmark model {model_id}")
     return ModelDetail.model_validate(model)
+
+
+@router.get("/api/benchmarks/models/{model_id}/hardware")
+async def get_hardware(request: Request, model_id: int) -> HardwareSeries:
+    """Every hardware reading taken while the model played, by thinking level."""
+    store = _service(request).store
+    model = await store.model(model_id)
+    if model is None:
+        raise HTTPException(status_code=404, detail=f"no benchmark model {model_id}")
+    by_level: dict[int, HardwareLevelSeries] = {}
+    for level in model["levels"]:
+        by_level[level["id"]] = HardwareLevelSeries(level=level["level"], points=[])
+    first: dict[int, float] = {}
+    for row in await store.samples(model_id):
+        series = by_level[row["level_id"]]
+        start = first.setdefault(row["level_id"], row["ts"])
+        series.vram_total = series.vram_total or row["vram_total"]
+        series.ram_total = series.ram_total or row["ram_total"]
+        series.points.append(
+            HardwarePoint(
+                t=round(row["ts"] - start, 1),
+                gpu_util=row["gpu_util"],
+                vram_used=row["vram_used"],
+                power_w=row["power_w"],
+                cpu=row["cpu"],
+                ram_used=row["ram_used"],
+            )
+        )
+    return HardwareSeries(levels=list(by_level.values()))

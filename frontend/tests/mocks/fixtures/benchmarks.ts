@@ -433,3 +433,95 @@ export function makeComparison(): Schemas["Comparison"] {
     ],
   };
 }
+
+/** What the backend said about a model of a run: Ollama, the quantization, the context, and where each sampling value comes from. */
+export function makeFacts(over: Partial<Schemas["ModelFacts"]> = {}): Schemas["ModelFacts"] {
+  return {
+    backend: "ollama",
+    version: "0.13.1",
+    quantization: "Q4_K_M",
+    parameter_size: "32.8B",
+    context_max: 40960,
+    context_loaded: 8192,
+    sampling: {
+      temperature: { setting: "auto", value: 0.8, source: "ollama", text: "0.8 (Ollama default)" },
+      top_p: { setting: 0.95, value: 0.95, source: "set", text: "0.95 (set)" },
+      top_k: { setting: "auto", value: 20, source: "model", text: "20 (model default)" },
+    },
+    gpus: ["Demo Accelerator 9000"],
+    ...over,
+  };
+}
+
+const GIB = 1024 ** 3;
+
+/** A level that was played with the hardware watched: the highest reading and the average of each. */
+export function makeHardware(over: Partial<NonNullable<LevelRun["hardware"]>> = {}): NonNullable<LevelRun["hardware"]> {
+  return {
+    n: 120,
+    gpu_util: { avg: 74.2, peak: 98 },
+    vram_used: { avg: 10.8 * GIB, peak: 11.2 * GIB },
+    vram_total: 24 * GIB,
+    power_w: { avg: 180.4, peak: 262.5 },
+    cpu: { avg: 22.1, peak: 61 },
+    ram_used: { avg: 9.1 * GIB, peak: 9.4 * GIB },
+    ram_total: 32 * GIB,
+    ...over,
+  };
+}
+
+/** A run whose models were played with the hardware watched: the big one at two levels on a GPU, the small one on a machine with no GPU. */
+export function makeHardwareRun(): Run {
+  const { models } = makeLevelsRun();
+  return makeRun({
+    id: 8,
+    levels: ["none", "high"],
+    models: [
+      makeModel({
+        id: 81,
+        run_id: 8,
+        facts: makeFacts(),
+        levels: [
+          { ...models[0].levels[0], id: 811, hardware: makeHardware() },
+          { ...models[0].levels[2], id: 812, hardware: makeHardware({ gpu_util: { avg: 91, peak: 100 }, power_w: { avg: 240, peak: 300 } }) },
+        ],
+      }),
+      makeModel({
+        id: 82,
+        run_id: 8,
+        position: 2,
+        model: "test-small",
+        facts: makeFacts({ backend: "llama-server", version: null, quantization: null, parameter_size: null, context_max: null, context_loaded: null, gpus: [], sampling: { temperature: { setting: "auto", value: null, source: "server", text: "server default (not reported)" } } }),
+        levels: [
+          { ...models[1].levels[0], id: 821, hardware: makeHardware({ gpu_util: null, vram_used: null, vram_total: null, power_w: null }) },
+        ],
+      }),
+    ],
+  });
+}
+
+/** The first model of `makeHardwareRun` as the model page gets it. */
+export function makeHardwareDetail(): ModelDetail {
+  const { models } = makeHardwareRun();
+  const { run_id, ...model } = models[0];
+  return { ...model, run_id, scenarios: [] };
+}
+
+/** The readings of the first model of `makeHardwareRun`, one series per level, every 2 s. */
+export function makeHardwareSeries(): Schemas["HardwareSeries"] {
+  const points = (n: number, shift: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      t: i * 2,
+      gpu_util: Math.min(100, 20 + shift + (i * 7) % 70),
+      vram_used: (8 + (i % 4)) * GIB,
+      power_w: 120 + shift + (i * 11) % 150,
+      cpu: 10 + (i * 5) % 40,
+      ram_used: (9 + (i % 2) * 0.4) * GIB,
+    }));
+  return {
+    levels: [
+      { level: "none", vram_total: 24 * GIB, ram_total: 32 * GIB, points: points(30, 0) },
+      { level: "high", vram_total: 24 * GIB, ram_total: 32 * GIB, points: points(45, 10) },
+    ],
+  };
+}

@@ -13,6 +13,10 @@ import {
   makeDecisionDetail,
   makeDecisionOnlyRun,
   makeDetail,
+  makeHardwareDetail,
+  makeHardwareRun,
+  makeHardwareSeries,
+  makeFacts,
   makeFailedRun,
   makeLevel,
   makeLevelsDetail,
@@ -772,6 +776,19 @@ describe("compare runs", () => {
     expect(screen.getByRole("link", { name: "pick other runs" })).toHaveAttribute("href", "#/benchmarks/compare");
   });
 
+  it("keeps each number of the compare Levels with its name and unit, so only the dot between them may break", async () => {
+    mockApi();
+    await renderPage([COMPARE, "1,7"]);
+    await screen.findByRole("heading", { name: "Runs side by side" });
+    const levels = within(screen.getByRole("heading", { name: "Levels" }).closest("section")!);
+    const text = levels.getAllByRole("row")[1].textContent ?? "";
+    // the time with its range and the tokens of a level are each one unbreakable piece: a break may fall at the dot only
+    const pieces = [...levels.getAllByRole("row")[1].querySelectorAll(".fd-nowrap")].map((p) => p.textContent);
+    expect(pieces.some((p) => /^median \d+(\.\d+)? s \(\d+(\.\d+)? s–\d+(\.\d+)? s\)$/.test(p ?? ""))).toBe(true);
+    expect(pieces.some((p) => /^[\d,]+ tokens out$/.test(p ?? ""))).toBe(true);
+    expect(text).toMatch(/score 75 \(55–95\) · pass \d+ %/);
+  });
+
   it("shows the error when the comparison cannot be loaded", async () => {
     mockApi();
     server.use(http.get("/api/benchmarks/compare", () => HttpResponse.json({ detail: "no benchmark run 9" }, { status: 404 })));
@@ -783,5 +800,142 @@ describe("compare runs", () => {
     mockApi();
     await renderPage([COMPARE, "1"]);
     expect(screen.getByRole("button", { name: "compare" })).toBeDisabled();
+  });
+});
+
+describe("hardware and model info", () => {
+  // happy-dom has no layout and no ResizeObserver (the charts measure themselves)
+  beforeEach(() => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+        unobserve() {}
+      },
+    );
+  });
+
+  const panel = (title: string) => within(screen.getByRole("heading", { name: title }).closest("section")!);
+  const value = (name: string) => screen.getByText(name, { selector: "dt" }).nextElementSibling;
+  const modelApi = (over: { detail?: ReturnType<typeof makeHardwareDetail>; series?: ReturnType<typeof makeHardwareSeries>; onSeries?: () => void } = {}) => {
+    mockApi({ runs: [makeHardwareRun()] });
+    server.use(
+      http.get("/api/benchmarks/models/:id", () => HttpResponse.json(over.detail ?? makeHardwareDetail())),
+      http.get("/api/benchmarks/models/:id/hardware", () => {
+        over.onSeries?.();
+        return HttpResponse.json(over.series ?? makeHardwareSeries());
+      }),
+    );
+  };
+
+  it("shows the highest reading and the average of each level on the run, and dashes where the machine has no GPU", async () => {
+    mockApi({ runs: [makeHardwareRun()] });
+    await renderPage(["8"]);
+    const rows = panel("Hardware").getAllByRole("row");
+    expect(rows).toHaveLength(4);
+    const none = rows[1];
+    expect(none).toHaveTextContent("test-large");
+    expect(none).toHaveTextContent("98 % (avg 74 %)"); // GPU busy
+    expect(none).toHaveTextContent("12.0 GB of 25.8 GB"); // VRAM: its highest, of what the card has
+    expect(none).toHaveTextContent("263 W (avg 180 W)");
+    expect(none).toHaveTextContent("61 % (avg 22 %)"); // CPU
+    expect(none).toHaveTextContent("10.1 GB of 34.4 GB"); // RAM
+    expect(rows[2]).toHaveTextContent("100 % (avg 91 %)");
+    expect(rows[3]).toHaveTextContent("test-small");
+    expect(rows[3].querySelectorAll("td")[2]).toHaveTextContent("—"); // no GPU: nothing read
+    expect(rows[3]).toHaveTextContent("61 % (avg 22 %)"); // the processor was
+  });
+
+  it("keeps a reading with its unit on one line", async () => {
+    mockApi({ runs: [makeHardwareRun()] });
+    await renderPage(["8"]);
+    expect(panel("Hardware").getAllByRole("row")[1].textContent).toContain("98 % (avg 74 %)");
+  });
+
+  it("shows no hardware panel for a run from before it was recorded", async () => {
+    mockApi({ runs: [makeRun()] });
+    await renderPage(["1"]);
+    expect(screen.queryByRole("heading", { name: "Hardware" })).not.toBeInTheDocument();
+  });
+
+  it("shows the model's info: server, quantization, context and each sampling value with where it comes from", async () => {
+    modelApi();
+    await renderPage(["8", "81"]);
+    await screen.findByRole("heading", { name: "test-large" });
+    expect(value("server software")).toHaveTextContent("Ollama 0.13.1");
+    expect(value("quantization")).toHaveTextContent("Q4_K_M");
+    expect(value("parameters")).toHaveTextContent("32.8B");
+    expect(value("context")).toHaveTextContent("40,960 tokens at most · 8,192 loaded");
+    expect(value("temperature")).toHaveTextContent("0.8 (Ollama default)");
+    expect(value("top P")).toHaveTextContent("0.95 (set)");
+    expect(value("top K")).toHaveTextContent("20 (model default)");
+    expect(value("GPUs")).toHaveTextContent("Demo Accelerator 9000");
+  });
+
+  it("says what a server does not report instead of inventing a value", async () => {
+    const detail = makeHardwareDetail();
+    detail.facts = makeFacts({
+      backend: "llama-server",
+      version: null,
+      quantization: null,
+      parameter_size: null,
+      context_max: null,
+      context_loaded: null,
+      gpus: [],
+      sampling: { temperature: { setting: "auto", value: null, source: "server", text: "server default (not reported)" } },
+    });
+    modelApi({ detail });
+    await renderPage(["8", "81"]);
+    await screen.findByRole("heading", { name: "test-large" });
+    expect(value("server software")).toHaveTextContent("llama-server");
+    expect(value("quantization")).toHaveTextContent("—");
+    expect(value("context")).toHaveTextContent("—");
+    expect(value("temperature")).toHaveTextContent("server default (not reported)");
+    expect(value("top P")).toHaveTextContent("—");
+    expect(screen.queryByText("GPUs", { selector: "dt" })).not.toBeInTheDocument();
+  });
+
+  it("says that a run from before has no model info and no readings", async () => {
+    mockApi();
+    server.use(http.get("/api/benchmarks/models/:id", () => HttpResponse.json(makeDetail())));
+    await renderPage(["1", "11"]);
+    await screen.findByRole("heading", { name: "test-large" });
+    expect(screen.getByText("not recorded for this run")).toBeInTheDocument();
+    expect(screen.queryByText("quantization")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "hardware while played" })).not.toBeInTheDocument();
+  });
+
+  it("puts a fold with the charts under each level of the model, and the power only where the GPU reports it", async () => {
+    const series = makeHardwareSeries();
+    series.levels[1].points = series.levels[1].points.map((p) => ({ ...p, power_w: null }));
+    modelApi({ series });
+    await renderPage(["8", "81"]);
+    const section = within(await screen.findByRole("region", { name: "hardware while played" }));
+    const folds = section.getAllByText(/^(none|high)$/).map((t) => t.closest("details")!);
+    expect(folds).toHaveLength(2);
+    expect(folds[0]).toHaveTextContent("30 readings");
+    expect(folds[1]).toHaveTextContent("45 readings");
+    expect(within(folds[0]).getAllByRole("img").map((f) => f.getAttribute("aria-label"))).toEqual(["Load: GPU busy, VRAM, CPU, RAM", "GPU power: power"]);
+    expect(within(folds[1]).getAllByRole("img").map((f) => f.getAttribute("aria-label"))).toEqual(["Load: GPU busy, VRAM, CPU, RAM"]);
+  });
+
+  it("leaves out a line of the chart that has no reading at all", async () => {
+    const series = makeHardwareSeries();
+    series.levels = [{ level: "none", vram_total: null, ram_total: 32 * 1024 ** 3, points: series.levels[0].points.map((p) => ({ ...p, gpu_util: null, vram_used: null, power_w: null })) }];
+    modelApi({ series });
+    await renderPage(["8", "81"]);
+    const section = within(await screen.findByRole("region", { name: "hardware while played" }));
+    expect(section.getAllByRole("img").map((f) => f.getAttribute("aria-label"))).toEqual(["Load: CPU, RAM"]);
+  });
+
+  it("reloads the readings when the run changes", async () => {
+    let loads = 0;
+    modelApi({ onSeries: () => (loads += 1) });
+    await renderPage(["8", "81"]);
+    await screen.findByRole("region", { name: "hardware while played" });
+    const before = loads;
+    act(() => FakeEventSource.current().emit("benchmark.progress", { run_id: 8, model_id: 81, status: "running", phase: "" }));
+    await waitFor(() => expect(loads).toBeGreaterThan(before));
   });
 });

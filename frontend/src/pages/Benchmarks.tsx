@@ -1,13 +1,17 @@
 import { useState } from "react";
 import { api, type Schemas } from "../api";
-import { ago, seconds } from "../fmt";
+import { ago, bytes, seconds } from "../fmt";
 import { errorText } from "../jobs";
 import {
   Actions,
   Button,
+  Chart,
+  type ChartLine,
+  type ChartPoint,
   Checkbox,
   Chip,
   Code,
+  Column,
   Confirm,
   Empty,
   ErrorText,
@@ -65,6 +69,10 @@ type Pick = Schemas["Pick"];
 type Comparison = Schemas["Comparison"];
 type Spread = Schemas["Spread"];
 type Played = Schemas["Pick"]["role"];
+type Reading = Schemas["Reading"];
+type ModelFacts = Schemas["ModelFacts"];
+type HardwareSeries = Schemas["HardwareSeries"];
+type LevelSeries = Schemas["HardwareLevelSeries"];
 
 /** How a picked model is played: a chat model plays the chat, job and summary scenarios (the judge rates its dialogs), a
  *  decision model plays the small calls the app makes with it (which domains a request needs, read-only or write for a
@@ -495,6 +503,11 @@ function RunView({ run, setup, now, onChanged }: { run: RunT; setup: Setup; now:
           </Table>
         </Panel>
       )}
+      {run.models.some((m) => m.levels.some((l) => l.hardware)) && (
+        <Panel title="Hardware" meta="the highest reading with the average in brackets; read on the whole machine while the level was played">
+          <HardwareTable models={run.models} />
+        </Panel>
+      )}
       {asking && (
         <Confirm title={`Delete run #${run.id}?`} confirm="delete" onConfirm={() => void remove()} onClose={() => setAsking(false)}>
           The scores, the speed and every scenario of its models are gone for good.
@@ -596,11 +609,94 @@ function Fit({ fit }: { fit: Schemas["Fit"] | undefined }) {
   );
 }
 
+/** The highest reading with its average over the level: "91 % (avg 74 %)". */
+const peakText = (r: Reading | null | undefined, format: (n: number) => string) => (r ? together(`${format(r.peak)} (avg ${format(r.avg)})`) : "—");
+const percent = (n: number) => `${n.toFixed(0)} %`;
+const watts = (n: number) => `${n.toFixed(0)} W`;
+/** The highest an amount of memory reached, of what the machine has: "11.2 GB of 24.0 GB". */
+const memoryText = (r: Reading | null | undefined, total: number | null | undefined) =>
+  r ? together(total ? `${bytes(r.peak)} of ${bytes(total)}` : bytes(r.peak)) : "—";
+
+/** What the machine was doing while each level of the models was played: the GPU, its memory and power, the processor and the memory. */
+function HardwareTable({ models }: { models: ModelRun[] }) {
+  const several = models.length > 1;
+  return (
+    <Table head={[...(several ? ["model"] : []), "level", "GPU busy", "VRAM", "GPU power", "CPU", "RAM"]} minWidth={several ? "56rem" : "50rem"}>
+      <tbody>
+        {rowsOf(models).map((r) => {
+          const h = r.level?.hardware;
+          return (
+            <Tr key={rowKey(r)}>
+              {several && <Td nowrap>{r.model.model}</Td>}
+              <Td nowrap>{r.level ? levelLabel(r.level.level) : "—"}</Td>
+              <Td nowrap>{peakText(h?.gpu_util, percent)}</Td>
+              <Td nowrap>{memoryText(h?.vram_used, h?.vram_total)}</Td>
+              <Td nowrap>{peakText(h?.power_w, watts)}</Td>
+              <Td nowrap>{peakText(h?.cpu, percent)}</Td>
+              <Td nowrap>{memoryText(h?.ram_used, h?.ram_total)}</Td>
+            </Tr>
+          );
+        })}
+      </tbody>
+    </Table>
+  );
+}
+
+/** What is known of the model and how it was run: the server and its version, the quantization, the context and the sampling
+ *  values with where each comes from. A run from before this was recorded says so. */
+function factItems(facts: ModelFacts | null | undefined): [string, string][] {
+  if (!facts) return [["model info", "not recorded for this run"]];
+  const server = [facts.backend === "ollama" ? "Ollama" : facts.backend === "llama-server" ? "llama-server" : null, facts.version].filter(Boolean).join(" ");
+  const context = [facts.context_max ? `${count(facts.context_max)} tokens at most` : null, facts.context_loaded ? `${count(facts.context_loaded)} loaded` : null].filter(Boolean).join(" · ");
+  return [
+    ["server software", server || "—"],
+    ["quantization", facts.quantization ?? "—"],
+    ["parameters", facts.parameter_size ?? "—"],
+    ["context", context || "—"],
+    ["temperature", facts.sampling.temperature?.text ?? "—"],
+    ["top P", facts.sampling.top_p?.text ?? "—"],
+    ["top K", facts.sampling.top_k?.text ?? "—"],
+    ...(facts.gpus.length > 0 ? ([["GPUs", facts.gpus.join(", ")]] as [string, string][]) : []),
+  ];
+}
+
+const share = (used: number | null | undefined, total: number | null | undefined) => (used === null || used === undefined || !total ? null : (used / total) * 100);
+
+/** The readings of one level over time: the load in percent (GPU busy, its memory, the processor, the memory) and, where the
+ *  GPU reports it, the power. A line with no reading at all is left out. */
+function HardwareCharts({ series }: { series: LevelSeries }) {
+  const load: ChartPoint[] = series.points.map((p) => ({
+    t: p.t,
+    gpu: p.gpu_util ?? null,
+    vram: share(p.vram_used, series.vram_total),
+    cpu: p.cpu ?? null,
+    ram: share(p.ram_used, series.ram_total),
+  }));
+  const power: ChartPoint[] = series.points.map((p) => ({ t: p.t, power: p.power_w ?? null }));
+  const lines: ChartLine[] = [
+    { key: "gpu", label: "GPU busy", tone: "ok" },
+    { key: "vram", label: "VRAM", tone: "info" },
+    { key: "cpu", label: "CPU", tone: "warn" },
+    { key: "ram", label: "RAM", tone: "text" },
+  ];
+  const seen = (points: ChartPoint[], key: string) => points.some((p) => p[key] !== null && p[key] !== undefined);
+  return (
+    <Column gap={4}>
+      <Chart label="Load" points={load} lines={lines.filter((l) => seen(load, l.key))} unit=" %" max={100} />
+      {seen(power, "power") && <Chart label="GPU power" points={power} lines={[{ key: "power", label: "power", tone: "warn" }]} unit=" W" />}
+    </Column>
+  );
+}
+
 // ---- one model -------------------------------------------------------------------------------------------------------------
 
 function ModelView({ run, modelId, setup }: { run: RunT; modelId: number; setup: Setup }) {
   const detail = usePoll(() => api.get<ModelDetail>(`/api/benchmarks/models/${modelId}`), 60_000, [modelId]);
-  useStream(["benchmark"], detail.reload);
+  const hardware = usePoll(() => api.get<HardwareSeries>(`/api/benchmarks/models/${modelId}/hardware`), 60_000, [modelId]);
+  useStream(["benchmark"], () => {
+    detail.reload();
+    hardware.reload();
+  });
   const m = detail.data;
   if (!m) return <Pane label="Model" bare>{detail.error ? <ErrorText>{detail.error}</ErrorText> : <Meta>Loading…</Meta>}</Pane>;
   const label = (id: string) => setup.categories.find((c) => c.id === id)?.label ?? id;
@@ -626,11 +722,13 @@ function ModelView({ run, modelId, setup }: { run: RunT; modelId: number; setup:
             ["played as", playedLabel(m.role)],
             ["status", <ModelStatus key="s" model={m} />],
             ["thinking levels", m.levels.length === 0 ? "—" : m.levels.map((l) => levelLabel(l.level)).join(", ")],
+            ...factItems(m.facts),
           ]}
         />
         {m.levels_note && <Meta block>{m.levels_note}</Meta>}
         {m.error && <ErrorText>{m.error}</ErrorText>}
         {m.levels.some((l) => l.summary) && <LevelTable run={run} models={[m]} />}
+        {m.levels.some((l) => l.hardware) && <HardwareTable models={[m]} />}
         {m.levels.map(
           (l) =>
             l.invalid !== null &&
@@ -640,6 +738,23 @@ function ModelView({ run, modelId, setup }: { run: RunT; modelId: number; setup:
         )}
         {m.scenarios.length === 0 && <Empty>{m.role === "decision" ? "No case has finished for this model." : "No scenario has finished for this model."}</Empty>}
       </Pad>
+      {hardware.data && hardware.data.levels.length > 0 && (
+        <section aria-label="hardware while played">
+          <Pad>
+            <Meta block>hardware while played</Meta>
+          </Pad>
+          {hardware.data.levels.map((series) => (
+            <Fold
+              key={series.level ?? "none"}
+              title={levelLabel(series.level ?? null)}
+              meta={`${series.points.length} ${series.points.length === 1 ? "reading" : "readings"}`}
+              keepMeta
+            >
+              <HardwareCharts series={series} />
+            </Fold>
+          ))}
+        </section>
+      )}
       {groups.map(([level, scenarios]) => (
         <section key={level ?? "none"} aria-label={`played at ${levelLabel(level)}`}>
           {groups.length > 1 && (
@@ -656,6 +771,9 @@ function ModelView({ run, modelId, setup }: { run: RunT; modelId: number; setup:
   );
 }
 
+/** A number with its name and unit stays on one line: only the space around the dot between two such parts may break. */
+const together = (text: string) => text.replaceAll(" ", "\u00a0");
+
 /** One scenario of a model at one level. Played once: a fold with what happened. Played several times: a fold with the median
  *  score and the lowest and highest, and in it a fold per attempt. */
 function ScenarioFold({ run, attempts, category }: { run: RunT; attempts: ModelDetail["scenarios"]; category: string }) {
@@ -671,16 +789,12 @@ function ScenarioFold({ run, attempts, category }: { run: RunT; attempts: ModelD
   const scores = attempts.map((a) => a.score);
   const middle = median(scores);
   return (
-    <Fold title={attempts[0].title} tag={withRange(middle.toFixed(0), [Math.min(...scores), Math.max(...scores)])} tagTone={tone(middle)} meta={`${attempts.length} attempts`}>
-      <Pad gap={1}>
-        {attempts.map((s) => (
-          <Fold key={s.id} inline title={`attempt ${s.attempt ?? 1}`} tag={s.score.toFixed(0)} tagTone={tone(s.score)}>
-            <Pad gap={1}>
-              <Played s={s} category={category} />
-            </Pad>
-          </Fold>
-        ))}
-      </Pad>
+    <Fold title={attempts[0].title} tag={withRange(middle.toFixed(0), [Math.min(...scores), Math.max(...scores)])} tagTone={tone(middle)} meta={`${attempts.length} attempts`} keepMeta>
+      {attempts.map((s) => (
+        <Fold key={s.id} inline nested title={`attempt ${s.attempt ?? 1}`} tag={s.score.toFixed(0)} tagTone={tone(s.score)}>
+          <Played s={s} category={category} />
+        </Fold>
+      ))}
     </Fold>
   );
 }
@@ -921,8 +1035,12 @@ function CompareView({ ids }: { ids: number[] }) {
                     {levelCell(r, e, (l) =>
                       l.summary ? (
                         <Stack gap={1}>
-                          <Text>{`score ${l.summary.score == null ? "—" : withRange(l.summary.score.toFixed(0), l.summary.score_range)} · pass ${numberOrDash(l.summary.pass_rate, "%")}`}</Text>
-                          <Meta>{`median ${l.summary.median_s == null ? "—" : timeRange(l.summary.median_s, l.summary.time_range)} · ${count(l.summary.tokens_out)} tokens out`}</Meta>
+                          <Text>{`${together(`score ${l.summary.score == null ? "—" : withRange(l.summary.score.toFixed(0), l.summary.score_range)}`)} · ${together(`pass ${numberOrDash(l.summary.pass_rate, "%")}`)}`}</Text>
+                          <Meta>
+                            <Text nowrap>{`median ${l.summary.median_s == null ? "—" : timeRange(l.summary.median_s, l.summary.time_range)}`}</Text>
+                            {" · "}
+                            <Text nowrap>{`${count(l.summary.tokens_out)} tokens out`}</Text>
+                          </Meta>
                         </Stack>
                       ) : (
                         "—"

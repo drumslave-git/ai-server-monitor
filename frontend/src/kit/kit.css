@@ -292,6 +292,28 @@ a.fd-seg-item { display: inline-flex; align-items: center; justify-content: cent
 
 /* Axis under a strip of cells or a bar */
 .fd-axis { display: flex; justify-content: space-between; min-width: 0; font: 400 0.8571rem/1.5 var(--font-mono); color: var(--dim); }
+/* Chart: readings over time. Lines use the -text tones (legible on both themes); the grid and axes the dim ones. */
+.fd-chart { margin: 0; display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.fd-chart-title { font: 500 0.8571rem/1.5 var(--font-mono); color: var(--dim); }
+.fd-chart-plot { height: 11rem; min-width: 0; }
+.fd-chart-plot .recharts-wrapper:focus-visible, .fd-chart-plot .recharts-surface:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.fd-chart-grid line { stroke: var(--line); }
+.fd-chart .recharts-cartesian-axis-line { stroke: var(--line-strong); }
+.fd-chart .recharts-cartesian-axis-tick-value { fill: var(--dim); font: 400 0.7857rem var(--font-mono); }
+.fd-chart-cursor { stroke: var(--line-strong); }
+.fd-chart-ok { --chart: var(--ok-text); }
+.fd-chart-warn { --chart: var(--warn-text); }
+.fd-chart-crit { --chart: var(--crit-text); }
+.fd-chart-info { --chart: var(--info-text); }
+.fd-chart-text { --chart: var(--text); }
+.fd-chart-plot .recharts-line-curve { stroke: var(--chart); }
+.fd-chart-key { display: flex; flex-wrap: wrap; gap: 0 var(--space-4); margin: 0; padding: 0; list-style: none; font: 400 0.8571rem/1.5 var(--font-mono); color: var(--dim); }
+.fd-chart-key li { display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; }
+.fd-chart-swatch { flex: none; width: 12px; height: 3px; background: var(--chart); }
+.fd-chart-tip { display: flex; flex-direction: column; gap: 2px; padding: var(--space-2) var(--space-3); background: var(--raised); border: 1px solid var(--line-strong); font: 400 0.8571rem/1.5 var(--font-mono); color: var(--text); }
+.fd-chart-tip-time { color: var(--dim); }
+.fd-chart-tip-line { display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; }
+.fd-chart-tip-line b { margin-left: auto; padding-left: var(--space-3); font-weight: 500; font-variant-numeric: tabular-nums; }
 
 /* Code that wraps; a command with its small buttons at the right end of its first line, 2px from the
    block's corner. They float inside the code, so the lines beside them wrap before them and the text
@@ -311,6 +333,9 @@ a.fd-seg-item { display: inline-flex; align-items: center; justify-content: cent
 .fd-fold-inline { border-top: 0; }
 .fd-fold-inline > summary { min-height: 28px; padding: 0; color: var(--dim); }
 .fd-fold-inline > .fd-fold-body { padding: var(--space-2) 0 0; }
+/* A fold in the body of another: indented under its title; its own body one step further */
+.fd-fold-nested { margin-left: var(--space-5); }
+.fd-fold-nested > .fd-fold-body { padding-left: var(--space-5); }
 /* A fold under a closed fold (or under a block that ends in one): the 28 px summary row of the one above already holds the
    leading of its text, so the usual gap on top of it made this fold stand 5 px farther from the line above than the first
    fold stands from the label (the margin takes that back). */
@@ -549,6 +574,7 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
 .fd-fold > summary > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fd-fold > summary > span:not(.fd-meta):not(.fd-tag) { flex: 0 1 auto; }
 .fd-fold > summary > .fd-meta { flex: 1 1 0; }
+.fd-fold-keep-meta > summary > .fd-meta { flex: none; }
 
 /* Bar: the wait before the span began, hollow like a hollow lamp */
 .fd-bar-queued { box-shadow: inset 0 0 0 1px var(--dim); }

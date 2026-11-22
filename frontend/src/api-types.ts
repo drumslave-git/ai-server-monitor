@@ -214,6 +214,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/benchmarks/models/{model_id}/hardware": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Hardware
+         * @description Every hardware reading taken while the model played, by thinking level.
+         */
+        get: operations["get_hardware_api_benchmarks_models__model_id__hardware_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/benchmarks/runs": {
         parameters: {
             query?: never;
@@ -1895,6 +1915,8 @@ export interface components {
         GpuUse: {
             /** Name */
             name: string;
+            /** Power W */
+            power_w?: number | null;
             /** Util Percent */
             util_percent: number;
             /** Vram Total */
@@ -1906,6 +1928,35 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** HardwareLevelSeries */
+        HardwareLevelSeries: {
+            /** Level */
+            level?: ("auto" | "none" | "low" | "medium" | "high") | null;
+            /** Points */
+            points: components["schemas"]["HardwarePoint"][];
+            /** Ram Total */
+            ram_total?: number | null;
+            /** Vram Total */
+            vram_total?: number | null;
+        };
+        /** HardwarePoint */
+        HardwarePoint: {
+            /** Cpu */
+            cpu?: number | null;
+            /** Gpu Util */
+            gpu_util?: number | null;
+            /** Power W */
+            power_w?: number | null;
+            /** Ram Used */
+            ram_used?: number | null;
+            /**
+             * T
+             * @description Seconds since the first reading of the level.
+             */
+            t: number;
+            /** Vram Used */
+            vram_used?: number | null;
         };
         /**
          * HardwareResponse
@@ -1920,6 +1971,14 @@ export interface components {
             ram_total: number;
             /** Ram Used */
             ram_used: number;
+        };
+        /**
+         * HardwareSeries
+         * @description The readings of a model, one series per thinking level (for the chart).
+         */
+        HardwareSeries: {
+            /** Levels */
+            levels: components["schemas"]["HardwareLevelSeries"][];
         };
         /** Job */
         Job: {
@@ -2315,8 +2374,39 @@ export interface components {
              */
             top_p: number | "auto";
         };
+        /**
+         * LevelHardware
+         * @description What the host did while a level was played (readings every few seconds, all programs
+         *     together); a reading the host could not give is None (no GPU, no power report).
+         */
+        LevelHardware: {
+            /** @description % of all CPUs. */
+            cpu?: components["schemas"]["Reading"] | null;
+            /** @description % busy; the busiest GPU. */
+            gpu_util?: components["schemas"]["Reading"] | null;
+            /**
+             * N
+             * @description How many readings.
+             */
+            n: number;
+            /** @description Watts, all GPUs together. */
+            power_w?: components["schemas"]["Reading"] | null;
+            /** Ram Total */
+            ram_total?: number | null;
+            /** @description Bytes: total minus available. */
+            ram_used?: components["schemas"]["Reading"] | null;
+            /**
+             * Vram Total
+             * @description Bytes, all GPUs together.
+             */
+            vram_total?: number | null;
+            /** @description Bytes, all GPUs together. */
+            vram_used?: components["schemas"]["Reading"] | null;
+        };
         /** LevelRun */
         LevelRun: {
+            /** @description None: not recorded (a run from before). */
+            hardware?: components["schemas"]["LevelHardware"] | null;
             /** Id */
             id: number;
             /**
@@ -2927,6 +3017,8 @@ export interface components {
             base_url: string;
             /** Error */
             error?: string | null;
+            /** @description None: not recorded (a run from before). */
+            facts?: components["schemas"]["ModelFacts"] | null;
             /** Finished At */
             finished_at?: number | null;
             /** Id */
@@ -2967,6 +3059,42 @@ export interface components {
              * @enum {string}
              */
             status: "queued" | "running" | "judging" | "done" | "failed" | "stopped";
+        };
+        /**
+         * ModelFacts
+         * @description What the backend says about the model (None: it did not say).
+         */
+        ModelFacts: {
+            /** Backend */
+            backend?: ("ollama" | "llama-server") | null;
+            /**
+             * Context Loaded
+             * @description The context the backend loaded it with.
+             */
+            context_loaded?: number | null;
+            /**
+             * Context Max
+             * @description The model's largest context.
+             */
+            context_max?: number | null;
+            /**
+             * Gpus
+             * @description The GPUs of the host, as they are named.
+             */
+            gpus: string[];
+            /** Parameter Size */
+            parameter_size?: string | null;
+            /** Quantization */
+            quantization?: string | null;
+            /**
+             * Sampling
+             * @description temperature, top_p and top_k as used in the run.
+             */
+            sampling: {
+                [key: string]: components["schemas"]["SamplingValue"];
+            };
+            /** Version */
+            version?: string | null;
         };
         /**
          * ModelInfoResult
@@ -3011,6 +3139,8 @@ export interface components {
             base_url: string;
             /** Error */
             error?: string | null;
+            /** @description None: not recorded (a run from before). */
+            facts?: components["schemas"]["ModelFacts"] | null;
             /** Finished At */
             finished_at?: number | null;
             /** Id */
@@ -3175,6 +3305,16 @@ export interface components {
              */
             score: number;
         };
+        /**
+         * Reading
+         * @description One hardware reading over a thinking level, summed up.
+         */
+        Reading: {
+            /** Avg */
+            avg: number;
+            /** Peak */
+            peak: number;
+        };
         /** Role */
         Role: {
             /**
@@ -3242,6 +3382,33 @@ export interface components {
         RunStarted: {
             /** Run Id */
             run_id: number;
+        };
+        /**
+         * SamplingValue
+         * @description The value a sampling parameter had in the run, and where it comes from.
+         */
+        SamplingValue: {
+            /**
+             * Setting
+             * @description What the app was set to.
+             */
+            setting: number | "auto";
+            /**
+             * Source
+             * @description set: the owner's number. model: the model's own default. ollama: Ollama's built-in default. server: the server's, which it does not report.
+             * @enum {string}
+             */
+            source: "set" | "model" | "ollama" | "server";
+            /**
+             * Text
+             * @description e.g. "0.8 (Ollama default)".
+             */
+            text: string;
+            /**
+             * Value
+             * @description None: the server's own default, not reported.
+             */
+            value: number | null;
         };
         /** ScenarioResult */
         ScenarioResult: {
@@ -4326,6 +4493,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_hardware_api_benchmarks_models__model_id__hardware_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HardwareSeries"];
                 };
             };
             /** @description Validation Error */

@@ -25,8 +25,10 @@ import httpx
 from pydantic import SecretStr
 
 from ..agent.models import worker_config
-from ..llm.modelinfo import read_model_info
+from ..llm.modelinfo import read_loaded, read_model_info
 from . import decide
+from .facts import read_facts
+from .hardware import SAMPLE_S, HardwareSampler, stats
 from .runner import JudgeFailed, judge_config, judge_dialogs, play_scenarios
 from .scenarios import Scenario, load_scenarios
 from .score import (
@@ -80,10 +82,13 @@ class _Played:
 
 
 class BenchmarkService:
-    def __init__(self, app: AppContext, *, poll_s: float | None = None):
+    def __init__(
+        self, app: AppContext, *, poll_s: float | None = None, sample_s: float | None = None
+    ):
         self.app = app
         self.store = BenchmarkStore(app.db)
         self._poll_s = poll_s
+        self._sample_s = sample_s
         self._task: asyncio.Task[None] | None = None
         self._closing = False
         self._scenarios: list[Scenario] | None = None
@@ -313,41 +318,54 @@ class BenchmarkService:
                 await self._phase(run_id, entry, "running", f"model {n}/{of}: {text}")
 
             await self._phase(run_id, entry, "running", f"model {n}/{of}: starting")
+            cfg = scratch_settings(owner, base_url, model).llm
+            facts = await read_facts(cfg, transport=app._llm_transport)
+            await store.set_model(model_id, facts=facts)
             played: list[_Played] = []
             for position, level in enumerate(levels, 1):
                 here = _Played(await store.add_level(model_id, position, level), level)
-                for attempt in range(1, attempts + 1):
-                    started = time.monotonic()
-                    if decision:
-                        outcomes, calls = await decide.play_decisions(
-                            self.cases(),
-                            owner=owner,
-                            base_url=base_url,
-                            model=model,
-                            transport=app._llm_transport,
-                            progress=playing,
-                            level=level,  # type: ignore[arg-type]
-                        )
-                        invalid = sum(1 for o in outcomes if o.invalid)
-                    else:
-                        outcomes = await play_scenarios(
-                            scenarios,
-                            owner=owner,
-                            base_url=base_url,
-                            model=model,
-                            transport=app._llm_transport,
-                            progress=playing,
-                            level=level,  # type: ignore[arg-type]
-                        )
-                        calls = [c for o in outcomes for c in o.llm_calls]
-                        invalid = None
-                    for outcome in outcomes:
-                        await store.add_scenario(model_id, {**outcome.row(), "attempt": attempt})
-                    here.attempts.append(outcomes)
-                    here.speeds.append(speed(calls, time.monotonic() - started))
-                    if invalid is not None:
-                        here.invalid += invalid
-                    await self._store_level(here, decision, model_id)
+                sampler = HardwareSampler(app, self._sample())
+                await sampler.start()
+                try:
+                    for attempt in range(1, attempts + 1):
+                        started = time.monotonic()
+                        if decision:
+                            outcomes, calls = await decide.play_decisions(
+                                self.cases(),
+                                owner=owner,
+                                base_url=base_url,
+                                model=model,
+                                transport=app._llm_transport,
+                                progress=playing,
+                                level=level,  # type: ignore[arg-type]
+                            )
+                            invalid = sum(1 for o in outcomes if o.invalid)
+                        else:
+                            outcomes = await play_scenarios(
+                                scenarios,
+                                owner=owner,
+                                base_url=base_url,
+                                model=model,
+                                transport=app._llm_transport,
+                                progress=playing,
+                                level=level,  # type: ignore[arg-type]
+                            )
+                            calls = [c for o in outcomes for c in o.llm_calls]
+                            invalid = None
+                        for outcome in outcomes:
+                            await store.add_scenario(
+                                model_id, {**outcome.row(), "attempt": attempt}
+                            )
+                        here.attempts.append(outcomes)
+                        here.speeds.append(speed(calls, time.monotonic() - started))
+                        if invalid is not None:
+                            here.invalid += invalid
+                        await self._store_level(here, decision, model_id)
+                        if position == 1 and attempt == 1:
+                            await self._loaded(model_id, cfg, facts)
+                finally:
+                    await sampler.stop()
+                    await self._store_hardware(here.id, model_id, sampler, facts)
                 played.append(here)
 
             await self._phase(run_id, entry, "running", f"model {n}/{of}: unloading {model}")
@@ -389,6 +407,24 @@ class BenchmarkService:
                 "benchmark.progress",
                 {"run_id": run_id, "model_id": model_id, "status": "done", "phase": ""},
             )
+
+    async def _loaded(self, model_id: int, cfg: Any, facts: dict[str, Any]) -> None:
+        """The model is loaded now: ask the backend which context it loaded it with."""
+        backend, context = await read_loaded(cfg, transport=self.app._llm_transport)
+        if context is not None:
+            facts["context_loaded"] = context
+            facts["backend"] = facts["backend"] or backend
+            await self.store.set_model(model_id, facts=facts)
+
+    async def _store_hardware(
+        self, level_id: int, model_id: int, sampler: HardwareSampler, facts: dict[str, Any]
+    ) -> None:
+        """Keep the readings of a level, with the peak and average of each."""
+        await self.store.add_samples(level_id, sampler.samples)
+        await self.store.set_level(level_id, hardware=stats(sampler.samples))
+        if sampler.gpus and sampler.gpus != facts["gpus"]:
+            facts["gpus"] = sampler.gpus
+            await self.store.set_model(model_id, facts=facts)
 
     async def _store_level(self, here: _Played, decision: bool, model_id: int) -> dict[str, float]:
         """Store the level's numbers over the attempts played so far (the median of each
@@ -441,6 +477,9 @@ class BenchmarkService:
         except Exception as exc:
             log.warning("benchmark: could not unload the judge %s: %s", cfg.model, exc)
             await self.store.set_model(model_id, error=f"could not unload the judge: {exc}")
+
+    def _sample(self) -> float:
+        return self._sample_s if self._sample_s is not None else SAMPLE_S
 
     def _poll(self) -> float:
         return self._poll_s if self._poll_s is not None else POLL_S

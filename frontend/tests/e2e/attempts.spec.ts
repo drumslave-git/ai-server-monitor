@@ -69,6 +69,9 @@ test("a scenario opens into its attempts inside the window", async ({ page, netw
   await expect(page.getByRole("heading", { name: "test-large" })).toBeVisible();
   const auto = page.getByRole("region", { name: "played at auto" });
   const disk = auto.locator("details").first(); // the scenario played three times with different scores
+  const count = disk.locator("summary > .fd-meta").first();
+  await expect(count).toHaveText("3 attempts");
+  expect(await count.evaluate((el) => el.scrollWidth <= el.clientWidth), "the attempt count is not cut").toBe(true);
   await disk.getByText("Looks at the disk usage").click();
   await disk.getByText("attempt 3", { exact: true }).click();
   await expect(disk.getByText(/answer of attempt 3/)).toBeVisible();

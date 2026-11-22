@@ -34,6 +34,10 @@ class ModelInfo:
     """The model's own sampling defaults, e.g. {"temperature": 1, "top_k": 64, "top_p": 0.95}."""
     capabilities: list[str] = field(default_factory=list)
     context_length: int | None = None
+    quantization: str | None = None
+    """How the weights are stored, e.g. "Q4_K_M" (Ollama's `details.quantization_level`)."""
+    parameter_size: str | None = None
+    """e.g. "8.0B" (Ollama's `details.parameter_size`)."""
 
     @property
     def thinks(self) -> bool:
@@ -75,10 +79,15 @@ def parse_show(data: Any) -> ModelInfo | None:
             if key.endswith(".context_length") and isinstance(value, int):
                 context = value
                 break
+    details = data.get("details")
+    details = details if isinstance(details, dict) else {}
+    quantization, size = details.get("quantization_level"), details.get("parameter_size")
     return ModelInfo(
         parameters={k: int(v) if v == int(v) else v for k, v in params.items()},
         capabilities=[c for c in caps if isinstance(c, str)] if isinstance(caps, list) else [],
         context_length=context,
+        quantization=quantization if isinstance(quantization, str) and quantization else None,
+        parameter_size=size if isinstance(size, str) and size else None,
     )
 
 
@@ -176,4 +185,39 @@ async def read_loaded(
             return ("llama-server", n_ctx) if n_ctx else (None, None)
     except (httpx.HTTPError, ValueError) as exc:
         log.debug("nothing loaded read for %s: %s", served, exc)
+        return None, None
+
+
+async def read_backend(
+    cfg: LLMSettings, *, transport: httpx.AsyncBaseTransport | None = None
+) -> tuple[Literal["ollama", "llama-server"] | None, str | None]:
+    """(backend, version) of the endpoint, whether or not the model is loaded: Ollama (by its
+    address, as everywhere in the app) answers `/api/version`; any other endpoint is asked for
+    llama-server's `/props` and is a llama-server when that answers with its generation
+    settings (`build_info` is its version). Anything else, or an endpoint that does not answer,
+    gives (None, None), quietly; a version that cannot be read is None."""
+    if not cfg.configured:
+        return None, None
+    root = ollama_root(cfg.base_url)
+    headers = {}
+    api_key = cfg.api_key.get_secret_value()
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    try:
+        async with httpx.AsyncClient(
+            timeout=SHOW_TIMEOUT_S, transport=transport, headers=headers
+        ) as http:
+            if _is_ollama(cfg.base_url):
+                response = await http.get(f"{root}/api/version")
+                data = response.json() if response.status_code < 400 else None
+                version = data.get("version") if isinstance(data, dict) else None
+                return "ollama", version if isinstance(version, str) and version else None
+            response = await http.get(f"{root}/props")
+            data = response.json() if response.status_code < 400 else None
+            if not isinstance(data, dict) or "default_generation_settings" not in data:
+                return None, None
+            build = data.get("build_info")
+            return "llama-server", build if isinstance(build, str) and build else None
+    except (httpx.HTTPError, ValueError) as exc:
+        log.debug("no backend read for %s: %s", cfg.base_url, exc)
         return None, None

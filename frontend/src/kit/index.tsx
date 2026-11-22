@@ -22,6 +22,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   Fragment,
   useEffect,
@@ -1707,6 +1708,65 @@ export function Axis({ labels, ...where }: { labels: ReactNode[] } & Place) {
   );
 }
 
+/** One line of a Chart: the key of its value in each point, its name, and its colour (a tone, or the plain text colour). */
+export type ChartLine = { key: string; label: string; tone?: Exclude<Tone, "off"> | "text" };
+/** A moment of a Chart: `t` seconds from the start and a value for each line (null: none was read). */
+export type ChartPoint = { t: number } & Record<string, number | null>;
+
+const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, "0")}`;
+
+function ChartTip({ active, payload, label, unit, digits, lines }: { active?: boolean; payload?: readonly { dataKey?: unknown; value?: unknown }[]; label?: unknown; unit: string; digits: number; lines: ChartLine[] }) {
+  if (!active || !payload || payload.length === 0) return null;
+  return (
+    <div className="fd-chart-tip">
+      <span className="fd-chart-tip-time">{clock(Number(label))}</span>
+      {lines.map((l) => {
+        const value = payload.find((p) => p.dataKey === l.key)?.value;
+        return (
+          <span key={l.key} className={cx("fd-chart-tip-line", `fd-chart-${l.tone ?? "info"}`)}>
+            <span className="fd-chart-swatch" aria-hidden="true" />
+            {l.label}
+            <b>{typeof value === "number" ? `${value.toFixed(digits)}${unit}` : "—"}</b>
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+/** A line chart of readings over time (recharts): `points` in seconds from the start, one line per entry of `lines`, the
+ *  values in `unit` (appended to the numbers). The scale runs from 0 to `max` (a known ceiling such as 100 %; without it, to the
+ *  highest reading). Colours come from the tokens (tones). A figure to assistive tech: `label` names it. Hover, focus or touch
+ *  shows the values at that moment. */
+export function Chart({ label, points, lines, unit, max, digits = 0 }: { label: string; points: ChartPoint[]; lines: ChartLine[]; unit: string; max?: number; digits?: number }) {
+  return (
+    <figure className="fd-chart" role="img" aria-label={`${label}: ${lines.map((l) => l.label).join(", ")}`}>
+      <figcaption className="fd-chart-title">{label}</figcaption>
+      <div className="fd-chart-plot">
+        <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 320, height: 176 }}>
+          <LineChart data={points} margin={{ top: 4, right: 20, bottom: 0, left: 0 }}>
+            <CartesianGrid className="fd-chart-grid" vertical={false} />
+            <XAxis dataKey="t" type="number" domain={[0, "dataMax"]} tickFormatter={clock} tickLine={false} minTickGap={24} />
+            <YAxis domain={[0, max ?? "auto"]} tickFormatter={(v: number) => `${v.toFixed(digits)}${unit}`} tickLine={false} width={56} />
+            <Tooltip content={(p) => <ChartTip {...p} unit={unit} digits={digits} lines={lines} />} cursor={{ className: "fd-chart-cursor" }} isAnimationActive={false} />
+            {lines.map((l) => (
+              <Line key={l.key} dataKey={l.key} name={l.label} className={`fd-chart-${l.tone ?? "info"}`} type="monotone" dot={false} activeDot={false} strokeWidth={2} isAnimationActive={false} />
+            ))}
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+      <ul className="fd-chart-key">
+        {lines.map((l) => (
+          <li key={l.key} className={`fd-chart-${l.tone ?? "info"}`}>
+            <span className="fd-chart-swatch" aria-hidden="true" />
+            {l.label}
+          </li>
+        ))}
+      </ul>
+    </figure>
+  );
+}
+
 /** Something a machine said, quoted exactly. comment is a dim line above it. */
 export function Code({
   inline,
@@ -1817,7 +1877,9 @@ export function setIconButton(button: HTMLElement, icon: IconName, label: string
 }
 
 /** A section that opens. inline: a small one inside running text. Leave open undefined to let the reader toggle it.
- *  Its head is one line: a long title or meta is cut with an ellipsis. */
+ *  Its head is one line: a long title or meta is cut with an ellipsis.
+ *  nested: stands in the body of another Fold, indented under its title (head and body both). keepMeta: the meta is a short fact
+ *  that must stay readable ("3 attempts"): it is never cut, the title gives way instead. */
 export function Fold({
   title,
   meta,
@@ -1826,6 +1888,8 @@ export function Fold({
   open,
   onToggle,
   inline,
+  nested,
+  keepMeta,
   children,
 }: {
   title: ReactNode;
@@ -1835,10 +1899,16 @@ export function Fold({
   open?: boolean;
   onToggle?: (open: boolean) => void;
   inline?: boolean;
+  nested?: boolean;
+  keepMeta?: boolean;
   children: ReactNode;
 }) {
   return (
-    <details className={cx("fd-fold", inline && "fd-fold-inline")} open={open} onToggle={onToggle && ((e) => onToggle(e.currentTarget.open))}>
+    <details
+      className={cx("fd-fold", inline && "fd-fold-inline", nested && "fd-fold-nested", keepMeta && "fd-fold-keep-meta")}
+      open={open}
+      onToggle={onToggle && ((e) => onToggle(e.currentTarget.open))}
+    >
       <summary>
         {tag && <Tag tone={tagTone}>{tag}</Tag>}
         <span>{title}</span>

@@ -12,4 +12,5 @@ export const benchmarksHandlers: RequestHandler[] = [
   http.delete("/api/benchmarks/runs/:id", () => new HttpResponse(null, { status: 204 })),
   http.get("/api/benchmarks/compare", () => HttpResponse.json(makeComparison())),
   http.get("/api/benchmarks/models/:id", () => HttpResponse.json(makeDetail())),
+  http.get("/api/benchmarks/models/:id/hardware", () => HttpResponse.json({ levels: [] })),
 ];

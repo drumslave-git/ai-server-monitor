@@ -674,6 +674,25 @@ describe("Fold", () => {
     expect(details).toHaveClass("fd-fold-inline");
   });
 
+  it("nested and keepMeta are marked, and a plain fold is neither", () => {
+    const { container } = render(
+      <>
+        <Fold title="Outer" meta="3 attempts" keepMeta>
+          <Fold title="Inner" inline nested>
+            body
+          </Fold>
+        </Fold>
+        <Fold title="Plain">body</Fold>
+      </>,
+    );
+    const [outer, inner, plain] = Array.from(container.querySelectorAll("details"));
+    expect(outer).toHaveClass("fd-fold-keep-meta");
+    expect(outer).not.toHaveClass("fd-fold-nested");
+    expect(inner).toHaveClass("fd-fold-nested");
+    expect(inner).not.toHaveClass("fd-fold-keep-meta");
+    expect(plain.className).toBe("fd-fold");
+  });
+
   it("onToggle gets the new state when it opens and closes", () => {
     const onToggle = vi.fn();
     const { container } = render(

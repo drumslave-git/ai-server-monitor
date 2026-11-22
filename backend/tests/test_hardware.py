@@ -13,8 +13,8 @@ from ai_server_monitor.config import Bootstrap
 from ai_server_monitor.hardware import GPU_QUERY, MIB, parse_gpus
 from ai_server_monitor.main import create_app
 
-ONE_GPU = "Demo Accelerator 9000, 37, 2048, 16384\n"
-TWO_GPUS = "Demo Accelerator 9000, 37, 2048, 16384\nTest Card, Mk II, 5, 512, 8192\n"
+ONE_GPU = "Demo Accelerator 9000, 37, 2048, 16384, 112.50\n"
+TWO_GPUS = "Demo Accelerator 9000, 37, 2048, 16384, 112.50\nTest Card, Mk II, 5, 512, 8192, [N/A]\n"
 
 
 def fake_shell(monkeypatch: pytest.MonkeyPatch, result: ShellResult) -> list[str]:
@@ -30,14 +30,14 @@ def fake_shell(monkeypatch: pytest.MonkeyPatch, result: ShellResult) -> list[str
 
 def test_parse_reads_every_gpu_line_and_keeps_commas_in_the_name() -> None:
     gpus = parse_gpus(TWO_GPUS)
-    assert [(g.name, g.util_percent, g.vram_used, g.vram_total) for g in gpus] == [
-        ("Demo Accelerator 9000", 37.0, 2048 * MIB, 16384 * MIB),
-        ("Test Card, Mk II", 5.0, 512 * MIB, 8192 * MIB),
+    assert [(g.name, g.util_percent, g.vram_used, g.vram_total, g.power_w) for g in gpus] == [
+        ("Demo Accelerator 9000", 37.0, 2048 * MIB, 16384 * MIB, 112.5),
+        ("Test Card, Mk II", 5.0, 512 * MIB, 8192 * MIB, None),
     ]
 
 
 def test_parse_leaves_out_lines_whose_numbers_cannot_be_read() -> None:
-    gpus = parse_gpus("Demo Accelerator 9000, [N/A], 2048, 16384\nnot a gpu line\n" + ONE_GPU)
+    gpus = parse_gpus("Demo Accelerator 9000, [N/A], 2048, 16384, 90\nnot a gpu line\n" + ONE_GPU)
     assert [g.name for g in gpus] == ["Demo Accelerator 9000"]
     assert gpus[0].util_percent == 37.0
 
@@ -58,12 +58,14 @@ def test_endpoint_answers_cpu_ram_and_the_gpus_without_audit(
             "util_percent": 37.0,
             "vram_used": 2048 * MIB,
             "vram_total": 16384 * MIB,
+            "power_w": 112.5,
         },
         {
             "name": "Test Card, Mk II",
             "util_percent": 5.0,
             "vram_used": 512 * MIB,
             "vram_total": 8192 * MIB,
+            "power_w": None,
         },
     ]
     assert audit == []
