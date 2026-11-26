@@ -44,7 +44,7 @@ def test_the_old_default_output_limit_is_replaced_but_a_chosen_one_is_kept() -> 
 
 
 def test_settings_schema_shows_the_new_fields_with_help() -> None:
-    props = settings_json_schema()["$defs"]["LLMSettings"]["properties"]
+    props = settings_json_schema()["$defs"]["MainLLMSettings"]["properties"]
     assert props["reasoning_effort"]["enum"] == ["auto", "none", "low", "medium", "high"]
     assert "reasoning_effort" in props["reasoning_effort"]["description"]
     assert props["max_output_tokens"]["default"] == 16384

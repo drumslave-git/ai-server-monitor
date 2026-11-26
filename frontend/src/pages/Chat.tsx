@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useDropzone } from "react-dropzone";
 import { api, type Schemas } from "../api";
 import { STOPPED_REASON, useStopped } from "../automation";
 import { ApprovalCards } from "../components/ApprovalCards";
@@ -6,10 +7,11 @@ import { ToolName } from "../components/EntityRefs";
 import { HostCommand } from "../components/HostCommand";
 import { PromptCard, type ChatCard } from "../components/PromptCard";
 import { RunnableMarkdown } from "../components/RunnableMarkdown";
-import { ago } from "../fmt";
+import { pendingToThread, storedToThread, useAttachments, type ThreadAttachment } from "../chat/attachments";
+import { ago, bytes } from "../fmt";
 import { takeExplain, type ExplainRequest } from "../components/Explain";
 import { ThinkingFold, ThinkingPreview, ToolArguments } from "../components/Thinking";
-import { Code, Column, Command, Composer, Empty, EntityLink, ErrorText, Fold, IconButton, Inline, LinkButton, List, ListItem, Message, Meta, PageHeader, Pad, Pane, Panes, Status, Text, type Tone } from "../kit";
+import { AttachmentChip, AttachmentImage, AttachmentRow, Code, Column, Command, Composer, Empty, EntityLink, ErrorText, Fold, IconButton, Inline, LinkButton, List, ListItem, Message, Meta, PageHeader, Pad, Pane, Panes, Status, Text, type Tone } from "../kit";
 import { useStream } from "../live";
 import { useMatchMedia, useNow, usePoll } from "../ui";
 
@@ -46,7 +48,7 @@ type CommandRun = {
   output: string;
 };
 type Turn =
-  | { role: "user"; text: string; explain?: ExplainNote }
+  | { role: "user"; text: string; explain?: ExplainNote; attachments?: ThreadAttachment[] }
   | { role: "run"; run: CommandRun }
   | {
       role: "assistant";
@@ -145,6 +147,7 @@ function toTurns(doc: SessionDoc): Turn[] {
         role: "user",
         text: m.content ?? "",
         explain: typeof label === "string" ? { label, source: m.content ?? "" } : undefined,
+        attachments: storedToThread(doc.id, (m.meta as any)?.attachments),
       });
     } else if (m.role === "assistant") {
       const turn = open();
@@ -230,6 +233,9 @@ export function ChatPage() {
   const stopped = useStopped();
   const [draft, setDraft] = useState("");
   const [loadError, setLoadError] = useState<string | null>(null);
+  const attach = useAttachments();
+  /** What the server refused to take (a 4xx of the upload): shown in the composer, the message and files stay. */
+  const [refusal, setRefusal] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
   const sessionId = useRef<string | null>(null);
   /** The session ("" for a new conversation that has none yet) whose last turn failed or was stopped: its error and
@@ -239,10 +245,12 @@ export function ChatPage() {
   const load = useCallback(async (id: string) => {
     try {
       setTurns(toTurns(await api.get<SessionDoc>(`/api/chat/sessions/${id}`)));
+      attach.sweep(); // (the stored attachments replace the local files the thread showed)
       setLoadError(null);
     } catch (e) {
       setLoadError((e as Error).message);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -276,9 +284,25 @@ export function ChatPage() {
 
   const send = async () => {
     const message = draft.trim();
-    if (!message || busy) return;
+    const files = attach.items;
+    if ((!message && files.length === 0) || busy) return;
+    setRefusal(null);
     setDraft("");
-    await stream("/api/chat", { message, session_id: sessionId.current }, { role: "user", text: message });
+    if (files.length === 0) {
+      await stream("/api/chat", { message, session_id: sessionId.current }, { role: "user", text: message });
+      return;
+    }
+    const form = new FormData();
+    if (message) form.append("message", message);
+    if (sessionId.current) form.append("session_id", sessionId.current);
+    for (const { file } of files) form.append("files", file);
+    await stream("/api/chat/upload", form, { role: "user", text: message, attachments: pendingToThread(files) }, {
+      accepted: attach.handOver,
+      refused: (detail) => {
+        setRefusal(detail);
+        setDraft(draft);
+      },
+    });
   };
 
   // Explain (Dashboard, Jobs): a new conversation whose first message the server composes.
@@ -294,7 +318,7 @@ export function ChatPage() {
     await stream("/api/chat/explain", { run_id: request.runId, finding: request.finding }, { role: "user", text: "", explain: { label, source: "" } });
   };
 
-  const stream = async (url: string, body: unknown, question: Turn) => {
+  const stream = async (url: string, body: unknown, question: Turn, upload?: { accepted: () => void; refused: (detail: string) => void }) => {
     setBusy(true);
     keepThread.current = null;
     setTurns((t) => [...(sessionId.current ? t : []), question, { role: "assistant", text: "", tools: [], thinking: [], live: true }]);
@@ -305,14 +329,23 @@ export function ChatPage() {
     try {
       const response = await fetch(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        headers: body instanceof FormData ? undefined : { "Content-Type": "application/json" },
+        body: body instanceof FormData ? body : JSON.stringify(body),
         signal: controller.signal,
       });
       if (!response.ok || !response.body) {
-        const body = await response.json().catch(() => null);
-        throw new Error(String(body?.detail ?? `HTTP ${response.status}`));
+        const data = await response.json().catch(() => null);
+        const detail = String(data?.detail ?? `HTTP ${response.status}`);
+        if (upload && response.status >= 400 && response.status < 500) {
+          // the server took nothing: the thread is as it was, and the composer keeps the text and the files
+          upload.refused(detail);
+          keepThread.current = sessionId.current ?? "";
+          setTurns((all) => all.slice(0, -2));
+          return;
+        }
+        throw new Error(detail);
       }
+      upload?.accepted();
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
       let buffer = "";
       for (;;) {
@@ -452,6 +485,9 @@ export function ChatPage() {
     if (id === routeId) location.hash = "#/chat/new";
   };
 
+  // Files dropped anywhere on the conversation are attached; the button opens the file dialog.
+  const dz = useDropzone({ onDrop: (files) => attach.add(files), noClick: true, noKeyboard: true, disabled: stopped });
+
   const items = sessions.data?.items ?? [];
   return (
     <>
@@ -482,23 +518,68 @@ export function ChatPage() {
           <Pane
             label="Conversation"
             endOn={turns}
+            drop={{ root: dz.getRootProps(), over: dz.isDragActive, label: "Drop files to attach" }}
             foot={
               <Composer
                 onSubmit={(e) => {
                   e.preventDefault();
                   void send();
                 }}
+                leading={
+                  <>
+                    <IconButton small icon="attach" label="attach files" disabled={stopped} hint={stopped ? STOPPED_REASON : "attach files (or drop them on the conversation, or paste them)"} onClick={dz.open} />
+                    <input {...dz.getInputProps()} />
+                  </>
+                }
+                above={
+                  (attach.items.length > 0 || refusal) && (
+                    <>
+                      {attach.items.length > 0 && (
+                        <AttachmentRow>
+                          {attach.items.map((p) => (
+                            <AttachmentChip
+                              key={p.key}
+                              name={p.file.name}
+                              kind={p.image ? "image" : "text"}
+                              thumb={p.url}
+                              detail={attach.refused && p.image ? `${bytes(p.file.size)} · refused` : bytes(p.file.size)}
+                              error={!!attach.refused && p.image}
+                              onRemove={() => attach.remove(p.key)}
+                            />
+                          ))}
+                        </AttachmentRow>
+                      )}
+                      {attach.refused && <ErrorText>{attach.refused}</ErrorText>}
+                      {refusal && <ErrorText>{refusal}</ErrorText>}
+                    </>
+                  )
+                }
                 actions={
                   busy ? (
                     <IconButton small icon="stop" label="stop" onClick={() => abort.current?.abort()} />
                   ) : (
-                    <IconButton small type="submit" variant="primary" icon="send" label="send" disabled={!draft.trim() || stopped} hint={stopped ? STOPPED_REASON : undefined} />
+                    <IconButton
+                      small
+                      type="submit"
+                      variant="primary"
+                      icon="send"
+                      label="send"
+                      disabled={(!draft.trim() && attach.items.length === 0) || stopped || !!attach.refused}
+                      hint={stopped ? STOPPED_REASON : attach.refused ?? undefined}
+                    />
                   )
                 }
                 value={draft}
                 placeholder={stopped ? STOPPED_REASON : "Ask about the server"}
                 disabled={stopped}
                 onChange={(e) => setDraft(e.target.value)}
+                onPaste={(e) => {
+                  // a file on the clipboard (a screenshot) is attached; text pastes as it always did
+                  const files = Array.from(e.clipboardData.files);
+                  if (files.length === 0) return;
+                  e.preventDefault();
+                  attach.add(files);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
@@ -517,7 +598,7 @@ export function ChatPage() {
                 {loadError && <ErrorText>{loadError}</ErrorText>}
                 {turns.map((t, i) =>
                   t.role === "user" ? (
-                    <UserMessage key={i} text={t.text} explain={t.explain} />
+                    <UserMessage key={i} text={t.text} explain={t.explain} attachments={t.attachments} />
                   ) : t.role === "run" ? (
                     <RunCard key={i} run={t.run} />
                   ) : (
@@ -536,12 +617,24 @@ export function ChatPage() {
   );
 }
 
-function UserMessage({ text, explain }: { text: string; explain?: ExplainNote }) {
-  // (a typed message keeps its line breaks)
+function UserMessage({ text, explain, attachments }: { text: string; explain?: ExplainNote; attachments?: ThreadAttachment[] }) {
+  // (a typed message keeps its line breaks; one of only files has no text)
   if (!explain)
     return (
       <Message who="you" typed>
         {text}
+        {attachments && attachments.length > 0 && (
+          <AttachmentRow>
+            {attachments.map((a) => {
+              const detail = [bytes(a.size), a.lines !== null ? `${a.lines.toLocaleString()} lines` : null].filter(Boolean).join(" · ");
+              return a.thumb ? (
+                <AttachmentImage key={a.key} name={a.name} src={a.thumb} href={a.href} detail={detail} hint={a.hint} />
+              ) : (
+                <AttachmentChip key={a.key} name={a.name} kind={a.kind} href={a.href} detail={detail} hint={a.hint} />
+              );
+            })}
+          </AttachmentRow>
+        )}
       </Message>
     );
   return (

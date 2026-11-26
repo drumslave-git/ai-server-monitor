@@ -1417,3 +1417,27 @@ describe("the decision model's form", () => {
     expect(link("decision model 1")).toBeInTheDocument();
   });
 });
+
+describe("SettingsPage: reads images (ASM-46)", () => {
+  it("is a switch in the Connection group of the main model, off by default, and saves with the rest", async () => {
+    const state = mockApi();
+    const { user } = await open("#/settings/llm", "Main model");
+    const connection = within(screen.getByRole("region", { name: "Connection" }));
+    const toggle = connection.getByRole("switch", { name: /reads images/i });
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+    expect(toggle).toBeChecked();
+    await user.click(save());
+    await waitFor(() => expect(state.puts).toHaveLength(1));
+    expect(((state.puts[0] as JsonObject).llm as JsonObject).reads_images).toBe(true);
+  });
+
+  it.each([
+    ["worker", "#/settings/worker", "Worker model"],
+    ["decision", "#/settings/decision", "Decision model"],
+  ])("is not on the %s model's form", async (_name, hash, heading) => {
+    mockApi();
+    await open(hash, heading);
+    expect(screen.queryByRole("switch", { name: /reads images/i })).not.toBeInTheDocument();
+  });
+});

@@ -110,7 +110,7 @@ function modelGroups(profile: ModelProfile, info: ModelInfo | null, modelName: s
   return [
     {
       title: "Connection",
-      fields: ["base_url", "api_key", "model"],
+      fields: ["base_url", "api_key", "model", ...(profile === "main" ? ["reads_images"] : [])],
       test: true,
       notes: [
         ...inherits,

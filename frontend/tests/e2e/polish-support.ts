@@ -18,7 +18,7 @@ export async function expectNoSidewaysScroll(page: Page) {
 /** The settings document with `llm.extra_body` as a pairs field holding alpha and beta. */
 export const withPairs = () =>
   makeSettingsDoc((doc) => {
-    const llm = (doc.schema.$defs as Record<string, { properties: Record<string, unknown> }>).LLMSettings;
+    const llm = (doc.schema.$defs as Record<string, { properties: Record<string, unknown> }>).MainLLMSettings;
     llm.properties.extra_body = { type: "object", additionalProperties: { type: "string" }, description: "Extra fields." };
     (doc.values.llm as Record<string, unknown>).extra_body = { alpha: "1", beta: "2" };
   });

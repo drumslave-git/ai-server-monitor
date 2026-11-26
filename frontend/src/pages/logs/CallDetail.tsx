@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "../../api";
 import { OwnerRef } from "../../components/EntityRefs";
+import { attachmentUrl, type CallImage } from "../../chat/attachments";
 import { bytes } from "../../fmt";
-import { Actions, Bar, Button, Code, Column, Empty, ErrorText, Fold, IconButton, IconLink, KeyValue, Labeled, Legend, Meta, Notice, PageHeader, Pad, Panel, Row, Split, Status, Text } from "../../kit";
+import { Actions, AttachmentChip, AttachmentImage, AttachmentRow, Bar, Button, Code, Column, Empty, ErrorText, Fold, IconButton, IconLink, KeyValue, Labeled, Legend, Meta, Notice, PageHeader, Pad, Panel, Row, Split, Status, Text } from "../../kit";
 import { approxTokens, messageText, ms, prettyJson, purposeLabel, stamp, tokens } from "./format";
 import { CallStatus } from "./parts";
 import { TimelinePanel } from "./Timeline";
-import type { ChatMessage, LlmCall, ResponseToolCall, ToolSpec } from "./types";
+import type { ChatMessage, LlmCall, MessagePart, ResponseToolCall, ToolSpec } from "./types";
 
 const SHOW_CHARS = 20_000;
 const BACK = { label: "all LLM calls", href: "#/logs/llm" };
@@ -109,7 +110,7 @@ function Loaded({ call }: { call: LlmCall }) {
         <Column flex="2 1 380px">
           <Panel title="Sent to the model" meta={`${call.messages?.length ?? 0} messages`}>
             {call.messages ? (
-              call.messages.map((m, i) => <Message key={i} message={m} index={i} last={i === call.messages!.length - 1} fold={fold} />)
+              call.messages.map((m, i) => <Message key={i} message={m} index={i} last={i === call.messages!.length - 1} fold={fold} images={call.images ?? []} />)
             ) : (
               <Empty>Not stored.</Empty>
             )}
@@ -236,10 +237,11 @@ function Body({ text, json = false, wrap = !json }: { text: string; json?: boole
   );
 }
 
-function Message({ message, index, last, fold }: { message: ChatMessage; index: number; last: boolean; fold: FoldAll }) {
+function Message({ message, index, last, fold, images }: { message: ChatMessage; index: number; last: boolean; fold: FoldAll; images: CallImage[] }) {
   const text = messageText(message.content);
   const role = message.role;
   const calls = message.tool_calls ?? [];
+  const pictures = Array.isArray(message.content) ? message.content.filter((p) => p.type === "image_url") : [];
   const lastUser = role === "user" && last;
   const stats = `${text.length.toLocaleString()} chars · ~${approxTokens(text.length).toLocaleString()} tokens`;
   return (
@@ -252,6 +254,13 @@ function Message({ message, index, last, fold }: { message: ChatMessage; index: 
       peek={text.replace(/\s+/g, " ").slice(0, 90)}
     >
       {text && <Body text={text} />}
+      {pictures.length > 0 && (
+        <AttachmentRow>
+          {pictures.map((part, i) => (
+            <Picture key={i} part={part} images={images} />
+          ))}
+        </AttachmentRow>
+      )}
       {calls.length > 0 && (
         <Labeled label="tool calls requested">
           {calls.map((c, i) => (
@@ -262,6 +271,16 @@ function Message({ message, index, last, fold }: { message: ChatMessage; index: 
       {message.tool_call_id && <Meta>answers call {message.tool_call_id}</Meta>}
     </Folded>
   );
+}
+
+/** An image part of a recorded message: its bytes are not stored, only its hash. The hash is looked up among the call's
+ *  `images` (those still matching a stored attachment); one that is not there was deleted with its conversation. */
+function Picture({ part, images }: { part: MessagePart; images: CallImage[] }) {
+  const hash = (part.image_url?.url ?? "").replace(/^sha256:/, "");
+  const image = images.find((i) => i.sha256.replace(/^sha256:/, "") === hash);
+  if (!image) return <AttachmentChip name="image" kind="image" detail="no longer stored" error />;
+  const src = attachmentUrl(image.session_id, image.attachment_id);
+  return <AttachmentImage name={image.name} src={src} href={src} detail={bytes(image.size)} />;
 }
 
 function parse(text: string | undefined): unknown {

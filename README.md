@@ -392,6 +392,31 @@ before the timeout).
   `GET /api/chat/audit` lists the commands and MCP calls the chat made. `GET /api/status`,
   `GET /api/jobs`, `GET /api/jobs/{slug}/runs` give the job picture.
 
+## Chat attachments
+
+Files can be attached in the web chat (paperclip, drag and drop, paste) and in Telegram
+(documents and photos; the caption is your message). Two kinds are taken, decided by the content,
+not by the file name: **text** (UTF-8, SVG included) and **images** (PNG, JPEG, WebP, GIF).
+Anything else is refused with the reason, before the model is asked. PDFs are not taken.
+
+- **Where the files are kept:** `<data dir>/attachments/<chat id>/<attachment id>/<file name>`,
+  with your message in the chat database. They are deleted with the chat (and with the chat
+  retention prune, `storage.retention`, which also removes folders that belong to no chat).
+- **What the model gets:** text that fits (one tool result's share of the context window) goes
+  into the message whole, in a code fence. Longer text is never cut: the model is told the path
+  and reads what it needs with the shell (`tail`, `grep`, `wc`, `sed -n`). Images go to the main
+  model as images; if it cannot read them, the chat says so before sending. For Ollama the model
+  itself says so (`/api/show`); for other servers tick **Reads images** in Settings, Main model.
+  Ollama's `/v1` takes PNG, JPEG and WebP only, so a GIF is answered with Ollama's own error.
+- **Long text needs the data folder as a bind mount the shell can see** (`./data:/data` and
+  `/:/host:ro` in the compose file; a named volume is not visible there). If the shell cannot
+  see the stored files, a text too long for the message is refused with that reason.
+- **Reverse proxy:** the upload is one request with the files in it, and the app sets no size
+  limit of its own. A proxy may: nginx refuses bodies over 1 MB by default
+  (`client_max_body_size`), so raise it there.
+- **Telegram:** a bot can download files up to 20 MB; a bigger one is answered with what Telegram
+  says. An album arrives as separate messages and each one is its own turn.
+
 ## Hardware meters
 
 The sidebar of every page (at phone width, the top bar) shows the CPU use in %, the RAM in use
@@ -514,6 +539,7 @@ values a fresh install starts with.
 | `llm.max_retries` | integer (min 0, max 10) | `2` | How many times a failed model request is retried before giving up: no answer, a timeout, a temporary error of the endpoint (HTTP 408, 409, 429, 5xx), or an answer that breaks off part-way. A tool call the model asked for is never run again because of it. When the chat's own answer breaks off after its first words are shown, the chat drops them and the answer starts again. |
 | `llm.extra_body` | map | empty | Extra provider-specific request fields (JSON), passed through verbatim. |
 | `llm.structured_output` | json_schema / tool_call | `json_schema` | How the short helper calls get their structured answer: picking the MCP domains a chat question needs, marking the commands of an answer read-only or write and sorting MCP tools into domains (made by the decision model; by the worker model while none is set). json_schema = the request carries the JSON schema (response_format) and the endpoint holds the model to it; tool_call = the model is asked to call a final_result tool, which small models sometimes skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test connection button says so). Chat answers and job runs are not affected. |
+| `llm.reads_images` | boolean | off | Tick it if the model reads images (a vision model) and the server does not say so itself; the chat then takes image attachments. Ollama says it itself (the model's capabilities), and then this box is not used. |
 
 ### Worker model (`worker`)
 

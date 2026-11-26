@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from ..outputs.sse import SSE_HEADERS
 from .applog import levelno
+from .images import hashes_in
 from .service import Tracing
 
 router = APIRouter(prefix="/api/logs", tags=["logs"])
@@ -79,7 +80,22 @@ class LlmCallList(BaseModel):
     """False when a text search covered only the newest rows."""
 
 
+class CallImage(BaseModel):
+    """An image of the call's messages (the log keeps only its hash) that is an attachment of
+    the chat the call belongs to."""
+
+    sha256: str
+    session_id: str
+    attachment_id: str
+    """Shown with `GET /api/chat/sessions/{session_id}/attachments/{attachment_id}`."""
+    name: str
+    mime: str
+    size: int
+
+
 class LlmCall(LlmCallSummary):
+    images: list[CallImage] = Field(default_factory=list)
+    """The images sent in this call that are still stored with their chat (chat calls only)."""
     params: dict[str, Any] = Field(default_factory=dict)
     messages: list[dict[str, Any]] | None = None
     tools: list[dict[str, Any]] | None = None
@@ -234,7 +250,40 @@ async def get_llm_call(request: Request, call_id: int) -> LlmCall:
     call = await _tracing(request).store.get_call(call_id)
     if call is None:
         raise HTTPException(404, "No such LLM call (it may have been pruned).")
+    call["images"] = await call_images(request.app.state, call)
     return LlmCall.model_validate(call)
+
+
+async def call_images(state: Any, call: dict[str, Any]) -> list[dict[str, Any]]:
+    """The attachments of the call's chat whose hash is in the call's messages and whose file
+    still exists; hashes that match nothing are left out."""
+    if call.get("link_kind") != "chat" or not call.get("link_id"):
+        return []
+    wanted = hashes_in(call.get("messages") or [])
+    if not wanted:
+        return []
+    from ..chat.attachments import stored_file  # (the chat package imports this one)
+
+    ctx = state.ctx
+    session_id = call["link_id"]
+    session = await ctx.chat.store.get_session(session_id)
+    found: dict[str, dict[str, Any]] = {}
+    for message in (session or {}).get("messages", []):
+        for item in (message.get("meta") or {}).get("attachments") or []:
+            path = stored_file(ctx.bootstrap.data_dir, session_id, item)
+            if item["kind"] == "image" and item["sha256"] in wanted and path.is_file():
+                found.setdefault(
+                    item["sha256"],
+                    {
+                        "sha256": item["sha256"],
+                        "session_id": session_id,
+                        "attachment_id": item["id"],
+                        "name": item["name"],
+                        "mime": item["mime"],
+                        "size": item["size"],
+                    },
+                )
+    return list(found.values())
 
 
 @router.get("/llm/{call_id}/timeline")

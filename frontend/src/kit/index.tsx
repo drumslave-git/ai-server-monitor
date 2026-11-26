@@ -34,6 +34,7 @@ import {
   type ButtonHTMLAttributes,
   type CSSProperties,
   type FormEvent,
+  type HTMLAttributes,
   type InputHTMLAttributes,
   type MouseEvent,
   type ReactNode,
@@ -293,6 +294,7 @@ export function Pane({
   endOn,
   id,
   onSubmit,
+  drop,
   children,
 }: {
   side?: boolean | "wide";
@@ -306,6 +308,9 @@ export function Pane({
   foot?: ReactNode;
   resetOn?: unknown;
   endOn?: unknown;
+  /** Files can be dropped on the pane: `root` is what the drop handling (react-dropzone's getRootProps) puts on it,
+   *  `over` is true while files are dragged over it (the overlay saying `label` shows). */
+  drop?: { root: HTMLAttributes<HTMLElement>; over: boolean; label: string };
   children?: ReactNode;
 } & AsForm) {
   const ref = useRef<HTMLDivElement>(null);
@@ -332,6 +337,7 @@ export function Pane({
         {children}
       </div>
       {foot && <div className="fd-pane-foot">{foot}</div>}
+      {drop?.over && <DropOverlay label={drop.label} />}
     </>
   );
   if (onSubmit)
@@ -341,9 +347,21 @@ export function Pane({
       </form>
     );
   return (
-    <section id={id} className={className} aria-label={label}>
+    <section {...drop?.root} id={id} className={className} aria-label={label}>
       {body}
     </section>
+  );
+}
+
+/** Covers the pane while files are dragged over it. It takes no pointer, so the drag is not interrupted. */
+export function DropOverlay({ label }: { label: string }) {
+  return (
+    <div className="fd-drop" role="status">
+      <span className="fd-drop-label">
+        <Icon name="attach" size={20} />
+        {label}
+      </span>
+    </div>
   );
 }
 
@@ -2404,14 +2422,16 @@ export function Card({
  *  under it, fading out at its bottom edge while more follows. Once it scrolls, a button at the box's
  *  top right takes the box to the pane's height and back. The rest of the props are the textarea's
  *  (value, onChange, onKeyDown, placeholder, aria-label); Enter handling stays with the page.
+ *  `above`: what stands over the text inside the box (attachment chips, a reason they are refused).
  *  An empty text (sent) is the one-line box again. It is a form. */
 export function Composer({
   id,
   onSubmit,
   actions,
   leading,
+  above,
   ...field
-}: { actions: ReactNode; leading?: ReactNode } & AsForm & NoLook<TextareaHTMLAttributes<HTMLTextAreaElement>>) {
+}: { actions: ReactNode; leading?: ReactNode; above?: ReactNode } & AsForm & NoLook<TextareaHTMLAttributes<HTMLTextAreaElement>>) {
   const text = useRef<HTMLTextAreaElement>(null);
   const [scrolls, setScrolls] = useState(false);
   const [more, setMore] = useState(false);
@@ -2438,6 +2458,7 @@ export function Composer({
   return (
     <form id={id} className={cx("fd-composer", expanded && "fd-composer-expanded")} onSubmit={onSubmit}>
       <div className={cx("fd-composer-box", scrolls && "fd-composer-scrolls", scrolls && more && "fd-composer-more")}>
+        {above && <div className="fd-composer-above">{above}</div>}
         <textarea {...field} ref={text} rows={1} className="fd-composer-text" onScroll={measure} />
         {(scrolls || expanded) && (
           <div className="fd-composer-expand">
@@ -2457,6 +2478,96 @@ export function Composer({
       </div>
     </form>
   );
+}
+
+// ---- attachments ---------------------------------------------------------------
+
+/** A file attached to a message, as a chip: its picture (an image) or a file icon, its name (one line, cut with
+ *  the tooltip of cut text), and `detail` (size, lines) under it. href: a click opens it in a new tab (the thread).
+ *  onRemove: a remove button (the composer). error: it is refused (the detail says why, in the red). hint: more for
+ *  the tooltip of the chip. */
+export function AttachmentChip({
+  name,
+  kind,
+  thumb,
+  detail,
+  href,
+  error,
+  hint,
+  onRemove,
+}: {
+  name: string;
+  kind: "text" | "image";
+  thumb?: string | null;
+  detail?: ReactNode;
+  href?: string;
+  error?: boolean;
+  hint?: string | null;
+  onRemove?: () => void;
+}) {
+  const hintId = useId();
+  const inside = (
+    <>
+      {thumb ? (
+        <img className="fd-attach-thumb" src={thumb} alt="" />
+      ) : (
+        <span className="fd-attach-glyph">
+          <Icon name={kind === "image" ? "picture" : "file"} />
+        </span>
+      )}
+      <span className="fd-attach-text">
+        <span className="fd-attach-name fd-truncate">{name}</span>
+        {detail && <span className="fd-attach-meta">{detail}</span>}
+      </span>
+    </>
+  );
+  const invoker = hint ? ({ interestfor: hintId } as object) : {};
+  return (
+    <div className={cx("fd-attach", error && "fd-attach-error")}>
+      {href ? (
+        <a {...invoker} className="fd-attach-main" href={href} target="_blank" rel="noreferrer" aria-describedby={hint ? hintId : undefined}>
+          {inside}
+        </a>
+      ) : (
+        <span {...invoker} className="fd-attach-main" tabIndex={hint ? 0 : undefined} aria-describedby={hint ? hintId : undefined}>
+          {inside}
+        </span>
+      )}
+      {hint && (
+        <div id={hintId} className="fd-hint" role="tooltip" {...({ popover: "hint" } as object)}>
+          {hint}
+        </div>
+      )}
+      {onRemove && <IconButton small icon="close" label={`remove ${name}`} onClick={onRemove} />}
+    </div>
+  );
+}
+
+/** An image attached to a message, shown as itself (a few lines high at most) with its name and `detail` under it;
+ *  a click opens the whole image in a new tab. */
+export function AttachmentImage({ name, src, href, detail, hint }: { name: string; src: string; href: string; detail?: ReactNode; hint?: string | null }) {
+  const hintId = useId();
+  return (
+    <>
+      <a {...(hint ? ({ interestfor: hintId } as object) : {})} className="fd-attach-image" href={href} target="_blank" rel="noreferrer" aria-describedby={hint ? hintId : undefined}>
+        <img src={src} alt={name} />
+        <span className="fd-attach-cap">
+          <span className="fd-attach-name fd-truncate">{name}</span>
+          {detail && <span className="fd-attach-meta">{detail}</span>}
+        </span>
+      </a>
+      {hint && (
+        <div id={hintId} className="fd-hint" role="tooltip" {...({ popover: "hint" } as object)}>
+          {hint}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Attachments side by side on a wrapping line. */
+export function AttachmentRow({ children }: { children: ReactNode }) {
+  return <div className="fd-attach-row">{children}</div>;
 }
 
 /** Text that shows its first three lines until the reader asks for the rest; opened, it keeps its line breaks. */

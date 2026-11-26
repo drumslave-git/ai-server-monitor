@@ -57,6 +57,7 @@ from telegramify_markdown.converter import STANDARD_OPTIONS
 from ..actions import ActionError, Conflict, NotFound
 from ..actions.service import outcome_text
 from ..benchmarks.lock import BenchmarkRunning
+from ..chat import attachments
 from ..chat import explain as explaining
 from ..chat.cards import Answer, answer_line
 from ..chat.engine import WAITING_FOR_CARD, CardClosed
@@ -439,6 +440,9 @@ class TelegramBot:
             application.add_handler(CommandHandler(names, callback))
         application.add_handler(MessageHandler(filters.COMMAND, self._unknown))
         application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self._chat))
+        application.add_handler(
+            MessageHandler(filters.Document.ALL | filters.PHOTO, self._attachment)
+        )
         application.add_handler(CallbackQueryHandler(self._on_explain, pattern=r"^x:"))
         application.add_handler(CallbackQueryHandler(self._on_summary_button, pattern=r"^s:"))
         application.add_handler(CallbackQueryHandler(self._on_card_button, pattern=r"^c[ows]:"))
@@ -836,16 +840,60 @@ class TelegramBot:
         reply = update.effective_message.reply_to_message  # type: ignore[union-attr]
         if reply is not None and await self._card_reply(chat_id, reply.message_id, text):
             return  # the answer to a card, not a chat message
-        engine = self.app.chat
-        session_id = await self._session_for(chat_id)
-        if session_id is not None:
-            last = await engine.store.session_updated(session_id)
-            gap = self.app.settings.outputs.telegram.new_session_after.total_seconds()
-            if last is None or (gap > 0 and time.time() - last > gap):
-                session_id = None  # gone, or quiet for long enough: the next message starts anew
+        session_id = await self._live_session(chat_id)
         await self._converse(
             chat_id,
-            engine.run(text, session_id, channel="telegram", source=f"telegram:{chat_id}"),
+            self.app.chat.run(text, session_id, channel="telegram", source=f"telegram:{chat_id}"),
+        )
+
+    async def _live_session(self, chat_id: int) -> str | None:
+        """This chat's session, or None when it is gone or quiet for long enough (the next
+        message then starts a new one)."""
+        session_id = await self._session_for(chat_id)
+        if session_id is not None:
+            last = await self.app.chat.store.session_updated(session_id)
+            gap = self.app.settings.outputs.telegram.new_session_after.total_seconds()
+            if last is None or (gap > 0 and time.time() - last > gap):
+                return None
+        return session_id
+
+    async def _attachment(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """A document or photo (its caption is the message): checked and answered like the web
+        upload; a refusal is a reply with the reason and no turn. An album arrives as separate
+        messages, each its own turn."""
+        chat_id = update.effective_chat.id  # type: ignore[union-attr]
+        message = update.effective_message
+        if message is None:
+            return
+        if message.document is not None:
+            item, name = message.document, message.document.file_name or "file"
+        elif message.photo:
+            item, name = message.photo[-1], "photo.jpg"
+        else:
+            return
+        try:
+            data = bytes(await (await item.get_file()).download_as_bytearray())
+        except TelegramError as exc:  # e.g. "File is too big": Telegram's own words
+            await self.send(
+                chat_id,
+                f"{name}: Telegram would not hand the file over ({exc.message}).",
+                markdown=False,
+            )
+            return
+        try:
+            checked = await attachments.check(self.app, [(name, data)])
+        except attachments.Refused as exc:
+            await self.send(chat_id, str(exc), markdown=False)
+            return
+        await self._converse(
+            chat_id,
+            self.app.chat.run(
+                (message.caption or "").strip(),
+                await self._live_session(chat_id),
+                channel="telegram",
+                source=f"telegram:{chat_id}",
+                uploads=checked,
+            ),
         )
 
     async def _converse(self, chat_id: int, events: Any) -> None:

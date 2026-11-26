@@ -18,6 +18,7 @@ from typing import Any
 
 import httpx
 
+from .images import redact_images
 from .parse import (
     STREAM_DROPPED,
     THOUGHT_ONLY,
@@ -102,6 +103,7 @@ class PendingCall:
     def record(self) -> CallRecord:
         payload = self.payload
         messages = payload.get("messages") if isinstance(payload.get("messages"), list) else []
+        messages = redact_images(messages)  # never store image bytes, only their hash
         tools = payload.get("tools") if isinstance(payload.get("tools"), list) else None
         params = {k: v for k, v in payload.items() if k not in ("messages", "tools")}
         scope = self.scope

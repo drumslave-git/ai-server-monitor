@@ -186,3 +186,51 @@ export const explainEvents = (label: string, source: string): ChatEvent[] => [
   ["token", { text: "This run found one problem." }],
   ["done", { session_id: "s-explain", message_id: 2, steps: 1, usage: {}, stopped: null, trace_turn: "t-explain" }],
 ];
+
+// ---- attachments (ASM-46) ----
+
+/** GET /api/chat/capabilities of a main model that reads images. */
+export const capabilitiesYes = { images: true, reason: "" };
+/** ... and of one that does not. */
+export const capabilitiesNo = { images: false, reason: "The main model test-main does not read images. Turn on 'reads images' in Settings if it does, or remove the image." };
+
+/** A picture to serve for an image attachment: a small invented SVG. */
+export const pictureSvg = (label = "chart") =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 320 200"><rect width="320" height="200" fill="#2c5d73"/><path d="M0 150 L80 90 L150 120 L230 40 L320 80 V200 H0Z" fill="#9fd6e8"/><text x="16" y="32" font-family="monospace" font-size="18" fill="#fff">${label}</text></svg>`;
+
+export const SHA_CHART = "a".repeat(64);
+export const SHA_GONE = "b".repeat(64);
+
+/** The stored user messages of s-files: an image and a small text file with a question, then a big log that the model reads by path. */
+export const filesSession: SessionDoc = {
+  id: "s-files",
+  title: "Example attached files",
+  channel: "web",
+  created: now - 900,
+  updated: now - 100,
+  cards: [],
+  messages: [
+    message({
+      role: "user",
+      content: "Why is the disk graph flat after midnight?",
+      meta: {
+        attachments: [
+          { id: "att-1", name: "disk-graph.png", size: 48213, kind: "image", mime: "image/png", lines: null, sha256: SHA_CHART, delivery: "image", path: null },
+          { id: "att-2", name: "backup-notes.txt", size: 1820, kind: "text", mime: "text/plain", lines: 42, sha256: "c".repeat(64), delivery: "inline", path: null },
+        ],
+      },
+    }),
+    message({ role: "assistant", content: "The graph is flat because the backup holds the volume.", meta: { trace_turn: "t-files" } }),
+    message({
+      role: "user",
+      content: "",
+      meta: {
+        attachments: [
+          { id: "att-3", name: "nightly-backup-2026-11-20-host-a-full-verbose-output.log", size: 912345, kind: "text", mime: "text/plain", lines: 9120, sha256: "d".repeat(64), delivery: "path", path: "/tmp/asm-chat/s-files/att-3.log" },
+        ],
+      },
+    }),
+    message({ role: "assistant", content: "The log ends with a clean exit.", meta: { trace_turn: "t-files-2" } }),
+  ],
+};
+sessionDocs["s-files"] = filesSession;

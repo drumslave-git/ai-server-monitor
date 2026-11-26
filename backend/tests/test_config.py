@@ -99,10 +99,13 @@ def test_secrets_masked_publicly_but_stored_in_clear() -> None:
 
 def test_schema_has_help_text_and_widgets() -> None:
     schema = settings_json_schema()
-    llm = schema["$defs"]["LLMSettings"]["properties"]
+    llm = schema["$defs"]["MainLLMSettings"]["properties"]
     assert "OpenAI-compatible" in llm["base_url"]["description"]  # from attribute docstrings
     assert llm["api_key"]["format"] == "password"
     assert llm["timeout"]["format"] == "duration" and llm["timeout"]["default"] == "3m"
+    assert "does not say" in llm["reads_images"]["description"]
+    worker = schema["$defs"]["WorkerLLMSettings"]["properties"]
+    assert "reads_images" not in worker  # only the main model takes images
 
 
 def test_unknown_keys_rejected() -> None:

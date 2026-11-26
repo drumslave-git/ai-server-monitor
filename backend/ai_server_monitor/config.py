@@ -276,6 +276,15 @@ class LLMSettings(_Model):
         return bool(self.base_url.strip() and self.model.strip())
 
 
+class MainLLMSettings(LLMSettings):
+    """The main model (the worker and decision models do not take images)."""
+
+    reads_images: bool = False
+    """Tick it if the model reads images (a vision model) and the server does not say so itself;
+    the chat then takes image attachments. Ollama says it itself (the model's capabilities), and
+    then this box is not used."""
+
+
 class WorkerLLMSettings(LLMSettings):
     """A smaller, faster model for sub-tasks the main model hands off (looking through the
     host with the shell). Empty model = the main model does them too. Empty base URL = the
@@ -547,7 +556,7 @@ class Settings(_Model):
     """Everything configurable from the web UI."""
 
     general: GeneralSettings = GeneralSettings()
-    llm: LLMSettings = LLMSettings()
+    llm: MainLLMSettings = MainLLMSettings()
     worker: WorkerLLMSettings = WorkerLLMSettings()
     decision: DecisionLLMSettings = DecisionLLMSettings()
     chat: ChatSettings = ChatSettings()
@@ -558,6 +567,15 @@ class Settings(_Model):
     mcp: McpSettings = McpSettings()
     approvals: ApprovalsSettings = ApprovalsSettings()
     benchmark: BenchmarkSettings = BenchmarkSettings()
+
+    @field_validator("llm", mode="before")
+    @classmethod
+    def _llm_of_any_profile(cls, value: Any) -> Any:
+        """A worker or decision model (or a plain `LLMSettings`) used as the main model, as the
+        connection test and the benchmarks do, is taken as its fields."""
+        if isinstance(value, LLMSettings) and not isinstance(value, MainLLMSettings):
+            return value.model_dump()
+        return value
 
     def public_dict(self) -> dict[str, Any]:
         """JSON for the API: secrets masked."""

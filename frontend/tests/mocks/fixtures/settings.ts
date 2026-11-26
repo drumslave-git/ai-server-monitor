@@ -32,6 +32,7 @@ export const settingsValues: Schemas["Settings"] = {
     max_retries: 2,
     extra_body: {},
     structured_output: "json_schema",
+    reads_images: false,
   },
   worker: {
     base_url: "",
@@ -214,10 +215,13 @@ const defs: Record<string, JsonSchema> = {
       pass_score: int(80, "The score a category needs for a model to count as a fit for a role (0-100).", 1, 100),
     },
   },
-  LLMSettings: {
+  MainLLMSettings: {
     type: "object",
     description: "The big model: it answers chat questions and decides when to hand a sub-task to the worker model.",
-    properties: llmProperties("OpenAI-compatible API base URL. Empty = LLM not configured."),
+    properties: {
+      ...llmProperties("OpenAI-compatible API base URL. Empty = LLM not configured."),
+      reads_images: { type: "boolean", default: false, description: "The model reads images. For servers that do not report it themselves; Ollama does." },
+    },
   },
   WorkerLLMSettings: {
     type: "object",
@@ -324,7 +328,7 @@ export const settingsSchema: JsonSchema = {
   properties: Object.fromEntries(
     [
       ["general", "GeneralSettings"],
-      ["llm", "LLMSettings"],
+      ["llm", "MainLLMSettings"],
       ["worker", "WorkerLLMSettings"],
       ["decision", "DecisionLLMSettings"],
       ["chat", "ChatSettings"],
@@ -347,6 +351,8 @@ export function makeSettingsDoc(change?: (doc: SettingsDoc) => void): SettingsDo
     schema: structuredClone(settingsSchema),
     sections: { ...sectionTitles },
   };
+  // (the main model's own switch: the generated Settings type has no reads_images until api-types.ts is regenerated)
+  (doc.values.llm as JsonObject).reads_images = false;
   change?.(doc);
   return doc;
 }

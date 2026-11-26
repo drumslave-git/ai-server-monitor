@@ -46,7 +46,7 @@ def test_sampling_defaults_to_auto_and_accepts_numbers() -> None:
 
 
 def test_schema_offers_number_or_auto() -> None:
-    props = settings_json_schema()["$defs"]["LLMSettings"]["properties"]
+    props = settings_json_schema()["$defs"]["MainLLMSettings"]["properties"]
     for name in ("temperature", "top_p", "top_k"):
         kinds = props[name]["anyOf"]
         assert {"const": "auto", "type": "string"} in kinds

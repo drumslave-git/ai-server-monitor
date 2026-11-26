@@ -23,6 +23,7 @@ from .automation import EMERGENCY_KEY, AutomationState, EmergencyState
 from .automation import KV_KEY as AUTOMATION_KEY
 from .benchmarks.lock import BenchmarkLock
 from .chat import ChatEngine
+from .chat.attachments import remove_orphans
 from .chat.audit import audit_hook
 from .config import Bootstrap, Settings
 from .db import Database
@@ -212,7 +213,7 @@ class AppContext:
         self.jobs.apply_settings(s)
         self.schedule.add_housekeeping(
             "prune",
-            lambda: self.db.prune(s.storage.retention),
+            lambda: self._prune(s.storage.retention),
             s.storage.prune_interval,
             initial_delay=timedelta(seconds=30),
         )
@@ -241,6 +242,16 @@ class AppContext:
         if tg.enabled and tg.token.get_secret_value():
             self.telegram = TelegramBot(self, tg, transport=self._telegram_transport)
             await self.telegram.start()
+
+    async def _prune(self, retention: timedelta) -> dict[str, int]:
+        """Retention: old rows, then the attachment folders of chats that are gone."""
+        deleted = await self.db.prune(retention)
+        rows = await self.db.fetchall("SELECT id FROM chat_sessions")
+        live = {r["id"] for r in rows}
+        removed = await asyncio.to_thread(remove_orphans, self.bootstrap.data_dir, live)
+        if removed:
+            log.info("removed the attachments of %d chats that are gone", removed)
+        return deleted
 
     async def jobs_changed(self) -> None:
         """A job was created, changed or deleted: bring the schedule in line."""

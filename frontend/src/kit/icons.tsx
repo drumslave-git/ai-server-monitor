@@ -4,6 +4,7 @@ import {
   Add,
   ArrowDown,
   ArrowUp,
+  Attachment,
   Bot,
   Calendar,
   Catalog,
@@ -20,6 +21,7 @@ import {
   Dashboard,
   DataBase,
   DecisionTree,
+  Document,
   DocumentAdd,
   Download,
   Edit,
@@ -27,6 +29,7 @@ import {
   Filter,
   FolderMoveTo,
   Hourglass,
+  Image as ImageGlyph,
   MachineLearningModel,
   Maximize,
   Minimize,
@@ -96,6 +99,9 @@ export const GLYPHS = {
   approve: Checkmark,
   moveUp: ArrowUp,
   moveDown: ArrowDown,
+  attach: Attachment,
+  file: Document,
+  picture: ImageGlyph,
 };
 
 export type IconName = keyof typeof GLYPHS;

@@ -73,6 +73,11 @@ class FakeTelegram:
         """sendMessage with entities answers 400, as Telegram does for entities it cannot use."""
         self.refuse_sends = ""
         """When set, sendMessage answers 403 with this description (the bot was blocked, say)."""
+        self.files: dict[str, bytes] = {}
+        """Files the bot can download, by the `file_id` of a document or photo."""
+        self.refuse_files = ""
+        """When set, getFile answers 400 with this description (Telegram's 20 MB limit says
+        "file is too big")."""
         self._updates: list[dict[str, Any]] = []
         self._update_id = 100
         self._message_id = 1000
@@ -83,6 +88,9 @@ class FakeTelegram:
 
     async def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
+        download = f"{self.prefix}/file/bot{TOKEN}/"
+        if path.startswith(download):  # the bytes of a file getFile pointed to
+            return httpx.Response(200, content=self.files[path[len(download) :]])
         if not path.startswith(f"{self.prefix}/bot{TOKEN}/"):
             self.bad_paths.append(path)
         method = path.rsplit("/", 1)[1]
@@ -102,6 +110,16 @@ class FakeTelegram:
         if method == "getMe":
             user = {"id": 1, "is_bot": True, "first_name": "ASM", "username": "my_asm_bot"}
             return httpx.Response(200, json={"ok": True, "result": user})
+        if method == "getFile":
+            if self.refuse_files:
+                refused = {"ok": False, "error_code": 400, "description": self.refuse_files}
+                return httpx.Response(400, json=refused)
+            file_id = body["file_id"]
+            size = len(self.files[file_id])
+            result = {"file_id": file_id, "file_unique_id": "u", "file_size": size}
+            return httpx.Response(
+                200, json={"ok": True, "result": {**result, "file_path": file_id}}
+            )
         if method == "sendMessage" and self.refuse_entities and "entities" in body:
             refused = {
                 "ok": False,
@@ -150,16 +168,37 @@ def wait_for(condition: Callable[[], Any], timeout: float = 8.0) -> Any:
     raise AssertionError("timed out waiting for the bot")
 
 
+def not_ollama(llm: FakeLLM) -> Callable[[httpx.Request], httpx.Response]:
+    """The model server: the scripted chat replies; Ollama's `/api/show` is not there."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/show":
+            return httpx.Response(404, json={"error": "not found"})
+        return llm.handler(request)
+
+    return handler
+
+
 def make_app(
     bootstrap: Bootstrap,
     tg: FakeTelegram,
     *,
     telegram: dict[str, Any] | None = None,
     llm: FakeLLM | None = None,
+    reads_images: bool = False,
 ) -> Any:
     settings = Settings.model_validate(
         {
-            "llm": ({"base_url": LLM_URL, "model": "fake", "max_retries": 0} if llm else {}),
+            "llm": (
+                {
+                    "base_url": LLM_URL,
+                    "model": "fake",
+                    "max_retries": 0,
+                    "reads_images": reads_images,
+                }
+                if llm
+                else {}
+            ),
             "outputs": {
                 "telegram": {
                     "enabled": True,
@@ -172,7 +211,7 @@ def make_app(
     )
     return create_app(
         bootstrap,
-        llm_transport=httpx.MockTransport(llm.handler) if llm else None,
+        llm_transport=httpx.MockTransport(not_ollama(llm)) if llm else None,
         seed_settings=settings,
         telegram_transport=httpx.MockTransport(tg.handler),
     )
@@ -211,6 +250,29 @@ def message(text: str, chat: int = CHAT, chat_type: str = "private") -> dict[str
     }
     if text.startswith("/"):
         msg["entities"] = [{"type": "bot_command", "offset": 0, "length": len(text.split()[0])}]
+    return {"message": msg}
+
+
+def document(
+    name: str, caption: str = "", file_id: str = "doc1", chat: int = CHAT
+) -> dict[str, Any]:
+    msg = message(caption, chat)["message"]
+    msg.pop("text")
+    msg["document"] = {"file_id": file_id, "file_unique_id": "u", "file_name": name}
+    if caption:
+        msg["caption"] = caption
+    return {"message": msg}
+
+
+def photo(caption: str = "", chat: int = CHAT) -> dict[str, Any]:
+    msg = message(caption, chat)["message"]
+    msg.pop("text")
+    sizes = ("small", "large")  # Telegram sends several sizes, the largest last
+    msg["photo"] = [
+        {"file_id": f"photo-{n}", "file_unique_id": n, "width": 10, "height": 10} for n in sizes
+    ]
+    if caption:
+        msg["caption"] = caption
     return {"message": msg}
 
 
@@ -906,6 +968,76 @@ def test_free_text_goes_to_the_chat_engine_one_session_per_telegram_chat(
         assert replay[:2] == ["how is the server?", "The server is **fine**."]
         first = tg.of("sendMessage")[0]
         assert marked(first, "bold") == ["fine"] and "parse_mode" not in first
+
+
+def png_bytes() -> bytes:
+    import io
+
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", (4, 4), "red").save(out, "PNG")
+    return out.getvalue()
+
+
+def test_a_document_is_an_attachment_and_its_caption_the_message(bootstrap: Bootstrap) -> None:
+    tg = FakeTelegram()
+    tg.files["doc1"] = b"disk is 88% full\n"
+    llm = FakeLLM(say("It is nearly full."))
+    app = make_app(bootstrap, tg, llm=llm)
+    with running(app, tg) as client:
+        assert ask(client, tg, document("df.txt", "what does it say?"), 1) == ["It is nearly full."]
+        content = llm.requests[0]["messages"][-1]["content"]
+        assert content == (
+            "what does it say?\n\nAttached file df.txt (17 bytes, 1 lines):\n"
+            "```\ndisk is 88% full\n```"
+        )
+        [session] = client.get("/api/chat/sessions").json()["items"]
+        stored = client.get(f"/api/chat/sessions/{session['id']}").json()["messages"][0]
+        assert stored["content"] == "what does it say?"
+        assert stored["meta"]["attachments"][0]["name"] == "df.txt"
+        assert session["channel"] == "telegram"
+
+
+def test_a_photo_is_taken_in_its_largest_size(bootstrap: Bootstrap) -> None:
+    tg = FakeTelegram()
+    tg.files["photo-large"] = png_bytes()
+    llm = FakeLLM(say("A red square."))
+    app = make_app(bootstrap, tg, llm=llm, reads_images=True)
+    with running(app, tg) as client:
+        assert ask(client, tg, photo(), 1) == ["A red square."]
+        [part_text, part_image] = llm.requests[0]["messages"][-1]["content"]
+        assert part_text["text"].startswith("Attached image photo.jpg (image/png,")
+        assert part_image["image_url"]["url"].startswith("data:image/png;base64,")
+
+
+def test_a_refused_attachment_is_a_reply_with_the_reason_and_no_turn(
+    bootstrap: Bootstrap,
+) -> None:
+    tg = FakeTelegram()
+    tg.files["doc1"] = b"\xff\xfe\x00\x80"
+    llm = FakeLLM(say("never asked"))
+    app = make_app(bootstrap, tg, llm=llm)
+    with running(app, tg) as client:
+        [reply] = ask(client, tg, document("blob.bin"), 1)
+        assert "blob.bin" in reply and "neither text" in reply
+        assert llm.requests == [] and client.get("/api/chat/sessions").json()["total"] == 0
+        tg.files["photo-large"] = png_bytes()  # an image while the model is not said to read them
+        assert "cannot read images" in ask(client, tg, photo(), 2)[1]
+
+
+def test_a_file_telegram_will_not_hand_over_gets_telegrams_own_words(
+    bootstrap: Bootstrap,
+) -> None:
+    tg = FakeTelegram()
+    tg.files["doc1"] = b"x"
+    tg.refuse_files = "Bad Request: file is too big"
+    llm = FakeLLM(say("never asked"))
+    app = make_app(bootstrap, tg, llm=llm)
+    with running(app, tg) as client:
+        [reply] = ask(client, tg, document("huge.log"), 1)
+        assert "huge.log" in reply and "too big" in reply.lower()
+        assert llm.requests == []
 
 
 def test_a_message_telegram_refuses_is_sent_again_as_plain_text_and_logged(

@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import re
 from collections.abc import AsyncIterator
 from typing import Annotated, Any
+from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..context import AppContext
 from ..outputs.sse import SSE_HEADERS
-from . import audit
+from . import attachments, audit
 from . import explain as explaining
 from .cards import Answer
 from .engine import MAX_MESSAGE, CardClosed
@@ -160,6 +163,81 @@ async def chat(body: ChatRequest, request: Request) -> StreamingResponse:
 
 
 @router.post(
+    "/api/chat/upload",
+    response_class=StreamingResponse,
+    responses={
+        200: {"content": {"text/event-stream": {}}, "description": "SSE stream"},
+        404: {"description": "No such session"},
+        409: {"description": "The LLM is not configured"},
+        422: {"description": "A file cannot be taken (the reason names it), or no files"},
+    },
+)
+async def chat_upload(
+    request: Request,
+    files: Annotated[list[UploadFile] | None, File()] = None,
+    message: Annotated[str, Form(max_length=MAX_MESSAGE)] = "",
+    session_id: Annotated[str | None, Form()] = None,
+) -> StreamingResponse:
+    """`POST /api/chat` with files (multipart/form-data: `message`, `session_id`, `files`). The
+    kind of each file is found from its content: an image (PNG, JPEG, WebP, GIF) or UTF-8 text.
+    Everything is checked before the stream starts (409 / 404 / 422 with `detail`); then the
+    reply is the same SSE stream as `/api/chat`, and the files are kept with the conversation
+    (`meta.attachments` of the question, `GET /api/chat/sessions/{id}/attachments/{id}`)."""
+    ctx = _ctx(request)
+    ctx.guard()
+    if not ctx.settings.llm.configured:
+        raise HTTPException(status_code=409, detail=attachments.NOT_CONFIGURED)
+    session_id = session_id or None
+    if session_id and not await ctx.chat.store.session_exists(session_id):
+        raise HTTPException(status_code=404, detail=f"no session {session_id}")
+    try:
+        checked = await attachments.check(
+            ctx, [(f.filename or "file", await f.read()) for f in files or []]
+        )
+    except attachments.Refused as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    async def frames() -> AsyncIterator[str]:
+        async for event in ctx.chat.run(message, session_id, uploads=checked):
+            yield _frame(event)
+
+    return StreamingResponse(frames(), media_type="text/event-stream", headers=SSE_HEADERS)
+
+
+@router.get("/api/chat/capabilities")
+async def chat_capabilities(request: Request) -> attachments.Capability:
+    """What the main model can take: `images` (reads images) and `reason` (where the answer comes
+    from: Ollama's own capabilities, the Reads images setting, or why it is not known). Asked
+    again on every call."""
+    return await attachments.image_capability(_ctx(request))
+
+
+@router.get(
+    "/api/chat/sessions/{session_id}/attachments/{attachment_id}",
+    response_class=Response,
+    responses={404: {"description": "No such attachment (or its file is gone)"}},
+)
+async def get_attachment(session_id: str, attachment_id: str, request: Request) -> Response:
+    """The stored file: an image with its type, text as `text/plain; charset=utf-8`."""
+    ctx = _ctx(request)
+    item = await ctx.chat.store.attachment(session_id, attachment_id)
+    path = attachments.stored_file(ctx.bootstrap.data_dir, session_id, item) if item else None
+    if item is None or path is None or not path.is_file():
+        raise HTTPException(status_code=404, detail="no such attachment")
+    media = item["mime"] if item["kind"] == "image" else "text/plain; charset=utf-8"
+    plain = re.sub(r'[^ -~]|["\\]', "_", item["name"])
+    name = quote(item["name"])
+    return Response(
+        path.read_bytes(),
+        media_type=media,
+        headers={
+            "Content-Disposition": f"inline; filename=\"{plain}\"; filename*=UTF-8''{name}",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.post(
     "/api/chat/explain",
     response_class=StreamingResponse,
     responses={
@@ -277,6 +355,9 @@ async def run_command(session_id: str, body: RunRequest, request: Request) -> St
 async def delete_session(session_id: str, request: Request) -> Response:
     if not await _ctx(request).chat.store.delete_session(session_id):
         raise HTTPException(status_code=404, detail=f"no session {session_id}")
+    await asyncio.to_thread(
+        attachments.remove_session, _ctx(request).bootstrap.data_dir, session_id
+    )
     return Response(status_code=204)
 
 

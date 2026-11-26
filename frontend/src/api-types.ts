@@ -194,6 +194,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/benchmarks/compare/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Compare
+         * @description The comparison of two or more runs as a file to save: the same data as the compare page
+         *     (409 if one of the runs is still going). PDF: without charts (the page sends those: POST).
+         */
+        get: operations["export_compare_api_benchmarks_compare_export_get"];
+        put?: never;
+        /**
+         * Export Compare Pdf
+         * @description The comparison as a PDF with the charts the page drew of the hardware readings of its
+         *     runs' models (409 if one of the runs is still going).
+         */
+        post: operations["export_compare_pdf_api_benchmarks_compare_export_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/benchmarks/models/{model_id}": {
         parameters: {
             query?: never;
@@ -272,6 +298,33 @@ export interface paths {
         post?: never;
         /** Delete Run */
         delete: operations["delete_run_api_benchmarks_runs__run_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/benchmarks/runs/{run_id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Run
+         * @description The run as a file to save, once it has finished or been stopped (409 while it runs).
+         *     JSON: everything stored (every scenario with its checks, rating and transcript, the hardware
+         *     readings). PDF: the tables of the run page, without its charts (the page sends those: POST).
+         */
+        get: operations["export_run_api_benchmarks_runs__run_id__export_get"];
+        put?: never;
+        /**
+         * Export Run Pdf
+         * @description The run as a PDF with the charts the page drew of its hardware readings (409 while it
+         *     runs). The same file as `GET .../export?format=pdf`, which has no charts.
+         */
+        post: operations["export_run_pdf_api_benchmarks_runs__run_id__export_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -371,6 +424,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Chat Capabilities
+         * @description What the main model can take: `images` (reads images) and `reason` (where the answer comes
+         *     from: Ollama's own capabilities, the Reads images setting, or why it is not known). Asked
+         *     again on every call.
+         */
+        get: operations["chat_capabilities_api_chat_capabilities_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/cards/{card_id}/answer": {
         parameters: {
             query?: never;
@@ -452,6 +527,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/sessions/{session_id}/attachments/{attachment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Attachment
+         * @description The stored file: an image with its type, text as `text/plain; charset=utf-8`.
+         */
+        get: operations["get_attachment_api_chat_sessions__session_id__attachments__attachment_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/sessions/{session_id}/run": {
         parameters: {
             query?: never;
@@ -471,6 +566,30 @@ export interface paths {
          *     `/api/chat` (session, tool_call, token, done | error).
          */
         post: operations["run_command_api_chat_sessions__session_id__run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Chat Upload
+         * @description `POST /api/chat` with files (multipart/form-data: `message`, `session_id`, `files`). The
+         *     kind of each file is found from its content: an image (PNG, JPEG, WebP, GIF) or UTF-8 text.
+         *     Everything is checked before the stream starts (409 / 404 / 422 with `detail`); then the
+         *     reply is the same SSE stream as `/api/chat`, and the files are kept with the conversation
+         *     (`meta.attachments` of the question, `GET /api/chat/sessions/{id}/attachments/{id}`).
+         */
+        post: operations["chat_upload_api_chat_upload_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1426,6 +1545,44 @@ export interface components {
              */
             pass_score: number;
         };
+        /** Body_chat_upload_api_chat_upload_post */
+        Body_chat_upload_api_chat_upload_post: {
+            /** Files */
+            files?: string[] | null;
+            /**
+             * Message
+             * @default
+             */
+            message: string;
+            /** Session Id */
+            session_id?: string | null;
+        };
+        /**
+         * CallImage
+         * @description An image of the call's messages (the log keeps only its hash) that is an attachment of
+         *     the chat the call belongs to.
+         */
+        CallImage: {
+            /** Attachment Id */
+            attachment_id: string;
+            /** Mime */
+            mime: string;
+            /** Name */
+            name: string;
+            /** Session Id */
+            session_id: string;
+            /** Sha256 */
+            sha256: string;
+            /** Size */
+            size: number;
+        };
+        /** Capability */
+        Capability: {
+            /** Images */
+            images: boolean;
+            /** Reason */
+            reason: string;
+        };
         /** CardAnswer */
         CardAnswer: {
             /** Answers */
@@ -1470,6 +1627,28 @@ export interface components {
             policy: "off" | "approve" | "auto";
             /** Reason */
             reason: string | null;
+        };
+        /**
+         * ChartImage
+         * @description One chart of the model page, drawn by the page.
+         */
+        ChartImage: {
+            /**
+             * Image
+             * Format: base64
+             * @description The picture: a PNG, base64 encoded.
+             */
+            image: string;
+            /**
+             * Level
+             * @description The thinking level it was drawn for (none: as configured).
+             */
+            level?: string | null;
+            /**
+             * Model Id
+             * @description The model of the run the chart is of.
+             */
+            model_id: number;
         };
         /**
          * ChatCard
@@ -2243,138 +2422,6 @@ export interface components {
             max_steps: number;
         };
         /**
-         * LLMSettings
-         * @description The big model: it answers chat questions and decides when to hand a sub-task to the
-         *     worker model. It must support native tool calling (OpenAI `tools`).
-         */
-        LLMSettings: {
-            /**
-             * Api Key
-             * Format: password
-             * @description API key, if the endpoint needs one.
-             * @default
-             */
-            api_key: string;
-            /**
-             * Base Url
-             * @description OpenAI-compatible API base URL, e.g. http://ollama:11434/v1, http://llama:8080/v1,
-             *     https://openrouter.ai/api/v1. Empty = LLM not configured.
-             * @default
-             */
-            base_url: string;
-            /**
-             * Context Size
-             * @description Context window in tokens (Ollama's num_ctx). Empty = the backend decides: runs are then
-             *     sized from the context it has loaded, or assume 200,000 tokens when it does not say. On
-             *     Ollama it is applied through a model variant named `<model>-asm` that the app creates when
-             *     you save and at start-up; on llama-server it is a launch parameter and cannot be applied
-             *     here (the real n_ctx is shown read-only).
-             */
-            context_size?: number | null;
-            /**
-             * Draft Tokens
-             * @description How many tokens the draft model proposes per step of speculative decoding (Ollama's
-             *     draft_num_predict). Empty = the backend decides. Ollama only: applied through the model
-             *     variant `<model>-asm` like the context size; on llama-server it is a launch parameter and
-             *     cannot be applied here.
-             */
-            draft_tokens?: number | null;
-            /**
-             * Extra Body
-             * @description Extra provider-specific request fields (JSON), passed through verbatim.
-             */
-            extra_body?: {
-                [key: string]: unknown;
-            };
-            /**
-             * Max Output Tokens
-             * @description Maximum tokens per answer, counting a thinking model's reasoning too. Too low and
-             *     a model that thinks long runs out before it writes the answer (shown as an error).
-             * @default 16384
-             */
-            max_output_tokens: number;
-            /**
-             * Max Retries
-             * @description How many times a failed model request is retried before giving up: no answer, a
-             *     timeout, a temporary error of the endpoint (HTTP 408, 409, 429, 5xx), or an answer that
-             *     breaks off part-way. A tool call the model asked for is never run again because of it. When
-             *     the chat's own answer breaks off after its first words are shown, the chat drops them and
-             *     the answer starts again.
-             * @default 2
-             */
-            max_retries: number;
-            /**
-             * Model
-             * @description Model name as the endpoint knows it, e.g. qwen2.5:14b or gpt-4o-mini.
-             * @default
-             */
-            model: string;
-            /**
-             * No Progress Minutes
-             * @description How long a run may stay silent - no text, no thinking, no tool call and no tool result -
-             *     before it is stopped, however far it has come (there is no step or time limit besides it, and
-             *     the Stop button). A model still reading a long prompt counts as silent, and so does a tool
-             *     that runs this long without a result.
-             * @default 10
-             */
-            no_progress_minutes: number;
-            /**
-             * Reasoning Effort
-             * @description How much a thinking model reasons before answering chat questions, sent as the API's
-             *     reasoning_effort (left out from then on if the endpoint rejects it). auto = not sent, the
-             *     model decides; none = no thinking (fast, shallower); low / medium / high = as the model
-             *     supports. Short helper calls (chat titles, tests) always ask for none.
-             * @default auto
-             * @enum {string}
-             */
-            reasoning_effort: "auto" | "none" | "low" | "medium" | "high";
-            /**
-             * Structured Output
-             * @description How the short helper calls get their structured answer: picking the MCP domains a chat
-             *     question needs, marking the commands of an answer read-only or write and sorting MCP tools
-             *     into domains (made by the decision model; by the worker model while none is set). json_schema
-             *     = the request carries the JSON schema (response_format) and the endpoint holds the model to
-             *     it; tool_call = the model is asked to call a final_result tool, which small models sometimes
-             *     skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test
-             *     connection button says so). Chat answers and job runs are not affected.
-             * @default json_schema
-             * @enum {string}
-             */
-            structured_output: "json_schema" | "tool_call";
-            /**
-             * Temperature
-             * @description Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent,
-             *     so the model's own default applies (for Ollama models it is shown above).
-             * @default auto
-             */
-            temperature: number | "auto";
-            /**
-             * Timeout
-             * Format: duration
-             * @description Per-request timeout. Local models on CPU can be slow.
-             * @default 3m
-             * @example 30s
-             * @example 5m
-             * @example 6h
-             * @example 30d
-             */
-            timeout: string;
-            /**
-             * Top K
-             * @description Only the this-many most likely words are considered at each step (0 = no limit). auto =
-             *     not sent, the model's own default applies. Not every endpoint honours it.
-             * @default auto
-             */
-            top_k: number | "auto";
-            /**
-             * Top P
-             * @description Nucleus sampling: only the most likely words that together cover this share of the
-             *     probability are considered. auto = not sent, the model's own default applies.
-             * @default auto
-             */
-            top_p: number | "auto";
-        };
-        /**
          * LevelHardware
          * @description What the host did while a level was played (readings every few seconds, all programs
          *     together); a reading the host could not give is None (no GPU, no power report).
@@ -2524,6 +2571,8 @@ export interface components {
             http_status?: number | null;
             /** Id */
             id: number;
+            /** Images */
+            images?: components["schemas"]["CallImage"][];
             /** Link Id */
             link_id?: string | null;
             /** Link Kind */
@@ -2761,6 +2810,145 @@ export interface components {
              * @default true
              */
             store_bodies: boolean;
+        };
+        /**
+         * MainLLMSettings
+         * @description The main model (the worker and decision models do not take images).
+         */
+        MainLLMSettings: {
+            /**
+             * Api Key
+             * Format: password
+             * @description API key, if the endpoint needs one.
+             * @default
+             */
+            api_key: string;
+            /**
+             * Base Url
+             * @description OpenAI-compatible API base URL, e.g. http://ollama:11434/v1, http://llama:8080/v1,
+             *     https://openrouter.ai/api/v1. Empty = LLM not configured.
+             * @default
+             */
+            base_url: string;
+            /**
+             * Context Size
+             * @description Context window in tokens (Ollama's num_ctx). Empty = the backend decides: runs are then
+             *     sized from the context it has loaded, or assume 200,000 tokens when it does not say. On
+             *     Ollama it is applied through a model variant named `<model>-asm` that the app creates when
+             *     you save and at start-up; on llama-server it is a launch parameter and cannot be applied
+             *     here (the real n_ctx is shown read-only).
+             */
+            context_size?: number | null;
+            /**
+             * Draft Tokens
+             * @description How many tokens the draft model proposes per step of speculative decoding (Ollama's
+             *     draft_num_predict). Empty = the backend decides. Ollama only: applied through the model
+             *     variant `<model>-asm` like the context size; on llama-server it is a launch parameter and
+             *     cannot be applied here.
+             */
+            draft_tokens?: number | null;
+            /**
+             * Extra Body
+             * @description Extra provider-specific request fields (JSON), passed through verbatim.
+             */
+            extra_body?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Max Output Tokens
+             * @description Maximum tokens per answer, counting a thinking model's reasoning too. Too low and
+             *     a model that thinks long runs out before it writes the answer (shown as an error).
+             * @default 16384
+             */
+            max_output_tokens: number;
+            /**
+             * Max Retries
+             * @description How many times a failed model request is retried before giving up: no answer, a
+             *     timeout, a temporary error of the endpoint (HTTP 408, 409, 429, 5xx), or an answer that
+             *     breaks off part-way. A tool call the model asked for is never run again because of it. When
+             *     the chat's own answer breaks off after its first words are shown, the chat drops them and
+             *     the answer starts again.
+             * @default 2
+             */
+            max_retries: number;
+            /**
+             * Model
+             * @description Model name as the endpoint knows it, e.g. qwen2.5:14b or gpt-4o-mini.
+             * @default
+             */
+            model: string;
+            /**
+             * No Progress Minutes
+             * @description How long a run may stay silent - no text, no thinking, no tool call and no tool result -
+             *     before it is stopped, however far it has come (there is no step or time limit besides it, and
+             *     the Stop button). A model still reading a long prompt counts as silent, and so does a tool
+             *     that runs this long without a result.
+             * @default 10
+             */
+            no_progress_minutes: number;
+            /**
+             * Reads Images
+             * @description Tick it if the model reads images (a vision model) and the server does not say so itself;
+             *     the chat then takes image attachments. Ollama says it itself (the model's capabilities), and
+             *     then this box is not used.
+             * @default false
+             */
+            reads_images: boolean;
+            /**
+             * Reasoning Effort
+             * @description How much a thinking model reasons before answering chat questions, sent as the API's
+             *     reasoning_effort (left out from then on if the endpoint rejects it). auto = not sent, the
+             *     model decides; none = no thinking (fast, shallower); low / medium / high = as the model
+             *     supports. Short helper calls (chat titles, tests) always ask for none.
+             * @default auto
+             * @enum {string}
+             */
+            reasoning_effort: "auto" | "none" | "low" | "medium" | "high";
+            /**
+             * Structured Output
+             * @description How the short helper calls get their structured answer: picking the MCP domains a chat
+             *     question needs, marking the commands of an answer read-only or write and sorting MCP tools
+             *     into domains (made by the decision model; by the worker model while none is set). json_schema
+             *     = the request carries the JSON schema (response_format) and the endpoint holds the model to
+             *     it; tool_call = the model is asked to call a final_result tool, which small models sometimes
+             *     skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test
+             *     connection button says so). Chat answers and job runs are not affected.
+             * @default json_schema
+             * @enum {string}
+             */
+            structured_output: "json_schema" | "tool_call";
+            /**
+             * Temperature
+             * @description Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent,
+             *     so the model's own default applies (for Ollama models it is shown above).
+             * @default auto
+             */
+            temperature: number | "auto";
+            /**
+             * Timeout
+             * Format: duration
+             * @description Per-request timeout. Local models on CPU can be slow.
+             * @default 3m
+             * @example 30s
+             * @example 5m
+             * @example 6h
+             * @example 30d
+             */
+            timeout: string;
+            /**
+             * Top K
+             * @description Only the this-many most likely words are considered at each step (0 = no limit). auto =
+             *     not sent, the model's own default applies. Not every endpoint honours it.
+             * @default auto
+             */
+            top_k: number | "auto";
+            /**
+             * Top P
+             * @description Nucleus sampling: only the most likely words that together cover this share of the
+             *     probability are considered. auto = not sent, the model's own default applies.
+             * @default auto
+             */
+            top_p: number | "auto";
         };
         /** McpDomain */
         McpDomain: {
@@ -3410,6 +3598,14 @@ export interface components {
              */
             value: number | null;
         };
+        /** SavedCharts */
+        SavedCharts: {
+            /**
+             * Charts
+             * @description The charts of the hardware readings, in the order the page shows them.
+             */
+            charts?: components["schemas"]["ChartImage"][];
+        };
         /** ScenarioResult */
         ScenarioResult: {
             /**
@@ -3564,6 +3760,7 @@ export interface components {
              *       "max_retries": 2,
              *       "model": "",
              *       "no_progress_minutes": 10,
+             *       "reads_images": false,
              *       "reasoning_effort": "auto",
              *       "structured_output": "json_schema",
              *       "temperature": "auto",
@@ -3572,7 +3769,7 @@ export interface components {
              *       "top_p": "auto"
              *     }
              */
-            llm: components["schemas"]["LLMSettings"];
+            llm: components["schemas"]["MainLLMSettings"];
             /**
              * @default {
              *       "keep_app_log": true,
@@ -4475,6 +4672,70 @@ export interface operations {
             };
         };
     };
+    export_compare_api_benchmarks_compare_export_get: {
+        parameters: {
+            query: {
+                ids: number[];
+                /** @description The file to save. */
+                format?: "json" | "pdf";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_compare_pdf_api_benchmarks_compare_export_post: {
+        parameters: {
+            query: {
+                ids: number[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SavedCharts"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_model_api_benchmarks_models__model_id__get: {
         parameters: {
             query?: never;
@@ -4650,6 +4911,71 @@ export interface operations {
             };
         };
     };
+    export_run_api_benchmarks_runs__run_id__export_get: {
+        parameters: {
+            query?: {
+                /** @description The file to save. */
+                format?: "json" | "pdf";
+            };
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_run_pdf_api_benchmarks_runs__run_id__export_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SavedCharts"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     stop_run_api_benchmarks_runs__run_id__stop_post: {
         parameters: {
             query?: never;
@@ -4762,6 +5088,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    chat_capabilities_api_chat_capabilities_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Capability"];
                 };
             };
         };
@@ -4952,6 +5298,43 @@ export interface operations {
             };
         };
     };
+    get_attachment_api_chat_sessions__session_id__attachments__attachment_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                attachment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such attachment (or its file is gone) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     run_command_api_chat_sessions__session_id__run_post: {
         parameters: {
             query?: never;
@@ -4991,6 +5374,51 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    chat_upload_api_chat_upload_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_chat_upload_api_chat_upload_post"];
+            };
+        };
+        responses: {
+            /** @description SSE stream */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
+                };
+            };
+            /** @description No such session */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The LLM is not configured */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A file cannot be taken (the reason names it), or no files */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

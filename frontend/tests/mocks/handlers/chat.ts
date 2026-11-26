@@ -1,5 +1,5 @@
 import { http, HttpResponse, type RequestHandler } from "msw";
-import { answerEvents, explainEvents, runEvents, sessionDocs, sessionList, sseResponse } from "../fixtures/chat";
+import { answerEvents, capabilitiesYes, explainEvents, pictureSvg, runEvents, sessionDocs, sessionList, sseResponse } from "../fixtures/chat";
 
 export const chatHandlers: RequestHandler[] = [
   http.get("/api/chat/sessions", () => HttpResponse.json(sessionList)),
@@ -8,8 +8,15 @@ export const chatHandlers: RequestHandler[] = [
     return doc ? HttpResponse.json(doc) : HttpResponse.json({ detail: "no such conversation" }, { status: 404 });
   }),
   http.delete("/api/chat/sessions/:id", () => new HttpResponse(null, { status: 204 })),
+  http.get("/api/chat/capabilities", () => HttpResponse.json(capabilitiesYes)),
+  http.get("/api/chat/sessions/:id/attachments/:attachment", ({ params }) =>
+    String(params.attachment) === "att-2" || String(params.attachment) === "att-3"
+      ? new HttpResponse("line one line two", { headers: { "Content-Type": "text/plain" } })
+      : new HttpResponse(pictureSvg(String(params.attachment)), { headers: { "Content-Type": "image/svg+xml" } }),
+  ),
   // The answers come as event streams.
   http.post("/api/chat", () => sseResponse(answerEvents())),
+  http.post("/api/chat/upload", () => sseResponse(answerEvents())),
   http.post("/api/chat/explain", async ({ request }) => {
     const body = (await request.json()) as { run_id: number; finding: number | null };
     const label = body.finding === null ? "Explain this run" : "Explain this finding";

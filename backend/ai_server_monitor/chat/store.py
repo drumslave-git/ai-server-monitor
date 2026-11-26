@@ -131,17 +131,41 @@ class ChatStore:
                 return message
         return None
 
-    async def history(self, session_id: str) -> list[dict[str, str]]:
+    async def history(self, session_id: str) -> list[dict[str, Any]]:
         """All user/assistant texts of the conversation as LLM messages (tool traffic of earlier
-        turns is kept in the database for display but not replayed to the model). What does not
-        fit the model's window is compacted by the run (`agent/compaction.py`)."""
+        turns is kept in the database for display but not replayed to the model). A user message
+        with attachments is kept even when its text is empty; its `meta` says what was attached
+        (the engine builds what the model reads from both). What does not fit the model's window
+        is compacted by the run (`agent/compaction.py`)."""
         rows = await self.db.fetchall(
-            "SELECT role, content FROM chat_messages WHERE session_id = ? "
-            "AND role IN ('user', 'assistant') AND content IS NOT NULL AND content != '' "
-            "ORDER BY id",
+            "SELECT role, content, meta FROM chat_messages WHERE session_id = ? "
+            "AND role IN ('user', 'assistant') AND ((content IS NOT NULL AND content != '') "
+            "OR (role = 'user' AND json_valid(meta) "
+            "AND json_type(meta, '$.attachments') = 'array')) ORDER BY id",
             (session_id,),
         )
-        return [{"role": r["role"], "content": r["content"]} for r in rows]
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            item: dict[str, Any] = {"role": r["role"], "content": r["content"] or ""}
+            if r["role"] == "user" and r["meta"]:
+                meta = json.loads(r["meta"])
+                if meta.get("attachments"):
+                    item["meta"] = {"attachments": meta["attachments"]}
+            out.append(item)
+        return out
+
+    async def attachment(self, session_id: str, attachment_id: str) -> dict[str, Any] | None:
+        """The `meta.attachments` entry of this conversation with that id."""
+        rows = await self.db.fetchall(
+            "SELECT meta FROM chat_messages WHERE session_id = ? AND role = 'user' "
+            "AND json_valid(meta) AND json_type(meta, '$.attachments') = 'array'",
+            (session_id,),
+        )
+        for row in rows:
+            for item in json.loads(row["meta"])["attachments"]:
+                if item.get("id") == attachment_id:
+                    return item
+        return None
 
     async def loaded_domains(self, session_id: str) -> list[str]:
         """The MCP domains the model loaded (`load_capability`) in earlier turns of this

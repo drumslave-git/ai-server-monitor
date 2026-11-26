@@ -1,5 +1,7 @@
 // Shapes of /api/logs/*. Phase 2 replaces these with the generated api-types.ts.
 
+import type { CallImage } from "../../chat/attachments";
+
 export type CallStatus = "ok" | "error" | "cancelled";
 
 export type LlmCallSummary = {
@@ -47,9 +49,12 @@ export type LlmCallList = {
   complete: boolean;
 };
 
+/** A part of a message with parts: text, or an image (`url` is "sha256:<hex>": the bytes are never stored). */
+export type MessagePart = { type: string; text?: string; image_url?: { url: string } };
+
 export type ChatMessage = {
   role: "system" | "user" | "assistant" | "tool" | string;
-  content?: string | { type: string; text?: string }[] | null;
+  content?: string | MessagePart[] | null;
   tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[];
   tool_call_id?: string;
   name?: string;
@@ -66,6 +71,8 @@ export type LlmCall = LlmCallSummary & {
   content: string | null;
   reasoning: string | null;
   tool_calls: ResponseToolCall[] | null;
+  /** The images of the messages that still match a stored attachment. */
+  images?: CallImage[];
 };
 
 export type TimelineEntry = {

@@ -690,7 +690,7 @@ dialog.fd-dialog-wide { width: min(560px, calc(100vw - 32px)); }
 
 /* Panes: a narrow side pane (a list) beside the lead one (what is open in it) */
 .fd-panes { min-width: 0; display: flex; gap: var(--space-4); }
-.fd-pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); }
+.fd-pane { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); }
 .fd-pane:not(.fd-pane-side) { flex: 1 1 0; }
 .fd-pane-side { flex: 0 0 var(--pane-side); }
 .fd-pane-side-wide { flex-basis: var(--pane-side-wide); }
@@ -804,6 +804,8 @@ dialog.fd-dialog-wide { width: min(560px, calc(100vw - 32px)); }
 .fd-composer { min-width: 0; }
 .fd-composer-box { position: relative; display: flex; flex-direction: column; border: 1px solid var(--line-strong); background: var(--bg); }
 .fd-composer-box:has(.fd-composer-text:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.fd-composer-above { flex: none; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) var(--space-2) 0; }
+.fd-composer-scrolls .fd-composer-above, .fd-composer-expanded .fd-composer-above { padding-right: calc(var(--control) + var(--space-1)); }
 .fd-composer-text { display: block; width: 100%; min-width: 0; min-height: calc(1lh + 2 * var(--space-3)); max-height: calc(12lh + 2 * var(--space-3)); padding: var(--space-3); border: 0; background: transparent; color: var(--text); font: 400 0.9286rem/1.5 var(--font-mono); resize: none; field-sizing: content; }
 .fd-composer-text::placeholder { color: var(--dim); opacity: 1; }
 .fd .fd-composer-text:focus-visible { outline: 0; }
@@ -917,3 +919,25 @@ dialog.fd-dialog-wide { width: min(560px, calc(100vw - 32px)); }
   .fd-table-wrap-sticky thead th { animation: fd-rows-gone linear forwards; animation-timeline: --fd-rows; animation-range: cover calc(100% - 1lh - 20px) cover 100%; }
 }
 @keyframes fd-rows-gone { from, to { visibility: hidden; } }
+
+/* Attachments: a chip (picture or file icon, name, detail, remove), an image shown as itself, the row they stand in,
+   and the overlay a pane shows while files are dragged over it. */
+.fd-attach-row { min-width: 0; display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2); }
+.fd-attach { min-width: 0; max-width: 100%; display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-1); border: 1px solid var(--line-strong); background: var(--panel); }
+.fd-attach-error { border-color: var(--crit); }
+.fd-attach-error .fd-attach-meta { color: var(--crit-text); }
+.fd-attach-main { min-width: 0; display: flex; align-items: center; gap: var(--space-2); padding-inline: var(--space-1); color: inherit; text-decoration: none; }
+a.fd-attach-main:hover .fd-attach-name { text-decoration: underline; }
+.fd-attach-thumb, .fd-attach-glyph { flex: none; width: 2rem; height: 2rem; }
+.fd-attach-thumb { object-fit: cover; border: 1px solid var(--line); }
+.fd-attach-glyph { display: grid; place-items: center; color: var(--dim); }
+.fd-attach-text { min-width: 0; display: flex; flex-direction: column; }
+.fd-attach-name { max-width: 14rem; font: 500 0.8571rem/1.4 var(--font-mono); }
+.fd-attach-meta { font: 400 0.7857rem/1.4 var(--font-mono); color: var(--dim); overflow-wrap: anywhere; }
+.fd-attach-image { min-width: 0; max-width: min(18rem, 100%); display: flex; flex-direction: column; gap: var(--space-1); color: inherit; text-decoration: none; }
+.fd-attach-image img { display: block; max-width: 100%; max-height: 12rem; object-fit: contain; align-self: flex-start; border: 1px solid var(--line-strong); background: var(--panel); }
+.fd-attach-cap { min-width: 0; display: flex; align-items: baseline; gap: var(--space-2); }
+.fd-attach-cap .fd-attach-name { flex: 0 1 auto; min-width: 0; }
+.fd-attach-cap .fd-attach-meta { flex: none; white-space: nowrap; }
+.fd-drop { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; padding: var(--space-4); border: 2px dashed var(--focus); background: var(--backdrop); pointer-events: none; }
+.fd-drop-label { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-5); border: 1px solid var(--line-strong); background: var(--panel); color: var(--text); font: 500 1rem/1.4 var(--font-mono); }

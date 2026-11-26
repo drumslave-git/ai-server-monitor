@@ -67,6 +67,7 @@ from pydantic_ai.messages import (
     ThinkingPart,
     ThinkingPartDelta,
     ToolReturnPart,
+    UserContent,
     UserPromptPart,
 )
 from pydantic_ai.models import Model
@@ -311,8 +312,9 @@ class _ToolOutcome:
     text: str
 
 
-def history_messages(history: Sequence[dict[str, str]]) -> list[ModelMessage]:
-    """Earlier user/assistant texts of a conversation as Pydantic AI messages."""
+def history_messages(history: Sequence[dict[str, Any]]) -> list[ModelMessage]:
+    """Earlier user/assistant texts of a conversation as Pydantic AI messages (a user's content
+    may already be a list of parts: text and images, see `chat/attachments.model_content`)."""
     out: list[ModelMessage] = []
     for item in history:
         if item.get("role") == "user":
@@ -465,7 +467,7 @@ class _Run:
 
     async def pump(
         self,
-        prompt: str | None,
+        prompt: str | Sequence[UserContent] | None,
         history: list[ModelMessage] | None,
         deferred: DeferredToolResults | None = None,
     ) -> None:
@@ -626,7 +628,7 @@ class _Run:
 
 async def run_agent(
     cfg: AgentConfig,
-    prompt: str | None,
+    prompt: str | Sequence[UserContent] | None,
     *,
     history: list[ModelMessage] | None = None,
     deferred: DeferredToolResults | None = None,

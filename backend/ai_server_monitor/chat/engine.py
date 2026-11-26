@@ -58,6 +58,7 @@ from ..memory.store import Writer
 from ..memory.tools import WRITER_NOTE, memory_tools, titles_section
 from ..tracing import trace_scope
 from ..tracing.parse import empty_answer_message
+from . import attachments
 from .audit import record_call
 from .cards import Answer, Cards, Question, ask_tool, check_answers, format_answers, questions_of
 from .explain import Explain, host_zone
@@ -118,6 +119,7 @@ class ChatEngine:
         user_meta: dict[str, Any] | None = None,
         limit: int | None = MAX_MESSAGE,
         require_look: bool = False,
+        uploads: attachments.Checked | None = None,
     ) -> AsyncIterator[Event]:
         """Answer `message` in a new or existing session. Yields events until `done`/`error`.
 
@@ -125,7 +127,9 @@ class ChatEngine:
         `channel` is stored with a new session (web | telegram). A new session given a `title`
         keeps it (no LLM title). `user_meta` is stored with the question; `limit` cuts it
         (None: a message the app composed, e.g. an explain request, is kept whole).
-        `require_look`: the answer must follow a look at the host (see `LookFirst`)."""
+        `require_look`: the answer must follow a look at the host (see `LookFirst`).
+        `uploads`: the files attached to the message, already checked (`attachments.check`); they
+        are stored with the session and shown to the model (`attachments.model_content`)."""
         try:
             self.app.guard()
         except REFUSED as exc:
@@ -142,7 +146,16 @@ class ChatEngine:
         async def turn() -> None:
             try:
                 await self._turn(
-                    put, message, session_id, channel, source, title, user_meta, limit, require_look
+                    put,
+                    message,
+                    session_id,
+                    channel,
+                    source,
+                    title,
+                    user_meta,
+                    limit,
+                    require_look,
+                    uploads,
                 )
             finally:
                 await queue.put(None)
@@ -175,11 +188,13 @@ class ChatEngine:
         user_meta: dict[str, Any] | None,
         limit: int | None,
         require_look: bool,
+        uploads: attachments.Checked | None = None,
     ) -> None:
         message = message.strip()[:limit] if limit else message.strip()
+        names = ", ".join(u.name for u in uploads.files) if uploads else ""
         is_new = session_id is None and title is None
         if session_id is None:
-            session_id = await self.store.create_session(title or message, channel)
+            session_id = await self.store.create_session(title or message or names, channel)
         elif not await self.store.session_exists(session_id):
             await put({"type": "error", "message": f"unknown session {session_id}"})
             return
@@ -189,13 +204,13 @@ class ChatEngine:
         async with lock:
             try:
                 async for event in self._answer(
-                    session_id, message, source, user_meta, require_look
+                    session_id, message, source, user_meta, require_look, uploads
                 ):
                     if event["type"] == "done" and is_new:
                         # Started before `done` goes out, so the model works while the client
                         # reads the answer; nothing below waits for it.
                         title_task = self._start_title(
-                            session_id, message, event["text"], event.get("trace_turn")
+                            session_id, message or names, event["text"], event.get("trace_turn")
                         )
                     await put(event)
             except _MODEL_ERRORS as exc:
@@ -442,9 +457,18 @@ class ChatEngine:
         source: str | None,
         user_meta: dict[str, Any] | None = None,
         require_look: bool = False,
+        uploads: attachments.Checked | None = None,
     ) -> AsyncIterator[Event]:
         app = self.app
+        data_dir = app.bootstrap.data_dir
         history = await self.store.history(session_id)
+        prompt: str | list[Any] = message
+        asked = message
+        if uploads:
+            metas = await attachments.save(app, session_id, uploads)
+            user_meta = {**(user_meta or {}), "attachments": metas}
+            asked = message or attachments.title_of(metas)
+            prompt = await attachments.model_content(message, user_meta, data_dir, session_id)
         await self.store.add_message(session_id, "user", message, meta=user_meta)
         if not app.models.configured("main"):
             yield {"type": "error", "message": "The LLM is not configured (Settings → Main model)."}
@@ -456,7 +480,7 @@ class ChatEngine:
                 source,
                 trace_turn,
                 stack,
-                request=message,
+                request=asked,
                 keep=await self.store.loaded_domains(session_id),
                 require_look=require_look,
             )
@@ -466,11 +490,25 @@ class ChatEngine:
                 cfg,
                 kinds,
                 trace_turn,
-                message,
-                history_messages(history),
+                prompt,
+                history_messages(await self._replay(history, session_id)),
                 turn=turn,
             ):
                 yield event
+
+    async def _replay(self, history: list[dict[str, Any]], session_id: str) -> list[dict[str, Any]]:
+        """The stored history as the model reads it: a user message with attachments gets them
+        (text in a fence, a path, the image) after the owner's own words."""
+        data_dir = self.app.bootstrap.data_dir
+        out = []
+        for item in history:
+            if item["role"] == "user" and item.get("meta", {}).get("attachments"):
+                content = await attachments.model_content(
+                    item["content"], item["meta"], data_dir, session_id
+                )
+                item = {**item, "content": content}
+            out.append(item)
+        return out
 
     async def _config(
         self,
@@ -573,7 +611,7 @@ class ChatEngine:
         cfg: AgentConfig,
         kinds: Callable[[str], str],
         trace_turn: str,
-        prompt: str | None,
+        prompt: str | list[Any] | None,
         history: list[Any],
         deferred: Any = None,
         meta_extra: dict[str, Any] | None = None,
