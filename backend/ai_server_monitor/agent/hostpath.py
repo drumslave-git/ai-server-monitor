@@ -5,7 +5,7 @@ app runs as root in a container, so a file the app stores under its data directo
 bind mount) has another path there. It is found from `/proc/self/mountinfo` (see proc(5)): the
 mount that holds the file, its device and the part of that device it shows, and the mount of the
 same device under the host root that shows the file too. Every answer is checked: the file
-and the host root's path to it must be the same inode, else there is no path (a named volume, a
+and the host root's path to it must be the same inode, else there is no path (a
 tmpfs, a data directory the host root does not show).
 """
 

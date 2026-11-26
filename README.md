@@ -408,9 +408,11 @@ Anything else is refused with the reason, before the model is asked. PDFs are no
   model as images; if it cannot read them, the chat says so before sending. For Ollama the model
   itself says so (`/api/show`); for other servers tick **Reads images** in Settings, Main model.
   Ollama's `/v1` takes PNG, JPEG and WebP only, so a GIF is answered with Ollama's own error.
-- **Long text needs the data folder as a bind mount the shell can see** (`./data:/data` and
-  `/:/host:ro` in the compose file; a named volume is not visible there). If the shell cannot
-  see the stored files, a text too long for the message is refused with that reason.
+- **Long text needs a data folder the shell can see.** The shell works in the host root
+  (`/:/host:ro` in the compose file), so the data folder must be on a disk that shows there: the
+  compose file's `./data:/data` is, and so is a named volume (Docker keeps it on the host's disk);
+  a tmpfs is not. If the shell cannot see the stored files, a text too long for the message is
+  refused with that reason.
 - **Reverse proxy:** the upload is one request with the files in it, and the app sets no size
   limit of its own. A proxy may: nginx refuses bodies over 1 MB by default
   (`client_max_body_size`), so raise it there.
@@ -1139,6 +1141,28 @@ Benchmarks grow up: thinking levels, attempts, hardware readings, a compare view
 - **Image:** the backend source is mounted for the pip install instead of copied, and matplotlib is gone, so the
   image went from 849 MB to 643 MB. The Verdict table no longer squeezes the status letter by letter, and
   scenario names wrap instead of being cut.
+
+### 0.15.0
+
+Files in the chat: text and images, in the web chat and in Telegram (see [Chat attachments](#chat-attachments)).
+
+- **Attach in the web chat** with the paperclip, by dropping files on the conversation or by pasting. The files
+  wait as chips above the message (an image with its thumbnail) and can be removed before sending. In
+  **Telegram**, send a document or a photo; the caption is your message.
+- **Text and images only**, decided by the content: text in UTF-8 (SVG included) and PNG, JPEG, WebP or GIF.
+  Anything else is refused with the reason before the model is asked.
+- **Text is never cut.** Text that fits one tool result's share of the context window goes into the message
+  whole; longer text is stored and the model is given the path its shell sees, to read with `tail`, `grep`,
+  `wc` or `sed -n`.
+- **Images go to the main model**, and only when it reads them. Ollama says so itself; for other servers tick
+  the new **Reads images** in Settings → Main model. When it does not, the image chip turns red, the reason
+  shows under it and send is off; nothing is dropped without a word.
+- **After a reload** the thread shows the attachments and later turns send them again. The files live under
+  `<data dir>/attachments/` and are deleted with their chat and by the retention prune.
+- **Logs:** an LLM call stores image data as its `sha256` instead of the bytes, and the call shows the images
+  that are still stored.
+- New packages: `python-multipart` and `pillow` (backend), `react-dropzone` (frontend). The settings schema
+  names the main model's section `MainLLMSettings`.
 
 ## Troubleshooting
 
