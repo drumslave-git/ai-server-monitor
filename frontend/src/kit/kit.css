@@ -618,7 +618,7 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
    two background layers that stay with the box and two that move with the content and cover them at the ends). */
 .fd-panel > .fd-table-wrap:not(.fd-table-wrap-sticky) {
   --fd-cover: var(--panel);
-  --fd-edge: color-mix(in srgb, var(--text) 22%, transparent);
+  --fd-edge: var(--scroll-edge);
   background:
     linear-gradient(to right, var(--fd-cover) 30%, transparent) left center / 32px 100% no-repeat local,
     linear-gradient(to left, var(--fd-cover) 30%, transparent) right center / 32px 100% no-repeat local,
@@ -712,7 +712,13 @@ dialog.fd-dialog-wide { width: min(560px, calc(100vw - 32px)); }
      padding 12 px, the gap in a gauge 4 px) */
   .fd-rail { --control: 36px; flex-grow: 0; overflow-y: auto; gap: var(--space-4); padding-block: var(--space-3); }
   /* in a window too short even for that, the list of pages scrolls inside the rail and the gauges and the automation box below it stay in view (the rail itself scrolls only when even those do not fit) */
-  .fd-rail .fd-nav { flex: 1 1 auto; min-height: calc(3 * var(--control)); overflow-y: auto; }
+  .fd-rail .fd-nav { flex: 1 1 auto; min-height: calc(3 * var(--control)); overflow-y: auto;
+    /* a soft edge at the top or foot of the list where there is more of it (the scroll shadows of the tables, turned upright) */
+    background:
+      linear-gradient(var(--bg) 30%, transparent) top / 100% 32px no-repeat local,
+      linear-gradient(to top, var(--bg) 30%, transparent) bottom / 100% 32px no-repeat local,
+      linear-gradient(var(--scroll-edge), transparent) top / 100% 14px no-repeat scroll,
+      linear-gradient(to top, var(--scroll-edge), transparent) bottom / 100% 14px no-repeat scroll; }
   .fd-rail .fd-gauges, .fd-rail .fd-auto { flex: none; }
   .fd-rail .fd-gauges { gap: var(--space-2); }
   .fd-rail .fd-gauge { gap: var(--space-1); }

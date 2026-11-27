@@ -85,3 +85,53 @@ test("at 1280x440 the rail itself scrolls, to the automation controls at its foo
   }
   await shot(page, "1280x440-end", info.project.name);
 });
+
+/** The strips (6 px high, at the right end of the list, where no label stands; the test opens a page whose item is in none of them) at the top and at the foot of the list. */
+async function edges(page: Page) {
+  const box = (await page.locator("aside.fd-rail nav.fd-nav").boundingBox())!;
+  const strip = (y: number) => page.screenshot({ clip: { x: box.x + box.width - 14, y, width: 10, height: 6 } }).then((b) => b.toString("base64"));
+  return { top: await strip(box.y + 1), foot: await strip(box.y + box.height - 7) };
+}
+
+for (const [hash, name] of [["#/logs/llm", "logs"], ["#/settings", "settings"]] as const) {
+  test(`at 1280x800 the active page (${name}) is in view inside the list, and the rail and the page stay where they are`, async ({ page }, info) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`/${hash}`);
+    await expect(page.locator("aside.fd-rail nav.fd-nav a[aria-current='page']")).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const m = await page.evaluate(() => {
+      const nav = document.querySelector<HTMLElement>("aside.fd-rail nav.fd-nav")!;
+      const cur = nav.querySelector("a[aria-current='page']")!.getBoundingClientRect();
+      const n = nav.getBoundingClientRect();
+      return { top: cur.top - n.top, bottom: n.bottom - cur.bottom, navScrolls: nav.scrollHeight - nav.clientHeight, rail: document.querySelector("aside.fd-rail")!.scrollTop, page: window.scrollY };
+    });
+    expect(m.navScrolls, "the whole list fits: nothing to test").toBeGreaterThan(0);
+    expect(m.top, "the active page starts above the list").toBeGreaterThanOrEqual(-1);
+    expect(m.bottom, "the active page ends below the list").toBeGreaterThanOrEqual(-1);
+    expect(m.rail, "the rail moved").toBe(0);
+    expect(m.page, "the page moved").toBe(0);
+    await shot(page, `1280x800-${name}`, info.project.name);
+  });
+}
+
+test("at 1280x800 a soft edge shows at the side of the list that has more, and not at its ends", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/#/chat");
+  await expect(page.locator("aside.fd-rail nav.fd-nav a[aria-current='page']")).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const nav = page.locator("aside.fd-rail nav.fd-nav");
+  const image = await nav.evaluate((el) => getComputedStyle(el).backgroundImage);
+  expect(image.match(/linear-gradient/g)).toHaveLength(4);
+  const to = (y: number | "end" | "mid") => nav.evaluate((el, where) => { el.scrollTop = where === "end" ? el.scrollHeight : where === "mid" ? (el.scrollHeight - el.clientHeight) / 2 : where; }, y);
+  await to(0);
+  const start = await edges(page);
+  await to("mid");
+  const mid = await edges(page);
+  await shot(page, "1280x800-nav-middle", info.project.name);
+  await to("end");
+  const end = await edges(page);
+  expect(mid.top, "no edge at the top once the list is scrolled").not.toBe(start.top);
+  expect(mid.foot, "the foot's edge goes at the end of the list").not.toBe(end.foot);
+  expect(mid.foot, "an edge at the foot while there is more below").toBe(start.foot);
+  expect(end.top, "an edge at the top while there is more above").toBe(mid.top);
+});

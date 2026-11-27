@@ -1,5 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Rail, BottomBar, type NavItem } from "../../../src/kit";
 
 const items: NavItem[] = [
@@ -15,6 +15,20 @@ describe("Rail", () => {
     expect(screen.getByText("ai server monitor")).toBeInTheDocument();
     expect(screen.getByText("0.9.1 · live")).toBeInTheDocument();
     expect(screen.getAllByTitle("Live updates on").length).toBeGreaterThan(0);
+  });
+
+  it("scrolls the list by what the current page lies beyond its edge, and no more", () => {
+    const rect = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 0, width: 0, height: bottom - top, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+    const spy = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return this.tagName === "NAV" ? rect(100, 200) : this.getAttribute("aria-current") ? rect(180, 230) : rect(0, 0);
+    });
+    const size = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(400);
+    const shown = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(100);
+    render(<Rail items={items} active="dashboard" live version="0.9.1" />);
+    expect(document.querySelector("nav.fd-nav")!.scrollTop).toBe(30);
+    spy.mockRestore();
+    size.mockRestore();
+    shown.mockRestore();
   });
 
   it("says it is reconnecting when live updates are off", () => {

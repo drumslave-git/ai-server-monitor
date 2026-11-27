@@ -138,6 +138,26 @@ export function Rail({
   meters?: ReactNode;
   children?: ReactNode;
 }) {
+  const list = useRef<HTMLElement>(null);
+  // the list scrolls inside the rail in a short window: the current page is kept in view inside it (as `block: "nearest"`
+  // would, but only the list moves, never the rail or the page)
+  useLayoutEffect(() => {
+    const place = () => {
+      const nav = list.current;
+      const current = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+      if (!nav || !current || nav.scrollHeight <= nav.clientHeight) return;
+      const n = nav.getBoundingClientRect();
+      const c = current.getBoundingClientRect();
+      if (c.top < n.top) nav.scrollTop += c.top - n.top;
+      else if (c.bottom > n.bottom) nav.scrollTop += c.bottom - n.bottom;
+    };
+    place();
+    // the sizes are final once the fonts have loaded, and the list shrinks when the gauges and the automation box below it appear
+    void document.fonts?.ready.then(place);
+    const watch = typeof ResizeObserver === "undefined" || !list.current ? null : new ResizeObserver(place);
+    if (list.current) watch?.observe(list.current);
+    return () => watch?.disconnect();
+  }, [active]);
   return (
     <>
       <aside className="fd-rail">
@@ -149,7 +169,7 @@ export function Rail({
           <span className="fd-meta">ai server monitor</span>
           <span className="fd-meta">{[version, live ? "live" : "reconnecting"].filter(Boolean).join(" · ")}</span>
         </div>
-        <nav className="fd-nav" aria-label="Main">
+        <nav ref={list} className="fd-nav" aria-label="Main">
           {items.map((item) => (
             <a key={item.key} className="fd-nav-item" href={item.href} aria-current={item.key === active ? "page" : undefined}>
               {item.icon && <Icon name={item.icon} />}
