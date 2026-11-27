@@ -42,6 +42,9 @@ async function open(hash = "#/settings/mcp/second-server") {
   const user = userEvent.setup();
   render(<SettingsPage />);
   await screen.findByRole("heading", { name: "MCP servers" });
+  // the card the link names scrolls into view from an effect that runs after the page is shown: wait for it, or it can run after the test
+  // (and its afterEach, which takes scrollIntoView away) is over
+  await waitFor(() => expect(Element.prototype.scrollIntoView).toHaveBeenCalled());
   return user;
 }
 

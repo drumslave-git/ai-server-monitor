@@ -449,6 +449,9 @@ describe("live updates", () => {
     serve();
     renderDashboard();
     await card();
+    // The page forgets what the events said when a new list of jobs arrives (an effect of that render). The effect can still be
+    // waiting when the card shows, and would then wipe the event below: let the effects of the render run first.
+    await act(async () => {});
     expect(laneOf("Services")).not.toHaveTextContent("running now");
     act(() => FakeEventSource.current().emit("job.started", { slug: "test:services" }));
     await waitFor(() => expect(laneOf("Services")).toHaveTextContent("running now"));

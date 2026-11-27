@@ -217,7 +217,8 @@ describe("a link to one entry of a list", () => {
     expect(screen.getByRole("button", { name: "second-server" })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("button", { name: "test-server" })).toHaveAttribute("aria-expanded", "false");
     expect(location.hash).toBe("#/settings/mcp/second-server");
-    expect(scrollIntoView).toHaveBeenCalled();
+    // the card scrolls from an effect, which runs after the card is on the page: wait for it
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
   });
 
   it("decodes the name in the address and encodes it again", async () => {
@@ -267,7 +268,8 @@ describe("a link followed while the page is open", () => {
     expect(expanded("second-server")).toBe("true");
     expect(expanded("test-server")).toBe("false");
     expect(location.hash).toBe("#/settings/mcp/second-server");
-    expect(scrollIntoView).toHaveBeenCalled();
+    // the card scrolls from an effect, which runs after the card is on the page: wait for it
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
   });
 
   it("from the same section with its cards shut: opens the card the link names, and then the next one", async () => {
