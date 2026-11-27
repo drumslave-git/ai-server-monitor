@@ -39,7 +39,7 @@ test("the setup keeps the role picker of a decision pick whole", async ({ page, 
   await page.getByRole("checkbox", { name: "test-small" }).check();
   await page.getByLabel("context size of test-large").fill("32768");
   const group = page.getByRole("radiogroup", { name: "how test-small is played" });
-  await group.getByRole("radio", { name: "decision model" }).check({ force: true });
+  await group.getByRole("radio", { name: "decision model" }).check();
   await expect(group.getByRole("radio", { name: "decision model" })).toBeChecked();
   const box = (await group.boundingBox())!;
   const view = page.viewportSize()!;
