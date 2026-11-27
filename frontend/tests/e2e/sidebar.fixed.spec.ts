@@ -120,8 +120,12 @@ test("at 1280x800 a soft edge shows at the side of the list that has more, and n
   await expect(page.locator("aside.fd-rail nav.fd-nav a[aria-current='page']")).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
   const nav = page.locator("aside.fd-rail nav.fd-nav");
-  const image = await nav.evaluate((el) => getComputedStyle(el).backgroundImage);
-  expect(image.match(/linear-gradient/g)).toHaveLength(4);
+  for (const which of ["::before", "::after"]) {
+    const strip = await nav.evaluate((el, w) => { const c = getComputedStyle(el, w); return { image: c.backgroundImage, events: c.pointerEvents, z: c.zIndex }; }, which);
+    expect(strip.image, `${which} paints the edge`).toContain("linear-gradient");
+    expect(strip.events, `${which} lets clicks through`).toBe("none");
+    expect(strip.z, `${which} stands above the items`).toBe("1");
+  }
   const to = (y: number | "end" | "mid") => nav.evaluate((el, where) => { el.scrollTop = where === "end" ? el.scrollHeight : where === "mid" ? (el.scrollHeight - el.clientHeight) / 2 : where; }, y);
   await to(0);
   const start = await edges(page);
@@ -134,4 +138,40 @@ test("at 1280x800 a soft edge shows at the side of the list that has more, and n
   expect(mid.foot, "the foot's edge goes at the end of the list").not.toBe(end.foot);
   expect(mid.foot, "an edge at the foot while there is more below").toBe(start.foot);
   expect(end.top, "an edge at the top while there is more above").toBe(mid.top);
+});
+
+for (const hover of [false, true]) {
+  test(`at 1280x800 the foot's edge shows over the active page where it is the last row${hover ? ", also when it is hovered" : ""}`, async ({ page }, info) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/#/logs/llm");
+    const current = page.locator("aside.fd-rail nav.fd-nav a[aria-current='page']");
+    await expect(current).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const nav = page.locator("aside.fd-rail nav.fd-nav");
+    if (hover) await current.hover();
+    const opacity = (w: string) => nav.evaluate((el, x) => getComputedStyle(el, x).opacity, w);
+    expect(await opacity("::after"), "the foot's edge is on: there is more below").toBe("1");
+    const box = (await nav.boundingBox())!;
+    const cur = (await current.boundingBox())!;
+    expect(box.y + box.height - (cur.y + cur.height), "the active page is the last row, flush with the foot").toBeLessThan(2);
+    // 10 px wide, at the right end where no label stands; the fill is flat above the foot, the edge makes the foot differ
+    const strip = (y: number) => page.screenshot({ clip: { x: box.x + box.width - 14, y, width: 10, height: 3 } }).then((b) => b.toString("base64"));
+    expect(await strip(box.y + box.height - 4), "the edge shows over the fill").not.toBe(await strip(box.y + box.height - 24));
+    // a click on the item under the edge still reaches it
+    await page.mouse.click(box.x + box.width - 10, box.y + box.height - 3);
+    await expect(page).toHaveURL(/#\/logs/);
+    await shot(page, `1280x800-logs-foot${hover ? "-hover" : ""}`, info.project.name);
+  });
+}
+
+test("at 1280x800 on the first page the list starts at its top: no edge there, one at the foot", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/#/");
+  await expect(page.locator("aside.fd-rail nav.fd-nav a[aria-current='page']")).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const nav = page.locator("aside.fd-rail nav.fd-nav");
+  const opacity = (w: string) => nav.evaluate((el, x) => getComputedStyle(el, x).opacity, w);
+  expect(await opacity("::before"), "no edge at the top").toBe("0");
+  expect(await opacity("::after"), "an edge at the foot").toBe("1");
+  await shot(page, "1280x800-dashboard", info.project.name);
 });

@@ -6,7 +6,7 @@
   --panel: #101614;
   --raised: #161e1b;
   --line: #25332e;
-  --scroll-edge: color-mix(in srgb, var(--text) 45%, transparent);
+  --scroll-edge: color-mix(in srgb, var(--line-strong) 85%, transparent);
   --line-strong: #5d7068;
   --text: #e8f1ec;
   --dim: #93a69d;
