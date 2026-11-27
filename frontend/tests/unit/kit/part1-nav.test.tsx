@@ -31,6 +31,32 @@ describe("Rail", () => {
     shown.mockRestore();
   });
 
+  it("leaves the scroll-padding margin at the edge it scrolls toward, and clamps at the ends of the list", () => {
+    const rect = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 0, width: 0, height: bottom - top, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+    const run = (current: [number, number], scrollHeight: number, from: number) => {
+      const spies: { mockRestore: () => void }[] = [
+        vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+          return this.tagName === "NAV" ? rect(100, 200) : this.getAttribute("aria-current") ? rect(...current) : rect(0, 0);
+        }),
+        vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(scrollHeight),
+        vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(100),
+        vi.spyOn(window, "getComputedStyle").mockReturnValue({ scrollPaddingTop: "20px" } as CSSStyleDeclaration),
+      ];
+      let top = from;
+      spies.push(vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(() => top));
+      spies.push(vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation((v) => { top = v; }));
+      const view = render(<Rail items={items} active="dashboard" live version="0.9.1" />);
+      view.unmount();
+      spies.forEach((x) => x.mockRestore());
+      return top;
+    };
+    expect(run([140, 170], 400, 50), "inside the margins: stays").toBe(50);
+    expect(run([180, 230], 400, 50), "below: 20 px of room under it").toBe(100);
+    expect(run([60, 100], 400, 80), "above: 20 px of room over it").toBe(20);
+    expect(run([60, 100], 400, 10), "above, at the start of the list: flush").toBe(0);
+    expect(run([300, 340], 130, 0), "below, at the end of the list: flush").toBe(30);
+  });
+
   it("says it is reconnecting when live updates are off", () => {
     render(<Rail items={items} active="dashboard" live={false} version="0.9.1" />);
     expect(screen.getByText("0.9.1 · reconnecting")).toBeInTheDocument();

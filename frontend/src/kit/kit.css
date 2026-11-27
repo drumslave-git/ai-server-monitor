@@ -712,8 +712,9 @@ dialog.fd-dialog-wide { width: min(560px, calc(100vw - 32px)); }
      padding 12 px, the gap in a gauge 4 px) */
   .fd-rail { --control: 36px; flex-grow: 0; overflow-y: auto; gap: var(--space-4); padding-block: var(--space-3); }
   /* in a window too short even for that, the list of pages scrolls inside the rail and the gauges and the automation box below it stay in view (the rail itself scrolls only when even those do not fit) */
-  .fd-rail .fd-nav { flex: 1 1 auto; min-height: calc(3 * var(--control)); overflow-y: auto; }
-  /* a soft edge over the top or foot of the list where there is more of it: a 14 px strip of --scroll-edge, painted above the items (so an item's fill, hovered, focused or current, never hides it), that lets clicks through; it fades in over the first 24 px of scrolling (top) and out over the last 24 px (foot), and with a list that does not scroll it stays off.
+  .fd-rail .fd-nav { flex: 1 1 auto; min-height: calc(3 * var(--control)); overflow-y: auto; scroll-padding-block: 20px; }
+  /* scroll-padding-block 20 px (more than the 14 px strip): the Rail keeps the current page that far from the edge it scrolled toward, so the strip lies on the gap and the next page's start, unless the list ends there.
+     a soft edge over the top or foot of the list where there is more of it: a 14 px strip of --scroll-edge, painted above the items (so an item's fill, hovered, focused or current, never hides it), that lets clicks through; it fades in over the first 24 px of scrolling (top) and out over the last 24 px (foot), and with a list that does not scroll it stays off.
      Each strip sits over the edge of the list and takes no room (its -16 px margin is its 14 px and the 2 px gap). */
   .fd-rail .fd-nav::before, .fd-rail .fd-nav::after { content: ""; flex: none; position: sticky; height: 14px; z-index: 1; pointer-events: none; opacity: 0;
     animation: fd-edge-in linear both; animation-timeline: scroll(nearest block); }

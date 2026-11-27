@@ -148,8 +148,13 @@ export function Rail({
       if (!nav || !current || nav.scrollHeight <= nav.clientHeight) return;
       const n = nav.getBoundingClientRect();
       const c = current.getBoundingClientRect();
-      if (c.top < n.top) nav.scrollTop += c.top - n.top;
-      else if (c.bottom > n.bottom) nav.scrollTop += c.bottom - n.bottom;
+      // the margin (scroll-padding-block in the CSS) leaves the edge strip on the gap and the start of the next page, not on the current one
+      const margin = parseFloat(getComputedStyle(nav).scrollPaddingTop) || 0;
+      const last = nav.scrollHeight - nav.clientHeight;
+      let to = nav.scrollTop;
+      if (c.top < n.top + margin) to += c.top - (n.top + margin);
+      else if (c.bottom > n.bottom - margin) to += c.bottom - (n.bottom - margin);
+      nav.scrollTop = Math.min(last, Math.max(0, to));
     };
     place();
     // the sizes are final once the fonts have loaded, and the list shrinks when the gauges and the automation box below it appear
