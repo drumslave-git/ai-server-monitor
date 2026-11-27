@@ -1163,7 +1163,26 @@ Files in the chat: text and images, in the web chat and in Telegram (see [Chat a
 
 ### 0.16.0
 
-The model server is asked only through the OpenAI-compatible `/v1` API, and the context window is a number you type.
+Numbers and labels open the list they count, and the model server is asked only through the OpenAI-compatible
+`/v1` API, with the context window a number you type.
+
+- **Click a number or a label** to open the list it counts, filtered. The filter is in the address
+  (`#/logs/llm?status=error&model=...`), so back returns and a link can be shared; a set filter shows as a chip
+  with a remove button, and on a phone the filters button shows how many are set. Linked text has a dotted
+  underline, solid on hover and focus. A click adds a history entry; changing a filter or typing in a search
+  box (after 350 ms) replaces it.
+- **Dashboard:** the critical / warning / info counts open the summary's run filtered to that severity; the job
+  name, "ran ... ago", "next in ...", the schedule, each lane line and the legend's status words open the job,
+  its calls, its run or the jobs with that status. The headline and lane lines show bold text instead of `**`.
+- **Lists that filter from the address:** LLM calls (purpose, status, model, day, chat or job), app log (level,
+  logger, search), approvals (status, action, batch), MCP tools (on/off, kind, domain, tool), memory (area,
+  domain), jobs (kind, summary, status, notify, group, origin), a job's runs (status, trigger), chat sessions
+  (channel, a select in the chat head) and a benchmark model (thinking level, scenario).
+- **Everywhere else:** the pending-approvals badge (sidebar and phone bar), the automation word, "N queued",
+  call facts and timeline rows, app log levels and loggers, run status, trigger, finding counts and facts,
+  queue members, approval counts, audit actions and batch ids, memory areas and domains, MCP counters, kinds
+  and domains, the "server down" notice (to its log lines), chat tool names, domains, "running ..." and retry
+  notes, and in Benchmarks the runs, models, levels, scores, Fit, Played and comparison cells.
 
 - **No calls outside `/v1`.** Ollama's `/api/show`, `/api/ps`, `/api/version`, `/api/tags`, `/api/generate`,
   `/api/create` and llama-server's `/props` and `/models/unload` are no longer used; a test fails if the app
