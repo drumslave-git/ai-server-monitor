@@ -1202,6 +1202,20 @@ Numbers and labels open the list they count, and the model server is asked only 
 - **Filters:** `GET /api/jobs/{slug}/runs` takes `status` and `trigger`; `GET /api/chat/sessions` takes `channel`.
 - Migration `0035` adds the context size to a benchmark model.
 
+### 0.16.1
+
+Layout fixes.
+
+- **Sidebar:** fits a 900 px high window. Items and buttons are 36 px and the gaps smaller, so every page, the
+  gauges and the automation controls show. In a lower window only the page list scrolls: its top and foot show a
+  soft edge where more pages wait, and the current page stays in view with part of the next one showing.
+- **Benchmarks → Compare:** the models cell breaks between model names, not at their hyphens.
+- **Wide tables** that scroll sideways inside their card (Compare on a phone, for example) show a soft edge on
+  the side where more columns wait.
+- **LLM calls:** the header stays on two lines where the list is wide, and "retry 2" stays together.
+- **Tests:** the frontend coverage run no longer fails now and then on a busy machine. Unit tests stop the
+  clock and run in at most 4 workers.
+
 ## Troubleshooting
 
 - **A job or a summary shows `error`** — open the run on the Jobs page: its error says why
