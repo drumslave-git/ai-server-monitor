@@ -110,6 +110,7 @@ export function LlmCallsList({ link: pathLink }: { link: CallsLink | null }) {
       <LogsHead
         tab="llm"
         link={link}
+        active={[purpose, status, q, model, since || range !== "all"].filter(Boolean).length}
         tools={
       <Toolbar>
         <Field label="search" flex="3 1 280px">

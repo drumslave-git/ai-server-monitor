@@ -113,6 +113,7 @@ export function MemoryPage({ params }: { params: string[] }) {
         back={detailOnly ? { label: "all notes", href: "#/memory" } : undefined}
         tools={!detailOnly && notes.data.items.length > 0 ? filters : undefined}
         fold="filters"
+        active={(filter.q ? 1 : 0) + (filter.area ? 1 : 0)}
       />
       {notes.error && <ErrorText>{notes.error}</ErrorText>}
       {notes.data.items.length === 0 ? (

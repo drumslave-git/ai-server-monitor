@@ -109,7 +109,12 @@ a.fd-link.fd-counter .fd-counter-label { text-decoration: underline dotted 1px; 
 a.fd-link:hover, a.fd-link:focus-visible { text-decoration: underline solid 1px; text-underline-offset: 0.25em; }
 a.fd-link.fd-counter:hover, a.fd-link.fd-counter:focus-visible { text-decoration: underline solid 2px; text-underline-offset: 0.12em; }
 a.fd-link.fd-counter:hover .fd-counter-label, a.fd-link.fd-counter:focus-visible .fd-counter-label { text-decoration: underline solid 1px; }
-.fd a.fd-link.fd-counter:focus-visible { outline-offset: -2px; }
+/* a linked counter keeps room for its focus ring: the ring is drawn inside the box, and the box is 6 px wider than the
+   number on the left, above and below (the right already has the divider's padding). The negative margins give the room
+   back, so linked and plain counters stand alike and nothing moves. */
+a.fd-link.fd-counter { padding-block: 6px; padding-left: 6px; margin-block: -6px; margin-left: -6px; }
+.fd-counters > a.fd-link.fd-counter::before { inset-block: 6px; left: calc(6px - (var(--fd-counter-pad) + 1px)); }
+.fd .fd-counters > a.fd-link.fd-counter:focus-visible, .fd a.fd-link.fd-counter:focus-visible { outline-offset: -2px; }
 .fd-counter-label { font: 400 0.9286rem/1.5 var(--font-mono); color: var(--dim); }
 
 /* Cells: schedule strips and meters */
@@ -364,7 +369,7 @@ a.fd-seg-item { display: inline-flex; align-items: center; justify-content: cent
 .fd-title-link.fd-mono { font: 500 0.9286rem/1.5 var(--font-mono); }
 .fd-panel-head h2.fd-mono { font: 500 1.0714rem/1.4 var(--font-mono); }
 .fd-table tr.fd-group td { background: var(--raised); font: 500 0.9286rem/1.5 var(--font-mono); }
-.fd-counters-flush { padding-left: 0; }
+.fd-counters-flush { padding-left: 6px; margin-left: -6px; }
 .fd-section-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-2) var(--space-5); }
 .fd-section-head h2 { margin: 0; font: 600 1.2857rem/1.3 var(--font-sans); }
 

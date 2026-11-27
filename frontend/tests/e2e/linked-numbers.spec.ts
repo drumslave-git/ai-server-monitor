@@ -71,7 +71,7 @@ test.describe("linked counters and status words", () => {
   test("a page opened with a filter keeps its width and shows the filter", async ({ page }) => {
     await open(page, "#/logs/llm?status=error&model=test-worker");
     // on a narrow screen the page head keeps its filters behind the filter button
-    const fold = page.getByRole("button", { name: "filters", exact: true });
+    const fold = page.getByRole("button", { name: /^filters/ });
     if (await fold.isVisible()) await fold.click();
     await expect(page.getByRole("button", { name: "Clear the model filter" })).toBeVisible();
     expect(await overflow(page)).toBeLessThanOrEqual(0);

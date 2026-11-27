@@ -530,6 +530,7 @@ export function ChatPage() {
           </Toolbar>
         }
         fold="filters"
+        active={channel ? 1 : 0}
       >
         <LinkButton variant="primary" icon="add" href="#/chat/new">
           new conversation

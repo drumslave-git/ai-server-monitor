@@ -262,6 +262,16 @@ export function ApprovalsPage({ params = [] }: { params?: string[] }) {
   if (action) query.set("action", action);
   if (batch) query.set("batch", String(batch));
   const log = usePoll(() => api.get<Listing>(`/api/actions?${query}`), 30_000, [query.toString()]);
+  // opened with an audit filter in the address: bring the audit log into view once, when the cards above it have loaded
+  // (they fill the first screen, and the log sits below them)
+  const arrived = useRef(false);
+  const loaded = Boolean(pending.data && log.data);
+  useEffect(() => {
+    if (!loaded || arrived.current) return;
+    arrived.current = true;
+    if (status || action || batch) document.getElementById("audit-log")?.scrollIntoView({ block: "start" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded]);
   const [busy, setBusy] = useState<number | null>(null);
   const [error, setError] = useState<{ batch: number; message: string } | null>(null);
   // a link to another approval while the page is open: load that one now

@@ -220,6 +220,7 @@ export function PageHeader({
   meta,
   tools,
   fold,
+  active,
   children,
 }: {
   title: string;
@@ -228,6 +229,8 @@ export function PageHeader({
   meta?: ReactNode;
   tools?: ReactNode;
   fold?: string;
+  /** With fold: how many of the folded filters are set; shown on the button, so a list opened by a link does not look unfiltered. */
+  active?: number;
   children?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -254,7 +257,7 @@ export function PageHeader({
           {children}
           {folds && (
             <div className="fd-head-fold">
-              <IconButton icon="filter" label={fold!} aria-expanded={open} aria-controls={toolsId} onClick={() => setOpen(!open)} />
+              <IconButton icon="filter" label={fold!} count={active || undefined} aria-expanded={open} aria-controls={toolsId} onClick={() => setOpen(!open)} />
             </div>
           )}
         </div>

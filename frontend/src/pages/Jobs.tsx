@@ -166,6 +166,7 @@ function JobList() {
         title="Jobs"
         tools={filtered ? <Toolbar><ActiveFilters items={active} /></Toolbar> : undefined}
         fold="filters"
+        active={active.length}
         note="A job is an LLM run with one narrow topic. A summary runs its jobs one after another, sums up their results and sets its status on the Dashboard. A job in a summary has no schedule of its own: the summary runs it."
       >
         <IconLink icon="newSummary" label="new summary" href="#/jobs/new/summary" />
@@ -1065,6 +1066,7 @@ function JobDetail({ slug, runId }: { slug: string; runId: number | null }) {
         back={{ label: "jobs", href: "#/jobs" }}
         tools={active.length > 0 ? <Toolbar><ActiveFilters items={active} /></Toolbar> : undefined}
         fold="filters"
+        active={active.length}
         meta={
           <>
             {j.enabled ? <Where job={j} names={names} /> : "off"} · <ModelRef model={j.model} /> ·{" "}

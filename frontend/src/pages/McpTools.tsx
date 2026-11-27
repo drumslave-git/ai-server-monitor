@@ -245,7 +245,7 @@ export function McpToolsPage() {
 
   return (
     <>
-      <PageHeader title="MCP tools" tools={servers.length > 0 ? filters : undefined} fold="filters">
+      <PageHeader title="MCP tools" tools={servers.length > 0 ? filters : undefined} fold="filters" active={[filter.q, filter.server, filter.kind, filter.state, domainFilter, toolFilter].filter(Boolean).length}>
         <Button variant="primary" icon="sort" onClick={() => setSortOpen(true)} disabled={page.sorting || servers.length === 0}>
           sort into domains…
         </Button>

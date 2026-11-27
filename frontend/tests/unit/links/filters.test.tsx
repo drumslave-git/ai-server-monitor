@@ -4,7 +4,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http } from "msw";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../../src/App";
 import { server } from "../../mocks/server";
 import { installFakeEventSource } from "../shell/fake-event-source";
@@ -136,6 +136,32 @@ describe("the approvals page", () => {
     open("#/approvals?status=failed&batch=41");
     await waitFor(() => expect(seen.some((q) => q.get("status") === "failed" && q.get("batch") === "41")).toBe(true));
     expect(await screen.findByRole("combobox", { name: "Status" })).toHaveValue("failed");
+  });
+});
+
+describe("the approvals page opened with a filter", () => {
+  it("brings the audit log into view once, and not when it is opened without a filter", async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      const first = open("#/approvals?status=queued");
+      await screen.findByRole("combobox", { name: "Status" });
+      await waitFor(() => expect(scroll.mock.contexts.some((el) => (el as Element).id === "audit-log")).toBe(true));
+      first.unmount();
+      scroll.mockClear();
+      open("#/approvals");
+      await screen.findByRole("combobox", { name: "Status" });
+      expect(scroll.mock.contexts.some((el) => (el as Element).id === "audit-log")).toBe(false);
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+});
+
+describe("the filter button on a narrow screen", () => {
+  it("counts the filters of the app log that are set", async () => {
+    open("#/logs/app?level=error&logger=ai_server_monitor.mcp.client");
+    expect(await screen.findByRole("button", { name: "filters (2)" })).toBeInTheDocument();
   });
 });
 

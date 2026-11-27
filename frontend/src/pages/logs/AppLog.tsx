@@ -127,6 +127,7 @@ export function AppLogView() {
     <>
       <LogsHead
         tab="app"
+        active={[level !== "INFO", logger, q, source === "stored"].filter(Boolean).length}
         tools={
       <Toolbar>
         <Field label="search the log" flex="3 1 260px">

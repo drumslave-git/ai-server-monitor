@@ -5,6 +5,11 @@ import { dashboardJobs, dashboardRuns } from "../fixtures/dashboard";
 
 export const dashboardHandlers: RequestHandler[] = [
   http.get("/api/jobs", () => HttpResponse.json(dashboardJobs())),
-  http.get("/api/jobs/:slug/runs", ({ params }) => HttpResponse.json(dashboardRuns(String(params.slug)))),
+  // `status` and `trigger` filter the runs on the server, as the backend does
+  http.get("/api/jobs/:slug/runs", ({ params, request }) => {
+    const q = new URL(request.url).searchParams;
+    const items = dashboardRuns(String(params.slug)).items.filter((r) => (!q.get("status") || r.status === q.get("status")) && (!q.get("trigger") || r.trigger === q.get("trigger")));
+    return HttpResponse.json({ items });
+  }),
   http.post("/api/jobs/:slug/run", () => HttpResponse.json({ run_id: 99 })),
 ];

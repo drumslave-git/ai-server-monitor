@@ -7,7 +7,7 @@ import { PageHeader, Status, Tabs } from "../../kit";
 export type CallsLink = { kind: string; id: string; turn?: string };
 
 /** The head of the Logs page: the tabs, and the filters of the open log under them (folded on a phone). */
-export function LogsHead({ tab, link, tools }: { tab: "llm" | "app"; link?: CallsLink | null; tools: ReactNode }) {
+export function LogsHead({ tab, link, tools, active }: { tab: "llm" | "app"; link?: CallsLink | null; tools: ReactNode; active?: number }) {
   return (
     <PageHeader
       title="Logs"
@@ -20,6 +20,7 @@ export function LogsHead({ tab, link, tools }: { tab: "llm" | "app"; link?: Call
       }
       tools={tools}
       fold="filters"
+      active={active}
     >
       <Tabs
         label="Log type"
