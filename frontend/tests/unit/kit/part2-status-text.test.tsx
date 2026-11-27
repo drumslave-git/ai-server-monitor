@@ -329,6 +329,11 @@ describe("Meta, Text, Heading, ErrorText", () => {
     expect(screen.getByText("output")).toHaveClass("fd-data", "fd-dim", "fd-t-crit", "fd-wrap", "fd-nowrap", "fd-keep");
   });
 
+  it("Text whole marks a name that is not broken at its hyphens", () => {
+    render(<Text whole>test-large-model</Text>);
+    expect(screen.getByText("test-large-model")).toHaveClass("fd-whole");
+  });
+
   it("Text label kind, and no classes at all without options", () => {
     render(
       <>

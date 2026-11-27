@@ -2176,11 +2176,12 @@ export function Approval({
 
 /** A column of a Table: its heading (head, when the heading is more than the label), and its width.
  *  wrap: a long heading may break into lines instead of widening its column. */
-export type TableColumn = string | { label: string; head?: ReactNode; width?: string; minWidth?: string; wrap?: boolean };
+export type TableColumn = string | { label: string; head?: ReactNode; width?: string; minWidth?: string; room?: string; wrap?: boolean };
 
 /** A table. head names its columns; the body is tbody elements of Tr and Td.
  *  On a narrow screen it scrolls inside itself; with stack each row becomes a block there instead,
- *  every cell under the name of its column. minWidth keeps the scrolling kind from squeezing its columns. */
+ *  every cell under the name of its column. minWidth keeps the scrolling kind from squeezing its columns; a column's `room`
+ *  is a minimum width it keeps only where its container is 900px or wider (a wrapping column name stays short there). */
 export function Table({
   dense,
   head,
@@ -2208,7 +2209,7 @@ export function Table({
           <thead>
             <tr>
               {columns.map((c, i) => (
-                <th key={i} scope="col" className={c.wrap ? "fd-th-wrap" : undefined} style={c.width || c.minWidth ? { width: c.width, minWidth: c.minWidth } : undefined}>
+                <th key={i} scope="col" className={c.wrap ? "fd-th-wrap" : undefined} style={c.width || c.minWidth || c.room ? ({ width: c.width, minWidth: c.minWidth, "--fd-th-room": c.room } as CSSProperties) : undefined}>
                   {c.head ?? c.label}
                 </th>
               ))}
@@ -2644,7 +2645,8 @@ export function Meta({ children, tone, title, block, ...where }: { children: Rea
 
 /** Words in a kit text style. kind: "data" is something a machine said (mono), "label" a name (mono, heavier).
  *  dim and tone colour it. block: a paragraph of its own. wrap: long words break; nowrap: it stays on one line;
- *  keep: it keeps the line breaks it was written with. */
+ *  keep: it keeps the line breaks it was written with. whole: a name in a line of text that is never broken at its
+ *  hyphens (a line breaks between names); one longer than its place still wraps inside itself. */
 export function Text({
   kind,
   dim,
@@ -2653,6 +2655,7 @@ export function Text({
   wrap,
   nowrap,
   keep,
+  whole,
   title,
   children,
   ...where
@@ -2664,10 +2667,11 @@ export function Text({
   wrap?: boolean;
   nowrap?: boolean;
   keep?: boolean;
+  whole?: boolean;
   title?: string;
   children: ReactNode;
 } & Place) {
-  const className = cx(kind && `fd-${kind}`, dim && "fd-dim", toneText(tone), wrap && "fd-wrap", nowrap && "fd-nowrap", keep && "fd-keep") || undefined;
+  const className = cx(kind && `fd-${kind}`, dim && "fd-dim", toneText(tone), wrap && "fd-wrap", nowrap && "fd-nowrap", keep && "fd-keep", whole && "fd-whole") || undefined;
   if (block)
     return (
       <p className={className} title={title} style={place(where)}>

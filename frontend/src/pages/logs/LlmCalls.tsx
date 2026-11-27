@@ -168,10 +168,13 @@ export function LlmCallsList({ link: pathLink }: { link: CallsLink | null }) {
               "purpose · model",
               { label: "prompt or answer · where it ran", wrap: true },
               "status",
-              { label: "tokens in → out · bar = in", wrap: true },
+              // room for two lines of the name where the list is wide (it was one word to a line)
+              { label: "tokens in → out · bar = in", wrap: true, room: "10rem" },
               {
                 label: "time: first token, total",
                 wrap: true,
+                // room for "time, first token" on one line and "total" on the next, not one word to a line
+                room: "12rem",
                 head: (
                   <Legend>
                     <span>time</span>
@@ -230,7 +233,9 @@ function CallRow({ call: c, maxTokens, maxMs }: { call: LlmCallSummary; maxToken
             {c.attempt > 1 && (
               <>
                 {" · "}
-                {c.link_kind && c.link_id ? <Link href={llmCallsHref({ link_kind: c.link_kind, link_id: c.link_id })}>retry {c.attempt}</Link> : `retry ${c.attempt}`}
+                <Text nowrap>
+                  {c.link_kind && c.link_id ? <Link href={llmCallsHref({ link_kind: c.link_kind, link_id: c.link_id })}>retry {c.attempt}</Link> : `retry ${c.attempt}`}
+                </Text>
               </>
             )}
             {c.tool_calls_count > 0 && (

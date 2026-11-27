@@ -76,7 +76,7 @@ The design kit with live previews of every component: https://claude.ai/artifact
   shared axis: queued, first part, rest), `Axis`, `Chart` (a line chart of readings over time, drawn with recharts: `points` in seconds from the start, one `lines` entry per line with its `tone`, `unit` appended to the numbers, `max` a known ceiling such as 100 for a percentage, `digits`; hover, focus or touch shows the values at that moment; the key under it is plain HTML), `Cells`, `Code`
   (`maxHeight` scrolls inside), `Tail` (`lines`: a window onto the end of a text still being written; no scrollbar, no scrolling, fades out at its edges), `Command` (`action`: its icon buttons at the right end of its first line; the code wraps before them), `KeyValue`, and `Table` with `Tr` and `Td`: `head` names the
   columns, `stack` turns each row into a block of labelled cells where the table is narrower than
-  640px (otherwise it scrolls sideways inside itself), `stickyHead` keeps the column names at the top of
+  640px (otherwise it scrolls sideways inside itself, in a panel with a soft edge at each side that has more), `stickyHead` keeps the column names at the top of
   the pane that scrolls (use it with `stack`).
 - Content: `List` and `ListItem` (a link, or with `onClick` alone a button that says `expanded`;
   `icon` puts an icon before the title, `action` is a control of its own beside the row), `Finding`, `Message` (`typed`, `says`, `running`,
@@ -91,7 +91,7 @@ The design kit with live previews of every component: https://claude.ai/artifact
   (Markdown already made safe HTML), `Clamp` (three lines, then "show more").
 - Markup made outside React (Markdown in `Prose`) uses `commandHtml`, `iconButtonHtml` and
   `setIconButton` to write the same command block and icon buttons; `Prose` fills in their icons and hints.
-- Words: `Text` (`kind="data"` or `"label"`, `dim`, `tone`, `wrap`, `nowrap`, `keep`, `block`), `Meta`,
+- Words: `Text` (`kind="data"` or `"label"`, `dim`, `tone`, `wrap`, `nowrap`, `keep`, `whole`, `block`), `Meta`,
   `Heading`, `TitleLink`, `ErrorText`, `EntityLink`.
 
 `EntityLink` is how one thing names another: an approval's source chat, a run's job, a call's chat, a tool's

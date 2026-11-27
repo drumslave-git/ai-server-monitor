@@ -1094,7 +1094,7 @@ function CompareView({ ids }: { ids: number[] }) {
                 ["pass score", (r: RunT) => `${r.pass_score} of 100`],
                 ["thinking levels", (r: RunT) => (r.levels ? r.levels.join(", ") : "as configured")],
                 ["attempts per scenario", (r: RunT) => String(attemptsOf(r))],
-                ["models", (r: RunT) => r.models.map((m, i) => <Fragment key={m.id}>{i > 0 && ", "}<Link href={runHref(r.id, m.id)}>{m.model}</Link></Fragment>)],
+                ["models", (r: RunT) => r.models.map((m, i) => <Fragment key={m.id}>{i > 0 && ", "}<Text whole><Link href={runHref(r.id, m.id)}>{m.model}</Link></Text></Fragment>)],
               ] as [string, (r: RunT) => ReactNode][]
             ).map(([name, show]) => (
               <Tr key={name}>

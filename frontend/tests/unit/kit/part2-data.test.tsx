@@ -484,6 +484,16 @@ describe("Table", () => {
     expect(screen.getAllByRole("row")).toHaveLength(1);
   });
 
+  it("a column's room is handed to the stylesheet as a variable on its header", () => {
+    render(
+      <Table head={[{ label: "name", room: "10rem" }, "state"]}>
+        <tbody />
+      </Table>,
+    );
+    expect(screen.getByRole("columnheader", { name: "name" }).style.getPropertyValue("--fd-th-room")).toBe("10rem");
+    expect(screen.getByRole("columnheader", { name: "state" })).not.toHaveAttribute("style");
+  });
+
   it("column width, minWidth and wrap are put on its header", () => {
     render(
       <Table head={[{ label: "name", width: "12rem", minWidth: "6rem", wrap: true }, "state"]}>
