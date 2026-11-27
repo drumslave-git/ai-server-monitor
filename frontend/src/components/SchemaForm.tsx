@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMcpSignIn } from "./McpSignIn";
 import { McpToolPicker, mcpTools } from "./McpTools";
 import { api, type ConnectionTestResult, type Json, type JsonObject, type JsonSchema } from "../api";
@@ -195,13 +195,13 @@ export function ObjectFields({ schema, value, onChange, path, ctx, inset, slots 
     const note = ctx.notes?.[fieldPath];
     const field = <Field key={key} name={key} schema={prop} value={obj[key] ?? null} onChange={(v) => onChange({ ...obj, [key]: v })} path={fieldPath} ctx={ctx} inset={inset} />;
     if (grouped.has(key)) {
-      named[key] = note ? <Fragment key={key}><Meta block span="all">{note}</Meta>{field}</Fragment> : field;
+      // a field's note is said by the field itself (see Cell), under its own control
+      named[key] = field;
     } else if (isBlock(kindOf(prop, ctx.defs))) {
       closeGrid();
       if (note) blocks.push(<Meta key={`${key}-note`} block>{note}</Meta>);
       blocks.push(field);
     } else {
-      if (note) cells.push(<Meta key={`${key}-note`} block span="all">{note}</Meta>);
       cells.push(field);
     }
   }
@@ -416,7 +416,8 @@ function Cell({
   children: (id: string, invalid: boolean) => ReactNode;
 }) {
   const id = useId();
-  const error = ctx.errors[path];
+  // what the page says is wrong before any save (a required value left empty) stands where the server's error would: once
+  const error = ctx.errors[path] ?? ctx.notes?.[path];
   return (
     <KitField label={ctx.labels?.[path] ?? fieldLabel(name)} help={description} error={error} group={group} htmlFor={group ? undefined : id} span={wide ? "all" : undefined}>
       {children(id, Boolean(error))}

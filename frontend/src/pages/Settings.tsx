@@ -37,8 +37,8 @@ const decisionNote = (model: string) =>
     : "Empty model = the worker model makes these calls (domain selection, read/write marks, classification).";
 const BASE_URL_PLACEHOLDER: Partial<Record<ModelProfile, string>> = { worker: "main model's endpoint", decision: "worker model's endpoint" };
 const MODEL_PLACEHOLDER: Partial<Record<ModelProfile, string>> = { decision: "worker model" };
-/** Said above Context size while a model is set and the field is empty (the save is refused the same way). */
-const CONTEXT_REQUIRED = "Required: the context size set on your server.";
+/** Said under Context size while the model needs it and the field is empty: the same words as the server's refusal. */
+const CONTEXT_REQUIRED = "Required: the context size configured on your server.";
 
 /** The groups of a model's fields, the same for the main, the worker and the decision model. */
 function modelGroups(profile: ModelProfile, modelName: string): FieldGroup[] {

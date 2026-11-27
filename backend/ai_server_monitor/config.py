@@ -223,11 +223,11 @@ class LLMSettings(_Model):
     """Maximum tokens per answer, counting a thinking model's reasoning too. Too low and
     a model that thinks long runs out before it writes the answer (shown as an error)."""
     context_size: int | None = Field(default=None, gt=0)
-    """Required once a model is set: the model's context window in tokens, as configured on the
-    server (Ollama: OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). The app never
-    reads it from the server: it sizes compaction, tool results and Explain with it. A model
-    without it counts as not configured. The Decision model does not need it (a worker model
-    without its own model uses the main model's)."""
+    """The model's context window in tokens, as configured on the server (Ollama:
+    OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). Required for the main model
+    and for a worker model that has a model of its own (without one the worker uses the main
+    model's); the decision model needs none. The app never reads it from the server: it sizes
+    compaction, tool results and Explain with it. A model without it counts as not configured."""
     reasoning_effort: ReasoningEffort = "auto"
     """How much a thinking model reasons before answering chat questions, sent as the API's
     reasoning_effort (left out from then on if the endpoint rejects it). auto = not sent, the

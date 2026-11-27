@@ -166,7 +166,7 @@ const llmProperties = (baseUrlHelp: string): Record<string, JsonSchema> => ({
   model: text("", "Model name as the endpoint knows it."),
   max_output_tokens: int(16384, "Most tokens per answer, counting a thinking model's reasoning.", 64),
   context_size: optionalPositive(
-    "Required once a model is set: the model's context window in tokens, as configured on the server. The app never reads it from the server.",
+    "The model's context window in tokens, as configured on the server. Required for the main model and a worker model of its own; the decision model needs none.",
   ),
   reasoning_effort: choice(["auto", "none", "low", "medium", "high"], "auto", "How much a thinking model reasons before answering."),
   temperature: numberOrAuto("number", "Randomness of answers. auto = not sent.", 0, 2),

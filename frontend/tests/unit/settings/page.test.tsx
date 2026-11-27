@@ -643,7 +643,10 @@ describe("context size", () => {
     const { user } = await open();
     expect(screen.queryByText(/^Required: the context size/)).not.toBeInTheDocument();
     await user.clear(field("context size"));
-    expect(screen.getByText("Required: the context size set on your server.")).toBeInTheDocument();
+    // said once, as the field's own line: under Context size, not as a line of the field before it
+    const note = screen.getByText("Required: the context size configured on your server.");
+    expect(field("context size").closest("label")).toContainElement(note);
+    expect(field("context size")).toBeInvalid();
     await user.type(field("context size"), "8192");
     expect(screen.queryByText(/^Required: the context size/)).not.toBeInTheDocument();
   });
@@ -673,12 +676,12 @@ describe("context size", () => {
 
   it("shows the server's 422 at the field, and takes the page to its section", async () => {
     const api = mockApi();
-    api.put = () => HttpResponse.json({ detail: [{ loc: ["llm", "context_size"], msg: "Required: the context size set on your server.", type: "value_error" }] }, { status: 422 });
+    api.put = () => HttpResponse.json({ detail: [{ loc: ["llm", "context_size"], msg: "Required: the context size configured on your server.", type: "value_error" }] }, { status: 422 });
     const { user } = await open("#/settings/worker", "Worker model");
     await user.type(field("temperature"), "0.3");
     await user.click(save());
     await screen.findByRole("heading", { name: "Main model" });
-    expect(screen.getAllByText("Required: the context size set on your server.").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Required: the context size configured on your server.").length).toBeGreaterThan(0);
     expect(link("main model 1")).toBeInTheDocument();
   });
 });

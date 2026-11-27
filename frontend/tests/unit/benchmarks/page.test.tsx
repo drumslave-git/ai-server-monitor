@@ -206,6 +206,10 @@ describe("a new run", () => {
     expect(screen.getByRole("button", { name: "start run" })).toBeDisabled();
     await user.type(screen.getByLabelText("context size of test-large"), "32768");
     expect(screen.getAllByText("Required")).toHaveLength(1);
+    // the label stays beside the typed number, and the refusal stands inside the field it is about
+    expect(screen.getAllByText("context size (tokens)")).toHaveLength(2);
+    expect(screen.getByLabelText("context size of test-small").closest("label")).toHaveTextContent("Required");
+    expect(screen.getByLabelText("context size of test-large").closest("label")).not.toHaveTextContent("Required");
     expect(screen.getByRole("button", { name: "start run" })).toBeDisabled();
     await user.type(screen.getByLabelText("context size of test-small"), "8192");
     expect(screen.queryByText("Required")).not.toBeInTheDocument();
@@ -616,7 +620,7 @@ describe("on a phone", () => {
     phone();
     mockApi();
     await renderPage(["1", "11"]);
-    expect(screen.getByRole("link", { name: /run #1/ })).toHaveAttribute("href", "#/benchmarks/1");
+    expect(screen.getByRole("link", { name: "← run #1" })).toHaveAttribute("href", "#/benchmarks/1");
   });
 });
 
@@ -800,12 +804,13 @@ describe("compare runs", () => {
     mockApi();
     await renderPage([COMPARE]);
     const user = userEvent.setup();
-    const go = screen.getByRole("button", { name: "compare" });
-    expect(go).toBeDisabled();
+    expect(screen.getByRole("button", { name: "compare" })).toBeDisabled();
     await user.click(screen.getByRole("checkbox", { name: /^Run #1 /}));
-    expect(go).toBeDisabled();
+    expect(screen.getByRole("button", { name: "compare" })).toBeDisabled();
     await user.click(screen.getByRole("checkbox", { name: /^Run #3 /}));
-    expect(go).toBeEnabled();
+    // two ticked: the button is a link to the comparison, so Back returns to the choice
+    const go = screen.getByRole("link", { name: "compare" });
+    expect(go).toHaveAttribute("href", "#/benchmarks/compare/1,3");
     await user.click(go);
     expect(location.hash).toBe("#/benchmarks/compare/1,3");
   });
@@ -1200,5 +1205,105 @@ describe("saving a PDF with the page's charts", () => {
     expect(downloads[0].name).toBe("benchmark-compare-8-9.pdf");
     expect(posts[0].url).toBe("/api/benchmarks/compare/export?ids=8&ids=9");
     expect([...new Set(posts[0].body.charts.map((c) => c.model_id))]).toEqual([81, 82, 91]);
+  });
+});
+
+describe("links to the model's page", () => {
+  const levelsDetail = () => server.use(http.get("/api/benchmarks/models/:id", () => HttpResponse.json(makeLevelsDetail())));
+  const hrefOf = (el: HTMLElement) => el.closest("a")?.getAttribute("href");
+
+  it("links a level, a model name and a verdict word of the run's tables to that model's page", async () => {
+    mockApi({ runs: [makeLevelsRun()] });
+    await renderPage(["6"]);
+    const verdict = within(screen.getByRole("heading", { name: "Verdict" }).closest("section")!);
+    expect(verdict.getAllByRole("link", { name: "medium" })[0]).toHaveAttribute("href", "#/benchmarks/6/61?level=medium");
+    expect(verdict.getAllByRole("link", { name: "test-large" })[0]).toHaveAttribute("href", "#/benchmarks/6/61");
+    expect(hrefOf(verdict.getAllByText("does not fit")[0])).toBe("#/benchmarks/6/61?level=none");
+    const speed = within(screen.getByRole("heading", { name: "Speed" }).closest("section")!);
+    expect(speed.getAllByRole("link", { name: "high" })[0]).toHaveAttribute("href", "#/benchmarks/6/61?level=high");
+    expect(speed.getAllByRole("link", { name: "test-small" })[0]).toHaveAttribute("href", "#/benchmarks/6/62");
+    const scores = within(screen.getByRole("heading", { name: "Scores" }).closest("section")!);
+    expect(scores.getByRole("columnheader", { name: "test-large · high" }).querySelector("a")).toHaveAttribute("href", "#/benchmarks/6/61?level=high");
+  });
+
+  it("opens a model page showing one level, with a chip that clears it, and Back returns to the run", async () => {
+    mockApi({ runs: [makeLevelsRun()] });
+    levelsDetail();
+    const { rerender } = await renderPage(["6"]);
+    const user = userEvent.setup();
+    const link = within(screen.getByRole("heading", { name: "Verdict" }).closest("section")!).getAllByRole("link", { name: "medium" })[0];
+    await user.click(link);
+    expect(location.hash).toBe("#/benchmarks/6/61?level=medium");
+    rerender(<BenchmarksPage params={["6", "61"]} />);
+    await screen.findByRole("heading", { name: "test-large" });
+    await screen.findByText("Looks at the disk usage");
+    expect(screen.getAllByRole("button", { name: "Clear the level filter" })).toHaveLength(1);
+    expect(screen.getAllByText("Looks at the disk usage")).toHaveLength(1);
+    await user.click(screen.getByText("Looks at the disk usage"));
+    expect(screen.getByText(/answer at medium/)).toBeInTheDocument();
+    expect(screen.queryByText(/answer at high/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Clear the level filter" }));
+    expect(location.hash).toBe("#/benchmarks/6/61");
+    await waitFor(() => expect(screen.getAllByText("Looks at the disk usage")).toHaveLength(3));
+    history.back();
+    await waitFor(() => expect(location.hash).toBe("#/benchmarks"));
+  });
+
+  it("shows only the scenario the address names, and links the others from their body", async () => {
+    mockApi({ runs: [makeLevelsRun()] });
+    server.use(
+      http.get("/api/benchmarks/models/:id", () => {
+        const d = makeLevelsDetail();
+        return HttpResponse.json({ ...d, scenarios: [...d.scenarios, { ...d.scenarios[0], id: 799, scenario_id: "dialog-greeting", title: "Greets the owner", category: "dialog_short" }] });
+      }),
+    );
+    location.hash = "#/benchmarks/6/61";
+    await renderPage(["6", "61"]);
+    const user = userEvent.setup();
+    await screen.findByText("Greets the owner");
+    await user.click(screen.getByText("Greets the owner"));
+    const only = screen.getAllByRole("link", { name: "show this scenario only", hidden: true }).find((a) => a.getAttribute("href")?.includes("dialog-greeting"))!;
+    await user.click(only);
+    expect(location.hash).toBe("#/benchmarks/6/61?level=none&scenario=dialog-greeting");
+    await waitFor(() => expect(screen.queryByText("Looks at the disk usage")).not.toBeInTheDocument());
+    expect(screen.getByText("Greets the owner")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Clear the scenario filter" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "show this scenario only" })).not.toBeInTheDocument();
+  });
+
+  it("says when the filters match nothing, and the chip takes them away", async () => {
+    mockApi({ runs: [makeLevelsRun()] });
+    levelsDetail();
+    location.hash = "#/benchmarks/6/61?scenario=nothing-like-it";
+    await renderPage(["6", "61"]);
+    await screen.findByText("Nothing played matches the filters.");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Clear the scenario filter" }));
+    await waitFor(() => expect(screen.queryByText("Nothing played matches the filters.")).not.toBeInTheDocument());
+    expect(location.hash).toBe("#/benchmarks/6/61");
+  });
+
+  it("links the levels of the model's own table and its run back", async () => {
+    mockApi({ runs: [makeLevelsRun()] });
+    levelsDetail();
+    await renderPage(["6", "61"]);
+    await screen.findByRole("heading", { name: "test-large" });
+    expect(screen.getAllByRole("link", { name: "high" }).every((a) => a.getAttribute("href") === "#/benchmarks/6/61?level=high")).toBe(true);
+    expect(screen.getByRole("link", { name: "run #6" })).toHaveAttribute("href", "#/benchmarks/6");
+  });
+
+  it("links the cells of the comparison to the model's page of that run", async () => {
+    mockApi();
+    server.use(http.get("/api/benchmarks/compare", () => HttpResponse.json(makeComparison())));
+    await renderPage([COMPARE, "1,7"]);
+    await screen.findByRole("heading", { name: "Runs side by side" });
+    const panel = (title: string) => within(screen.getByRole("heading", { name: title }).closest("section")!);
+    expect(panel("Runs side by side").getByRole("link", { name: "Run #7" })).toHaveAttribute("href", "#/benchmarks/7");
+    for (const title of ["Scores", "Speed", "Levels", "Scenarios"]) {
+      const links = panel(title).getAllByRole("link").filter((a) => !a.closest("th"));
+      expect(links.length).toBeGreaterThan(0);
+      for (const a of links) expect(a.getAttribute("href")).toMatch(/^#\/benchmarks\/\d+\/\d+(\?|$)/);
+    }
+    expect(panel("Scenarios").getAllByRole("link").filter((a) => !a.closest("th")).every((a) => /scenario=/.test(a.getAttribute("href") ?? ""))).toBe(true);
+    expect(panel("Verdicts").getAllByRole("link").length).toBeGreaterThan(0);
   });
 });

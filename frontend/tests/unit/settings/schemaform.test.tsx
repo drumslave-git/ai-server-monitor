@@ -860,11 +860,13 @@ describe("rows of a group", () => {
     expect(within(screen.getByRole("region", { name: "Pair" })).getByLabelText(/^alpha/)).toBeInTheDocument();
   });
 
-  it("shows a note above the field of its path", () => {
+  it("says the note of a field under that field, once, and marks it invalid", () => {
     setup(properties, values, { notes: { charlie: "Charlie is special." } });
     const note = screen.getByText("Charlie is special.");
-    expect(note.compareDocumentPosition(byLabel("charlie")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(note.compareDocumentPosition(byLabel("bravo")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(byLabel("charlie").closest("label")).toContainElement(note);
+    expect(byLabel("charlie")).toBeInvalid();
+    expect(byLabel("bravo").closest("label")).not.toContainElement(note);
+    expect(screen.getAllByText("Charlie is special.")).toHaveLength(1);
   });
 
   it("shows a note above a group of its path", () => {
@@ -872,12 +874,11 @@ describe("rows of a group", () => {
     expect(screen.getByText("About the proxy.")).toBeInTheDocument();
   });
 
-  it("shows the note of a field that stands in a named section too", () => {
-    // (Settings sets no note of a field today)
+  it("says the note of a field that stands in a named section under that field too", () => {
     setup(properties, values, { notes: { alpha: "Alpha is special." }, groups: { "": [{ title: "Pair", fields: ["alpha", "bravo"] }] } });
     const note = screen.getByText("Alpha is special.");
     expect(within(screen.getByRole("region", { name: "Pair" })).getByText("Alpha is special.")).toBe(note);
-    expect(note.compareDocumentPosition(byLabel("alpha")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(byLabel("alpha").closest("label")).toContainElement(note);
   });
 
   it("applies the sections of a nested object by its path", () => {

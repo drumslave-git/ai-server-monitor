@@ -81,7 +81,7 @@ MODEL_SECTIONS: dict[Profile, str] = {"main": "llm", "worker": "worker", "decisi
 """The settings section of each model profile."""
 TestProfile = Literal["main", "worker", "decision", "judge"]
 """What the Test connection button can test: the three models, and the benchmark judge."""
-CONTEXT_REQUIRED = "Required when a model is set: the context size configured on the server."
+CONTEXT_REQUIRED = "Required: the context size configured on your server."
 
 
 def _missing_context_size(settings: Settings) -> list[dict[str, Any]]:

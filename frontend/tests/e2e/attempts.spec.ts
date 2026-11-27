@@ -87,7 +87,7 @@ test("the picker lists the runs to tick and the comparison fits the window", asy
   await page.getByRole("checkbox", { name: /^Run #7 / }).check();
   await noSidewaysScroll(page);
   await shot(page, "pick", info.project.name);
-  await page.getByRole("button", { name: "compare" }).click();
+  await page.getByRole("link", { name: "compare", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Runs side by side" })).toBeVisible();
   for (const table of await page.getByRole("table").all()) {
     for (const row of await table.locator("tbody tr").all()) expect((await row.boundingBox())!.height, "a row stays short").toBeLessThan(450);

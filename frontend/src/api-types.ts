@@ -1836,11 +1836,11 @@ export interface components {
             base_url: string;
             /**
              * Context Size
-             * @description Required once a model is set: the model's context window in tokens, as configured on the
-             *     server (Ollama: OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). The app never
-             *     reads it from the server: it sizes compaction, tool results and Explain with it. A model
-             *     without it counts as not configured. The Decision model does not need it (a worker model
-             *     without its own model uses the main model's).
+             * @description The model's context window in tokens, as configured on the server (Ollama:
+             *     OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). Required for the main model
+             *     and for a worker model that has a model of its own (without one the worker uses the main
+             *     model's); the decision model needs none. The app never reads it from the server: it sizes
+             *     compaction, tool results and Explain with it. A model without it counts as not configured.
              */
             context_size?: number | null;
             /**
@@ -2798,11 +2798,11 @@ export interface components {
             base_url: string;
             /**
              * Context Size
-             * @description Required once a model is set: the model's context window in tokens, as configured on the
-             *     server (Ollama: OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). The app never
-             *     reads it from the server: it sizes compaction, tool results and Explain with it. A model
-             *     without it counts as not configured. The Decision model does not need it (a worker model
-             *     without its own model uses the main model's).
+             * @description The model's context window in tokens, as configured on the server (Ollama:
+             *     OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). Required for the main model
+             *     and for a worker model that has a model of its own (without one the worker uses the main
+             *     model's); the decision model needs none. The app never reads it from the server: it sizes
+             *     compaction, tool results and Explain with it. A model without it counts as not configured.
              */
             context_size?: number | null;
             /**
@@ -4201,11 +4201,11 @@ export interface components {
             base_url: string;
             /**
              * Context Size
-             * @description Required once a model is set: the model's context window in tokens, as configured on the
-             *     server (Ollama: OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). The app never
-             *     reads it from the server: it sizes compaction, tool results and Explain with it. A model
-             *     without it counts as not configured. The Decision model does not need it (a worker model
-             *     without its own model uses the main model's).
+             * @description The model's context window in tokens, as configured on the server (Ollama:
+             *     OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). Required for the main model
+             *     and for a worker model that has a model of its own (without one the worker uses the main
+             *     model's); the decision model needs none. The app never reads it from the server: it sizes
+             *     compaction, tool results and Explain with it. A model without it counts as not configured.
              */
             context_size?: number | null;
             /**

@@ -51,17 +51,17 @@ test("a save the server refuses for the missing context size shows at the field,
   network.use(
     http.get("/api/settings", () => HttpResponse.json(doc)),
     http.put("/api/settings", () =>
-      HttpResponse.json({ detail: [{ loc: ["llm", "context_size"], msg: "Required: the context size set on your server.", type: "value_error" }] }, { status: 422 }),
+      HttpResponse.json({ detail: [{ loc: ["llm", "context_size"], msg: "Required: the context size configured on your server.", type: "value_error" }] }, { status: 422 }),
     ),
   );
   await page.goto("/#/settings/llm");
   await expect(page.getByRole("heading", { name: "Main model" })).toBeVisible();
-  await expect(page.getByText("Required: the context size set on your server.")).toBeVisible();
+  await expect(page.getByText("Required: the context size configured on your server.")).toBeVisible();
   await expectNoSidewaysScroll(page);
   await shot(page, "settings-required", info.project.name);
   await page.getByLabel(/^max output tokens/).fill("8000");
   await page.getByRole("button", { name: "save" }).click();
-  await expect(page.getByText("Required: the context size set on your server.").first()).toBeVisible();
+  await expect(page.getByText("Required: the context size configured on your server.").first()).toBeVisible();
   await expectNoSidewaysScroll(page);
   await page.getByLabel(/^context size/).scrollIntoViewIfNeeded();
   await shot(page, "settings-422", info.project.name);
