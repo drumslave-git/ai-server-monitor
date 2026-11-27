@@ -32,11 +32,10 @@ from ai_server_monitor.config import Bootstrap, LLMSettings, Settings
 from ai_server_monitor.main import create_app
 from ai_server_monitor.tracing.images import hashes_in, redact_images
 
-from .conftest import LLM_URL
+from .conftest import CTX, LLM_URL
 from .test_chat import FakeLLM, say
 
-OLLAMA_URL = "http://ollama.test:11434/v1"
-UNCONFIGURED = "The LLM is not configured (Settings → Main model)."
+UNCONFIGURED = "The LLM is not configured (Settings → Main model: address, model and context size)."
 
 
 def png(color: str = "red", size: int = 4) -> bytes:
@@ -52,18 +51,13 @@ def picture(fmt: str) -> bytes:
 
 
 class Backend:
-    """The model server: scripted chat replies (FakeLLM) plus Ollama's `/api/show`."""
+    """The model server: scripted chat replies (FakeLLM); anything outside `/v1` is a failure."""
 
-    def __init__(self, llm: FakeLLM, capabilities: list[str] | None = None):
+    def __init__(self, llm: FakeLLM):
         self.llm = llm
-        self.capabilities = capabilities
 
     def handler(self, request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/api/show":
-            if self.capabilities is None:
-                return httpx.Response(404, json={"error": "not found"})
-            body = {"capabilities": self.capabilities, "parameters": "", "model_info": {}}
-            return httpx.Response(200, json=body)
+        assert request.url.path.startswith("/v1/"), request.url.path
         return self.llm.handler(request)
 
 
@@ -72,15 +66,20 @@ def make_app(
     llm: FakeLLM,
     *,
     url: str = LLM_URL,
-    capabilities: list[str] | None = None,
     llm_settings: dict[str, Any] | None = None,
     configured: bool = True,
 ) -> Any:
-    main = {"base_url": url, "model": "fake", "max_retries": 0, **(llm_settings or {})}
+    main = {
+        "base_url": url,
+        "model": "fake",
+        "context_size": CTX,
+        "max_retries": 0,
+        **(llm_settings or {}),
+    }
     settings = Settings.model_validate({"llm": main if configured else {}})
     return create_app(
         bootstrap,
-        llm_transport=httpx.MockTransport(Backend(llm, capabilities).handler),
+        llm_transport=httpx.MockTransport(Backend(llm).handler),
         seed_settings=settings,
     )
 
@@ -390,41 +389,23 @@ def capabilities(client: TestClient) -> dict[str, Any]:
     return response.json()
 
 
-def test_ollama_says_itself_whether_the_model_sees_images(bootstrap: Bootstrap) -> None:
-    app = make_app(bootstrap, FakeLLM(), url=OLLAMA_URL, capabilities=["completion", "vision"])
-    with TestClient(app) as client:
-        body = capabilities(client)
-        assert body["images"] is True
-        assert "Ollama says" in body["reason"] and "vision" in body["reason"]
-    # the box is not used with Ollama
-    app = make_app(
-        bootstrap,
-        FakeLLM(),
-        url=OLLAMA_URL,
-        capabilities=["completion", "tools"],
-        llm_settings={"reads_images": True},
-    )
-    with TestClient(app) as client:
-        body = capabilities(client)
-        assert body["images"] is False and "cannot read images" in body["reason"]
-        refused = upload(client, [("p.png", png())])
-        assert refused.status_code == 422 and "Ollama says" in refused.json()["detail"]
-
-
-def test_ollama_that_does_not_answer_gives_no_images_and_says_why(bootstrap: Bootstrap) -> None:
-    app = make_app(bootstrap, FakeLLM(), url=OLLAMA_URL, capabilities=None)
-    with TestClient(app) as client:
-        body = capabilities(client)
-        assert body["images"] is False and "could not be reached" in body["reason"]
-
-
-def test_other_servers_use_the_checkbox(bootstrap: Bootstrap) -> None:
+def test_the_checkbox_says_whether_the_model_reads_images(bootstrap: Bootstrap) -> None:
     with TestClient(make_app(bootstrap, FakeLLM())) as client:
         body = capabilities(client)
         assert body["images"] is False and "Reads images" in body["reason"]
     with TestClient(make_app(bootstrap, FakeLLM(), llm_settings={"reads_images": True})) as client:
         body = capabilities(client)
         assert body["images"] is True and "Reads images" in body["reason"]
+
+
+def test_a_model_without_a_context_size_is_not_configured_and_refuses_an_upload(
+    bootstrap: Bootstrap,
+) -> None:
+    app = make_app(bootstrap, FakeLLM(), llm_settings={"context_size": None})
+    with TestClient(app) as client:
+        assert capabilities(client) == {"images": False, "reason": UNCONFIGURED}
+        refused = upload(client, [("a.txt", b"hi")])
+        assert refused.status_code == 409 and refused.json()["detail"] == UNCONFIGURED
 
 
 def test_capabilities_when_not_configured(bootstrap: Bootstrap) -> None:

@@ -32,7 +32,7 @@ from ai_server_monitor.outputs.telegram import (
 )
 
 from .actionfakes import NAME, FakeAction
-from .conftest import LLM_URL
+from .conftest import CTX, LLM_URL
 from .jobfakes import ScriptedModels, finish, tool
 from .test_chat import FakeLLM, say
 
@@ -192,6 +192,7 @@ def make_app(
             "llm": (
                 {
                     "base_url": LLM_URL,
+                    "context_size": CTX,
                     "model": "fake",
                     "max_retries": 0,
                     "reads_images": reads_images,

@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { decodeSegment } from "../ui";
-import { api, ApiError, type FieldError, type Json, type JsonObject, type JsonSchema, type LlmTestResult, type ModelInfo, type SettingsDoc } from "../api";
+import { api, ApiError, type FieldError, type Json, type JsonObject, type JsonSchema, type LlmTestResult, type SettingsDoc } from "../api";
 import { ObjectFields, resolve, type FieldGroup, type FormContext } from "../components/SchemaForm";
 import { Button, Count, ErrorText, IconButton, type IconName, List, ListItem, ListPicker, Meta, PageHeader, Pane, Panes, SectionHead, setRootFontSize, Status, TestLine } from "../kit";
 
@@ -20,35 +20,6 @@ const SECTION_ICONS: Record<string, IconName> = {
   mcp: "mcp",
 };
 
-function modelDefaultsLine(info: ModelInfo): string {
-  const p = info.parameters;
-  const sampling = ["temperature", "top_k", "top_p"].filter((k) => p[k] !== undefined).map((k) => `${k.replace("_", " ")} ${p[k]}`);
-  const parts = [`Model default: ${sampling.length ? sampling.join(", ") : "no sampling values set"}`];
-  if (info.capabilities.length) parts.push(info.capabilities.filter((c) => c !== "completion").join(", "));
-  if (info.context_length) parts.push(`context ${info.context_length}`);
-  return parts.filter(Boolean).join(" · ");
-}
-
-/** What the backend has loaded of a model right now, in one line; null when it does not say. Ollama: the loaded
-    context (and the variant the requests go to) or that the model is not loaded; llama-server: the context it was
-    launched with, read-only. A backend that is neither says nothing about the context. */
-function loadedContextLine(info: ModelInfo): string | null {
-  const tokens = (n: number) => `${n.toLocaleString()} tokens`;
-  if (info.backend === "llama-server") {
-    return info.loaded_context ? `Loaded by llama-server (read-only): ${tokens(info.loaded_context)}` : null;
-  }
-  if (info.backend !== "ollama") return null;
-  if (info.loaded_context) return `Loaded context: ${tokens(info.loaded_context)}${info.variant ? ` (variant ${info.served_model})` : ""}`;
-  return ["Not loaded now", ...(info.context_length ? [`Model's trained maximum: ${tokens(info.context_length)}`] : [])].join(" · ");
-}
-
-/** The window runs are sized from, when nothing says it: compaction then assumes a number (the API's). Typed and loaded
-    windows have their own lines above; null for them. */
-function assumedContextLine(info: ModelInfo): string | null {
-  if (info.context_source !== "assumed") return null;
-  return `Context unknown; compaction assumes ${info.context_window.toLocaleString()} tokens. Set Context size (num_ctx) to change it.`;
-}
-
 /** The three model slots: Settings section, what its empty fields mean (the note of its Connection group), and what its
     Test connection runs (the decision model makes no tool calls, so its test is one structured answer). */
 type ModelProfile = "main" | "worker" | "decision";
@@ -66,47 +37,12 @@ const decisionNote = (model: string) =>
     : "Empty model = the worker model makes these calls (domain selection, read/write marks, classification).";
 const BASE_URL_PLACEHOLDER: Partial<Record<ModelProfile, string>> = { worker: "main model's endpoint", decision: "worker model's endpoint" };
 const MODEL_PLACEHOLDER: Partial<Record<ModelProfile, string>> = { decision: "worker model" };
-/** Said under Output of a llama-server model only: the one backend whose context size and draft tokens are launch parameters. */
-const LLAMA_SERVER_GAP = "llama-server: both are launch parameters (-c, --spec-draft-n-max) and cannot be applied from here; the app only shows what the server loaded.";
-
-/** What the model of a profile reports about itself (Ollama only) and what its backend has loaded, re-read when its
-    endpoint or model changes, and when its context size or draft tokens do (they decide the variant). The worker and the
-    decision model are asked about as the agents use them: with the endpoint of the model they fall back to when their own
-    is empty, and that model when they have none. */
-function useModelInfo(profile: ModelProfile, model: JsonObject): ModelInfo | null {
-  const [info, setInfo] = useState<ModelInfo | null>(null);
-  const latest = useRef(model);
-  latest.current = model;
-  const baseUrl = String(model.base_url ?? "");
-  const name = String(model.model ?? "");
-  const context = String(model.context_size ?? "");
-  const draft = String(model.draft_tokens ?? "");
-  // another model is another answer; the same model with another context size keeps its line until the new one comes
-  const identity = `${profile}|${baseUrl}|${name}`;
-  const asked = useRef(identity);
-  useEffect(() => {
-    if (asked.current !== identity) {
-      asked.current = identity;
-      setInfo(null);
-    }
-    if (profile === "main" && (!baseUrl.trim() || !name.trim())) return;
-    let stale = false;
-    const timer = setTimeout(() => {
-      api.post<ModelInfo>(`/api/settings/llm-model-info?profile=${profile}`, latest.current).then(
-        (r) => { if (!stale) setInfo(r); },
-        () => undefined,
-      );
-    }, 500);
-    return () => { stale = true; clearTimeout(timer); };
-  }, [profile, baseUrl, name, context, draft]);
-  return info;
-}
+/** Said above Context size while a model is set and the field is empty (the save is refused the same way). */
+const CONTEXT_REQUIRED = "Required: the context size set on your server.";
 
 /** The groups of a model's fields, the same for the main, the worker and the decision model. */
-function modelGroups(profile: ModelProfile, info: ModelInfo | null, modelName: string): FieldGroup[] {
+function modelGroups(profile: ModelProfile, modelName: string): FieldGroup[] {
   const inherits = profile === "decision" ? [decisionNote(modelName)] : INHERITS[profile];
-  const loaded = info && loadedContextLine(info);
-  const assumed = info && assumedContextLine(info);
   return [
     {
       title: "Connection",
@@ -114,21 +50,12 @@ function modelGroups(profile: ModelProfile, info: ModelInfo | null, modelName: s
       test: true,
       notes: [
         ...inherits,
-        ...(info?.available ? [modelDefaultsLine(info)] : []),
         profile === "decision"
           ? "Test connection checks the endpoint and model, then runs one structured answer with the values above (saved or not)."
           : "Test connection checks the endpoint and model, then runs one tool call and one structured answer with the values above (saved or not).",
       ],
     },
-    {
-      title: "Output",
-      fields: ["max_output_tokens", "context_size", "draft_tokens", "reasoning_effort"],
-      notes: [
-        ...(info?.backend === "llama-server" ? [LLAMA_SERVER_GAP] : []),
-        ...(loaded ? [loaded] : []),
-        ...(assumed ? [assumed] : []),
-      ],
-    },
+    { title: "Output", fields: ["max_output_tokens", "context_size", "reasoning_effort"] },
     { title: "Sampling", fields: ["temperature", "top_p", "top_k"] },
     // what is left to tune by hand: the limits of a request and of a silent run, and the provider-specific switches
     { title: "Advanced", fields: ["no_progress_minutes", "timeout", "max_retries", "structured_output", "extra_body"], wide: ["extra_body"] },
@@ -186,23 +113,18 @@ function ModelForm({ profile, schema, value, onChange, ctx, onModels }: {
   onModels: (m: string[]) => void;
 }) {
   const section = MODEL_SECTION[profile];
-  const info = useModelInfo(profile, value);
+  const contextMissing = profile !== "decision" && String(value.model ?? "").trim() !== "" && (value.context_size ?? "") === "";
   const test = useLlmTest(profile, value, onModels);
   const form: FormContext = {
     ...ctx,
-    groups: { ...ctx.groups, [section]: modelGroups(profile, info, String(value.model ?? "")) },
+    groups: { ...ctx.groups, [section]: modelGroups(profile, String(value.model ?? "")) },
     placeholders: {
       ...(BASE_URL_PLACEHOLDER[profile] && { [`${section}.base_url`]: BASE_URL_PLACEHOLDER[profile]! }),
       ...(MODEL_PLACEHOLDER[profile] && { [`${section}.model`]: MODEL_PLACEHOLDER[profile]! }),
     },
-    // the owner's names of the two settings that are the backend's own parameters
-    labels: {
-      [`${section}.context_size`]: "context size (num_ctx)",
-      [`${section}.draft_tokens`]: "draft tokens (draft_num_predict)",
-      [`${section}.no_progress_minutes`]: "no progress for (minutes)",
-    },
-    // a model that does not report "thinking" has no reasoning to set
-    hidden: info?.available && !info.capabilities.includes("thinking") ? [`${section}.reasoning_effort`] : [],
+    labels: { [`${section}.no_progress_minutes`]: "no progress for (minutes)" },
+    // the context size is typed, never read from the server: a model without one is not configured (the decision model needs none)
+    notes: contextMissing ? { [`${section}.context_size`]: CONTEXT_REQUIRED } : {},
   };
   return (
     <>

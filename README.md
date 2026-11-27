@@ -127,7 +127,8 @@ Three model settings, all any OpenAI-compatible endpoint:
   back once; written like that again it is stored with a note to pick another model. Nothing
   is ever run from text.
 - *Max output tokens* counts a thinking model's reasoning too: keep it at 4096 or more (default
-  16384). With Ollama also set *Context size* (applied through a model variant `<model>-asm` that the app creates), or long prompts are cut silently.
+  16384). *Context size* is required (see below): the app talks to the server only through `/v1`, which does not say
+  how large the model's window is.
 - A small local model (e.g. `gemma4:e4b` on Ollama) works as the worker; give the main model
   the best model you have, since it writes the summaries and talks to you.
 - Cloud models: tool results (process names, container names, log lines, file contents) leave
@@ -294,11 +295,11 @@ before the timeout).
   cleared first (no model call); if that is not enough, the older messages are replaced by a
   summary the worker model writes (the first message and the most recent ones stay as they are).
   This applies to every agent run: the chat, the worker's sub-tasks and the jobs. The window is
-  the *Context size* of the model in Settings; if that is empty, what the backend has loaded
-  (Ollama `/api/ps`, llama-server `/props`; on Ollama a model that is not loaded yet is asked
-  again before each request of a run). When nothing says, the app assumes 200,000 tokens, logs
-  it and says so in Settings under the model's Output group: *Context unknown; compaction
-  assumes 200,000 tokens* — set *Context size* to change that. One tool result may take at most
+  the *Context size* you type for the model in Settings (the window as it is set on your server,
+  e.g. Ollama's `OLLAMA_CONTEXT_LENGTH` or the model's `num_ctx`, llama-server's `-c`). The app never
+  reads it from the server. It is required once a model is set: without it the model counts as not
+  configured, and Settings shows *Required* next to the field and refuses the save. The decision
+  model needs none. One tool result may take at most
   a tenth of the window; a longer one is cut in the middle. The summary lives only in the run
   (the stored conversation is not changed), so a long conversation is summarised again, with
   one worker-model call, on each turn that is over the limit. The room for the answer is the
@@ -336,23 +337,22 @@ before the timeout).
 - **Benchmarks** — tries models on the same scenarios against a fake server with invented data
   (never your server's) and tells which role each one fits. **New run**: tick models of the
   backends the main and worker model use (the order you tick them is the run order) and start;
-  the judge model is picked in Settings → Benchmarks. Models run one after another; between two
-  models the one just used is unloaded and the app waits until the backend no longer lists it
-  (Ollama `keep_alive: 0` and `/api/ps`; llama-server router `/models/unload`). Per model the
+  the judge model is picked in Settings → Benchmarks, and each chat model gets its **context size**
+  typed beside it (the scratch app is sized from it; a decision model needs none, and the page and
+  the export show it). Models run one after another; the app unloads nothing between them. Per model the
   page shows a score per category (hard checks on commands, tool calls, cards and change requests, plus
   the judge's rating of the answers in the dialogs), speed (tokens/s, time to first token, wall
   time, requests) and a verdict **worker / main / change filing** with its reason: a role fits when
   every category it needs reaches the pass score (`benchmark.pass_score`); speed is not part
   of the verdict. **Thinking levels** (auto, none, low, medium, high; all ticked by default):
-  every scenario is played at each level ticked with the model loaded once, and every level has
+  every scenario is played at each level ticked, and every level has
   its own scores, speed and verdict (`reasoning_effort` is sent as the level; auto sends
-  nothing). A model the backend (Ollama `/api/show`) says does not think is played once, at the
-  first level ticked, and the run says so. A table per level shows the score, the share of
+  nothing). Every ticked level is played whether or not the model thinks. A table per level shows the score, the share of
   scenarios that pass, the median time of a scenario, tokens written, characters of reasoning
   and how many answers were empty, cut off by the output limit, or failed. A run from before
   levels shows as one level "as configured" (migration `0031`). **Attempts per scenario** (3 by
   default, 1 to 10): every scenario is played that many times at each level, one pass over all
-  scenarios after the other, with the model loaded once; the scores, the speed and the table per
+  scenarios after the other, with the model not unloaded between them; the scores, the speed and the table per
   level show the median over the attempts with the lowest and highest in brackets (counts of
   empty, cut off and failed answers add up over all attempts), the verdict comes from the median,
   and a scenario opens into its attempts. A run from before attempts counts as played once
@@ -405,9 +405,9 @@ Anything else is refused with the reason, before the model is asked. PDFs are no
 - **What the model gets:** text that fits (one tool result's share of the context window) goes
   into the message whole, in a code fence. Longer text is never cut: the model is told the path
   and reads what it needs with the shell (`tail`, `grep`, `wc`, `sed -n`). Images go to the main
-  model as images; if it cannot read them, the chat says so before sending. For Ollama the model
-  itself says so (`/api/show`); for other servers tick **Reads images** in Settings, Main model.
-  Ollama's `/v1` takes PNG, JPEG and WebP only, so a GIF is answered with Ollama's own error.
+  model as images; if it cannot read them, the chat says so before sending. Tick **Reads images** in
+  Settings, Main model, when it does (the app does not ask the server). Some servers take only PNG,
+  JPEG and WebP, so a GIF may be answered with the server's own error.
 - **Long text needs a data folder the shell can see.** The shell works in the host root
   (`/:/host:ro` in the compose file), so the data folder must be on a disk that shows there: the
   compose file's `./data:/data` is, and so is a named volume (Docker keeps it on the host's disk);
@@ -530,18 +530,17 @@ values a fresh install starts with.
 | `llm.api_key` | secret | empty | API key, if the endpoint needs one. |
 | `llm.model` | string | empty | Model name as the endpoint knows it, e.g. qwen2.5:14b or gpt-4o-mini. |
 | `llm.max_output_tokens` | integer (min 64) | `16384` | Maximum tokens per answer, counting a thinking model's reasoning too. Too low and a model that thinks long runs out before it writes the answer (shown as an error). |
-| `llm.context_size` | integer | empty | Context window in tokens (Ollama's num_ctx). Empty = the backend decides: runs are then sized from the context it has loaded, or assume 200,000 tokens when it does not say. On Ollama it is applied through a model variant named `&lt;model>-asm` that the app creates when you save and at start-up; on llama-server it is a launch parameter and cannot be applied here (the real n_ctx is shown read-only). |
-| `llm.draft_tokens` | integer | empty | How many tokens the draft model proposes per step of speculative decoding (Ollama's draft_num_predict). Empty = the backend decides. Ollama only: applied through the model variant `&lt;model>-asm` like the context size; on llama-server it is a launch parameter and cannot be applied here. |
+| `llm.context_size` | integer | empty | Required once a model is set: the model's context window in tokens, as configured on the server (Ollama: OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). The app never reads it from the server: it sizes compaction, tool results and Explain with it. A model without it counts as not configured. The Decision model does not need it (a worker model without its own model uses the main model's). |
 | `llm.reasoning_effort` | auto / none / low / medium / high | `auto` | How much a thinking model reasons before answering chat questions, sent as the API's reasoning_effort (left out from then on if the endpoint rejects it). auto = not sent, the model decides; none = no thinking (fast, shallower); low / medium / high = as the model supports. Short helper calls (chat titles, tests) always ask for none. |
-| `llm.temperature` | number or auto | `auto` | Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent, so the model's own default applies (for Ollama models it is shown above). |
+| `llm.temperature` | number or auto | `auto` | Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent, so the model's own default applies. |
 | `llm.top_p` | number or auto | `auto` | Nucleus sampling: only the most likely words that together cover this share of the probability are considered. auto = not sent, the model's own default applies. |
-| `llm.top_k` | integer or auto | `auto` | Only the this-many most likely words are considered at each step (0 = no limit). auto = not sent, the model's own default applies. Not every endpoint honours it. |
+| `llm.top_k` | integer or auto | `auto` | Only the this-many most likely words are considered at each step (0 = no limit). auto = not sent, the model's own default applies. Sent as `top_k` in the request body; a `top_k` written by hand in Extra body wins over this field. Not every endpoint honours it. |
 | `llm.timeout` | duration | `3m` | Per-request timeout. Local models on CPU can be slow. |
 | `llm.no_progress_minutes` | integer | `10` | How long a run may stay silent - no text, no thinking, no tool call and no tool result - before it is stopped, however far it has come (there is no step or time limit besides it, and the Stop button). A model still reading a long prompt counts as silent, and so does a tool that runs this long without a result. |
 | `llm.max_retries` | integer (min 0, max 10) | `2` | How many times a failed model request is retried before giving up: no answer, a timeout, a temporary error of the endpoint (HTTP 408, 409, 429, 5xx), or an answer that breaks off part-way. A tool call the model asked for is never run again because of it. When the chat's own answer breaks off after its first words are shown, the chat drops them and the answer starts again. |
 | `llm.extra_body` | map | empty | Extra provider-specific request fields (JSON), passed through verbatim. |
 | `llm.structured_output` | json_schema / tool_call | `json_schema` | How the short helper calls get their structured answer: picking the MCP domains a chat question needs, marking the commands of an answer read-only or write and sorting MCP tools into domains (made by the decision model; by the worker model while none is set). json_schema = the request carries the JSON schema (response_format) and the endpoint holds the model to it; tool_call = the model is asked to call a final_result tool, which small models sometimes skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test connection button says so). Chat answers and job runs are not affected. |
-| `llm.reads_images` | boolean | off | Tick it if the model reads images (a vision model) and the server does not say so itself; the chat then takes image attachments. Ollama says it itself (the model's capabilities), and then this box is not used. |
+| `llm.reads_images` | boolean | off | Tick it if the model reads images (a vision model); the chat then takes image attachments. The app does not ask the server. |
 
 ### Worker model (`worker`)
 
@@ -551,12 +550,11 @@ values a fresh install starts with.
 | `worker.api_key` | secret | empty | API key, if the endpoint needs one. |
 | `worker.model` | string | empty | Model name as the endpoint knows it, e.g. qwen2.5:14b or gpt-4o-mini. |
 | `worker.max_output_tokens` | integer (min 64) | `16384` | Maximum tokens per answer, counting a thinking model's reasoning too. Too low and a model that thinks long runs out before it writes the answer (shown as an error). |
-| `worker.context_size` | integer | empty | Context window in tokens (Ollama's num_ctx). Empty = the backend decides: runs are then sized from the context it has loaded, or assume 200,000 tokens when it does not say. On Ollama it is applied through a model variant named `&lt;model>-asm` that the app creates when you save and at start-up; on llama-server it is a launch parameter and cannot be applied here (the real n_ctx is shown read-only). |
-| `worker.draft_tokens` | integer | empty | How many tokens the draft model proposes per step of speculative decoding (Ollama's draft_num_predict). Empty = the backend decides. Ollama only: applied through the model variant `&lt;model>-asm` like the context size; on llama-server it is a launch parameter and cannot be applied here. |
+| `worker.context_size` | integer | empty | Required once a model is set: the model's context window in tokens, as configured on the server (Ollama: OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). The app never reads it from the server: it sizes compaction, tool results and Explain with it. A model without it counts as not configured. The Decision model does not need it (a worker model without its own model uses the main model's). |
 | `worker.reasoning_effort` | auto / none / low / medium / high | `auto` | How much a thinking model reasons before answering chat questions, sent as the API's reasoning_effort (left out from then on if the endpoint rejects it). auto = not sent, the model decides; none = no thinking (fast, shallower); low / medium / high = as the model supports. Short helper calls (chat titles, tests) always ask for none. |
-| `worker.temperature` | number or auto | `auto` | Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent, so the model's own default applies (for Ollama models it is shown above). |
+| `worker.temperature` | number or auto | `auto` | Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent, so the model's own default applies. |
 | `worker.top_p` | number or auto | `auto` | Nucleus sampling: only the most likely words that together cover this share of the probability are considered. auto = not sent, the model's own default applies. |
-| `worker.top_k` | integer or auto | `auto` | Only the this-many most likely words are considered at each step (0 = no limit). auto = not sent, the model's own default applies. Not every endpoint honours it. |
+| `worker.top_k` | integer or auto | `auto` | Only the this-many most likely words are considered at each step (0 = no limit). auto = not sent, the model's own default applies. Sent as `top_k` in the request body; a `top_k` written by hand in Extra body wins over this field. Not every endpoint honours it. |
 | `worker.timeout` | duration | `3m` | Per-request timeout. Local models on CPU can be slow. |
 | `worker.no_progress_minutes` | integer | `10` | How long a run may stay silent - no text, no thinking, no tool call and no tool result - before it is stopped, however far it has come (there is no step or time limit besides it, and the Stop button). A model still reading a long prompt counts as silent, and so does a tool that runs this long without a result. |
 | `worker.max_retries` | integer (min 0, max 10) | `2` | How many times a failed model request is retried before giving up: no answer, a timeout, a temporary error of the endpoint (HTTP 408, 409, 429, 5xx), or an answer that breaks off part-way. A tool call the model asked for is never run again because of it. When the chat's own answer breaks off after its first words are shown, the chat drops them and the answer starts again. |
@@ -571,12 +569,11 @@ values a fresh install starts with.
 | `decision.api_key` | secret | empty | API key, if the endpoint needs one. |
 | `decision.model` | string | empty | Model name as the endpoint knows it, e.g. qwen2.5:14b or gpt-4o-mini. |
 | `decision.max_output_tokens` | integer (min 64) | `16384` | Maximum tokens per answer, counting a thinking model's reasoning too. Too low and a model that thinks long runs out before it writes the answer (shown as an error). |
-| `decision.context_size` | integer | empty | Context window in tokens (Ollama's num_ctx). Empty = the backend decides: runs are then sized from the context it has loaded, or assume 200,000 tokens when it does not say. On Ollama it is applied through a model variant named `&lt;model>-asm` that the app creates when you save and at start-up; on llama-server it is a launch parameter and cannot be applied here (the real n_ctx is shown read-only). |
-| `decision.draft_tokens` | integer | empty | How many tokens the draft model proposes per step of speculative decoding (Ollama's draft_num_predict). Empty = the backend decides. Ollama only: applied through the model variant `&lt;model>-asm` like the context size; on llama-server it is a launch parameter and cannot be applied here. |
+| `decision.context_size` | integer | empty | Required once a model is set: the model's context window in tokens, as configured on the server (Ollama: OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). The app never reads it from the server: it sizes compaction, tool results and Explain with it. A model without it counts as not configured. The Decision model does not need it (a worker model without its own model uses the main model's). |
 | `decision.reasoning_effort` | auto / none / low / medium / high | `auto` | How much a thinking model reasons before answering chat questions, sent as the API's reasoning_effort (left out from then on if the endpoint rejects it). auto = not sent, the model decides; none = no thinking (fast, shallower); low / medium / high = as the model supports. Short helper calls (chat titles, tests) always ask for none. |
-| `decision.temperature` | number or auto | `auto` | Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent, so the model's own default applies (for Ollama models it is shown above). |
+| `decision.temperature` | number or auto | `auto` | Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent, so the model's own default applies. |
 | `decision.top_p` | number or auto | `auto` | Nucleus sampling: only the most likely words that together cover this share of the probability are considered. auto = not sent, the model's own default applies. |
-| `decision.top_k` | integer or auto | `auto` | Only the this-many most likely words are considered at each step (0 = no limit). auto = not sent, the model's own default applies. Not every endpoint honours it. |
+| `decision.top_k` | integer or auto | `auto` | Only the this-many most likely words are considered at each step (0 = no limit). auto = not sent, the model's own default applies. Sent as `top_k` in the request body; a `top_k` written by hand in Extra body wins over this field. Not every endpoint honours it. |
 | `decision.timeout` | duration | `3m` | Per-request timeout. Local models on CPU can be slow. |
 | `decision.no_progress_minutes` | integer | `10` | How long a run may stay silent - no text, no thinking, no tool call and no tool result - before it is stopped, however far it has come (there is no step or time limit besides it, and the Stop button). A model still reading a long prompt counts as silent, and so does a tool that runs this long without a result. |
 | `decision.max_retries` | integer (min 0, max 10) | `2` | How many times a failed model request is retried before giving up: no answer, a timeout, a temporary error of the endpoint (HTTP 408, 409, 429, 5xx), or an answer that breaks off part-way. A tool call the model asked for is never run again because of it. When the chat's own answer breaks off after its first words are shown, the chat drops them and the answer starts again. |
@@ -1163,6 +1160,28 @@ Files in the chat: text and images, in the web chat and in Telegram (see [Chat a
   that are still stored.
 - New packages: `python-multipart` and `pillow` (backend), `react-dropzone` (frontend). The settings schema
   names the main model's section `MainLLMSettings`.
+
+### 0.16.0
+
+The model server is asked only through the OpenAI-compatible `/v1` API, and the context window is a number you type.
+
+- **No calls outside `/v1`.** Ollama's `/api/show`, `/api/ps`, `/api/version`, `/api/tags`, `/api/generate`,
+  `/api/create` and llama-server's `/props` and `/models/unload` are no longer used; a test fails if the app
+  asks anything else. Gone with them: the read-back lines under the model's Output group, the model variants
+  `<model>-asm` (remove the old ones with `ollama rm`), **Draft tokens**, the unloading between benchmark
+  models, and reading from the server whether a model thinks or sees images.
+- **Context size is required.** **Settings → Main model / Worker model / Decision model → Output → Context size**
+  is the window as set on your server. A main model without it, or a worker with a model of its own and no
+  size, is not configured: the chat, uploads, jobs and Explain say so, and a save without it is refused with
+  *Required* at the field. The decision model needs none.
+- **Compaction and tool results** use the typed size. The model's family profile by name (`qwen3:8b`, `gemma4:e4b`,
+  `llama3.1:8b`, ...) still comes from Pydantic AI; a `vendor/model` name gets the provider's default.
+- **Top K** goes in the request body (`extra_body`); a `top_k` written by hand in **Extra body** wins.
+- **Benchmarks:** a context size is typed for each chat model of a run (Start stays off until each has one) and
+  shown in the model's facts, in the JSON and in the PDF. Every ticked thinking level is played. Runs from
+  before keep their facts (server, quantization, context at the time) and their level notes.
+- **Filters:** `GET /api/jobs/{slug}/runs` takes `status` and `trigger`; `GET /api/chat/sessions` takes `channel`.
+- Migration `0035` adds the context size to a benchmark model.
 
 ## Troubleshooting
 

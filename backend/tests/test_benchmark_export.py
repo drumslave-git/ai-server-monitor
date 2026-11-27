@@ -279,6 +279,22 @@ def test_a_run_pdf_tells_the_run_in_full() -> None:
     assert "Scenario chat" in text and "40 (30–45) · 2 failed" in text
 
 
+def test_the_typed_context_size_is_a_row_of_the_model_info_with_or_without_old_facts() -> None:
+    with_facts = _model(11, "demo-new", [_level(None, 80, hardware=False)], context_size=16384)
+    only_size = _model(
+        12, "demo-bare", [_level(None, 80, hardware=False)], context_size=8192, facts=None
+    )
+    old = _model(13, "demo-old", [_level(None, 80, hardware=False)], facts=None)
+    assert ("context size", "16,384 tokens") in export._facts(with_facts)
+    assert ("context at the time", "32,768 tokens at most · 8,192 loaded") in export._facts(
+        with_facts
+    )
+    assert export._facts(only_size) == [("context size", "8,192 tokens")]
+    assert export._facts(old) == [("model info", "not recorded for this run")]
+    text = _flat(export.run_pdf(_run(3, [with_facts, only_size]), []))
+    assert "context size" in text and "16,384 tokens" in text and "8,192 tokens" in text
+
+
 def test_a_run_pdf_of_a_run_from_before_says_what_was_not_recorded() -> None:
     old = _model(11, "demo-old", [_level(None, 80, hardware=False)], facts=None)
     old["levels"][0]["summary"] = None

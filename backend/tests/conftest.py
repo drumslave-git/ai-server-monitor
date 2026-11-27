@@ -15,6 +15,8 @@ from ai_server_monitor.db import Database
 from .actionfakes import NAME, FakeAction
 
 LLM_URL = "http://llm.test/v1"
+CTX = 8192
+"""The context size the tests type in Settings (the app takes no other way to know it)."""
 
 
 @pytest.fixture(autouse=True)
@@ -37,7 +39,9 @@ def fake_action(monkeypatch: pytest.MonkeyPatch) -> FakeAction:
 
 @pytest.fixture
 def llm_cfg() -> LLMSettings:
-    return LLMSettings(base_url=LLM_URL, model="test-model", api_key="sk-test", max_retries=1)
+    return LLMSettings(
+        base_url=LLM_URL, model="test-model", api_key="sk-test", max_retries=1, context_size=CTX
+    )
 
 
 @pytest.fixture
@@ -50,7 +54,7 @@ async def db(tmp_path: Path) -> AsyncIterator[Database]:
 
 @pytest.fixture
 def settings() -> Settings:
-    return Settings(llm={"base_url": LLM_URL, "model": "test-model"})
+    return Settings(llm={"base_url": LLM_URL, "model": "test-model", "context_size": CTX})
 
 
 @pytest.fixture

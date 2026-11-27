@@ -243,8 +243,8 @@ def test_each_scenario_is_played_attempt_by_attempt_and_the_scores_are_their_med
         assert level["summary"]["attempts"] == 3
         assert level["summary"]["score_range"] is not None
         assert level["speed"]["requests"] >= 9  # summed over the attempts
-        # one load for all the attempts, then one unload, then the judge
-        assert backends.log == ["use bench-a", "unload bench-a", "use judge", "unload judge"]
+        # every attempt on the loaded model, then the judge; the app unloads nothing
+        assert backends.log == ["use bench-a", "use judge"]
         detail = client.get(f"/api/benchmarks/models/{model['id']}").json()
         assert [(s["scenario_id"], s["attempt"]) for s in detail["scenarios"]] == [
             ("up", 1),
@@ -274,7 +274,7 @@ def test_a_decision_model_is_played_for_each_attempt(bootstrap: Bootstrap) -> No
         assert run["status"] == "done" and level["summary"]["attempts"] == 2
         assert level["invalid"] == 0 and level["verdict"]["decision_model"]["fits"] is True
         assert len(decider.requests) == 8  # four cases, twice
-        assert backends.log == ["use small-m", "unload small-m"]
+        assert backends.log == ["use small-m"]
 
 
 def test_runs_are_compared_side_by_side(bootstrap: Bootstrap) -> None:

@@ -9,8 +9,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-import pytest
-
+from ai_server_monitor.benchmarks.store import BenchmarkStore
 from ai_server_monitor.config import Bootstrap
 from ai_server_monitor.db import Database, load_migrations
 
@@ -49,7 +48,7 @@ def _thrice() -> FakeLLM:
     return FakeLLM(*_answers().script * 3)
 
 
-def test_every_scenario_is_played_at_every_level_with_the_model_loaded_once(
+def test_every_scenario_is_played_at_every_level_with_nothing_unloaded_between(
     bootstrap: Bootstrap,
 ) -> None:
     bench = _thrice()
@@ -59,7 +58,6 @@ def test_every_scenario_is_played_at_every_level_with_the_model_loaded_once(
             "judge": FakeLLM(call("final_result", RATING), call("final_result", RATING)),
         }
     )
-    backends.capabilities["bench-a"] = ["completion", "thinking"]
     with _client(bootstrap, backends) as client:
         _app(client).benchmarks._scenarios = _scenarios()
         run = client.post(
@@ -71,9 +69,10 @@ def test_every_scenario_is_played_at_every_level_with_the_model_loaded_once(
         [model] = run["models"]
         assert model["levels_note"] is None
         assert [lv["level"] for lv in model["levels"]] == ["none", "high"]
-        # three requests per level, each level at its own effort, one load, one unload
+        # three requests per level, each level at its own effort; the app unloads nothing
         assert _efforts(bench) == ["none"] * 3 + ["high"] * 3
-        assert backends.log == ["use bench-a", "unload bench-a", "use judge", "unload judge"]
+        assert backends.log == ["use bench-a", "use judge"]
+        assert backends.native == []
         for lv in model["levels"]:
             assert lv["scores"] == {"tools": 66.7, "dialog_short": 75.0}
             assert lv["verdict"]["main"]["reason"].startswith("not rated")
@@ -101,12 +100,12 @@ def test_auto_sends_no_reasoning_effort(bootstrap: Bootstrap) -> None:
         assert _efforts(bench) == [None, None, None]
 
 
-def test_a_model_that_does_not_think_is_played_once_at_the_first_level(
+def test_every_ticked_level_is_played_whether_or_not_the_model_thinks(
     bootstrap: Bootstrap,
 ) -> None:
-    bench = _answers()
-    backends = Backends(**{"bench-a": bench, "judge": FakeLLM(call("final_result", RATING))})
-    backends.capabilities["bench-a"] = ["completion"]  # Ollama lists no thinking
+    """The app cannot ask the server whether a model thinks, so it plays every level ticked."""
+    bench = FakeLLM(*_answers().script * 3)
+    backends = Backends(**{"bench-a": bench, "judge": _judge(3)})
     with _client(bootstrap, backends) as client:
         _app(client).benchmarks._scenarios = _scenarios()
         run = client.post(
@@ -114,25 +113,33 @@ def test_a_model_that_does_not_think_is_played_once_at_the_first_level(
         ).json()
         run = _finished(client, run["id"])
         [model] = run["models"]
-        assert run["levels"] == ["low", "medium", "high"]  # what was ticked stays on the run
-        assert [lv["level"] for lv in model["levels"]] == ["low"]
-        assert model["levels_note"] == "Does not think: played once, at low."
-        assert _efforts(bench) == ["low"] * 3
-
-
-def test_a_single_level_is_played_even_for_a_model_that_does_not_think(
-    bootstrap: Bootstrap,
-) -> None:
-    bench = _answers()
-    backends = Backends(**{"bench-a": bench, "judge": FakeLLM(call("final_result", RATING))})
-    backends.capabilities["bench-a"] = []
-    with _client(bootstrap, backends) as client:
-        _app(client).benchmarks._scenarios = _scenarios()
-        run = client.post("/api/benchmarks/runs", json=_pick("bench-a", levels=("high",))).json()
-        model = _finished(client, run["id"])["models"][0]
-        assert [lv["level"] for lv in model["levels"]] == ["high"]
+        assert run["levels"] == ["low", "medium", "high"]
+        assert [lv["level"] for lv in model["levels"]] == ["low", "medium", "high"]
         assert model["levels_note"] is None
-        assert _efforts(bench) == ["high"] * 3
+        assert _efforts(bench) == ["low"] * 3 + ["medium"] * 3 + ["high"] * 3
+
+
+async def test_a_run_from_before_keeps_its_note_that_the_model_was_played_once(
+    tmp_path: Path,
+) -> None:
+    db = Database(tmp_path / "note.db")
+    await db.connect()
+    try:
+        store = BenchmarkStore(db)
+        run_id = await store.create_run(
+            [(BASE, "m", "chat", None)], judge="j", pass_score=80, levels=["low", "high"]
+        )
+        shown = await store.run(run_id)
+        assert shown is not None
+        await store.set_model(
+            shown["models"][0]["id"], levels_note="Does not think: played once, at low."
+        )
+        shown = await store.run(run_id)
+        assert shown is not None
+        assert shown["models"][0]["levels_note"] == "Does not think: played once, at low."
+        assert shown["models"][0]["context_size"] is None  # a run before 0.16.0 has none
+    finally:
+        await db.close()
 
 
 def test_a_backend_that_does_not_say_is_played_at_every_level(bootstrap: Bootstrap) -> None:
@@ -195,7 +202,7 @@ def test_a_decision_model_is_played_at_each_level_with_a_verdict_for_each(
             assert lv["invalid"] == 0 and lv["summary"]["pass_rate"] == 100.0
         efforts = _efforts(decider)
         assert efforts[:4] == ["none"] * 4 and efforts[4:] == ["high"] * 4
-        assert backends.log == ["use small-m", "unload small-m"]
+        assert backends.log == ["use small-m"]
 
 
 # --------------------------------------------------------------------------- migration
@@ -283,13 +290,6 @@ async def test_an_old_run_is_shown_through_the_store_with_one_level(tmp_path: Pa
         assert [(lv["level"], lv["scores"]) for lv in model["levels"]] == [(None, {"tools": 50.0})]
     finally:
         await db.close()
-
-
-@pytest.fixture(autouse=True)
-def _fresh_model_info() -> None:
-    from ai_server_monitor.llm.modelinfo import clear_cache
-
-    clear_cache()
 
 
 async def test_a_saved_verdict_reason_names_the_change_requests_category(tmp_path: Path) -> None:

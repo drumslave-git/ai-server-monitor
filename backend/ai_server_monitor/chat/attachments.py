@@ -34,7 +34,6 @@ from pydantic_ai.messages import BinaryContent, UserContent
 
 from ..agent.hostpath import shell_path
 from ..agent.tools import app_shell
-from ..llm.modelinfo import read_model_info
 from ..llm.window import result_chars
 
 if TYPE_CHECKING:
@@ -42,7 +41,9 @@ if TYPE_CHECKING:
 
 DIR = "attachments"
 IMAGE_FORMATS = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp", "GIF": "image/gif"}
-NOT_CONFIGURED = "The LLM is not configured (Settings → Main model)."
+NOT_CONFIGURED = (
+    "The LLM is not configured (Settings → Main model: address, model and context size)."
+)
 
 
 class Refused(Exception):
@@ -117,42 +118,17 @@ def classify(name: str, data: bytes) -> Upload:
 # ---------------------------------------------------------------------- the checks
 
 
-async def image_capability(app: AppContext) -> Capability:
-    """Whether the main model reads images, and where that answer comes from: Ollama says it
-    itself (`/api/show` capabilities); for any other server it is the owner's setting."""
+def image_capability(app: AppContext) -> Capability:
+    """Whether the main model reads images: the owner's setting (Settings → Main model → Reads
+    images). The app does not ask the server."""
     cfg = app.models.config("main")
-    if not cfg.configured:
+    if not app.models.configured("main"):
         return Capability(images=False, reason=NOT_CONFIGURED)
-    info = await read_model_info(cfg, transport=app._llm_transport, force=True)
-    if info is not None:
-        listed = ", ".join(info.capabilities) or "none"
-        if "vision" in info.capabilities:
-            return Capability(
-                images=True,
-                reason=f"Ollama says {cfg.model} can read images (capabilities: {listed}).",
-            )
-        return Capability(
-            images=False,
-            reason=f"Ollama says {cfg.model} cannot read images (capabilities: {listed}).",
-        )
-    from ..agent.models import _is_ollama  # (llm.modelinfo imports it too)
-
-    if _is_ollama(cfg.base_url):
-        return Capability(
-            images=False,
-            reason="Ollama could not be reached to ask whether the model reads images.",
-        )
     if getattr(cfg, "reads_images", False):
-        return Capability(
-            images=True,
-            reason="Settings → Main model → Reads images is ticked (this server does not say).",
-        )
+        return Capability(images=True, reason="Settings → Main model → Reads images is ticked.")
     return Capability(
         images=False,
-        reason=(
-            "This server does not say whether the model reads images; tick Reads images in "
-            "Settings → Main model if it does."
-        ),
+        reason="Tick Reads images in Settings → Main model if the model reads images.",
     )
 
 
@@ -169,13 +145,14 @@ async def check(app: AppContext, files: Sequence[tuple[str, bytes]]) -> Checked:
     """Classify the files and decide how the model gets each; raises `Refused` with the reason."""
     if not files:
         raise Refused("No files were attached.")
+    if not app.models.configured("main"):
+        raise Refused(NOT_CONFIGURED)
     uploads = [classify(name, data) for name, data in files]
     if any(u.kind == "image" for u in uploads):
-        capability = await image_capability(app)
+        capability = image_capability(app)
         if not capability.images:
             raise Refused(f"The main model cannot read images. {capability.reason}")
-    window = await app.models.window("main").resolve()
-    limit = result_chars(window.tokens)
+    limit = result_chars(app.models.context_window("main"))
     long = [u for u in uploads if u.text is not None and len(u.text) > limit]
     visible: str | None = None
     if long:

@@ -105,15 +105,17 @@ async def play_scenarios(
     owner: Settings,
     base_url: str,
     model: str,
+    context_size: int | None,
     world: World | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     progress: Progress | None = None,
     level: ReasoningEffort | None = None,
 ) -> list[Outcome]:
     """Pass 1: every scenario in its own scratch app, one after another, hard checks only, at
-    thinking `level` (left out: the owner's own setting)."""
+    thinking `level` (left out: the owner's own setting). `context_size` is the model's window,
+    typed for the pick."""
     world = world or World.load()
-    settings = scratch_settings(owner, base_url, model, level)
+    settings = scratch_settings(owner, base_url, model, context_size, level)
     side: dict[str, Outcome] = {n.id: Outcome(n, level=level) for n in scenarios}
 
     async def task(scenario: Scenario) -> Trace:
@@ -161,8 +163,8 @@ async def play_scenarios(
 
 def judge_config(owner: Settings) -> LLMSettings:
     """The judge's connection: the benchmark settings, with the main model's URL and key where
-    they are empty; the main model's sampling and timeouts otherwise (not its context size and
-    draft tokens: they belong to the main model)."""
+    they are empty; the main model's sampling and timeouts otherwise (not its context size: the
+    judge needs no window)."""
     bench = owner.benchmark
     return owner.llm.model_copy(
         update={
@@ -172,7 +174,6 @@ def judge_config(owner: Settings) -> LLMSettings:
             else owner.llm.api_key,
             "model": bench.judge_model.strip(),
             "context_size": None,
-            "draft_tokens": None,
         }
     )
 

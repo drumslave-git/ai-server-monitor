@@ -17,7 +17,7 @@ from ai_server_monitor.jobs.builtins import SUMMARY_PROMPT as SUMMARY_PROMPT_BUI
 from ai_server_monitor.jobs.runner import TopicLine
 from ai_server_monitor.main import create_app
 
-from .conftest import LLM_URL
+from .conftest import CTX, LLM_URL
 from .jobfakes import ScriptedModels, finish, tool, topics_of
 
 FINDING = {
@@ -31,7 +31,11 @@ SUMMARY_PROMPT = "Sum up the checks below for the owner in two lines."
 
 def make_app(bootstrap: Bootstrap, **settings: Any) -> Any:
     seed = Settings.model_validate(
-        {"llm": {"base_url": LLM_URL, "model": "big"}, "worker": {"model": "small"}, **settings}
+        {
+            "llm": {"base_url": LLM_URL, "context_size": CTX, "model": "big"},
+            "worker": {"model": "small", "context_size": CTX},
+            **settings,
+        }
     )
     return create_app(
         bootstrap,

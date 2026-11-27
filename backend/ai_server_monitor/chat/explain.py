@@ -10,7 +10,6 @@ findings do not quote are left out first.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from dataclasses import dataclass, field
@@ -21,8 +20,8 @@ from ..agent.prompts import language_name, zone_name
 from ..agent.safety import wrap_untrusted
 from ..hostenv import resolve_timezone
 from ..jobs.prompts import render_run
-from ..llm.modelinfo import read_model_info
 from ..tracing import codec
+from .attachments import NOT_CONFIGURED
 
 if TYPE_CHECKING:
     from ..context import AppContext
@@ -37,7 +36,6 @@ CHARS_PER_TOKEN = 4
 MIN_BUDGET_CHARS = 12000
 MIN_OUTPUT_CHARS = 600
 """An output is never cut below this before outputs are left out entirely."""
-SHOW_LOOKUP_S = 3.0
 
 REQUEST = """\
 Explain {subject} for the owner of this server. Work in this order:
@@ -117,9 +115,11 @@ async def build(app: AppContext, run_id: int, finding: int | None = None) -> Exp
         "kind": "topic",
         "prompt": "(the job has been deleted)",
     }
+    if not app.models.configured("main"):
+        raise ExplainError(NOT_CONFIGURED)
     commands = await trace_data(app, run.get("trace_turn"))
     given = await queue_results(app, run) if job["kind"] == "summary" else None
-    budget = await budget_chars(app)
+    budget = budget_chars(app)
     zone = host_zone(app)
     prompt = compose(
         job,
@@ -139,21 +139,10 @@ async def build(app: AppContext, run_id: int, finding: int | None = None) -> Exp
     return Explain(label=label, prompt=prompt, meta=meta)
 
 
-async def budget_chars(app: AppContext) -> int:
-    """How many characters of source data fit the main model's context: its resolved window
-    (`llm/window.py`, the number the runs are sized from). Only when that is the assumed one,
-    the model's trained context length (Ollama `/api/show`) caps it when it is smaller: a
-    better guess than the assumption."""
-    window = await app.models.window("main").resolve()
-    tokens = window.tokens
-    if window.source == "assumed":
-        try:
-            async with asyncio.timeout(SHOW_LOOKUP_S):
-                info = await read_model_info(app.settings.llm, transport=app._llm_transport)
-            if info is not None and info.context_length:
-                tokens = min(tokens, info.context_length)
-        except Exception as exc:  # the assumed window stands
-            log.debug("explain: no context length of the main model: %s", exc)
+def budget_chars(app: AppContext) -> int:
+    """How many characters of source data fit the main model's context: its typed context size
+    (Settings → Main model), the number the runs are sized from."""
+    tokens = app.models.context_window("main")
     return max(MIN_BUDGET_CHARS, int(tokens * SOURCE_SHARE * CHARS_PER_TOKEN))
 
 

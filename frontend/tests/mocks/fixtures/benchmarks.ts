@@ -90,6 +90,7 @@ export function makeModel(over: Partial<Omit<ModelRun, "levels">> & Partial<OneL
     base_url: "http://llm.test:11434/v1",
     model: "test-large",
     role: "chat",
+    context_size: null,
     status: "done",
     phase: "",
     started_at: now - 900,
@@ -448,7 +449,7 @@ export function makeComparison(): Schemas["Comparison"] {
   };
 }
 
-/** What the backend said about a model of a run: Ollama, the quantization, the context, and where each sampling value comes from. */
+/** What the backend said about a model of a run before 0.16.0 (nothing is asked of it now): Ollama, the quantization, the context, and where each sampling value comes from. */
 export function makeFacts(over: Partial<Schemas["ModelFacts"]> = {}): Schemas["ModelFacts"] {
   return {
     backend: "ollama",
@@ -494,6 +495,7 @@ export function makeHardwareRun(): Run {
       makeModel({
         id: 81,
         run_id: 8,
+        context_size: 16384,
         facts: makeFacts(),
         levels: [
           { ...models[0].levels[0], id: 811, hardware: makeHardware() },

@@ -1,36 +1,28 @@
-"""The selected model's own sampling defaults, capabilities and context length, read from
-Ollama's /api/show, and "auto" sampling settings (not sent, so those defaults apply)."""
+"""The model's sampling settings ("auto" is not sent, so the server's own apply), the profile the
+app gives a model (no server-specific guesses: the typed context size, a family by name) and
+that the model is only ever asked through the OpenAI-compatible `/v1` API."""
 
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import httpx
 import pytest
 import respx
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from pydantic_ai import Agent
+from pydantic_ai.messages import ThinkingPart
 
-from ai_server_monitor.agent.models import model_settings
-from ai_server_monitor.config import Bootstrap, LLMSettings, settings_json_schema
-from ai_server_monitor.llm.modelinfo import clear_cache, ollama_root, parse_show, read_model_info
+from ai_server_monitor.agent.models import ModelHub, family_profile, model_profile, model_settings
+from ai_server_monitor.config import Bootstrap, LLMSettings, Settings, settings_json_schema
+from ai_server_monitor.db import Database
 from ai_server_monitor.main import create_app
-from ai_server_monitor.settings_store import upgrade_stored
+from ai_server_monitor.settings_store import SettingsStore, upgrade_stored
 
-from .conftest import LLM_URL
+from .conftest import CTX, LLM_URL
 from .test_chat import call, say, streamed
-
-SHOW = {
-    "parameters": 'temperature 1\ntop_k 64\ntop_p 0.95\nstop "<end>"',
-    "capabilities": ["completion", "vision", "tools", "thinking"],
-    "model_info": {"general.architecture": "gemma4", "gemma4.context_length": 262144},
-}
-
-
-@pytest.fixture(autouse=True)
-def _fresh_cache() -> None:
-    clear_cache()
-
 
 # --------------------------------------------------------------------------- settings
 
@@ -52,6 +44,18 @@ def test_schema_offers_number_or_auto() -> None:
         assert {"const": "auto", "type": "string"} in kinds
         assert any(k.get("type") in ("number", "integer") for k in kinds)
         assert props[name]["default"] == "auto"
+    assert "Extra body" in props["top_k"]["description"]  # says a hand-written one wins
+
+
+async def test_a_stored_draft_tokens_key_is_dropped_on_load_and_nothing_else(db: Database) -> None:
+    raw = Settings().storage_dict()
+    raw["llm"].update(model="kept", top_k=40, draft_tokens=4)  # a row of an older version
+    await db.kv_set("settings", raw)
+    store = SettingsStore(db)
+    settings = await store.load()
+    assert (settings.llm.model, settings.llm.top_k) == ("kept", 40)
+    assert not hasattr(settings.llm, "draft_tokens")
+    assert "draft_tokens" not in (await db.kv_get("settings"))["llm"]
 
 
 def test_old_default_temperature_becomes_auto_but_a_chosen_one_stays() -> None:
@@ -66,107 +70,111 @@ def test_old_default_temperature_becomes_auto_but_a_chosen_one_stays() -> None:
 
 def test_auto_sends_no_sampling_values() -> None:
     out = model_settings(LLMSettings(base_url=LLM_URL, model="m"))
-    assert not {"temperature", "top_p", "top_k"} & out.keys()
+    assert not {"temperature", "top_p", "top_k", "extra_body"} & out.keys()
 
 
-def test_chosen_values_are_sent() -> None:
+def test_chosen_values_are_sent_and_top_k_goes_in_the_request_body() -> None:
     cfg = LLMSettings(base_url=LLM_URL, model="m", temperature=0.7, top_p=0.9, top_k=40)
-    out = model_settings(cfg)
-    assert (out["temperature"], out["top_p"], out["top_k"]) == (0.7, 0.9, 40)  # type: ignore[typeddict-item]
+    out: Any = model_settings(cfg)
+    assert (out["temperature"], out["top_p"]) == (0.7, 0.9)
+    assert "top_k" not in out and out["extra_body"] == {"top_k": 40}
 
 
-# --------------------------------------------------------------------------- reading the model
-
-
-def test_parse_show_reads_parameters_capabilities_and_context() -> None:
-    info = parse_show(SHOW)
-    assert info is not None
-    assert info.parameters == {"temperature": 1, "top_k": 64, "top_p": 0.95}
-    assert info.capabilities == ["completion", "vision", "tools", "thinking"] and info.thinks
-    assert info.context_length == 262144
-    assert parse_show({"error": "nope"}) is None and parse_show("x") is None
-
-
-def test_ollama_root_drops_the_v1() -> None:
-    assert ollama_root("https://o.example/v1/") == "https://o.example"
-    assert ollama_root("http://o:11434") == "http://o:11434"
+def test_a_hand_written_top_k_in_extra_body_wins() -> None:
+    cfg = LLMSettings(base_url=LLM_URL, model="m", top_k=40, extra_body={"top_k": 5, "min_p": 0.1})
+    out: Any = model_settings(cfg)
+    assert out["extra_body"] == {"top_k": 5, "min_p": 0.1}
 
 
 @respx.mock
-async def test_model_info_is_cached_per_model_and_refreshed_when_it_changes() -> None:
-    route = respx.post("http://llm.test/api/show").mock(return_value=httpx.Response(200, json=SHOW))
-    a = LLMSettings(base_url=LLM_URL, model="a")
-    assert (await read_model_info(a)) is not None
-    assert (await read_model_info(a)) is not None
-    assert route.call_count == 1
-    await read_model_info(LLMSettings(base_url=LLM_URL, model="b"))
-    assert route.call_count == 2
-    assert json.loads(route.calls.last.request.content) == {"model": "b"}
-
-
-@respx.mock
-async def test_not_ollama_or_unreachable_gives_none_quietly() -> None:
-    respx.post("http://llm.test/api/show").mock(return_value=httpx.Response(404))
-    assert await read_model_info(LLMSettings(base_url=LLM_URL, model="m")) is None
-    clear_cache()
-    respx.post("http://llm.test/api/show").mock(side_effect=httpx.ConnectError("down"))
-    assert await read_model_info(LLMSettings(base_url=LLM_URL, model="m")) is None
-    assert await read_model_info(LLMSettings()) is None  # not configured
-
-
-@respx.mock
-def test_model_info_endpoint(bootstrap: Bootstrap) -> None:
-    respx.post("http://llm.test/api/show").mock(return_value=httpx.Response(200, json=SHOW))
-    respx.get("http://llm.test/props").mock(return_value=httpx.Response(404))
-    with TestClient(create_app(bootstrap)) as client:
-        got = client.post(
-            "/api/settings/llm-model-info", json={"base_url": LLM_URL, "model": "m"}
-        ).json()
-        assert got == {
-            "available": True,
-            "parameters": {"temperature": 1, "top_k": 64, "top_p": 0.95},
-            "capabilities": ["completion", "vision", "tools", "thinking"],
-            "context_length": 262144,
-            "backend": None,  # neither Ollama (/api/ps) nor llama-server (/props) answers here
-            "served_model": "m",
-            "loaded_context": None,
-            "variant": False,
-            "context_window": 200000,
-            "context_source": "assumed",  # nothing typed, nothing loaded
-        }
-        none = client.post("/api/settings/llm-model-info", json={}).json()
-        assert none["available"] is False and none["parameters"] == {}
-
-
-@respx.mock
-def test_worker_model_info_is_read_as_the_agents_use_the_worker(bootstrap: Bootstrap) -> None:
-    route = respx.post("http://llm.test/api/show").mock(return_value=httpx.Response(200, json=SHOW))
-    respx.get("http://llm.test/props").mock(return_value=httpx.Response(404))
-    with TestClient(create_app(bootstrap)) as client:
-        values = client.get("/api/settings").json()["values"]
-        values["llm"].update(base_url=LLM_URL, model="test-model")
-        assert client.put("/api/settings", json=values).status_code == 200
-        # its own model on the main model's endpoint (its base URL is empty)
-        url = "/api/settings/llm-model-info?profile=worker"
-        got = client.post(url, json={"model": "small"}).json()
-        assert got["available"] is True
-        assert json.loads(route.calls.last.request.content) == {"model": "small"}
-        # no worker model: the main model does the sub-tasks, so it is the one asked about
-        client.post(url, json={"model": ""})
-        assert json.loads(route.calls.last.request.content) == {"model": "test-model"}
-
-
-@respx.mock
-def test_settings_test_works_with_auto_sampling(bootstrap: Bootstrap, shell: list[str]) -> None:
+@pytest.mark.parametrize("top_k", ["auto", 40])
+def test_the_settings_test_sends_top_k_in_the_body_and_nothing_for_auto(
+    bootstrap: Bootstrap, shell: list[str], top_k: Any
+) -> None:
     respx.get(f"{LLM_URL}/models").mock(return_value=httpx.Response(404))
     route = respx.post(f"{LLM_URL}/chat/completions").mock(
         side_effect=[streamed(call("bash", {"command": "echo x"})), streamed(say("OK"))]
     )
     with TestClient(create_app(bootstrap)) as client:
-        result = client.post(
-            "/api/settings/test-llm",
-            json={"base_url": LLM_URL, "model": "m", "temperature": "auto"},
-        ).json()
-    assert result["ok"] is True
+        body = {"base_url": LLM_URL, "context_size": CTX, "model": "m", "top_k": top_k}
+        result = client.post("/api/settings/test-llm", json=body).json()
+    assert result["ok"] is True, result
     sent = json.loads(route.calls.last.request.content)
-    assert "temperature" not in sent and "top_p" not in sent and "top_k" not in sent
+    assert not {"temperature", "top_p"} & sent.keys()
+    assert sent.get("top_k") == (None if top_k == "auto" else top_k)
+
+
+# --------------------------------------------------------------------------- the profile
+
+
+def test_the_profile_has_the_typed_context_window_and_no_thinking_field() -> None:
+    profile: Any = model_profile(LLMSettings(base_url=LLM_URL, model="m", context_size=12000))
+    assert profile["context_window"] == 12000
+    assert profile["openai_chat_supports_max_completion_tokens"] is False
+    assert "openai_chat_thinking_field" not in profile
+    assert model_profile(LLMSettings(base_url=LLM_URL, model="m"))["context_window"] is None
+
+
+def test_a_plain_model_name_gets_its_family_and_a_vendor_name_is_left_alone() -> None:
+    assert family_profile("qwen3:8b") is not None and family_profile("gemma4:e4b") is not None
+    assert family_profile("Llama3.1:8b") is not None
+    assert family_profile("some-unknown-model") is None
+    assert family_profile("unsloth/qwen3-8b") is None  # the provider's own default covers it
+    qwen = model_profile(LLMSettings(base_url=LLM_URL, model="qwen3:8b", context_size=1000))
+    assert qwen["context_window"] == 1000  # the typed size wins over the family's
+
+
+@pytest.mark.parametrize("field", ["reasoning", "reasoning_content"])
+async def test_thinking_is_read_from_a_reply_of_any_server(field: str) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        message = {"role": "assistant", "content": "Done.", field: "let me think"}
+        choice = {"index": 0, "message": message, "finish_reason": "stop"}
+        return httpx.Response(
+            200,
+            json={"id": "c1", "object": "chat.completion", "model": "m", "choices": [choice]},
+        )
+
+    settings = Settings.model_validate(
+        {"llm": {"base_url": "http://other.test/v1", "model": "m", "context_size": CTX}}
+    )
+    hub = ModelHub(settings, transport=httpx.MockTransport(handler))
+    try:
+        result = await Agent(hub.model("main")).run("hi")
+    finally:
+        await hub.aclose()
+    parts = [p for m in result.all_messages() for p in m.parts if isinstance(p, ThinkingPart)]
+    assert [p.content for p in parts] == ["let me think"] and result.output == "Done."
+
+
+# --------------------------------------------------------------------------- only /v1
+
+
+@respx.mock
+def test_the_app_asks_a_server_only_under_v1(bootstrap: Bootstrap, shell: list[str]) -> None:
+    """A settings save, the Test button, a chat and an upload: every request is a `/v1/...` one."""
+    respx.get(f"{LLM_URL}/models").mock(return_value=httpx.Response(404))
+    respx.post(f"{LLM_URL}/chat/completions").mock(
+        side_effect=[streamed(call("bash", {"command": "echo x"})), streamed(say("OK"))]
+        + [streamed(say("fine"))] * 6
+    )
+    app = create_app(
+        bootstrap,
+        seed_settings=Settings.model_validate(
+            {"llm": {"base_url": LLM_URL, "model": "m", "context_size": CTX}}
+        ),
+    )
+    with TestClient(app) as client:
+        values = client.get("/api/settings").json()["values"]
+        values["llm"]["model"] = "other"
+        assert client.put("/api/settings", json=values).status_code == 200
+        body = {"base_url": LLM_URL, "model": "m", "context_size": CTX}
+        assert client.post("/api/settings/test-llm", json=body).json()["ok"] is True
+        assert client.post("/api/chat", json={"message": "hello"}).status_code == 200
+        upload = client.post(
+            "/api/chat/upload",
+            data={"message": "see"},
+            files=[("files", ("a.txt", b"hi", "text/plain"))],
+        )
+        assert upload.status_code == 200, upload.text
+    paths = [c.request.url.path for c in respx.calls]
+    assert paths and all(p.startswith("/v1/") for p in paths), paths

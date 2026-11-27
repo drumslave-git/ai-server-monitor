@@ -150,6 +150,8 @@ describe("a new run", () => {
     expect(screen.getByText("1 · test-large")).toBeInTheDocument();
     expect(screen.getByText("2 · test-small")).toBeInTheDocument();
     expect(screen.getByText("2 models")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("context size of test-large"), "32768");
+    await user.type(screen.getByLabelText("context size of test-small"), "8192");
     await user.click(screen.getByRole("button", { name: "start run" }));
     await waitFor(() => expect(location.hash).toBe("#/benchmarks/2"));
     expect(state.seen).toEqual([
@@ -158,8 +160,8 @@ describe("a new run", () => {
         path: "/api/benchmarks/runs",
         body: {
           models: [
-            { base_url: "http://llm.test:11434/v1", model: "test-large", role: "chat" },
-            { base_url: "http://llm.test:11434/v1", model: "test-small", role: "chat" },
+            { base_url: "http://llm.test:11434/v1", model: "test-large", role: "chat", context_size: 32768 },
+            { base_url: "http://llm.test:11434/v1", model: "test-small", role: "chat", context_size: 8192 },
           ],
           levels: ["auto", "none", "low", "medium", "high"],
           attempts: 3,
@@ -180,16 +182,36 @@ describe("a new run", () => {
     await user.click(within(screen.getByRole("radiogroup", { name: "how test-small is played" })).getByRole("radio", { name: "decision model" }));
     expect(within(screen.getByRole("radiogroup", { name: "how test-small is played" })).getByRole("radio", { name: "decision model" })).toBeChecked();
     expect(within(large).getByRole("radio", { name: "chat model" })).toBeChecked();
+    expect(screen.queryByLabelText("context size of test-small")).not.toBeInTheDocument(); // a decision model needs none
+    await user.type(screen.getByLabelText("context size of test-large"), "32768");
     await user.click(screen.getByRole("button", { name: "start run" }));
     await waitFor(() => expect(state.seen).toHaveLength(1));
     expect(state.seen[0].body).toEqual({
       models: [
-        { base_url: "http://llm.test:11434/v1", model: "test-large", role: "chat" },
+        { base_url: "http://llm.test:11434/v1", model: "test-large", role: "chat", context_size: 32768 },
         { base_url: "http://llm.test:11434/v1", model: "test-small", role: "decision" },
       ],
       levels: ["auto", "none", "low", "medium", "high"],
       attempts: 3,
     });
+  });
+
+  it("holds the start back until each chat model has a context size, and says Required next to the empty ones", async () => {
+    mockApi();
+    await renderPage();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("checkbox", { name: "test-large" }));
+    await user.click(screen.getByRole("checkbox", { name: "test-small" }));
+    expect(screen.getAllByText("Required")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "start run" })).toBeDisabled();
+    await user.type(screen.getByLabelText("context size of test-large"), "32768");
+    expect(screen.getAllByText("Required")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "start run" })).toBeDisabled();
+    await user.type(screen.getByLabelText("context size of test-small"), "8192");
+    expect(screen.queryByText("Required")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "start run" })).toBeEnabled();
+    await user.clear(screen.getByLabelText("context size of test-small"));
+    expect(screen.getByRole("button", { name: "start run" })).toBeDisabled();
   });
 
   it("keeps the role of a model when another is picked or taken off", async () => {
@@ -234,6 +256,7 @@ describe("a new run", () => {
     await renderPage();
     const user = userEvent.setup();
     await user.click(await screen.findByRole("checkbox", { name: "test-large" }));
+    await user.type(screen.getByLabelText("context size of test-large"), "32768");
     await user.click(screen.getByRole("button", { name: "start run" }));
     expect(await screen.findByText(/A chat answer or a job run is in progress/)).toBeInTheDocument();
     expect(location.hash).toBe("#/benchmarks");
@@ -605,13 +628,14 @@ describe("thinking levels", () => {
     const group = within(screen.getByRole("group", { name: "Thinking levels" }));
     for (const level of ["auto", "none", "low", "medium", "high"]) expect(group.getByRole("checkbox", { name: level })).toBeChecked();
     await user.click(await screen.findByRole("checkbox", { name: "test-large" }));
+    await user.type(screen.getByLabelText("context size of test-large"), "32768");
     await user.click(group.getByRole("checkbox", { name: "none" }));
     await user.click(group.getByRole("checkbox", { name: "low" }));
     await user.click(group.getByRole("checkbox", { name: "none" })); // ticked again: back in its place, not at the end
     await user.click(screen.getByRole("button", { name: "start run" }));
     await waitFor(() => expect(state.seen).toHaveLength(1));
     expect(state.seen[0].body).toEqual({
-      models: [{ base_url: "http://llm.test:11434/v1", model: "test-large", role: "chat" }],
+      models: [{ base_url: "http://llm.test:11434/v1", model: "test-large", role: "chat", context_size: 32768 }],
       levels: ["auto", "none", "medium", "high"],
       attempts: 3,
     });
@@ -622,6 +646,7 @@ describe("thinking levels", () => {
     await renderPage(["new"]);
     const user = userEvent.setup();
     await user.click(await screen.findByRole("checkbox", { name: "test-large" }));
+    await user.type(screen.getByLabelText("context size of test-large"), "32768");
     expect(screen.getByRole("button", { name: "start run" })).toBeEnabled();
     const group = within(screen.getByRole("group", { name: "Thinking levels" }));
     for (const level of ["auto", "none", "low", "medium", "high"]) await user.click(group.getByRole("checkbox", { name: level }));
@@ -655,7 +680,7 @@ describe("thinking levels", () => {
     expect(panel("Speed").getAllByRole("row")).toHaveLength(5);
   });
 
-  it("says why a model was played at fewer levels than ticked", async () => {
+  it("still says why an older run's model was played at fewer levels than ticked", async () => {
     mockApi({ runs: [makeLevelsRun()] });
     await renderPage(["6"]);
     expect(screen.getAllByText("Does not think: played once, at none.").length).toBeGreaterThan(0);
@@ -715,6 +740,7 @@ describe("attempts per scenario", () => {
     const user = userEvent.setup();
     expect(field()).toHaveValue(3);
     await user.click(await screen.findByRole("checkbox", { name: "test-large" }));
+    await user.type(screen.getByLabelText("context size of test-large"), "32768");
     await user.clear(field());
     await user.type(field(), "5");
     await user.click(screen.getByRole("button", { name: "start run" }));
@@ -913,14 +939,15 @@ describe("hardware and model info", () => {
     expect(screen.queryByRole("heading", { name: "Hardware" })).not.toBeInTheDocument();
   });
 
-  it("shows the model's info: server, quantization, context and each sampling value with where it comes from", async () => {
+  it("shows the model's info: the typed context size, an older run's server and quantization, and each sampling value with where it comes from", async () => {
     modelApi();
     await renderPage(["8", "81"]);
     await screen.findByRole("heading", { name: "test-large" });
     expect(value("server software")).toHaveTextContent("Ollama 0.13.1");
     expect(value("quantization")).toHaveTextContent("Q4_K_M");
     expect(value("parameters")).toHaveTextContent("32.8B");
-    expect(value("context")).toHaveTextContent("40,960 tokens at most · 8,192 loaded");
+    expect(value("context at the time")).toHaveTextContent("40,960 tokens at most · 8,192 loaded");
+    expect(value("context size")).toHaveTextContent("16,384 tokens"); // the size typed for the run
     expect(value("temperature")).toHaveTextContent("0.8 (Ollama default)");
     expect(value("top P")).toHaveTextContent("0.95 (set)");
     expect(value("top K")).toHaveTextContent("20 (model default)");
@@ -943,8 +970,8 @@ describe("hardware and model info", () => {
     await renderPage(["8", "81"]);
     await screen.findByRole("heading", { name: "test-large" });
     expect(value("server software")).toHaveTextContent("llama-server");
-    expect(value("quantization")).toHaveTextContent("—");
-    expect(value("context")).toHaveTextContent("—");
+    expect(screen.queryByText("quantization", { selector: "dt" })).not.toBeInTheDocument(); // only when it was recorded
+    expect(screen.queryByText("context at the time", { selector: "dt" })).not.toBeInTheDocument();
     expect(value("temperature")).toHaveTextContent("server default (not reported)");
     expect(value("top P")).toHaveTextContent("—");
     expect(screen.queryByText("GPUs", { selector: "dt" })).not.toBeInTheDocument();

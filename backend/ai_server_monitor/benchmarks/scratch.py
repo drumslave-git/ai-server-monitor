@@ -39,19 +39,22 @@ class OfferedChangeShell(ChangeShell):
 
 
 def scratch_settings(
-    owner: Settings, base_url: str, model: str, level: ReasoningEffort | None = None
+    owner: Settings,
+    base_url: str,
+    model: str,
+    context_size: int | None,
+    level: ReasoningEffort | None = None,
 ) -> Settings:
     """The settings of a scratch app: defaults everywhere, except the `llm` section, which is
     the owner's (sampling, timeouts, extra body, API key) pointed at `model` of `base_url`.
-    No worker model: the main model does the sub-tasks. The owner's context size and draft
-    tokens belong to the owner's model, not to `model`: left empty, so no variant is used.
+    No worker model: the main model does the sub-tasks. The owner's context size belongs to the
+    owner's model, not to `model`: `context_size` is the one typed for this pick.
     `level` is the thinking level of the run (the `reasoning_effort` sent; auto = not sent);
     left out, the owner's own setting stays."""
     update: dict[str, Any] = {
         "base_url": base_url,
         "model": model,
-        "context_size": None,
-        "draft_tokens": None,
+        "context_size": context_size,
     }
     if level is not None:
         update["reasoning_effort"] = level

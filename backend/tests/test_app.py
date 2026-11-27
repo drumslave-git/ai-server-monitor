@@ -11,7 +11,7 @@ from ai_server_monitor.config import SECRET_MASK, Bootstrap, Settings
 from ai_server_monitor.jobs.builtins import BUILTINS
 from ai_server_monitor.main import create_app
 
-from .conftest import LLM_URL
+from .conftest import CTX, LLM_URL
 from .test_chat import call, streamed
 
 
@@ -54,7 +54,9 @@ def test_settings_roundtrip_masks_secrets_and_applies_live(bootstrap: Bootstrap)
         assert "$defs" in schema and "llm" in schema["properties"]
         values = doc["values"]
 
-        values["llm"].update(base_url="http://ollama:11434/v1", model="qwen3:8b", api_key="sk-1")
+        values["llm"].update(
+            base_url="http://ollama:11434/v1", model="qwen3:8b", api_key="sk-1", context_size=CTX
+        )
         values["general"]["language"] = "de"
         values["mcp"]["servers"] = [{"name": "ha", "url": "http://ha:8123/mcp", "token": "rk"}]
         saved = client.put("/api/settings", json=values)
@@ -122,7 +124,12 @@ def test_test_llm_endpoint(bootstrap: Bootstrap, shell: list[str]) -> None:
     with TestClient(create_app(bootstrap)) as client:
         result = client.post(
             "/api/settings/test-llm",
-            json={"base_url": LLM_URL, "model": "test-model", "api_key": "sk-x"},
+            json={
+                "base_url": LLM_URL,
+                "context_size": CTX,
+                "model": "test-model",
+                "api_key": "sk-x",
+            },
         ).json()
         unconfigured = client.post("/api/settings/test-llm", json={"base_url": ""}).json()
     assert result["ok"] is True and shell == ["echo check-1"], result

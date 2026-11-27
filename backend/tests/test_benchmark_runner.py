@@ -1,15 +1,15 @@
-"""Benchmark scoring, storage, unloading and the runner (Pydantic Evals harness), all against
+"""Benchmark scoring, storage, listing and the runner (Pydantic Evals harness), all against
 scripted models and mocked HTTP: no real model is called."""
 
 from __future__ import annotations
 
-import json
 from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
 import pytest
 
+from ai_server_monitor.benchmarks.listing import list_models
 from ai_server_monitor.benchmarks.runner import (
     JudgeFailed,
     judge_config,
@@ -27,12 +27,10 @@ from ai_server_monitor.benchmarks.score import (
     verdict,
 )
 from ai_server_monitor.benchmarks.store import BenchmarkStore
-from ai_server_monitor.benchmarks.unload import list_models, unload
 from ai_server_monitor.config import Settings
 from ai_server_monitor.db import Database
-from ai_server_monitor.llm.modelinfo import same_model
 
-from .conftest import LLM_URL
+from .conftest import CTX, LLM_URL
 from .test_chat import FakeLLM, call, say
 
 # --------------------------------------------------------------------------- scoring
@@ -229,133 +227,28 @@ async def test_deleting_a_run_takes_its_models_and_scenarios(store: BenchmarkSto
     assert await store.db.fetchall("SELECT id FROM benchmark_levels") == []
 
 
-# --------------------------------------------------------------------------- unload
+# --------------------------------------------------------------------------- listing
 
 
-class Backend:
-    """A mocked backend; it lets go of the model after `unload_after` polls."""
+async def test_the_models_of_an_endpoint_are_listed_from_its_v1_models_and_sorted() -> None:
+    seen: list[httpx.Request] = []
 
-    def __init__(self, kind: str, loaded: bool = True, unload_after: int = 2):
-        self.kind, self.loaded, self.left = kind, loaded, unload_after
-        self.seen: list[str] = []
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"data": [{"id": "b"}, {"id": "a"}, {"id": "b"}, {}]})
 
-    def handler(self, request: httpx.Request) -> httpx.Response:
-        self.seen.append(f"{request.method} {request.url.path}")
-        path = request.url.path
-        if self.kind == "ollama":
-            if path == "/api/generate":
-                return httpx.Response(200, json={"done": True})
-            if path == "/api/ps":
-                self.left -= 1
-                held = self.left > 0
-                return httpx.Response(200, json={"models": [{"name": "m:latest"}] if held else []})
-        if self.kind == "router":
-            if path == "/models" and request.method == "GET":
-                if self.left <= 0:
-                    self.loaded = False
-                self.left -= 1
-                value = "loaded" if self.loaded else "unloaded"
-                return httpx.Response(200, json={"data": [{"id": "m", "status": {"value": value}}]})
-            if path == "/models/unload":
-                return httpx.Response(200, json={"success": True})
-        if self.kind == "plain" and path == "/v1/models":
-            return httpx.Response(200, json={"data": [{"id": "b"}, {"id": "a"}]})
-        if self.kind == "plain" and path == "/models":
-            return httpx.Response(200, json={"data": [{"id": "m"}]})
-        return httpx.Response(404, json={})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        assert await list_models(client, "http://llama.test/v1/", "key") == ["a", "b"]
+    [request] = seen
+    assert request.url.path == "/v1/models" and request.headers["authorization"] == "Bearer key"
 
 
-def _client(backend: Backend) -> httpx.AsyncClient:
-    return httpx.AsyncClient(transport=httpx.MockTransport(backend.handler))
-
-
-async def test_ollama_is_unloaded_with_keep_alive_zero_and_waited_for() -> None:
-    backend = Backend("ollama", unload_after=3)
-    told: list[str] = []
-
-    async def waiting(text: str) -> None:
-        told.append(text)
-
-    async with _client(backend) as client:
-        done = await unload(client, "http://ollama:11434/v1", "m", waiting=waiting, poll_s=0)
-    assert done.kind == "ollama"
-    assert backend.seen[0] == "POST /api/generate"
-    assert backend.seen.count("GET /api/ps") == 3 and len(told) == 2
-
-
-async def test_a_llama_server_router_is_unloaded_and_waited_for() -> None:
-    backend = Backend("router", unload_after=2)
-    async with _client(backend) as client:
-        done = await unload(client, "http://llama:8080/v1", "m", poll_s=0)
-    assert done.kind == "llama-server" and "POST /models/unload" in backend.seen
-
-
-async def test_a_router_that_holds_nothing_is_not_asked_to_unload() -> None:
-    backend = Backend("router", loaded=False)
-    async with _client(backend) as client:
-        done = await unload(client, "http://llama:8080/v1", "m", poll_s=0)
-    assert done.kind == "llama-server" and "POST /models/unload" not in backend.seen
-
-
-async def test_an_endpoint_without_an_unload_call_has_nothing_to_wait_for() -> None:
-    async with _client(Backend("plain")) as client:
-        done = await unload(client, "https://api.example.invalid/v1", "m", poll_s=0)
-        assert done.kind == "none"
-        assert await list_models(client, "https://api.example.invalid/v1") == ["a", "b"]
-
-
-async def test_a_failed_ollama_unload_is_an_error() -> None:
-    async with _client(Backend("none")) as client:
+async def test_an_endpoint_that_refuses_the_listing_is_an_error() -> None:
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda r: httpx.Response(404, json={}))
+    ) as client:
         with pytest.raises(httpx.HTTPStatusError):
-            await unload(client, "http://ollama:11434/v1", "m", poll_s=0)
-
-
-class Variants:
-    """An Ollama that holds a model and its `-asm` variant; each leaves on its own keep_alive 0
-    (the variant one poll later)."""
-
-    def __init__(self, loaded: list[str]):
-        self.loaded = loaded
-        self.evicted: list[str] = []
-
-    def handler(self, request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/api/generate":
-            model = json.loads(request.content)["model"]
-            self.evicted.append(model)
-            return httpx.Response(200, json={"done": True})
-        if request.url.path == "/api/ps":
-            self.loaded = [
-                m for m in self.loaded if not any(same_model(m, e) for e in self.evicted)
-            ]
-            return httpx.Response(200, json={"models": [{"name": m} for m in self.loaded]})
-        return httpx.Response(404, json={})
-
-
-async def test_unloading_a_model_also_unloads_its_variant_and_waits_for_both() -> None:
-    backend = Variants(["m:latest", "m-asm:latest"])
-    told: list[str] = []
-
-    async def waiting(text: str) -> None:
-        told.append(text)
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(backend.handler)) as client:
-        done = await unload(client, "http://ollama:11434/v1", "m", waiting=waiting, poll_s=0)
-    assert done.kind == "ollama" and backend.loaded == []
-    assert backend.evicted == ["m", "m-asm"]  # the variant once, not at every poll
-
-
-async def test_a_loaded_variant_alone_is_unloaded_and_waited_for() -> None:
-    backend = Variants(["m:e4b-asm"])
-    async with httpx.AsyncClient(transport=httpx.MockTransport(backend.handler)) as client:
-        await unload(client, "http://ollama:11434/v1", "m:e4b", poll_s=0)
-    assert backend.evicted == ["m:e4b", "m:e4b-asm"] and backend.loaded == []
-
-
-async def test_a_model_without_a_loaded_variant_sends_one_unload_only() -> None:
-    backend = Variants(["m:latest"])
-    async with httpx.AsyncClient(transport=httpx.MockTransport(backend.handler)) as client:
-        await unload(client, "http://ollama:11434/v1", "m", poll_s=0)
-    assert backend.evicted == ["m"]
+            await list_models(client, "http://llama.test/v1")
 
 
 # --------------------------------------------------------------------------- the runner
@@ -389,7 +282,9 @@ def _scenarios() -> list[Scenario]:
     ]
 
 
-OWNER = Settings(llm={"base_url": LLM_URL, "model": "owner-model", "api_key": "k"})
+OWNER = Settings(
+    llm={"base_url": LLM_URL, "context_size": CTX, "model": "owner-model", "api_key": "k"}
+)
 
 
 async def test_the_first_pass_scores_the_hard_checks_and_keeps_the_words() -> None:
@@ -408,6 +303,7 @@ async def test_the_first_pass_scores_the_hard_checks_and_keeps_the_words() -> No
         owner=OWNER,
         base_url=LLM_URL,
         model="bench-model",
+        context_size=CTX,
         transport=httpx.MockTransport(llm.handler),
         progress=progress,
     )
@@ -430,6 +326,7 @@ async def test_a_model_that_is_down_scores_zero_with_the_error() -> None:
         owner=OWNER,
         base_url=LLM_URL,
         model="m",
+        context_size=CTX,
         transport=httpx.MockTransport(down),
     )
     assert outcomes[0].score == 0.0 and outcomes[0].error
@@ -444,6 +341,7 @@ async def test_a_scenario_that_blows_up_is_recorded_not_raised() -> None:
         owner=OWNER,
         base_url=LLM_URL,
         model="m",
+        context_size=CTX,
         transport=httpx.MockTransport(broken),
     )
     assert outcomes[0].score == 0.0 and outcomes[0].error
@@ -458,12 +356,11 @@ def test_the_judge_uses_the_main_models_connection_where_it_is_not_set() -> None
             "api_key": "mk",
             "temperature": 0.2,
             "context_size": 8192,
-            "draft_tokens": 4,
         },
         benchmark={"judge_model": " big "},
     )
     cfg = judge_config(owner)
-    assert (cfg.context_size, cfg.draft_tokens) == (None, None)  # the main model's, not the judge's
+    assert cfg.context_size is None  # the main model's, not the judge's
     assert (cfg.base_url, cfg.model, cfg.api_key.get_secret_value()) == (
         "http://main/v1",
         "big",
@@ -487,11 +384,15 @@ async def test_the_judge_rates_only_the_dialogs() -> None:
         owner=OWNER,
         base_url=LLM_URL,
         model="m",
+        context_size=CTX,
         transport=httpx.MockTransport(
             FakeLLM(call("bash", {"command": "uptime"}), say("12 days"), say("Fine.")).handler
         ),
     )
-    owner = Settings(llm={"base_url": LLM_URL, "model": "m"}, benchmark={"judge_model": "judge-1"})
+    owner = Settings(
+        llm={"base_url": LLM_URL, "context_size": CTX, "model": "m"},
+        benchmark={"judge_model": "judge-1"},
+    )
     await judge_dialogs(outcomes, owner=owner, transport=httpx.MockTransport(llm.handler))
     up, chat = outcomes
     assert up.judge is None  # a tool scenario is hard-checked only
@@ -508,9 +409,12 @@ async def test_no_rating_from_the_judge_fails_the_judging() -> None:
         owner=OWNER,
         base_url=LLM_URL,
         model="m",
+        context_size=CTX,
         transport=httpx.MockTransport(FakeLLM(say("Fine.")).handler),
     )
-    owner = Settings(llm={"base_url": LLM_URL, "model": "m"}, benchmark={"judge_model": "j"})
+    owner = Settings(
+        llm={"base_url": LLM_URL, "context_size": CTX, "model": "m"}, benchmark={"judge_model": "j"}
+    )
     with pytest.raises(JudgeFailed):
         await judge_dialogs(outcomes, owner=owner, transport=httpx.MockTransport(llm.handler))
 
@@ -521,6 +425,7 @@ async def test_a_run_without_dialogs_needs_no_judge() -> None:
         owner=OWNER,
         base_url=LLM_URL,
         model="m",
+        context_size=CTX,
         transport=httpx.MockTransport(
             FakeLLM(call("bash", {"command": "uptime"}), say("12 days")).handler
         ),

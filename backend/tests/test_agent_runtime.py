@@ -20,12 +20,14 @@ from ai_server_monitor.agent.runtime import (
 from ai_server_monitor.agent.tools import file_for_approval
 from ai_server_monitor.config import Settings
 
-from .conftest import LLM_URL
+from .conftest import CTX, LLM_URL
 from .test_chat import FakeLLM, call, say
 
 
 def hub(llm: FakeLLM) -> ModelHub:
-    settings = Settings.model_validate({"llm": {"base_url": LLM_URL, "model": "fake"}})
+    settings = Settings.model_validate(
+        {"llm": {"base_url": LLM_URL, "context_size": CTX, "model": "fake"}}
+    )
     return ModelHub(settings, transport=httpx.MockTransport(llm.handler))
 
 
@@ -58,6 +60,7 @@ async def test_a_call_settled_at_once_goes_back_to_the_model_in_the_same_run() -
     models = hub(llm)
     try:
         cfg = AgentConfig(
+            context_window=CTX,
             model=models.model("main"),
             instructions="test",
             tools=[tool],
@@ -82,6 +85,7 @@ async def test_calls_settled_at_once_go_on_until_the_step_limit() -> None:
     )
     try:
         cfg = AgentConfig(
+            context_window=CTX,
             model=models.model("main"),
             instructions="t",
             tools=[tool],
@@ -97,6 +101,7 @@ async def test_calls_settled_at_once_go_on_until_the_step_limit() -> None:
     models = hub(endless)
     try:
         cfg = AgentConfig(
+            context_window=CTX,
             model=models.model("main"),
             instructions="t",
             tools=[tool],
@@ -118,6 +123,7 @@ async def test_a_pending_call_stops_the_run_and_it_resumes_with_the_outcome() ->
     models = hub(llm)
     try:
         cfg = AgentConfig(
+            context_window=CTX,
             model=models.model("main"),
             instructions="test",
             tools=[tool],
@@ -153,7 +159,12 @@ async def test_a_structured_result_ends_the_run() -> None:
     models = hub(llm)
     try:
         events = await collect(
-            AgentConfig(model=models.model("main"), instructions="test", output_type=Finding),
+            AgentConfig(
+                context_window=CTX,
+                model=models.model("main"),
+                instructions="test",
+                output_type=Finding,
+            ),
             "check the disks",
         )
     finally:

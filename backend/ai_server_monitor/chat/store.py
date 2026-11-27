@@ -188,16 +188,20 @@ class ChatStore:
         return list(dict.fromkeys(r["name"] for r in rows))
 
     async def list_sessions(
-        self, limit: int = 50, offset: int = 0
+        self, limit: int = 50, offset: int = 0, channel: str | None = None
     ) -> tuple[list[dict[str, Any]], int]:
-        total = await self.db.fetchone("SELECT COUNT(*) AS n FROM chat_sessions")
+        total = await self.db.fetchone(
+            "SELECT COUNT(*) AS n FROM chat_sessions WHERE (? IS NULL OR channel = ?)",
+            (channel, channel),
+        )
         rows = await self.db.fetchall(
             "SELECT s.id, s.created, s.updated, s.channel, s.title, "
             "(SELECT COUNT(*) FROM chat_messages m WHERE m.session_id = s.id "
             " AND m.role IN ('user', 'assistant') "
             " AND m.content IS NOT NULL AND m.content != '') AS messages "
-            "FROM chat_sessions s ORDER BY s.updated DESC LIMIT ? OFFSET ?",
-            (limit, offset),
+            "FROM chat_sessions s WHERE (? IS NULL OR s.channel = ?) "
+            "ORDER BY s.updated DESC LIMIT ? OFFSET ?",
+            (channel, channel, limit, offset),
         )
         return [dict(r) for r in rows], int(total["n"]) if total else 0
 

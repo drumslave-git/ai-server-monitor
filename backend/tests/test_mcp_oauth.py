@@ -20,6 +20,7 @@ from ai_server_monitor.mcp_client import oauth as oauth_module
 from ai_server_monitor.mcp_client.oauth import McpOAuth
 from ai_server_monitor.mcp_client.oauth_api import router
 
+from .conftest import CTX
 from .oauth_fake import TOKEN, FakeOAuthMcp, authorize, path_of, query_of
 from .test_chat import FakeLLM
 from .test_mcp_chat import LLM_URL, start_app
@@ -31,7 +32,7 @@ SECURE = {"x-forwarded-proto": "https", "x-forwarded-host": "asm.example.test"}
 def oauth_settings(url: str, **server: Any) -> Settings:
     return Settings.model_validate(
         {
-            "llm": {"base_url": LLM_URL, "model": "fake", "max_retries": 0},
+            "llm": {"base_url": LLM_URL, "context_size": CTX, "model": "fake", "max_retries": 0},
             "mcp": {
                 "servers": [
                     {

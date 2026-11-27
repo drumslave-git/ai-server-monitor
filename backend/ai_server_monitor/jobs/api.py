@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
@@ -190,12 +190,20 @@ async def run_job(request: Request, slug: str) -> RunStarted:
 
 @router.get("/api/jobs/{slug}/runs")
 async def list_runs(
-    request: Request, slug: str, limit: Annotated[int, Query(ge=1, le=200)] = 20
+    request: Request,
+    slug: str,
+    limit: Annotated[int, Query(ge=1, le=200)] = 20,
+    status: Literal["running", "ok", "warn", "crit", "error"] | None = None,
+    trigger: Literal["schedule", "manual", "llm"] | None = None,
 ) -> JobRunList:
-    """The job's runs, newest first (a running one included); a retired job's too."""
+    """The job's runs, newest first (a running one included); a retired job's too. `status` and
+    `trigger` keep only the runs with that status / that trigger (the newest `limit` of them)."""
     ctx = _ctx(request)
     if await ctx.jobs.store.get(slug, retired=True) is None:
         raise HTTPException(status_code=404, detail=f"no job {slug!r}")
     return JobRunList(
-        items=[JobRun.model_validate(r) for r in await ctx.jobs.store.runs(slug, limit)]
+        items=[
+            JobRun.model_validate(r)
+            for r in await ctx.jobs.store.runs(slug, limit, status, trigger)
+        ]
     )

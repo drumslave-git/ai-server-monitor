@@ -77,7 +77,7 @@ from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset
 from pydantic_ai.usage import RunUsage
 
-from ..llm.window import WindowResolver, result_chars, use_run_window
+from ..llm.window import result_chars, use_run_window
 from ..tracing import trace_scope
 from ..tracing.scope import current_scope
 from .compaction import compaction
@@ -276,10 +276,10 @@ class AgentConfig:
     capabilities: Sequence[AbstractCapability[Any]] = ()
     """More Pydantic AI capabilities (the chat's MCP domains, some deferred: then the library
     adds `load_capability` and the catalog). Which ones the run loaded: `end` event `loaded`."""
-    window: WindowResolver | None = None
-    """The model's context window (`ModelHub.window`): the conversation is compacted before it
-    fills it and a tool result is cut to a share of it. None: the assumed window, nothing is
-    read."""
+    context_window: int = field(kw_only=True)
+    """The model's context window in tokens (`ModelHub.context_window`, the Context size typed
+    in Settings): the conversation is compacted before it fills it and a tool result is cut to
+    a share of it."""
     summarizer: Model | None = None
     """The model that writes the summary when the conversation is compacted (the worker model);
     None: `model`."""
@@ -353,7 +353,7 @@ class _Run:
         self.outcomes: dict[str, _ToolOutcome] = {}
         self.queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
         self.by_name = {t.name: t for t in cfg.tools}
-        self.window = cfg.window or WindowResolver()
+        self.window = cfg.context_window
         self.pending: dict[str, PendingApproval] = {}
         self.round_resolved: dict[str, str] = {}
 
@@ -361,7 +361,7 @@ class _Run:
 
     def _shape(self, name: str, value: Any) -> tuple[str, bool]:
         scrub = self.cfg.scrub
-        limit = result_chars(self.window.current.tokens)
+        limit = result_chars(self.window)
         if isinstance(value, str):
             text = scrub.text(value) if scrub else value
             return cap_text(text, limit)

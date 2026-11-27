@@ -30,7 +30,6 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
-from urllib.parse import urlsplit
 
 import httpx
 from openai import AsyncOpenAI
@@ -41,8 +40,16 @@ from pydantic_ai.messages import CustomEvent, ModelMessage, ModelResponse
 from pydantic_ai.models import ModelRequestParameters, StreamedResponse
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
 from pydantic_ai.profiles import ModelProfile, merge_profile
+from pydantic_ai.profiles.cohere import cohere_model_profile
+from pydantic_ai.profiles.deepseek import deepseek_model_profile
+from pydantic_ai.profiles.google import google_model_profile
+from pydantic_ai.profiles.harmony import harmony_model_profile
+from pydantic_ai.profiles.meta import meta_model_profile
+from pydantic_ai.profiles.mistral import mistral_model_profile
+from pydantic_ai.profiles.moonshotai import moonshotai_model_profile
 from pydantic_ai.profiles.openai import OpenAIModelProfile
-from pydantic_ai.providers.ollama import OllamaProvider
+from pydantic_ai.profiles.qwen import qwen_model_profile
+from pydantic_ai.profiles.zai import _glm_5_3_schema_profile  # pyright: ignore[reportPrivateUsage]
 from pydantic_ai.providers.openai_compatible import OpenAICompatibleProvider
 from pydantic_ai.settings import ModelSettings
 
@@ -52,6 +59,7 @@ from ..tracing.scope import CallGroup, trace_call
 log = logging.getLogger(__name__)
 
 Profile = Literal["main", "worker", "decision"]
+PROFILE_SECTION = {"main": "Main model", "worker": "Worker model", "decision": "Decision model"}
 NO_KEY = "not-needed"
 """The OpenAI SDK insists on a key; local servers ignore it."""
 
@@ -81,24 +89,51 @@ def decision_config(settings: Settings) -> LLMSettings:
     return _effective(settings.decision, worker_config(settings))
 
 
-def _is_ollama(base_url: str) -> bool:
-    parts = urlsplit(base_url)
-    return parts.port == 11434 or "ollama" in (parts.hostname or "")
+FAMILY_PROFILES: dict[str, Callable[[str], ModelProfile | None]] = {
+    "llama": meta_model_profile,
+    "gemma": google_model_profile,
+    "qwen": qwen_model_profile,
+    "qwq": qwen_model_profile,
+    "deepseek": deepseek_model_profile,
+    "mistral": mistral_model_profile,
+    "command": cohere_model_profile,
+    "gpt-oss": harmony_model_profile,
+    "glm": _glm_5_3_schema_profile,
+    "kimi": moonshotai_model_profile,
+}
+"""The model families Pydantic AI describes, by the prefix of a plain model name (llama3.1:8b,
+qwen3:14b, ...). Its own Ollama provider keeps the same table (and Ollama-only overrides on top,
+which are not taken); a `vendor/model` name gets its family from `OpenAICompatibleProvider`."""
+
+
+def family_profile(model: str) -> ModelProfile | None:
+    """The family profile of a plain model name (see `FAMILY_PROFILES`); None for a `vendor/model`
+    name (the provider's own default covers it) and for a family without one."""
+    name = model.lower()
+    if "/" in name:
+        return None
+    profile = None
+    for prefix, profile_func in FAMILY_PROFILES.items():
+        if name.startswith(prefix):
+            profile = profile_func(name)
+    return profile
 
 
 def model_profile(cfg: LLMSettings) -> ModelProfile:
     """Local OpenAI-compatible servers: `max_tokens` (not `max_completion_tokens`), no strict
-    tool schemas; Ollama's own profile (reasoning field, schema quirks) when it is Ollama.
+    tool schemas, the typed `context_size` as the context window (so no guessed one is filled
+    in), and the model family's profile of a plain model name. Thinking text is not configured:
+    Pydantic AI reads `reasoning`, `reasoning_content` and `<think>` tags by itself.
     `supports_json_schema_output` lets `NativeOutput` through (Pydantic AI refuses it on a
-    profile without the flag; Ollama's profile already has it). It changes nothing else: an
-    agent without `NativeOutput` still gets its result through the output tool."""
-    base = OllamaProvider.model_profile(cfg.model) if _is_ollama(cfg.base_url) else None
+    profile without the flag). It changes nothing else: an agent without `NativeOutput` still
+    gets its result through the output tool."""
     local = OpenAIModelProfile(
         openai_chat_supports_max_completion_tokens=False,
         openai_supports_strict_tool_definition=False,
         supports_json_schema_output=True,
+        context_window=cfg.context_size,
     )
-    return merge_profile(base, local)
+    return merge_profile(family_profile(cfg.model), local)
 
 
 class HubModel(OpenAIChatModel):
@@ -300,16 +335,19 @@ def helper_output(model: Any, output_type: Any) -> Any:
 
 def model_settings(cfg: LLMSettings) -> ModelSettings:
     out: dict[str, Any] = {"max_tokens": cfg.max_output_tokens}
-    for name in ("temperature", "top_p", "top_k"):
+    for name in ("temperature", "top_p"):
         value = getattr(cfg, name)
         if value != "auto":
             out[name] = value
     if cfg.reasoning_effort != "auto":
         # Sent as the API's `reasoning_effort`. (Pydantic AI's generic `thinking` setting sends
-        # nothing for OpenAI-compatible or Ollama profiles: measured.)
+        # nothing for OpenAI-compatible profiles: measured.)
         out["openai_reasoning_effort"] = cfg.reasoning_effort
-    if cfg.extra_body:
-        out["extra_body"] = dict(cfg.extra_body)
+    # Pydantic AI's OpenAI chat model never sends its `top_k` setting, so it goes in the body.
+    extra_body = {"top_k": cfg.top_k} if cfg.top_k != "auto" else {}
+    extra_body.update(cfg.extra_body)
+    if extra_body:
+        out["extra_body"] = extra_body
     return OpenAIChatModelSettings(**out)  # type: ignore[typeddict-item]
 
 
@@ -436,7 +474,10 @@ class ModelHub:
         return self._configs[self._slot(profile)]
 
     def configured(self, profile: Profile = "main") -> bool:
-        return self.config(profile).configured
+        """Address and model are set, and so is the context size (not asked of the decision
+        model: nothing it does needs a window)."""
+        cfg = self.config(profile)
+        return cfg.configured and (profile == "decision" or cfg.context_size is not None)
 
     def name(self, profile: Profile) -> str:
         return self.config(profile).model
@@ -450,11 +491,16 @@ class ModelHub:
     def settings(self, profile: Profile) -> ModelSettings:
         return model_settings(self.config(profile))
 
-    def window(self, profile: Profile) -> Any:
-        """A `WindowResolver` of the profile for one run (see `llm/window.py`)."""
-        from ..llm.window import WindowResolver  # (llm.window imports this module)
-
-        return WindowResolver(self.config(profile), transport=self._transport)
+    def context_window(self, profile: Profile) -> int:
+        """The context window the owner typed for the profile (Settings → Context size). Callers
+        check `configured` first: a profile without one is not configured."""
+        size = self.config(profile).context_size
+        if size is None:
+            raise ValueError(
+                f"{profile} model is not configured: set Context size in Settings → "
+                f"{PROFILE_SECTION[profile]}"
+            )
+        return size
 
     def _build(self, cfg: LLMSettings, profile: Profile) -> OpenAIChatModel:
         transport = self._transport
@@ -475,9 +521,7 @@ class ModelHub:
         provider = OpenAICompatibleProvider(
             f"asm-{profile}", openai_client=openai_client, profile=model_profile(cfg)
         )
-        from ..llm.variant import served_model  # (llm.variant imports this module)
-
-        model = HubModel(served_model(cfg), provider=provider, settings=model_settings(cfg))
+        model = HubModel(cfg.model, provider=provider, settings=model_settings(cfg))
         model.structured_output = cfg.structured_output
         return model
 

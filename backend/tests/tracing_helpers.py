@@ -16,7 +16,14 @@ API_KEY = "sk-live-0123456789abcdefABCDEF"
 
 async def make_tracing(db: Database, **cfg: Any) -> Tracing:
     """A Tracing on a test database (the tables come from migration 0007)."""
-    settings = Settings(llm={"base_url": "http://llm.test/v1", "model": "m", "api_key": API_KEY})
+    settings = Settings(
+        llm={
+            "base_url": "http://llm.test/v1",
+            "model": "m",
+            "context_size": 8192,
+            "api_key": API_KEY,
+        }
+    )
     return Tracing(db, TraceConfig(**cfg), scrubber=lambda: Scrubber(settings))
 
 

@@ -193,7 +193,7 @@ async def scratch(tmp_path: Path) -> AsyncIterator[Any]:
         owner = Settings(
             llm={"base_url": "http://owner.invalid/v1", "model": "owner", "api_key": "k"}
         )
-        settings = scratch_settings(owner, LLM_URL, "bench-model")
+        settings = scratch_settings(owner, LLM_URL, "bench-model", 8192)
         app = ScratchApp(
             tmp_path / f"run{len(made)}",
             settings,
@@ -217,16 +217,15 @@ def test_scratch_settings_copy_only_the_llm_section() -> None:
             "temperature": 0.3,
             "api_key": "k",
             "context_size": 8192,
-            "draft_tokens": 4,
         },
-        worker={"model": "small"},
+        worker={"model": "small", "context_size": 2048},
     )
-    s = scratch_settings(owner, "http://bench.invalid/v1", "m")
+    s = scratch_settings(owner, "http://bench.invalid/v1", "m", 4096)
     assert (s.llm.base_url, s.llm.model) == ("http://bench.invalid/v1", "m")
     assert (s.llm.temperature, s.llm.api_key.get_secret_value()) == (0.3, "k")
     assert s.worker.model == ""  # the main model does the sub-tasks
-    # the owner's context size and draft tokens belong to the owner's model: no variant here
-    assert (s.llm.context_size, s.llm.draft_tokens) == (None, None)
+    # the context size is the picked model's own (typed on the page), not the owner's model's
+    assert s.llm.context_size == 4096
 
 
 async def test_a_dialog_runs_commands_on_the_fake_server(scratch: Any) -> None:

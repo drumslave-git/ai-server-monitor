@@ -1,13 +1,13 @@
 // src/pages/Settings.tsx: the page around the schema form. It loads the settings document, shows one section at a
 // time, saves all values at once (PUT /api/settings), shows the server's errors at the fields, and has the model
-// forms (what the model reports about itself, the connection test) and the address #/settings/<section>[/<entry>].
+// forms (the context size it needs, the connection test) and the address #/settings/<section>[/<entry>].
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { JsonObject, LlmTestResult, ModelInfo, SettingsDoc } from "../../../src/api";
+import type { JsonObject, LlmTestResult, SettingsDoc } from "../../../src/api";
 import { SettingsPage } from "../../../src/pages/Settings";
-import { llmTestOk, makeSettingsDoc, modelInfoLlamaServer, modelInfoOllama, modelInfoOllamaIdle, modelInfoOllamaVariant, modelInfoUnavailable } from "../../mocks/fixtures/settings";
+import { llmTestOk, makeSettingsDoc } from "../../mocks/fixtures/settings";
 import { server } from "../../mocks/server";
 
 type Seen = { path: string; body: unknown };
@@ -19,10 +19,8 @@ function mockApi(change?: (doc: SettingsDoc) => void) {
   const state = {
     doc: makeSettingsDoc(change),
     puts: [] as unknown[],
-    infos: [] as Seen[],
     tests: [] as Seen[],
     connTests: [] as Seen[],
-    info: modelInfoUnavailable as ModelInfo,
     llmTest: llmTestOk as LlmTestResult | (() => Response | Promise<Response>),
     put: undefined as undefined | ((body: JsonObject) => Response | Promise<Response>),
   };
@@ -37,10 +35,6 @@ function mockApi(change?: (doc: SettingsDoc) => void) {
       state.puts.push(body);
       if (state.put) return state.put(body);
       return HttpResponse.json({ values: withMasks(body) });
-    }),
-    http.post("/api/settings/llm-model-info", async ({ request }) => {
-      state.infos.push(await seen(request));
-      return HttpResponse.json(state.info);
     }),
     http.post("/api/settings/test-llm", async ({ request }) => {
       state.tests.push(await seen(request));
@@ -597,7 +591,7 @@ describe("the main model's form", () => {
     expect(screen.queryByRole("region", { name: "Requests" })).not.toBeInTheDocument();
     const rows: [string, string[]][] = [
       ["Connection", ["base url", "api key", "model"]],
-      ["Output", ["max output tokens", "context size", "draft tokens", "reasoning effort"]],
+      ["Output", ["max output tokens", "context size", "reasoning effort"]],
       ["Sampling", ["temperature", "top p", "top k"]],
       ["Advanced", ["no progress for", "timeout", "max retries", "structured output", "extra body"]],
     ];
@@ -626,289 +620,66 @@ describe("the main model's form", () => {
   });
 });
 
-describe("what the model says about itself", () => {
-  it("asks after a short wait, with the values in the form, and shows the model's defaults", async () => {
-    const api = mockApi();
-    api.info = modelInfoOllama;
-    await open();
-    expect(api.infos).toHaveLength(0); // (asked after a pause, not at once)
-    expect(await screen.findByText("Model default: temperature 0.7, top k 20, top p 0.9 · tools, thinking · context 32768", {}, { timeout: 3000 })).toBeInTheDocument();
-    expect(api.infos).toHaveLength(1);
-    expect(api.infos[0].path).toBe("/api/settings/llm-model-info?profile=main");
-    expect(api.infos[0].body).toMatchObject({ base_url: "http://llm.test:11434/v1", model: "test-main" });
-    const note = screen.getByText(/^Model default:/);
-    expect(within(screen.getByRole("region", { name: "Connection" })).getByText(note.textContent!)).toBeInTheDocument();
-  });
-
-  it("shows nothing when the endpoint does not report", async () => {
-    const api = mockApi();
-    await open();
-    await waitFor(() => expect(api.infos).toHaveLength(1), { timeout: 3000 });
-    expect(screen.queryByText(/^Model default:/)).not.toBeInTheDocument();
-  });
-
-  it("says that no sampling values are set, and leaves out the completion capability", async () => {
-    const api = mockApi();
-    api.info = { ...modelInfoOllama, parameters: {}, capabilities: ["completion", "tools"], context_length: null };
-    await open();
-    expect(await screen.findByText("Model default: no sampling values set · tools", {}, { timeout: 3000 })).toBeInTheDocument();
-  });
-
-  it("shows nothing and goes on when the question fails", async () => {
-    const api = mockApi();
-    server.use(http.post("/api/settings/llm-model-info", () => HttpResponse.json({ detail: "no" }, { status: 500 })));
-    const { user } = await open();
-    await new Promise((r) => setTimeout(r, 800));
-    expect(screen.queryByText(/^Model default:/)).not.toBeInTheDocument();
-    await user.type(field("model"), "x");
-    expect(field("model")).toHaveValue("test-mainx");
-    expect(api.infos).toHaveLength(0);
-  });
-
-  it("does not ask for a main model that has no endpoint or no name", async () => {
-    const api = mockApi((doc) => {
-      (doc.values.llm as JsonObject).base_url = "";
-    });
-    await open();
-    await new Promise((r) => setTimeout(r, 800));
-    expect(api.infos).toHaveLength(0);
-  });
-
-  it("asks again, once, after the name is changed (not at every key)", async () => {
-    const api = mockApi();
-    const { user } = await open();
-    await waitFor(() => expect(api.infos).toHaveLength(1), { timeout: 3000 });
-    await user.type(field("model"), "-big");
-    await waitFor(() => expect(api.infos).toHaveLength(2), { timeout: 3000 });
-    await new Promise((r) => setTimeout(r, 700));
-    expect(api.infos).toHaveLength(2);
-    expect(api.infos[1].body).toMatchObject({ model: "test-main-big" });
-  });
-
-  it("hides the reasoning effort for a model that does not think, and shows it for one that does", async () => {
-    const api = mockApi();
-    api.info = { ...modelInfoOllama, parameters: {}, capabilities: ["completion", "tools"], context_length: null };
-    await open();
-    expect(screen.getByRole("radiogroup", { name: "Reasoning effort" })).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByRole("radiogroup", { name: "Reasoning effort" })).not.toBeInTheDocument(), { timeout: 3000 });
-    expect(screen.getByRole("region", { name: "Output" })).toBeInTheDocument();
-  });
-
-  it("keeps the reasoning effort for a model that reports thinking", async () => {
-    const api = mockApi();
-    api.info = modelInfoOllama;
-    await open();
-    await screen.findByText(/^Model default:/, {}, { timeout: 3000 });
-    expect(screen.getByRole("radiogroup", { name: "Reasoning effort" })).toBeInTheDocument();
-  });
-});
-
-describe("context size and draft tokens", () => {
+describe("context size", () => {
   const output = () => within(screen.getByRole("region", { name: "Output" }));
-  const wait = { timeout: 3000 };
 
-  it("are fields of the Output group of the main model, named as the backend names them, empty when not set", async () => {
+  it("is a number field of the Output group of every model, with the values it has", async () => {
     mockApi();
     await open();
-    expect(output().getByLabelText(/^context size \(num_ctx\)/)).toHaveValue(null);
-    expect(output().getByLabelText(/^draft tokens \(draft_num_predict\)/)).toHaveValue(null);
+    expect(output().getByLabelText(/^context size/)).toHaveValue(32768);
     expect(field("context size")).toHaveAttribute("type", "number");
-    expect(screen.getByText(/^Tokens the model loads with\./)).toBeInTheDocument();
-    expect(screen.getByText(/^Speculative-decoding draft tokens per step/)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/^draft tokens/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Loaded context|Loaded by llama-server/)).not.toBeInTheDocument();
   });
 
-  it("are fields of the worker model too, with the values it has", async () => {
+  it("has the worker's own size in its form", async () => {
     mockApi();
     await open("#/settings/worker", "Worker model");
     expect(field("context size")).toHaveValue(4096);
-    expect(field("draft tokens")).toHaveValue(3);
   });
 
-  it("name the llama-server gap only when the endpoint is llama-server", async () => {
-    const GAP = /^llama-server: both are launch parameters \(-c, --spec-draft-n-max\) and cannot be applied from here/;
-    const api = mockApi();
-    // (each with the line that says the read-back arrived, so that "no gap note" is read after it)
-    for (const [info, arrived, shown] of [
-      [modelInfoLlamaServer, "Loaded by llama-server (read-only): 16,384 tokens", true],
-      [modelInfoOllama, "Loaded context: 8,192 tokens", false],
-      [modelInfoUnavailable, /^Context unknown; compaction assumes 200,000 tokens\./, false],
-    ] as const) {
-      api.info = info;
-      const { unmount } = await open();
-      expect(await output().findByText(arrived, {}, wait)).toBeInTheDocument();
-      if (shown) expect(output().getByText(GAP)).toBeInTheDocument();
-      else expect(output().queryByText(/llama-server: both are launch parameters/)).not.toBeInTheDocument();
-      unmount();
-    }
-  });
-
-  it("show the llama-server gap in the worker model's form too, when the worker's endpoint is llama-server", async () => {
-    const api = mockApi();
-    api.info = modelInfoLlamaServer;
-    await open("#/settings/worker", "Worker model");
-    expect(await output().findByText(/^llama-server: both are launch parameters/, {}, wait)).toBeInTheDocument();
-  });
-
-  it("are sent in the save as numbers, and as null when emptied", async () => {
-    const api = mockApi();
+  it("says Required next to the field while a model is set and the size is empty, and not when it is typed", async () => {
+    mockApi();
     const { user } = await open();
-    await user.type(field("context size"), "32768");
-    await user.type(field("draft tokens"), "4");
+    expect(screen.queryByText(/^Required: the context size/)).not.toBeInTheDocument();
+    await user.clear(field("context size"));
+    expect(screen.getByText("Required: the context size set on your server.")).toBeInTheDocument();
+    await user.type(field("context size"), "8192");
+    expect(screen.queryByText(/^Required: the context size/)).not.toBeInTheDocument();
+  });
+
+  it("says nothing of Required for the decision model, which needs none", async () => {
+    mockApi();
+    const { user } = await open("#/settings/decision", "Decision model");
+    await user.type(field("model"), "tiny");
+    expect(screen.queryByText(/^Required: the context size/)).not.toBeInTheDocument();
+  });
+
+  it("is sent in the save as a number, and as null when emptied", async () => {
+    const api = mockApi((doc) => {
+      (doc.values.llm as JsonObject).model = "";
+    });
+    const { user } = await open();
+    await user.clear(field("context size"));
+    await user.type(field("context size"), "65536");
     await user.click(save());
     await screen.findByText("Saved and applied.");
-    expect(api.puts[0]).toMatchObject({ llm: { context_size: 32768, draft_tokens: 4 }, worker: { context_size: 4096, draft_tokens: 3 } });
+    expect(api.puts[0]).toMatchObject({ llm: { context_size: 65536 }, worker: { context_size: 4096 } });
     await user.clear(field("context size"));
-    await user.clear(field("draft tokens"));
     await user.click(save());
     await waitFor(() => expect(api.puts).toHaveLength(2));
-    expect(api.puts[1]).toMatchObject({ llm: { context_size: null, draft_tokens: null } });
+    expect(api.puts[1]).toMatchObject({ llm: { context_size: null } });
   });
 
-  it("are sent for the worker model in its own part of the save", async () => {
+  it("shows the server's 422 at the field, and takes the page to its section", async () => {
     const api = mockApi();
+    api.put = () => HttpResponse.json({ detail: [{ loc: ["llm", "context_size"], msg: "Required: the context size set on your server.", type: "value_error" }] }, { status: 422 });
     const { user } = await open("#/settings/worker", "Worker model");
-    await user.clear(field("context size"));
-    await user.type(field("draft tokens"), "5");
+    await user.type(field("temperature"), "0.3");
     await user.click(save());
-    await screen.findByText("Saved and applied.");
-    expect(api.puts[0]).toMatchObject({ worker: { context_size: null, draft_tokens: 35 }, llm: { context_size: null, draft_tokens: null } });
-  });
-
-  it("show the context Ollama has loaded", async () => {
-    const api = mockApi();
-    api.info = modelInfoOllama;
-    await open();
-    expect(await output().findByText("Loaded context: 8,192 tokens", {}, wait)).toBeInTheDocument();
-    expect(output().queryByText(/\(variant /)).not.toBeInTheDocument();
-  });
-
-  it("name the variant when there is one", async () => {
-    const api = mockApi();
-    api.info = modelInfoOllamaVariant;
-    await open();
-    expect(await output().findByText("Loaded context: 8,192 tokens (variant test-main-asm)", {}, wait)).toBeInTheDocument();
-  });
-
-  it("say that an Ollama model is not loaded now, with its trained maximum", async () => {
-    const api = mockApi();
-    api.info = modelInfoOllamaIdle;
-    await open();
-    expect(await output().findByText("Not loaded now · Model's trained maximum: 32,768 tokens", {}, wait)).toBeInTheDocument();
-    expect(output().queryByText(/^Loaded context/)).not.toBeInTheDocument();
-  });
-
-  it("say only that it is not loaded when Ollama does not give the trained maximum", async () => {
-    const api = mockApi();
-    api.info = { ...modelInfoOllamaIdle, context_length: null };
-    await open();
-    expect(await output().findByText("Not loaded now", {}, wait)).toBeInTheDocument();
-  });
-
-  it("show what llama-server loaded, read-only", async () => {
-    const api = mockApi();
-    api.info = modelInfoLlamaServer;
-    await open();
-    expect(await output().findByText("Loaded by llama-server (read-only): 16,384 tokens", {}, wait)).toBeInTheDocument();
-    expect(screen.queryByText(/^Model default:/)).not.toBeInTheDocument();
-  });
-
-  it("say nothing of the loaded context when llama-server does not report it", async () => {
-    const api = mockApi();
-    api.info = { ...modelInfoLlamaServer, loaded_context: null };
-    await open();
-    await waitFor(() => expect(api.infos).toHaveLength(1), wait);
-    expect(output().queryByText(/Loaded|Not loaded/)).not.toBeInTheDocument();
-  });
-
-  it("say that the window is unknown and which number compaction assumes, from the API", async () => {
-    const api = mockApi();
-    api.info = modelInfoUnavailable;
-    await open();
-    expect(await output().findByText("Context unknown; compaction assumes 200,000 tokens. Set Context size (num_ctx) to change it.", {}, wait)).toBeInTheDocument();
-  });
-
-  it("say the assumed number as the API gives it, next to what an idle Ollama model reports", async () => {
-    const api = mockApi();
-    api.info = { ...modelInfoOllamaIdle, context_window: 131072 };
-    await open();
-    expect(await output().findByText("Context unknown; compaction assumes 131,072 tokens. Set Context size (num_ctx) to change it.", {}, wait)).toBeInTheDocument();
-    expect(output().getByText("Not loaded now · Model's trained maximum: 32,768 tokens")).toBeInTheDocument();
-  });
-
-  it("say it for the worker model too", async () => {
-    const api = mockApi();
-    api.info = modelInfoUnavailable;
-    await open("#/settings/worker", "Worker model");
-    expect(await output().findByText(/^Context unknown; compaction assumes 200,000 tokens\./, {}, wait)).toBeInTheDocument();
-  });
-
-  it("do not say the window is unknown when it is typed or loaded", async () => {
-    const api = mockApi();
-    for (const info of [modelInfoOllamaVariant, modelInfoOllama, modelInfoLlamaServer]) {
-      api.info = info;
-      const { unmount } = await open();
-      await waitFor(() => expect(output().getByText(/^(Loaded context|Loaded by)/)).toBeInTheDocument(), wait);
-      expect(output().queryByText(/Context unknown/)).not.toBeInTheDocument();
-      unmount();
-    }
-  });
-
-  it("say nothing about the loaded context when the backend is neither, even with a context size typed", async () => {
-    const api = mockApi((doc) => {
-      (doc.values.llm as JsonObject).context_size = 2048;
-    });
-    await open();
-    await waitFor(() => expect(api.infos).toHaveLength(1), wait);
-    expect(output().queryByText(/Loaded|Not loaded/)).not.toBeInTheDocument();
-    expect(field("context size")).toHaveValue(2048);
-  });
-
-  it("are read again with the typed values, without the line going away while typing", async () => {
-    const api = mockApi();
-    api.info = modelInfoOllama;
-    const { user } = await open();
-    await output().findByText("Loaded context: 8,192 tokens", {}, wait);
-    api.info = modelInfoOllamaVariant;
-    await user.type(field("context size"), "16");
-    expect(output().getByText("Loaded context: 8,192 tokens")).toBeInTheDocument();
-    await output().findByText("Loaded context: 8,192 tokens (variant test-main-asm)", {}, wait);
-    expect(api.infos).toHaveLength(2);
-    expect(api.infos[1].body).toMatchObject({ context_size: 16, model: "test-main" });
-  });
-
-  it("show the worker's own answer, asked as the worker with the values in the form", async () => {
-    const api = mockApi();
-    api.info = modelInfoOllamaVariant;
-    await open("#/settings/worker", "Worker model");
-    expect(await output().findByText("Loaded context: 8,192 tokens (variant test-main-asm)", {}, wait)).toBeInTheDocument();
-    expect(api.infos[0].path).toBe("/api/settings/llm-model-info?profile=worker");
-    expect(api.infos[0].body).toMatchObject({ context_size: 4096, draft_tokens: 3 });
-  });
-
-  it("show the server's words at the model when the variant could not be created", async () => {
-    const api = mockApi();
-    api.put = () => HttpResponse.json({ detail: [{ loc: ["llm", "model"], msg: "Ollama could not create test-main-asm: model not found" }] }, { status: 422 });
-    const { user } = await open();
-    await user.type(field("context size"), "8192");
-    await user.click(save());
-    expect(await screen.findByText("Ollama could not create test-main-asm: model not found")).toBeInTheDocument();
-    expect(field("model")).toHaveAttribute("aria-invalid", "true");
-    expect(within(screen.getByRole("region", { name: "Connection" })).getByText(/could not create test-main-asm/)).toBeInTheDocument();
-    expect(link(/^main model/)).toHaveTextContent("1");
-    expect(screen.getByText("Some values are invalid — see the highlighted fields.")).toBeInTheDocument();
-  });
-
-  it("take the page to the worker model when its variant is the one that failed", async () => {
-    const api = mockApi();
-    api.put = () => HttpResponse.json({ detail: [{ loc: ["worker", "model"], msg: "Ollama could not create test-worker-asm: no space" }] }, { status: 422 });
-    const { user } = await open("#/settings/chat", "Chat");
-    await user.clear(field("command timeout"));
-    await user.type(field("command timeout"), "20m");
-    await user.click(save());
-    expect(await screen.findByRole("heading", { name: "Worker model" })).toBeInTheDocument();
-    expect(screen.getByText("Ollama could not create test-worker-asm: no space")).toBeInTheDocument();
-    expect(field("model")).toHaveAttribute("aria-invalid", "true");
-    expect(link(/^worker model/)).toHaveTextContent("1");
+    await screen.findByRole("heading", { name: "Main model" });
+    expect(screen.getAllByText("Required: the context size set on your server.").length).toBeGreaterThan(0);
+    expect(link("main model 1")).toBeInTheDocument();
   });
 });
 
@@ -1005,14 +776,6 @@ describe("the worker model's form", () => {
     expect(field("temperature")).toHaveValue(0.2);
     expect(field("top k")).toHaveValue(40);
     expect(field("extra body")).toHaveValue('{\n  "keep_alive": "5m"\n}');
-  });
-
-  it("asks about the model even when its own endpoint is empty", async () => {
-    const api = mockApi();
-    await open("#/settings/worker", "Worker model");
-    await waitFor(() => expect(api.infos).toHaveLength(1), { timeout: 3000 });
-    expect(api.infos[0].path).toBe("/api/settings/llm-model-info?profile=worker");
-    expect(api.infos[0].body).toMatchObject({ base_url: "", model: "test-worker" });
   });
 
   it("has no placeholder for the endpoint on the main model", async () => {
@@ -1372,16 +1135,6 @@ describe("the decision model's form", () => {
     const { user } = await open_();
     await user.click(screen.getByRole("button", { name: "test connection" }));
     expect(await screen.findByText("No decision model set: the worker model makes these calls.")).toBeInTheDocument();
-  });
-
-  it("asks what the backend loaded as the decision profile, even with no model typed (the worker's is then shown)", async () => {
-    const api = mockApi();
-    api.info = modelInfoOllamaVariant;
-    await open_();
-    const output = within(screen.getByRole("region", { name: "Output" }));
-    expect(await output.findByText("Loaded context: 8,192 tokens (variant test-main-asm)", {}, { timeout: 3000 })).toBeInTheDocument();
-    expect(api.infos[0].path).toBe("/api/settings/llm-model-info?profile=decision");
-    expect(api.infos[0].body).toMatchObject({ model: "", context_size: null });
   });
 
   it("offers the models a test found as suggestions for its model", async () => {

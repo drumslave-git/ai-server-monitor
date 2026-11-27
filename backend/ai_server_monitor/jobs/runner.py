@@ -522,7 +522,7 @@ class JobRunner:
             tools=tools,
             max_steps=settings.jobs.max_steps,
             no_progress_minutes=app.models.config(job["model"]).no_progress_minutes,
-            window=app.models.window(job["model"]),
+            context_window=app.models.context_window(job["model"]),
             summarizer=app.models.model("worker"),
             scrub=scrub,
             tracing=app.tracing,

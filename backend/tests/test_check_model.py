@@ -17,7 +17,7 @@ from ai_server_monitor.config import Bootstrap, Settings
 from ai_server_monitor.llm.check import TEXT_INSTEAD
 from ai_server_monitor.main import create_app
 
-from .conftest import LLM_URL
+from .conftest import CTX, LLM_URL
 from .test_chat import FakeLLM, call, make_app, say
 
 CHAT_TOOLS = [
@@ -54,7 +54,7 @@ def word_of(body: dict[str, Any]) -> str:
 
 
 def run_test(client: TestClient, profile: str = "main", **body: Any) -> dict[str, Any]:
-    payload = {"base_url": LLM_URL, "model": "fake", **body}
+    payload = {"base_url": LLM_URL, "context_size": CTX, "model": "fake", **body}
     response = client.post(f"/api/settings/test-llm?profile={profile}", json=payload)
     assert response.status_code == 200, response.text
     return response.json()
@@ -114,7 +114,9 @@ def test_worker_passes_like_a_topic_job(bootstrap: Bootstrap, echo_shell: list[s
         lambda body: call("bash", {"command": f"echo {word_of(body)}"}),
         call("final_result", {"status": "ok", "summary": "printed it", "findings": []}),
     )
-    with TestClient(make_app(bootstrap, llm, worker={"model": "small"})) as client:
+    with TestClient(
+        make_app(bootstrap, llm, worker={"model": "small", "context_size": CTX})
+    ) as client:
         result = run_test(client, "worker", model="small")
     assert result["ok"] is True and result["tool_call"] is True, result
     first = llm.requests[0]
@@ -126,7 +128,9 @@ def test_worker_fails_when_it_answers_with_text(
     bootstrap: Bootstrap, echo_shell: list[str]
 ) -> None:
     llm = FakeLLM(*[say('bash[ARGS]{"command": "echo x"}')] * 6)
-    with TestClient(make_app(bootstrap, llm, worker={"model": "small"})) as client:
+    with TestClient(
+        make_app(bootstrap, llm, worker={"model": "small", "context_size": CTX})
+    ) as client:
         result = run_test(client, "worker", model="small")
     assert result["ok"] is False and result["error"].startswith(TEXT_INSTEAD)
     assert echo_shell == []
@@ -134,7 +138,7 @@ def test_worker_fails_when_it_answers_with_text(
 
 def _app(bootstrap: Bootstrap, handler: Any) -> Any:
     settings = Settings.model_validate(
-        {"llm": {"base_url": LLM_URL, "model": "fake", "api_key": "sk-test"}}
+        {"llm": {"base_url": LLM_URL, "context_size": CTX, "model": "fake", "api_key": "sk-test"}}
     )
     return create_app(bootstrap, llm_transport=httpx.MockTransport(handler), seed_settings=settings)
 

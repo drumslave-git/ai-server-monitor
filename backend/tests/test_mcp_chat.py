@@ -18,7 +18,7 @@ from ai_server_monitor.chat import audit
 from ai_server_monitor.config import Bootstrap, Settings
 from ai_server_monitor.context import AppContext
 
-from .conftest import LLM_URL
+from .conftest import CTX, LLM_URL
 from .mcp_fake import FakeMcp
 from .test_chat import FakeLLM, call, completion, final, say, sse_body
 
@@ -78,7 +78,7 @@ def settings_for(url: str | None, **mcp: Any) -> Settings:
     }
     return Settings.model_validate(
         {
-            "llm": {"base_url": LLM_URL, "model": "fake", "max_retries": 0},
+            "llm": {"base_url": LLM_URL, "context_size": CTX, "model": "fake", "max_retries": 0},
             "mcp": {"servers": [server], **mcp},
         }
     )

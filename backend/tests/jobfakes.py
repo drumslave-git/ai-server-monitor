@@ -14,6 +14,8 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 from ai_server_monitor.agent.models import ModelHub
 
+from .conftest import CTX
+
 Step = (
     str
     | tuple[str, dict[str, Any]]
@@ -99,4 +101,5 @@ def models(monkeypatch: pytest.MonkeyPatch) -> ScriptedModels:
     model = FunctionModel(stream_function=scripted.stream, model_name="scripted")
     monkeypatch.setattr(ModelHub, "model", lambda self, profile: model)
     monkeypatch.setattr(ModelHub, "configured", lambda self, profile="main": True)
+    monkeypatch.setattr(ModelHub, "context_window", lambda self, profile: CTX)
     return scripted

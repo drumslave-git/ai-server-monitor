@@ -20,7 +20,7 @@ from ai_server_monitor.context import AppContext
 from ai_server_monitor.jobs.builtins import DAILY
 from ai_server_monitor.jobs.prompts import summary_input
 
-from .conftest import LLM_URL
+from .conftest import CTX, LLM_URL
 from .jobfakes import ScriptedModels, finish, tool
 from .mcp_fake import FakeMcp
 from .test_chat import FakeLLM, say
@@ -60,7 +60,7 @@ async def test_chat_turns_get_the_line_and_it_is_recomputed(
     llm = FakeLLM(say("Friday."), say("Saturday."))
     settings = Settings.model_validate(
         {
-            "llm": {"base_url": LLM_URL, "model": "fake", "max_retries": 0},
+            "llm": {"base_url": LLM_URL, "context_size": CTX, "model": "fake", "max_retries": 0},
             "general": {"timezone": "Europe/Kyiv"},
         }
     )

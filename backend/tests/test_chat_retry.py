@@ -16,7 +16,7 @@ from ai_server_monitor.agent.models import HubModel, ModelHub
 from ai_server_monitor.config import Bootstrap, Settings
 from ai_server_monitor.main import create_app
 
-from .conftest import LLM_URL
+from .conftest import CTX, LLM_URL
 from .test_chat import FakeLLM, answer, ask, call, llm_rows, say, sse_body
 from .test_model_retry import Breaking
 
@@ -62,7 +62,14 @@ def waits(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
 def app_with(bootstrap: Bootstrap, llm: FakeLLM, retries: int) -> Any:
     settings = Settings.model_validate(
-        {"llm": {"base_url": LLM_URL, "model": "invented-model", "max_retries": retries}}
+        {
+            "llm": {
+                "base_url": LLM_URL,
+                "context_size": CTX,
+                "model": "invented-model",
+                "max_retries": retries,
+            }
+        }
     )
     return create_app(
         bootstrap, llm_transport=httpx.MockTransport(llm.handler), seed_settings=settings
@@ -176,7 +183,14 @@ def test_without_retries_a_broken_answer_ends_in_error_as_before(
 
 async def test_the_wait_is_the_openai_sdks_backoff() -> None:
     settings = Settings.model_validate(
-        {"llm": {"base_url": LLM_URL, "model": "invented-model", "max_retries": 3}}
+        {
+            "llm": {
+                "base_url": LLM_URL,
+                "context_size": CTX,
+                "model": "invented-model",
+                "max_retries": 3,
+            }
+        }
     )
     hub = ModelHub(settings)
     try:

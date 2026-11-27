@@ -18,6 +18,7 @@ from ai_server_monitor.benchmarks.scenarios import DECIDE_CATEGORIES, load_scena
 from ai_server_monitor.benchmarks.store import Pick
 from ai_server_monitor.config import Bootstrap, Settings
 
+from .conftest import CTX
 from .test_benchmark_runner import _scenarios
 from .test_benchmark_service import (
     BASE,
@@ -258,7 +259,6 @@ def test_the_decision_settings_use_the_owners_decision_sampling_and_the_owners_k
                 "model": "main-m",
                 "api_key": "secret",
                 "context_size": 32768,
-                "draft_tokens": 4,
             },
             "decision": {"temperature": 0.1},
         }
@@ -266,7 +266,7 @@ def test_the_decision_settings_use_the_owners_decision_sampling_and_the_owners_k
     cfg = decide.decision_settings(owner, "http://other.test/v1", "tiny").llm
     assert (cfg.base_url, cfg.model) == ("http://other.test/v1", "tiny")
     assert cfg.api_key.get_secret_value() == "secret"
-    assert cfg.context_size is None and cfg.draft_tokens is None
+    assert cfg.context_size is None
 
 
 # ---------------------------------------------------------------------- a run
@@ -316,8 +316,8 @@ def test_a_decision_pick_plays_only_the_decision_cases_and_no_judge(bootstrap: B
             }
         }
         assert level["speed"]["requests"] >= 4 and model["phase"] == ""
-        # no chat scenario, no judge: only the decision model was asked, then unloaded
-        assert backends.log == ["use small-m", "unload small-m"]
+        # no chat scenario, no judge: only the decision model was asked, then nothing else
+        assert backends.log == ["use small-m"]
         assert len(decider.requests) == 4
         detail = client.get(f"/api/benchmarks/models/{model['id']}").json()
         assert {s["scenario_id"] for s in detail["scenarios"]} == {"pick", "job", "marks", "sort"}
@@ -329,7 +329,10 @@ def test_a_decision_only_run_needs_no_judge_but_a_chat_pick_does(bootstrap: Boot
     backends = Backends(**{"small-m": _decider(*RIGHT)})
     with _client(bootstrap, backends, judge_model="") as client:
         _app(client).benchmarks._cases = [PICK, JOB, MARKS, SORT]
-        chat = {"models": [{"base_url": BASE, "model": "bench-a"}], "levels": ["auto"]}
+        chat = {
+            "models": [{"base_url": BASE, "model": "bench-a", "context_size": CTX}],
+            "levels": ["auto"],
+        }
         assert client.post("/api/benchmarks/runs", json=chat).status_code == 409
         body = {
             "models": [{"base_url": BASE, "model": "small-m", "role": "decision"}],
@@ -340,7 +343,7 @@ def test_a_decision_only_run_needs_no_judge_but_a_chat_pick_does(bootstrap: Boot
         assert started.status_code == 202 and started.json()["judge"] == ""
         run = _finished(client, started.json()["id"])
         assert run["status"] == "done" and run["models"][0]["status"] == "done"
-        assert backends.log == ["use small-m", "unload small-m"]
+        assert backends.log == ["use small-m"]
 
 
 def test_a_decision_model_that_answers_badly_fails_its_verdict_and_counts_invalid(
@@ -391,7 +394,7 @@ def test_a_run_can_mix_both_roles_and_the_judge_serves_only_the_chat_model(
         body = {
             "models": [
                 {"base_url": BASE, "model": "small-m", "role": "decision"},
-                {"base_url": BASE, "model": "bench-a"},
+                {"base_url": BASE, "model": "bench-a", "context_size": CTX},
             ],
             "levels": ["auto"],
             "attempts": 1,
@@ -400,14 +403,11 @@ def test_a_run_can_mix_both_roles_and_the_judge_serves_only_the_chat_model(
         small, chat = run["models"]
         assert (small["role"], chat["role"]) == ("decision", "chat")
         assert (small["status"], chat["status"]) == ("done", "done")
-        # the decision model needs no judge: the judge is asked and unloaded after the chat model
+        # the decision model needs no judge: the judge is asked after the chat model
         assert backends.log == [
             "use small-m",
-            "unload small-m",
             "use bench-a",
-            "unload bench-a",
             "use judge",
-            "unload judge",
         ]
         assert chat["levels"][0]["scores"] == {"tools": 66.7, "dialog_short": 75.0}
         verdict = chat["levels"][0]["verdict"]
@@ -430,7 +430,7 @@ def test_a_chat_pick_plays_todays_scenarios_and_never_the_decision_cases(
         _app(client).benchmarks._cases = [PICK]
         _app(client).benchmarks._scenarios = _scenarios()
         body = {
-            "models": [{"base_url": BASE, "model": "bench-a", "role": "chat"}],
+            "models": [{"base_url": BASE, "model": "bench-a", "role": "chat", "context_size": CTX}],
             "levels": ["auto"],
             "attempts": 1,
         }

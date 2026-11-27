@@ -13,7 +13,7 @@ from ai_server_monitor.config import Bootstrap, Settings
 from ai_server_monitor.main import create_app
 from ai_server_monitor.schedule import Schedule
 
-from .conftest import LLM_URL
+from .conftest import CTX, LLM_URL
 from .jobfakes import ScriptedModels, finish, tool
 
 
@@ -25,7 +25,15 @@ async def _until(predicate, timeout: float = 4.0) -> None:  # type: ignore[no-un
 
 def _settings(**extra: Any) -> Settings:
     return Settings.model_validate(
-        {"llm": {"base_url": LLM_URL, "model": "fake-model", "max_retries": 0}, **extra}
+        {
+            "llm": {
+                "base_url": LLM_URL,
+                "context_size": CTX,
+                "model": "fake-model",
+                "max_retries": 0,
+            },
+            **extra,
+        }
     )
 
 

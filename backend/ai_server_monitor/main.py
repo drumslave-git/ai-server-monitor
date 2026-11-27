@@ -41,9 +41,6 @@ from .hardware import hardware as read_hardware
 from .jobs.api import router as jobs_router
 from .jobs.status import job_status
 from .llm.check import check_model
-from .llm.modelinfo import read_loaded, read_model_info
-from .llm.variant import VariantError, ensure_wanted, served_model, wants_variant
-from .llm.window import choose_window
 from .mcp_client.api import router as mcp_router
 from .mcp_client.api import sort_tested
 from .mcp_client.oauth_api import router as mcp_oauth_router
@@ -84,6 +81,20 @@ MODEL_SECTIONS: dict[Profile, str] = {"main": "llm", "worker": "worker", "decisi
 """The settings section of each model profile."""
 TestProfile = Literal["main", "worker", "decision", "judge"]
 """What the Test connection button can test: the three models, and the benchmark judge."""
+CONTEXT_REQUIRED = "Required when a model is set: the context size configured on the server."
+
+
+def _missing_context_size(settings: Settings) -> list[dict[str, Any]]:
+    """422 details for the model profiles that have a model and no Context size: the main model
+    and a worker model with its own model. (A worker without its own model uses the main
+    model's; the decision model needs no window.)"""
+    return [
+        {"loc": [section, "context_size"], "msg": CONTEXT_REQUIRED}
+        for section, cfg in (("llm", settings.llm), ("worker", settings.worker))
+        if cfg.model.strip() and cfg.context_size is None
+    ]
+
+
 NO_OWN_MODEL = {
     "worker": "No worker model set: sub-tasks use the main model.",
     "decision": "No decision model set: the worker model makes these calls.",
@@ -184,7 +195,7 @@ def create_app(
             "schema_version": await ctx.db.schema_version(),
             "host_root": str(ctx.host_env.root),
             "llm": {
-                "configured": llm.configured,
+                "configured": ctx.models.configured("main"),
                 "base_url": llm.base_url,
                 "model": llm.model,
                 "worker_model": ctx.models.name("worker"),
@@ -245,7 +256,7 @@ def create_app(
             version=__version__,
             uptime_s=round(now - ctx.started_at, 1),
             now=now,
-            llm_configured=ctx.settings.llm.configured,
+            llm_configured=ctx.models.configured("main"),
             main_model=ctx.models.name("main"),
             worker_model=ctx.models.name("worker"),
             pending_approvals=await ctx.pending_approvals_count(),
@@ -297,11 +308,8 @@ def create_app(
             new = SettingsStore.apply_update(ctx.settings, body)
         except ValidationError as exc:
             raise _validation_error(exc) from exc
-        try:
-            await ensure_wanted(new, transport=llm_transport, strict=True)
-        except VariantError as exc:
-            detail = [{"loc": [exc.section, "model"], "msg": str(exc)}]
-            raise HTTPException(status_code=422, detail=detail) from exc
+        if missing := _missing_context_size(new):
+            raise HTTPException(status_code=422, detail=missing)
         await ctx.apply_settings(new)
         await ctx.mcp_settings_saved()
         return api_models.SettingsValues.model_validate({"values": ctx.settings.public_dict()})
@@ -333,6 +341,8 @@ def create_app(
             cfg = _effective(ctx, profile, cfg)
         if not cfg.configured:
             return {"ok": False, "error": "Set the base URL and model first."}
+        if profile != "decision" and cfg.context_size is None:
+            return {"ok": False, "error": CONTEXT_REQUIRED}
         return await check_model(cfg, ctx, profile=profile, transport=llm_transport)
 
     async def _test_judge(ctx: AppContext, body: Any) -> dict[str, Any]:
@@ -349,46 +359,6 @@ def create_app(
             return {"ok": False, "error": "Set the base URL and model first."}
         # the judge only gives structured ratings: the decision model's test (no tool call)
         return await check_model(cfg, ctx, profile="decision", transport=llm_transport)
-
-    @app.post("/api/settings/llm-model-info")
-    async def llm_model_info(
-        request: Request, body: JsonBody, profile: Profile = "main"
-    ) -> api_models.ModelInfoResult:
-        """What the model named in the given (possibly unsaved) LLM settings reports about
-        itself: its own sampling defaults, capabilities and context length (Ollama only; anything
-        else answers `available: false`), and what the backend has loaded right now: `backend`
-        (ollama | llama-server | null), `served_model` (the name requests are sent to: the
-        `<model>-asm` variant when the context size or draft tokens are set on Ollama),
-        `variant`, and `loaded_context` (tokens; null when not loaded or not reported), and
-        `context_window` with `context_source` (typed | loaded | assumed): the window runs are
-        sized from (typed Context size, else the loaded one, else the assumed 200,000).
-        `profile=worker` asks about the worker model as the agents would use it (endpoint and
-        key of the main model when its own base URL is empty, the main model when it has no
-        model); `profile=decision` the same for the decision model (the worker model's endpoint
-        and key, the worker model when it has no model)."""
-        ctx = get_ctx(request)
-        stored = getattr(ctx.settings, MODEL_SECTIONS[profile])
-        current = stored.model_dump(mode="json", context={"reveal_secrets": True})
-        try:
-            cfg = LLMSettings.model_validate(merge_secrets(body, current))
-        except ValidationError as exc:
-            raise _validation_error(exc) from exc
-        if profile != "main":
-            cfg = _effective(ctx, profile, cfg)
-        info = await read_model_info(cfg, transport=llm_transport)
-        backend, loaded = await read_loaded(cfg, transport=llm_transport)
-        window = choose_window(cfg, loaded)
-        live = {
-            "backend": backend,
-            "served_model": served_model(cfg),
-            "loaded_context": loaded,
-            "variant": wants_variant(cfg),
-            "context_window": window.tokens,
-            "context_source": window.source,
-        }
-        if info is None:
-            return api_models.ModelInfoResult(available=False, **live)
-        return api_models.ModelInfoResult(available=True, **info.as_dict(), **live)
 
     @app.post("/api/settings/test/{kind}")
     async def test_connection(

@@ -235,31 +235,41 @@ class _Doc(FPDF):
                     row.cell(self.clean(text), style=style)
 
 
-def _facts(facts: dict[str, Any] | None) -> list[tuple[str, str]]:
+def _facts(model: dict[str, Any]) -> list[tuple[str, str]]:
+    """The rows of "Model info" for a model of a run: the context size typed for it, the sampling
+    and the GPUs; for a run from before 0.16.0 also what the backend said about the model (shown
+    only when it is there)."""
+    facts = model.get("facts")
+    items: list[tuple[str, str]] = []
+    if model.get("context_size"):
+        items.append(("context size", f"{_count(model['context_size'])} tokens"))
     if not facts:
-        return [("model info", "not recorded for this run")]
+        return items or [("model info", "not recorded for this run")]
     server = " ".join(
         x
         for x in (
-            {"ollama": "Ollama", "llama-server": "llama-server"}.get(facts["backend"] or ""),
-            facts["version"],
+            {"ollama": "Ollama", "llama-server": "llama-server"}.get(facts.get("backend") or ""),
+            facts.get("version"),
         )
         if x
     )
+    if server:
+        items.append(("server software", server))
+    for label, key in (("quantization", "quantization"), ("parameters", "parameter_size")):
+        if facts.get(key):
+            items.append((label, facts[key]))
     context = " · ".join(
         x
         for x in (
-            f"{_count(facts['context_max'])} tokens at most" if facts["context_max"] else None,
-            f"{_count(facts['context_loaded'])} loaded" if facts["context_loaded"] else None,
+            f"{_count(facts['context_max'])} tokens at most" if facts.get("context_max") else None,
+            f"{_count(facts['context_loaded'])} loaded" if facts.get("context_loaded") else None,
         )
         if x
     )
+    if context:
+        items.append(("context at the time", context))
     sampling = facts["sampling"]
-    items = [
-        ("server software", server or "—"),
-        ("quantization", facts["quantization"] or "—"),
-        ("parameters", facts["parameter_size"] or "—"),
-        ("context", context or "—"),
+    items += [
         ("temperature", sampling.get("temperature", {}).get("text", "—")),
         ("top P", sampling.get("top_p", {}).get("text", "—")),
         ("top K", sampling.get("top_k", {}).get("text", "—")),
@@ -564,9 +574,9 @@ def _model_info(
     if len(runs) == 1:
         rows: list[list[Cell]] = []
         for m in runs[0]["models"]:
-            for i, (name, value) in enumerate(_facts(m.get("facts"))):
+            for i, (name, value) in enumerate(_facts(m)):
                 rows.append([m["model"] if i == 0 else "", name, value])
-        doc.heading("Model info", "what the backend says about each model and how it was run")
+        doc.heading("Model info", "how each model was run")
         doc.grid(["model", "", ""], rows, [3, 2, 5])
         return
     rows = []
@@ -574,13 +584,13 @@ def _model_info(
         facts = []
         for r in runs:
             m = next((x for x in r["models"] if x["role"] == role and x["model"] == name), None)
-            facts.append(dict(_facts(m.get("facts"))) if m else {})
+            facts.append(dict(_facts(m)) if m else {})
         fields = list(dict.fromkeys(f for per_run in facts for f in per_run))
         for i, field in enumerate(fields):
             rows.append(
                 [name if i == 0 else "", field, *(per_run.get(field, "—") for per_run in facts)]
             )
-    doc.heading("Model info", "what the backend says about each model and how it was run")
+    doc.heading("Model info", "how each model was run")
     doc.grid(["model", "", *head("")[1:]], rows, [2.2, 1.6, *(3 for _ in runs)])
 
 

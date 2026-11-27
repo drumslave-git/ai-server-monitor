@@ -18,7 +18,7 @@ from ai_server_monitor.chat.marks import MARKS_SYSTEM
 from ai_server_monitor.config import Bootstrap, Settings
 from ai_server_monitor.main import create_app
 
-from .conftest import LLM_URL
+from .conftest import CTX, LLM_URL
 from .mcp_fake import FakeMcp
 from .test_chat import FakeLLM, call, completion, final, make_app, say, streamed
 from .test_check_model import echo_shell, run_test, word_of  # noqa: F401 (fixture)
@@ -225,7 +225,9 @@ def test_the_settings_test_names_a_rejected_schema_and_the_way_back(
     app = create_app(
         bootstrap,
         llm_transport=httpx.MockTransport(handler),
-        seed_settings=Settings.model_validate({"llm": {"base_url": LLM_URL, "model": "fake"}}),
+        seed_settings=Settings.model_validate(
+            {"llm": {"base_url": LLM_URL, "context_size": CTX, "model": "fake"}}
+        ),
     )
     with TestClient(app) as client:
         result = run_test(client)

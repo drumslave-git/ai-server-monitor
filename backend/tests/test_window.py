@@ -1,12 +1,11 @@
 """The context window a run is sized from (`llm/window.py`) and compaction instead of a hard cut
-(`agent/compaction.py`): where the number comes from, when a conversation is summarised, that the
-chat sends its whole stored history, and what the window decides elsewhere (tool result length,
-explain budget, the model-info answer)."""
+(`agent/compaction.py`): the number is the one typed in Settings, nothing is asked of the server;
+when a conversation is summarised, that the chat sends its whole stored history, and what the
+window decides elsewhere (tool result length, explain budget)."""
 
 from __future__ import annotations
 
 import json
-import logging
 from types import SimpleNamespace
 from typing import Any
 
@@ -16,36 +15,21 @@ from fastapi.testclient import TestClient
 
 from ai_server_monitor.agent.models import ModelHub
 from ai_server_monitor.agent.runtime import AgentConfig, AgentTool, history_messages, run_agent
-from ai_server_monitor.chat.explain import CHARS_PER_TOKEN, SOURCE_SHARE, budget_chars
-from ai_server_monitor.config import Bootstrap, LLMSettings, Settings
-from ai_server_monitor.db import Database
-from ai_server_monitor.llm.modelinfo import clear_cache
-from ai_server_monitor.llm.window import (
-    ASSUMED_WINDOW,
-    Window,
-    WindowResolver,
-    choose_window,
-    result_chars,
-    run_result_chars,
-    use_run_window,
+from ai_server_monitor.chat.explain import (
+    CHARS_PER_TOKEN,
+    MIN_BUDGET_CHARS,
+    SOURCE_SHARE,
+    budget_chars,
 )
-from ai_server_monitor.main import create_app
+from ai_server_monitor.config import Bootstrap, Settings
+from ai_server_monitor.db import Database
+from ai_server_monitor.llm.window import _current, result_chars, run_result_chars, use_run_window
 from ai_server_monitor.settings_store import SettingsStore
 
 from .conftest import LLM_URL
 from .test_chat import FakeLLM, ask, call, make_app, say
-from .test_variant import OLLAMA, OTHER, Recorder
 
-# --------------------------------------------------------------------------- choose_window
-
-
-def test_the_typed_context_size_wins_then_what_is_loaded_then_the_assumed_window() -> None:
-    typed = LLMSettings(base_url=OTHER, model="m", context_size=8192)
-    plain = LLMSettings(base_url=OTHER, model="m")
-    assert choose_window(typed, 65536) == Window(8192, "typed")  # typed beats loaded
-    assert choose_window(plain, 65536) == Window(65536, "loaded")
-    assert choose_window(plain, None) == Window(ASSUMED_WINDOW, "assumed")
-    assert ASSUMED_WINDOW == 200_000
+# --------------------------------------------------------------------------- the window
 
 
 def test_a_tool_result_may_take_a_tenth_of_the_window() -> None:
@@ -54,89 +38,48 @@ def test_a_tool_result_may_take_a_tenth_of_the_window() -> None:
     assert result_chars(0) == 1  # never zero
 
 
-# --------------------------------------------------------------------------- WindowResolver
-
-
-async def test_a_typed_size_is_known_at_once_and_nothing_is_read() -> None:
-    backend = Recorder()
-    resolver = WindowResolver(
-        LLMSettings(base_url=OLLAMA, model="m", context_size=4096), transport=backend.transport
-    )
-    assert resolver.current == Window(4096, "typed")
-    assert await resolver.resolve() == Window(4096, "typed")
-    assert backend.seen == []
-
-
-async def test_ollama_is_asked_before_each_request_until_the_model_is_loaded() -> None:
-    """A model that is not loaded has no read-back: the first request runs on the assumed
-    window; once it has answered it is loaded and the next one is sized from it."""
-    backend = Recorder(ps={"models": []})
-    resolver = WindowResolver(LLMSettings(base_url=OLLAMA, model="gemma4:e4b"), transport=None)
-    resolver._transport = backend.transport
-    assert resolver.current == Window(ASSUMED_WINDOW, "assumed")
-    assert await resolver.resolve() == Window(ASSUMED_WINDOW, "assumed")
-    assert await resolver.resolve() == Window(ASSUMED_WINDOW, "assumed")
-    assert len(backend.seen) == 2  # one GET per request while unknown
-    backend.ps = {"models": [{"name": "gemma4:e4b", "context_length": 32768}]}
-    assert await resolver.resolve() == Window(32768, "loaded")
-    assert resolver.current == Window(32768, "loaded")
-    assert len(backend.seen) == 3
-    assert await resolver.resolve() == Window(32768, "loaded")
-    assert len(backend.seen) == 3  # known: no more GETs for the run
-
-
-async def test_llama_server_is_asked_once_and_its_n_ctx_is_the_window() -> None:
-    backend = Recorder(props={"default_generation_settings": {"n_ctx": 16384}})
-    resolver = WindowResolver(LLMSettings(base_url=OTHER, model="m"), transport=backend.transport)
-    assert await resolver.resolve() == Window(16384, "loaded")
-    assert await resolver.resolve() == Window(16384, "loaded")
-    assert [r.url.path for r in backend.seen] == ["/props"]
-
-
-async def test_a_backend_that_never_answers_is_asked_once_and_the_window_is_assumed(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    backend = Recorder()  # no /props: 404
-    cfg = LLMSettings(base_url=OTHER, model="some-model")
-    resolver = WindowResolver(cfg, transport=backend.transport)
-    with caplog.at_level(logging.WARNING, logger="ai_server_monitor.llm.window"):
-        assert await resolver.resolve() == Window(ASSUMED_WINDOW, "assumed")
-        assert await resolver.resolve() == Window(ASSUMED_WINDOW, "assumed")
-    assert len(backend.seen) == 1
-    said = [r for r in caplog.records if "some-model" in r.getMessage()]
-    assert len(said) == 1 and "200000" in said[0].getMessage()  # named once, not per request
-
-
-async def test_without_a_profile_or_an_endpoint_nothing_is_read() -> None:
-    assert await WindowResolver().resolve() == Window(ASSUMED_WINDOW, "assumed")
-    backend = Recorder()
-    unset = WindowResolver(LLMSettings(), transport=backend.transport)
-    assert await unset.resolve() == Window(ASSUMED_WINDOW, "assumed")
-    assert backend.seen == []
-
-
-def test_the_hub_gives_the_resolver_of_a_profile() -> None:
+def test_the_hub_gives_the_typed_size_of_a_profile_and_no_other() -> None:
     settings = Settings.model_validate(
         {
-            "llm": {"base_url": LLM_URL, "model": "fake", "context_size": 9000},
-            "worker": {"base_url": LLM_URL, "model": "small"},
+            "llm": {
+                "base_url": LLM_URL,
+                "model": "fake",
+                "context_size": 9000,
+            },
+            "worker": {
+                "base_url": LLM_URL,
+                "model": "small",
+                "context_size": 4000,
+            },
         }
     )
     hub = ModelHub(settings, transport=httpx.MockTransport(FakeLLM().handler))
-    assert hub.window("main").current == Window(9000, "typed")
-    assert hub.window("worker").current == Window(ASSUMED_WINDOW, "assumed")
+    assert hub.context_window("main") == 9000
+    assert hub.context_window("worker") == 4000
+    assert hub.configured("main") and hub.configured("worker")
 
 
-def test_outside_a_run_a_tool_result_is_sized_from_the_assumed_window() -> None:
-    assert run_result_chars() == result_chars(ASSUMED_WINDOW)
-    token = use_run_window(
-        WindowResolver(LLMSettings(base_url=OTHER, model="m", context_size=1000))
-    )
+def test_a_model_without_a_context_size_is_not_configured_and_has_no_window() -> None:
+    settings = Settings.model_validate({"llm": {"base_url": LLM_URL, "model": "fake"}})
+    hub = ModelHub(settings, transport=httpx.MockTransport(FakeLLM().handler))
+    assert not hub.configured("main")
+    with pytest.raises(ValueError, match=r"Settings → Main model"):
+        hub.context_window("main")
+
+
+def test_the_decision_model_is_configured_without_a_context_size() -> None:
+    settings = Settings.model_validate({"decision": {"base_url": LLM_URL, "model": "tiny"}})
+    hub = ModelHub(settings, transport=httpx.MockTransport(FakeLLM().handler))
+    assert hub.configured("decision")
+
+
+def test_outside_a_run_there_is_no_window_and_inside_one_it_is_the_run_s() -> None:
+    with pytest.raises(LookupError):
+        run_result_chars()
+    token = use_run_window(1000)
     try:
         assert run_result_chars() == result_chars(1000)
     finally:
-        from ai_server_monitor.llm.window import _current
-
         _current.reset(token)
 
 
@@ -153,10 +96,13 @@ def long_history(pairs: int) -> list[dict[str, str]]:
     return out
 
 
-def two_hubs(window: int | None, main: FakeLLM, summary: FakeLLM) -> tuple[ModelHub, ModelHub]:
-    llm: dict[str, Any] = {"base_url": LLM_URL, "model": "fake", "max_retries": 0}
-    if window:
-        llm["context_size"] = window
+def two_hubs(window: int, main: FakeLLM, summary: FakeLLM) -> tuple[ModelHub, ModelHub]:
+    llm: dict[str, Any] = {
+        "base_url": LLM_URL,
+        "model": "fake",
+        "max_retries": 0,
+    }
+    llm["context_size"] = window
     settings = Settings.model_validate({"llm": llm, "worker": {"max_retries": 0}})
     return (
         ModelHub(settings, transport=httpx.MockTransport(main.handler)),
@@ -165,14 +111,14 @@ def two_hubs(window: int | None, main: FakeLLM, summary: FakeLLM) -> tuple[Model
 
 
 async def run_with(
-    window: int | None, history: list[dict[str, str]], main: FakeLLM, summary: FakeLLM
+    window: int, history: list[dict[str, str]], main: FakeLLM, summary: FakeLLM
 ) -> list[dict[str, Any]]:
     hub, summary_hub = two_hubs(window, main, summary)
     try:
         cfg = AgentConfig(
             model=hub.model("main"),
             instructions="test",
-            window=hub.window("main"),
+            context_window=hub.context_window("main"),
             summarizer=summary_hub.model("main"),
         )
         return [e async for e in run_agent(cfg, "and now?", history=history_messages(history))]
@@ -207,32 +153,6 @@ async def test_a_conversation_inside_the_window_is_sent_whole_and_nothing_is_sum
     assert "question 0:" in sent and "answer 19:" in sent
     # the system message, 40 stored messages and the new question
     assert len(main.requests[0]["messages"]) == 42
-
-
-async def test_the_window_of_an_unloaded_ollama_model_is_asked_before_the_request() -> None:
-    """On Ollama the model answered what it has loaded between two requests of a run."""
-    backend = Recorder(ps={"models": [{"name": "gemma4:e4b", "context_length": 2000}]})
-    main = FakeLLM(say("Carry on."))
-    summary = FakeLLM(say("SUMMARY of the old part."))
-    settings = Settings.model_validate(
-        {"llm": {"base_url": OLLAMA, "model": "gemma4:e4b", "max_retries": 0}}
-    )
-    hub = ModelHub(settings, transport=httpx.MockTransport(main.handler))
-    summary_hub = ModelHub(settings, transport=httpx.MockTransport(summary.handler))
-    try:
-        cfg = AgentConfig(
-            model=hub.model("main"),
-            instructions="test",
-            window=WindowResolver(settings.llm, transport=backend.transport),
-            summarizer=summary_hub.model("main"),
-        )
-        history = history_messages(long_history(20))
-        events = [e async for e in run_agent(cfg, "and now?", history=history)]
-    finally:
-        await hub.aclose()
-        await summary_hub.aclose()
-    assert events[-1]["output"] == "Carry on."
-    assert len(summary.requests) == 1 and [r.url.path for r in backend.seen] == ["/api/ps"]
 
 
 # --------------------------------------------------------------------------- the chat
@@ -275,81 +195,28 @@ async def test_settings_rows_saved_with_the_removed_keys_still_load_and_save(db:
 # --------------------------------------------------------------------------- explain budget
 
 
-def explain_app(llm: dict[str, Any], transport: httpx.MockTransport) -> Any:
+def explain_app(llm: dict[str, Any]) -> Any:
     settings = Settings.model_validate({"llm": llm})
     return SimpleNamespace(
         settings=settings,
-        models=ModelHub(settings, transport=transport),
-        _llm_transport=transport,
+        models=ModelHub(settings, transport=httpx.MockTransport(FakeLLM().handler)),
     )
 
 
-def trained_length(length: int) -> httpx.MockTransport:
-    """An Ollama whose model was trained for `length` tokens and has nothing loaded."""
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/api/show":
-            return httpx.Response(
-                200,
-                json={"capabilities": ["completion"], "model_info": {"x.context_length": length}},
-            )
-        return httpx.Response(200, json={"models": []})
-
-    return httpx.MockTransport(handler)
+def test_the_explain_budget_is_a_share_of_the_typed_window() -> None:
+    app = explain_app({"base_url": LLM_URL, "model": "fake", "context_size": 16000})
+    assert budget_chars(app) == int(16000 * SOURCE_SHARE * CHARS_PER_TOKEN)
 
 
-async def test_the_explain_budget_is_a_share_of_the_resolved_window() -> None:
-    app = explain_app(
-        {"base_url": LLM_URL, "model": "fake", "context_size": 16000},
-        httpx.MockTransport(FakeLLM().handler),
-    )
-    assert await budget_chars(app) == int(16000 * SOURCE_SHARE * CHARS_PER_TOKEN)
-    app.models.window("main")  # (a typed size is never read from the backend)
+def test_a_small_window_still_gets_the_least_budget() -> None:
+    app = explain_app({"base_url": LLM_URL, "model": "fake", "context_size": 100})
+    assert budget_chars(app) == MIN_BUDGET_CHARS
 
 
-async def test_an_assumed_window_is_capped_by_the_trained_length_of_the_model() -> None:
-    clear_cache()
-    llm = {"base_url": OLLAMA, "model": "gemma4:e4b", "max_retries": 0}
-    capped = explain_app(llm, trained_length(8192))
-    assert await budget_chars(capped) == int(8192 * SOURCE_SHARE * CHARS_PER_TOKEN)
-    clear_cache()
-    roomy = explain_app(llm, trained_length(1_000_000))  # longer than the assumed: not raised
-    assert await budget_chars(roomy) == int(ASSUMED_WINDOW * SOURCE_SHARE * CHARS_PER_TOKEN)
-    clear_cache()
-    unknown = explain_app(llm, httpx.MockTransport(lambda r: httpx.Response(404)))
-    assert await budget_chars(unknown) == int(ASSUMED_WINDOW * SOURCE_SHARE * CHARS_PER_TOKEN)
-
-
-async def test_a_loaded_window_is_not_capped_by_the_trained_length() -> None:
-    clear_cache()
-    llm = {"base_url": OLLAMA, "model": "gemma4:e4b", "max_retries": 0}
-    loaded = Recorder(ps={"models": [{"name": "gemma4:e4b", "context_length": 20000}]})
-    app = explain_app(llm, loaded.transport)
-    assert await budget_chars(app) == int(20000 * SOURCE_SHARE * CHARS_PER_TOKEN)
-
-
-# --------------------------------------------------------------------------- model info
-
-
-def test_the_model_info_answer_names_the_window_and_where_it_comes_from(
-    bootstrap: Bootstrap,
-) -> None:
-    BODY = {"base_url": OTHER, "model": "m"}
-    llama = Recorder(props={"default_generation_settings": {"n_ctx": 16384}})
-
-    def info(body: dict[str, Any], transport: httpx.MockTransport) -> dict[str, Any]:
-        app = create_app(bootstrap, llm_transport=transport, seed_settings=Settings())
-        with TestClient(app) as client:
-            response = client.post("/api/settings/llm-model-info", json=body)
-            assert response.status_code == 200, response.text
-            return response.json()
-
-    typed = info({**BODY, "context_size": 4096}, llama.transport)
-    assert (typed["context_window"], typed["context_source"]) == (4096, "typed")
-    loaded = info(BODY, llama.transport)
-    assert (loaded["context_window"], loaded["context_source"]) == (16384, "loaded")
-    assumed = info(BODY, Recorder().transport)
-    assert (assumed["context_window"], assumed["context_source"]) == (200_000, "assumed")
+def test_the_explain_budget_of_an_unconfigured_model_is_an_error() -> None:
+    app = explain_app({"base_url": LLM_URL, "model": "fake"})
+    with pytest.raises(ValueError):
+        budget_chars(app)
 
 
 # --------------------------------------------------------------------------- tool result length
@@ -370,7 +237,7 @@ async def test_a_tool_result_is_cut_to_a_tenth_of_the_window() -> None:
                 model=hub.model("main"),
                 instructions="t",
                 tools=[tool],
-                window=hub.window("main"),
+                context_window=hub.context_window("main"),
                 summarizer=summary_hub.model("main"),
             )
             events = [e async for e in run_agent(cfg, "dump it")]

@@ -4,7 +4,7 @@
 // control stands outside the window and no text is cut by its box. The disabled Save button also keeps a readable label.
 import { http, HttpResponse } from "msw";
 import type { Page } from "@playwright/test";
-import { llmTestOk, makeSettingsDoc, modelInfoOllamaVariant } from "../mocks/fixtures/settings";
+import { llmTestOk, makeSettingsDoc } from "../mocks/fixtures/settings";
 import { expect, test } from "./fixtures";
 import { expectNoSidewaysScroll } from "./polish-support";
 
@@ -54,7 +54,6 @@ const saveContrast = (page: Page) =>
 test.describe("Settings states", () => {
   test.beforeEach(({ network }) => {
     network.use(
-      http.post("/api/settings/llm-model-info", () => HttpResponse.json(modelInfoOllamaVariant)),
       http.post("/api/settings/test-llm", () => HttpResponse.json(llmTestOk)),
     );
   });

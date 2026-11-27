@@ -1,7 +1,7 @@
-"""What the machine did while a model played, and what the backend says the model is: the readings
-kept per thinking level (with peak and average), the facts kept per model (quantization, context,
-backend and version, the sampling values really used and where each comes from), the chart
-endpoint, and the migration that left old runs without them. GPU names and numbers are invented."""
+"""What the machine did while a model played, and what a run knows of its model: the readings
+kept per thinking level (with peak and average), the facts kept per model (the sampling values
+really used and where each comes from, the GPUs, the typed context size), the chart endpoint, and
+the migration that left old runs without them. GPU names and numbers are invented."""
 
 from __future__ import annotations
 
@@ -11,29 +11,22 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-import httpx
 import pytest
 
 from ai_server_monitor.agent.shell import HostShell, ShellResult
-from ai_server_monitor.benchmarks.facts import OLLAMA_DEFAULTS, effective_sampling, read_facts
+from ai_server_monitor.benchmarks.facts import effective_sampling, sampling_facts
 from ai_server_monitor.benchmarks.hardware import HardwareSampler, stats
 from ai_server_monitor.benchmarks.store import BenchmarkStore
 from ai_server_monitor.config import Bootstrap, LLMSettings
 from ai_server_monitor.db import Database, load_migrations
-from ai_server_monitor.llm.modelinfo import ModelInfo, parse_show, read_backend
 
+from .conftest import CTX
 from .test_benchmark_runner import _scenarios
 from .test_benchmark_service import BASE, Backends, _answers, _app, _client, _finished, _pick
 from .test_chat import FakeLLM
 
 LLAMA = "http://llama.test:8080/v1"
 GPU_LINE = "Demo Accelerator 9000, 61, 4096, 16384, 150.5\n"
-SHOW = {
-    "details": {"quantization_level": "Q4_K_M", "parameter_size": "8.0B"},
-    "parameters": "temperature 0.6\ntop_k 20\nstop <end>",
-    "capabilities": ["completion", "thinking"],
-    "model_info": {"demo.context_length": 32768},
-}
 
 
 def _gpu_shell(monkeypatch: pytest.MonkeyPatch, output: str = GPU_LINE) -> list[str]:
@@ -45,21 +38,6 @@ def _gpu_shell(monkeypatch: pytest.MonkeyPatch, output: str = GPU_LINE) -> list[
 
     monkeypatch.setattr(HostShell, "run", run)
     return commands
-
-
-class Ollama(Backends):
-    """A mocked Ollama that tells what its model is, and has it loaded with a context."""
-
-    async def handler(self, request: httpx.Request) -> httpx.Response:
-        path = request.url.path
-        if path == "/api/show":
-            return httpx.Response(200, json=SHOW)
-        if path == "/api/version":
-            return httpx.Response(200, json={"version": "0.99.1"})
-        if path == "/api/ps":
-            models = [{"name": m, "context_length": 8192} for m in self.loaded]
-            return httpx.Response(200, json={"models": models})
-        return await super().handler(request)
 
 
 def _llm(**kw: Any) -> LLMSettings:
@@ -159,87 +137,28 @@ async def test_a_failing_reading_does_not_stop_the_sampler(
 # --------------------------------------------------------------------------- the model facts
 
 
-def test_show_reads_quantization_and_size() -> None:
-    info = parse_show(SHOW)
-    assert info is not None
-    assert (info.quantization, info.parameter_size) == ("Q4_K_M", "8.0B")
-    assert info.parameters == {"temperature": 0.6, "top_k": 20} and info.context_length == 32768
-    bare = parse_show({"capabilities": ["tools"], "details": {"quantization_level": ""}})
-    assert bare is not None and bare.quantization is None and bare.parameter_size is None
-
-
 def test_sampling_says_where_each_value_comes_from() -> None:
-    info = ModelInfo(parameters={"temperature": 0.6, "top_k": 20})
-    got = effective_sampling(_llm(temperature=0.2, top_p="auto", top_k="auto"), info, "ollama")
+    got = effective_sampling(_llm(temperature=0.2, top_p="auto", top_k=40))
     assert got["temperature"] == {
         "setting": 0.2,
         "value": 0.2,
         "source": "set",
         "text": "0.2 (set)",
     }
-    assert got["top_k"]["text"] == "20 (model default)" and got["top_k"]["source"] == "model"
-    assert got["top_p"]["value"] == OLLAMA_DEFAULTS["top_p"]
-    assert got["top_p"]["text"] == "0.9 (Ollama default)"
-    other = effective_sampling(_llm(temperature="auto", top_p="auto", top_k="auto"), None, None)
-    for key in ("temperature", "top_p", "top_k"):
-        assert other[key]["value"] is None and other[key]["source"] == "server"
-        assert other[key]["text"] == "server default (not reported)"
+    assert got["top_k"]["text"] == "40 (set)" and got["top_k"]["source"] == "set"
+    # "auto" is not sent and the app does not ask the server what it then uses: no value is made up
+    assert got["top_p"] == {
+        "setting": "auto",
+        "value": None,
+        "source": "server",
+        "text": "server default (not reported)",
+    }
 
 
-async def test_the_backend_and_its_version() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/api/version":
-            return httpx.Response(200, json={"version": "0.5.2"})
-        if request.url.path == "/props":
-            if request.url.host == "llama.test":
-                return httpx.Response(
-                    200, json={"default_generation_settings": {}, "build_info": "b4567"}
-                )
-            return httpx.Response(404, json={})
-        return httpx.Response(404, json={})
-
-    transport = httpx.MockTransport(handler)
-    ollama = await read_backend(_llm(), transport=transport)
-    assert ollama == ("ollama", "0.5.2")
-    llama = await read_backend(LLMSettings(base_url=LLAMA, model="m"), transport=transport)
-    assert llama == ("llama-server", "b4567")
-    other = await read_backend(
-        LLMSettings(base_url="http://x.test/v1", model="m"), transport=transport
-    )
-    assert other == (None, None)
-    assert await read_backend(LLMSettings(), transport=transport) == (None, None)
-
-    def down(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("down")
-
-    assert await read_backend(_llm(), transport=httpx.MockTransport(down)) == (None, None)
-
-
-async def test_facts_gather_what_the_backend_says() -> None:
-    backends = Ollama()
-    facts = await read_facts(
-        _llm(temperature="auto", top_p=0.5, top_k="auto"),
-        transport=httpx.MockTransport(backends.handler),
-    )
-    assert facts["backend"] == "ollama" and facts["version"] == "0.99.1"
-    assert facts["quantization"] == "Q4_K_M" and facts["parameter_size"] == "8.0B"
-    assert facts["context_max"] == 32768 and facts["context_loaded"] is None
-    assert facts["sampling"]["temperature"]["text"] == "0.6 (model default)"
+def test_the_facts_of_a_run_are_its_sampling_and_the_gpus_still_to_fill() -> None:
+    facts = sampling_facts(_llm(temperature="auto", top_p=0.5, top_k="auto"))
+    assert set(facts) == {"sampling", "gpus"} and facts["gpus"] == []
     assert facts["sampling"]["top_p"]["text"] == "0.5 (set)"
-    assert facts["sampling"]["top_k"]["text"] == "20 (model default)"
-    assert facts["gpus"] == []
-
-
-async def test_facts_of_a_server_that_says_nothing_are_empty_not_invented() -> None:
-    def down(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(404, json={})
-
-    facts = await read_facts(
-        LLMSettings(base_url="http://x.test/v1", model="m", temperature="auto"),
-        transport=httpx.MockTransport(down),
-    )
-    assert facts["backend"] is None and facts["version"] is None
-    assert facts["quantization"] is None and facts["context_max"] is None
     assert facts["sampling"]["temperature"]["source"] == "server"
 
 
@@ -250,7 +169,7 @@ def test_a_run_keeps_the_readings_and_the_facts_of_each_level(
     bootstrap: Bootstrap, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _gpu_shell(monkeypatch)
-    backends = Ollama(
+    backends = Backends(
         **{
             "bench-a": FakeLLM(*_answers().script * 2),
             "judge": FakeLLM(),
@@ -272,12 +191,10 @@ def test_a_run_keeps_the_readings_and_the_facts_of_each_level(
             assert hw["vram_used"]["peak"] == 4096 * 1024**2
             assert hw["power_w"]["peak"] == 150.5 and hw["ram_used"]["peak"] > 0
         facts = model["facts"]
-        assert facts["backend"] == "ollama" and facts["version"] == "0.99.1"
-        assert facts["quantization"] == "Q4_K_M" and facts["context_max"] == 32768
-        assert facts["context_loaded"] == 8192  # what /api/ps said once it was loaded
-        assert facts["gpus"] == ["Demo Accelerator 9000"]
-        assert facts["sampling"]["temperature"]["source"] in ("set", "model")
-        assert facts["sampling"]["top_k"]["text"] == "20 (model default)"
+        assert set(facts) >= {"sampling", "gpus"} and facts["gpus"] == ["Demo Accelerator 9000"]
+        assert facts["sampling"]["top_k"]["text"] == "server default (not reported)"
+        assert model["context_size"] == CTX  # typed on the page, not asked of the server
+        assert backends.native == []
 
         series = client.get(f"/api/benchmarks/models/{model['id']}/hardware").json()
         assert [s["level"] for s in series["levels"]] == ["none", "high"]

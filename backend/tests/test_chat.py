@@ -13,7 +13,7 @@ from ai_server_monitor.chat.store import make_title
 from ai_server_monitor.config import Bootstrap, Settings
 from ai_server_monitor.main import create_app
 
-from .conftest import LLM_URL
+from .conftest import CTX, LLM_URL
 
 SECRET = "sk-live-0123456789abcdef"
 
@@ -159,6 +159,7 @@ def make_app(
         {
             "llm": {
                 "base_url": LLM_URL,
+                "context_size": CTX,
                 "model": "fake",
                 "api_key": SECRET,
                 "max_retries": 0,
@@ -334,7 +335,7 @@ def test_delegate_runs_the_worker_model_with_only_bash_and_it_is_traced(
         say("/var/lib/docker holds 30G."),
         say("Docker data fills /var: 30G."),
     )
-    app = make_app(bootstrap, llm, worker={"model": "small"})
+    app = make_app(bootstrap, llm, worker={"model": "small", "context_size": CTX})
     with TestClient(app) as client:
         events = ask(client, "what fills /var?")
         main1, worker1, worker2, main2 = llm.requests
@@ -369,7 +370,7 @@ def test_worker_falls_back_to_the_main_model() -> None:
     from ai_server_monitor.agent.models import worker_config
 
     settings = Settings.model_validate(
-        {"llm": {"base_url": LLM_URL, "model": "big", "api_key": SECRET}}
+        {"llm": {"base_url": LLM_URL, "context_size": CTX, "model": "big", "api_key": SECRET}}
     )
     assert worker_config(settings) is settings.llm
     settings.worker.model = "small"
@@ -402,7 +403,7 @@ def test_llm_failure_is_reported_as_an_error_event(bootstrap: Bootstrap) -> None
         return httpx.Response(500, text="boom")
 
     settings = Settings.model_validate(
-        {"llm": {"base_url": LLM_URL, "model": "m", "max_retries": 0}}
+        {"llm": {"base_url": LLM_URL, "context_size": CTX, "model": "m", "max_retries": 0}}
     )
     app = create_app(
         bootstrap,
@@ -427,7 +428,7 @@ def test_a_failed_turn_stays_in_the_conversation_and_is_not_replayed_to_the_mode
         return llm.handler(request)
 
     settings = Settings.model_validate(
-        {"llm": {"base_url": LLM_URL, "model": "m", "max_retries": 0}}
+        {"llm": {"base_url": LLM_URL, "context_size": CTX, "model": "m", "max_retries": 0}}
     )
     app = create_app(
         bootstrap, llm_transport=httpx.MockTransport(first_fails), seed_settings=settings
@@ -508,6 +509,8 @@ def test_the_worker_model_test_uses_the_main_endpoint_when_its_own_is_empty(
     with TestClient(app) as client:
         none = client.post("/api/settings/test-llm?profile=worker", json={"model": ""}).json()
         assert not none["ok"] and "use the main model" in none["error"]
-        tested = client.post("/api/settings/test-llm?profile=worker", json={"model": "small"})
+        tested = client.post(
+            "/api/settings/test-llm?profile=worker", json={"model": "small", "context_size": CTX}
+        )
         assert tested.json()["ok"], tested.json()
     assert llm.requests[-1]["model"] == "small"

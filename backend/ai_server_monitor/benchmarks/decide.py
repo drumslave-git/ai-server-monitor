@@ -298,7 +298,8 @@ def decision_settings(
 ) -> Settings:
     """Settings whose decision slot is `model` of `base_url`: the owner's decision settings
     (sampling, timeouts, extra body: what the app uses for this model's calls) with the owner's key
-    of that backend; the owner's context size and draft tokens belong to the owner's own model.
+    of that backend; the owner's context size belongs to the owner's own model (a decision model
+    needs no window).
     `level` is the thinking level (the `reasoning_effort` sent; auto = not sent); left out, the
     owner's setting for the decision model stays."""
     update: dict[str, Any] = {
@@ -306,7 +307,6 @@ def decision_settings(
         "model": model,
         "api_key": owner.llm.api_key,
         "context_size": None,
-        "draft_tokens": None,
     }
     if level is not None:
         update["reasoning_effort"] = level

@@ -17,7 +17,7 @@ from ai_server_monitor.config import Bootstrap, Settings
 from ai_server_monitor.emergency import CANCELLED, MESSAGE, TELEGRAM_LINE, EmergencyStopped
 from ai_server_monitor.main import create_app
 
-from .conftest import LLM_URL
+from .conftest import CTX, LLM_URL
 from .jobfakes import ScriptedModels, finish, tool
 from .test_telegram import FakeTelegram, make_app, message, running, wait_for
 
@@ -26,7 +26,7 @@ pytestmark = pytest.mark.usefixtures("skip_evidence")
 
 def _settings() -> Settings:
     return Settings.model_validate(
-        {"llm": {"base_url": LLM_URL, "model": "fake-model", "max_retries": 0}}
+        {"llm": {"base_url": LLM_URL, "context_size": CTX, "model": "fake-model", "max_retries": 0}}
     )
 
 

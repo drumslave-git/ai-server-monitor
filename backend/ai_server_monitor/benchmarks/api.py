@@ -7,7 +7,7 @@ import json
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
-from pydantic import Base64Bytes, BaseModel, Field, field_validator
+from pydantic import Base64Bytes, BaseModel, Field, field_validator, model_validator
 
 from .export import Charts, compare_json, compare_pdf, png_size, run_json, run_pdf
 from .runner import judge_config
@@ -207,14 +207,16 @@ class SamplingValue(BaseModel):
     setting: float | Literal["auto"] = Field(description="What the app was set to.")
     value: float | None = Field(description="None: the server's own default, not reported.")
     source: SamplingSource = Field(
-        description="set: the owner's number. model: the model's own default. ollama: Ollama's "
-        "built-in default. server: the server's, which it does not report."
+        description="set: the owner's number. server: the server's own default, which it does not "
+        "report. model and ollama: a default read from Ollama in a run from before 0.16.0."
     )
-    text: str = Field(description='e.g. "0.8 (Ollama default)".')
+    text: str = Field(description='e.g. "0.2 (set)".')
 
 
 class ModelFacts(BaseModel):
-    """What the backend says about the model (None: it did not say)."""
+    """What a run kept about the model: its sampling and the GPUs. The backend, its version, the
+    quantization, the size and the context are only in runs from before 0.16.0 (the app no longer
+    asks the server for them)."""
 
     backend: Literal["ollama", "llama-server"] | None = None
     version: str | None = None
@@ -237,13 +239,19 @@ class ModelRun(BaseModel):
     base_url: str
     model: str
     role: Played = "chat"
+    context_size: int | None = Field(
+        default=None,
+        description="The context window typed for a chat model of this run (None: a decision "
+        "model, or a run from before 0.16.0).",
+    )
     status: ModelStatus
     phase: str = Field(description="What it is doing now (while running).")
     started_at: float | None = None
     finished_at: float | None = None
     levels: list[LevelRun] = Field(description="One per thinking level it was played at.")
     levels_note: str | None = Field(
-        default=None, description="Why it was played at fewer levels than ticked."
+        default=None,
+        description="Runs from before 0.16.0: why it was played at fewer levels than ticked.",
     )
     facts: ModelFacts | None = Field(
         default=None, description="None: not recorded (a run from before)."
@@ -324,6 +332,18 @@ class Pick(BaseModel):
     base_url: str
     model: str = Field(min_length=1)
     role: Played = Field(default="chat", description="How the model is played in this run.")
+    context_size: int | None = Field(
+        default=None,
+        gt=0,
+        description="The model's context window in tokens, as configured on the server. Required "
+        "for a chat model (the scratch app is sized from it); a decision model needs none.",
+    )
+
+    @model_validator(mode="after")
+    def _chat_needs_a_window(self) -> Pick:
+        if self.role == "chat" and self.context_size is None:
+            raise ValueError("Required for a chat model: its context size.")
+        return self
 
 
 class StartRequest(BaseModel):
@@ -415,7 +435,9 @@ async def start_run(request: Request, body: StartRequest) -> Run:
     service = _service(request)
     try:
         run_id = await service.begin(
-            [(p.base_url, p.model, p.role) for p in body.models], body.levels, body.attempts
+            [(p.base_url, p.model, p.role, p.context_size) for p in body.models],
+            body.levels,
+            body.attempts,
         )
     except CannotStart as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None

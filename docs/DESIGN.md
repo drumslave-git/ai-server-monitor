@@ -60,7 +60,9 @@ context and an optional structured `output_type`.
   offered) and the MCP tools of its domains (see MCP client). **`delegate`** runs the worker model with `bash` only
   (no step limit: its own no-progress minutes). **Topic jobs** get `bash`; **summaries** get `bash` and
   `delegate`. Jobs and the worker never get a writing tool.
-- Ollama URLs get Pydantic AI's Ollama profile; reasoning effort is sent as
+- The server is asked only under `/v1` (a guard test fails on any other path). A model gets Pydantic AI's profile for
+  its family by name (plain names only; `vendor/model` keeps the provider's default) with `context_window` set to the
+  typed Context size; `top_k` goes in `extra_body` (a hand-written one wins). Reasoning effort is sent as
   `openai_reasoning_effort` (Pydantic AI's `thinking` setting sends nothing to these endpoints).
 - **Thinking and narration in the chat** (for the owner's eyes only). The model's reasoning arrives as
   `ThinkingPart`s (the adapter maps the `reasoning` delta field); `run_agent` yields each piece as a
@@ -80,13 +82,13 @@ prompt, the run, all findings with evidence and the `verified` mark (the chosen 
 subject), the `bash` calls of the run's trace turn with their output, and for a summary the job
 runs of its queue run in the order they ran (`queue_results`: the job results it was given; none
 for runs from before 0.10.0). It is fitted to 40 % of the
-main model's context (Ollama's `/api/show` context length, else 32k tokens): the subject stays
+main model's typed context size: the subject stays
 whole, outputs are cut in the middle to a fair share, then the oldest outputs the findings do not
 quote are left out, each with a note. Outputs are wrapped as untrusted data. The chat engine runs
 it as an ordinary turn; the stored question carries `meta.explain.label`, which is the session
 title and what the UI shows (the source folded under it). The turn must look before it answers:
 `LookFirst` (an output validator) sends an answer given before any `bash`/`delegate` call back
-once; a forced `tool_choice` is not used because Ollama ignores it and some endpoints reject
+once; a forced `tool_choice` is not used because some servers ignore it and some endpoints reject
 `required`. Run times in the data are in the host's time zone. Telegram's result messages (of a
 summary, or of a job in no summary) have an Explain button (signed callback `x:<run>:<sig>`) that runs the same turn in that chat.
 

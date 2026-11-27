@@ -278,6 +278,9 @@ class ChatEngine:
         (`run`), is stored as a message of the session (`meta.run`; the content is what the
         model reads, as untrusted data), and the model answers it at once like any question."""
         self.app.guard()
+        if not self.app.models.configured("main"):
+            yield {"type": "error", "message": attachments.NOT_CONFIGURED}
+            return
         if read_only_marked(command):
             run, seen = await self._run_read_only(session_id, command)
         else:
@@ -296,11 +299,10 @@ class ChatEngine:
         app = self.app
         chat = app.settings.chat
         scrub = Scrubber(app.settings)
-        window = await app.models.window("main").resolve()
         result = await app_shell(app).run(
             command,
             timeout_s=chat.command_timeout.total_seconds(),
-            max_chars=max(result_chars(window.tokens) - 400, 400),
+            max_chars=max(result_chars(app.models.context_window("main")) - 400, 400),
         )
         await record_call(
             app.db,
@@ -471,7 +473,7 @@ class ChatEngine:
             prompt = await attachments.model_content(message, user_meta, data_dir, session_id)
         await self.store.add_message(session_id, "user", message, meta=user_meta)
         if not app.models.configured("main"):
-            yield {"type": "error", "message": "The LLM is not configured (Settings → Main model)."}
+            yield {"type": "error", "message": attachments.NOT_CONFIGURED}
             return
         trace_turn = uuid.uuid4().hex[:12]
         async with contextlib.AsyncExitStack() as stack:  # the MCP servers of this turn
@@ -578,7 +580,7 @@ class ChatEngine:
             instructions=instructions,
             tools=tools,
             no_progress_minutes=app.models.config("main").no_progress_minutes,
-            window=app.models.window("main"),
+            context_window=app.models.context_window("main"),
             summarizer=app.models.model("worker"),
             scrub=scrub,
             tracing=app.tracing,

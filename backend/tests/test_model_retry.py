@@ -17,7 +17,7 @@ from ai_server_monitor.config import Settings
 from ai_server_monitor.db import Database
 from ai_server_monitor.tracing import Tracing
 
-from .conftest import LLM_URL
+from .conftest import CTX, LLM_URL
 from .test_chat import call, say, sse_body
 from .tracing_helpers import make_tracing
 
@@ -56,7 +56,14 @@ class Endpoint(httpx.AsyncBaseTransport):
 async def make(db: Database, endpoint: Endpoint, retries: int) -> tuple[ModelHub, Tracing]:
     tracing = await make_tracing(db)
     settings = Settings.model_validate(
-        {"llm": {"base_url": LLM_URL, "model": "invented-model", "max_retries": retries}}
+        {
+            "llm": {
+                "base_url": LLM_URL,
+                "context_size": CTX,
+                "model": "invented-model",
+                "max_retries": retries,
+            }
+        }
     )
     return ModelHub(settings, tracing=tracing, transport=endpoint), tracing
 
@@ -88,6 +95,7 @@ async def test_a_broken_answer_is_requested_again_and_the_log_shows_attempt_2(
     endpoint = Endpoint(call("uptime", {}), say("Up for 3 days, all fine."), breaks={2})
     hub, tracing = await make(db, endpoint, retries=2)
     cfg = AgentConfig(
+        context_window=CTX,
         model=hub.model("worker"),
         instructions="test",
         tools=[counter(ran)],
@@ -116,7 +124,9 @@ async def test_an_answer_that_always_breaks_fails_after_the_configured_retries(
 ) -> None:
     endpoint = Endpoint(say("never complete"), breaks=None)
     hub, tracing = await make(db, endpoint, retries=1)
-    cfg = AgentConfig(model=hub.model("main"), instructions="test", tracing=tracing)
+    cfg = AgentConfig(
+        context_window=CTX, model=hub.model("main"), instructions="test", tracing=tracing
+    )
     try:
         with pytest.raises(Exception) as info:
             async for _ in run_agent(cfg, "hello"):
@@ -136,7 +146,9 @@ async def test_the_chat_answer_shown_as_it_arrives_is_asked_again_after_a_retry_
 ) -> None:
     endpoint = Endpoint(say("A long answer, shown word by word."), breaks={1})
     hub, tracing = await make(db, endpoint, retries=2)
-    cfg = AgentConfig(model=hub.model("main"), instructions="test", tracing=tracing, live=True)
+    cfg = AgentConfig(
+        context_window=CTX, model=hub.model("main"), instructions="test", tracing=tracing, live=True
+    )
     try:
         events = [event async for event in run_agent(cfg, "hello")]
     finally:

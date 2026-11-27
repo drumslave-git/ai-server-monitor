@@ -1,7 +1,7 @@
 // The settings document the Settings page renders: values, the JSON schema the backend's pydantic models
 // produce (same shapes: $defs and $ref, anyOf with a "auto" constant, duration and password formats, an
 // array of objects with a `test` extra...), and the section titles. Everything is invented.
-import type { JsonObject, JsonSchema, LlmTestResult, ModelInfo, Schemas, SettingsDoc } from "../../../src/api";
+import type { JsonObject, JsonSchema, LlmTestResult, Schemas, SettingsDoc } from "../../../src/api";
 import type { ApiResponse } from "../types";
 
 /** The values as the API answers them: secrets that are set come back as the mask. */
@@ -21,8 +21,7 @@ export const settingsValues: Schemas["Settings"] = {
     api_key: "********",
     model: "test-main",
     max_output_tokens: 16384,
-    context_size: null,
-    draft_tokens: null,
+    context_size: 32768,
     reasoning_effort: "auto",
     temperature: "auto",
     top_p: "auto",
@@ -40,7 +39,6 @@ export const settingsValues: Schemas["Settings"] = {
     model: "test-worker",
     max_output_tokens: 8192,
     context_size: 4096,
-    draft_tokens: 3,
     reasoning_effort: "none",
     temperature: 0.2,
     top_p: "auto",
@@ -58,7 +56,6 @@ export const settingsValues: Schemas["Settings"] = {
     model: "",
     max_output_tokens: 8192,
     context_size: null,
-    draft_tokens: null,
     reasoning_effort: "auto",
     temperature: "auto",
     top_p: "auto",
@@ -169,9 +166,8 @@ const llmProperties = (baseUrlHelp: string): Record<string, JsonSchema> => ({
   model: text("", "Model name as the endpoint knows it."),
   max_output_tokens: int(16384, "Most tokens per answer, counting a thinking model's reasoning.", 64),
   context_size: optionalPositive(
-    "Tokens the model loads with. On Ollama the app applies it through a model variant <model>-asm that it creates when you save. Empty: the backend decides.",
+    "Required once a model is set: the model's context window in tokens, as configured on the server. The app never reads it from the server.",
   ),
-  draft_tokens: optionalPositive("Speculative-decoding draft tokens per step (Ollama, needs a draft model). Applied through the same variant."),
   reasoning_effort: choice(["auto", "none", "low", "medium", "high"], "auto", "How much a thinking model reasons before answering."),
   temperature: numberOrAuto("number", "Randomness of answers. auto = not sent.", 0, 2),
   top_p: numberOrAuto("number", "Nucleus sampling. auto = not sent.", 0, 1),
@@ -220,7 +216,7 @@ const defs: Record<string, JsonSchema> = {
     description: "The big model: it answers chat questions and decides when to hand a sub-task to the worker model.",
     properties: {
       ...llmProperties("OpenAI-compatible API base URL. Empty = LLM not configured."),
-      reads_images: { type: "boolean", default: false, description: "The model reads images. For servers that do not report it themselves; Ollama does." },
+      reads_images: { type: "boolean", default: false, description: "The model reads images." },
     },
   },
   WorkerLLMSettings: {
@@ -356,49 +352,6 @@ export function makeSettingsDoc(change?: (doc: SettingsDoc) => void): SettingsDo
   change?.(doc);
   return doc;
 }
-
-/** What a model that is not an Ollama one answers: nothing to show. */
-export const modelInfoUnavailable: ModelInfo = {
-  available: false,
-  parameters: {},
-  capabilities: [],
-  context_length: null,
-  backend: null,
-  served_model: "test-main",
-  loaded_context: null,
-  variant: false,
-  context_window: 200000,
-  context_source: "assumed",
-};
-
-/** What an Ollama model reports about itself, with the context its backend has loaded. */
-export const modelInfoOllama: ModelInfo = {
-  available: true,
-  parameters: { temperature: 0.7, top_k: 20, top_p: 0.9 },
-  capabilities: ["completion", "tools", "thinking"],
-  context_length: 32768,
-  backend: "ollama",
-  served_model: "test-main",
-  loaded_context: 8192,
-  variant: false,
-  context_window: 8192,
-  context_source: "loaded",
-};
-
-/** Ollama with a context size set: the requests go to the variant, which has the context loaded. */
-export const modelInfoOllamaVariant: ModelInfo = { ...modelInfoOllama, served_model: "test-main-asm", variant: true, context_source: "typed" };
-
-/** An Ollama model that no request has loaded: only its trained maximum is known, so runs assume a window. */
-export const modelInfoOllamaIdle: ModelInfo = { ...modelInfoOllama, loaded_context: null, context_window: 200000, context_source: "assumed" };
-
-/** A llama-server endpoint: it reports no model details, only the context it was launched with. */
-export const modelInfoLlamaServer: ModelInfo = {
-  ...modelInfoUnavailable,
-  backend: "llama-server",
-  loaded_context: 16384,
-  context_window: 16384,
-  context_source: "loaded",
-};
 
 export const llmTestOk: LlmTestResult = {
   ok: true,

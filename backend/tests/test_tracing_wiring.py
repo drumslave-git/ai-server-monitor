@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from ai_server_monitor.config import Bootstrap, Settings
 
-from .conftest import LLM_URL
+from .conftest import CTX, LLM_URL
 from .test_chat import FakeLLM, ask, call, completion, make_app, say, streamed
 
 
@@ -111,10 +111,12 @@ def test_the_settings_llm_test_is_recorded_as_a_test(
     app = create_app(
         bootstrap,
         llm_transport=httpx.MockTransport(handler),
-        seed_settings=Settings.model_validate({"llm": {"base_url": LLM_URL, "model": "fake"}}),
+        seed_settings=Settings.model_validate(
+            {"llm": {"base_url": LLM_URL, "context_size": CTX, "model": "fake"}}
+        ),
     )
     with TestClient(app) as client:
-        body = {"base_url": LLM_URL, "model": "fake"}
+        body = {"base_url": LLM_URL, "context_size": CTX, "model": "fake"}
         assert client.post("/api/settings/test-llm", json=body).json()["ok"] is True
         flush(client, app)
         assert [c["purpose"] for c in calls(client)] == [
@@ -130,7 +132,7 @@ def test_the_settings_llm_test_is_recorded_as_a_test(
 
 def test_llm_trace_can_be_switched_off_and_bodies_dropped(bootstrap: Bootstrap) -> None:
     settings = {
-        "llm": {"base_url": LLM_URL, "model": "fake", "max_retries": 0},
+        "llm": {"base_url": LLM_URL, "context_size": CTX, "model": "fake", "max_retries": 0},
         "logs": {"llm_trace": False},
     }
     llm = FakeLLM(say("hello"))

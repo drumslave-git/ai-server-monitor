@@ -434,8 +434,7 @@ export interface paths {
         /**
          * Chat Capabilities
          * @description What the main model can take: `images` (reads images) and `reason` (where the answer comes
-         *     from: Ollama's own capabilities, the Reads images setting, or why it is not known). Asked
-         *     again on every call.
+         *     from: the Reads images setting, or why it is not known).
          */
         get: operations["chat_capabilities_api_chat_capabilities_get"];
         put?: never;
@@ -499,7 +498,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Sessions */
+        /**
+         * List Sessions
+         * @description The conversations, newest first; `channel` keeps only those of that channel (`total`
+         *     counts only those too).
+         */
         get: operations["list_sessions_api_chat_sessions_get"];
         put?: never;
         post?: never;
@@ -847,7 +850,8 @@ export interface paths {
         };
         /**
          * List Runs
-         * @description The job's runs, newest first (a running one included); a retired job's too.
+         * @description The job's runs, newest first (a running one included); a retired job's too. `status` and
+         *     `trigger` keep only the runs with that status / that trigger (the newest `limit` of them).
          */
         get: operations["list_runs_api_jobs__slug__runs_get"];
         put?: never;
@@ -1271,37 +1275,6 @@ export interface paths {
          */
         put: operations["put_settings_api_settings_put"];
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/settings/llm-model-info": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Llm Model Info
-         * @description What the model named in the given (possibly unsaved) LLM settings reports about
-         *     itself: its own sampling defaults, capabilities and context length (Ollama only; anything
-         *     else answers `available: false`), and what the backend has loaded right now: `backend`
-         *     (ollama | llama-server | null), `served_model` (the name requests are sent to: the
-         *     `<model>-asm` variant when the context size or draft tokens are set on Ollama),
-         *     `variant`, and `loaded_context` (tokens; null when not loaded or not reported), and
-         *     `context_window` with `context_source` (typed | loaded | assumed): the window runs are
-         *     sized from (typed Context size, else the loaded one, else the assumed 200,000).
-         *     `profile=worker` asks about the worker model as the agents would use it (endpoint and
-         *     key of the main model when its own base URL is empty, the main model when it has no
-         *     model); `profile=decision` the same for the decision model (the worker model's endpoint
-         *     and key, the worker model when it has no model).
-         */
-        post: operations["llm_model_info_api_settings_llm_model_info_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1863,21 +1836,13 @@ export interface components {
             base_url: string;
             /**
              * Context Size
-             * @description Context window in tokens (Ollama's num_ctx). Empty = the backend decides: runs are then
-             *     sized from the context it has loaded, or assume 200,000 tokens when it does not say. On
-             *     Ollama it is applied through a model variant named `<model>-asm` that the app creates when
-             *     you save and at start-up; on llama-server it is a launch parameter and cannot be applied
-             *     here (the real n_ctx is shown read-only).
+             * @description Required once a model is set: the model's context window in tokens, as configured on the
+             *     server (Ollama: OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). The app never
+             *     reads it from the server: it sizes compaction, tool results and Explain with it. A model
+             *     without it counts as not configured. The Decision model does not need it (a worker model
+             *     without its own model uses the main model's).
              */
             context_size?: number | null;
-            /**
-             * Draft Tokens
-             * @description How many tokens the draft model proposes per step of speculative decoding (Ollama's
-             *     draft_num_predict). Empty = the backend decides. Ollama only: applied through the model
-             *     variant `<model>-asm` like the context size; on llama-server it is a launch parameter and
-             *     cannot be applied here.
-             */
-            draft_tokens?: number | null;
             /**
              * Extra Body
              * @description Extra provider-specific request fields (JSON), passed through verbatim.
@@ -1943,7 +1908,7 @@ export interface components {
             /**
              * Temperature
              * @description Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent,
-             *     so the model's own default applies (for Ollama models it is shown above).
+             *     so the model's own default applies.
              * @default auto
              */
             temperature: number | "auto";
@@ -1961,7 +1926,8 @@ export interface components {
             /**
              * Top K
              * @description Only the this-many most likely words are considered at each step (0 = no limit). auto =
-             *     not sent, the model's own default applies. Not every endpoint honours it.
+             *     not sent, the model's own default applies. Sent as `top_k` in the request body; a `top_k`
+             *     written by hand in Extra body wins over this field. Not every endpoint honours it.
              * @default auto
              */
             top_k: number | "auto";
@@ -2832,21 +2798,13 @@ export interface components {
             base_url: string;
             /**
              * Context Size
-             * @description Context window in tokens (Ollama's num_ctx). Empty = the backend decides: runs are then
-             *     sized from the context it has loaded, or assume 200,000 tokens when it does not say. On
-             *     Ollama it is applied through a model variant named `<model>-asm` that the app creates when
-             *     you save and at start-up; on llama-server it is a launch parameter and cannot be applied
-             *     here (the real n_ctx is shown read-only).
+             * @description Required once a model is set: the model's context window in tokens, as configured on the
+             *     server (Ollama: OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). The app never
+             *     reads it from the server: it sizes compaction, tool results and Explain with it. A model
+             *     without it counts as not configured. The Decision model does not need it (a worker model
+             *     without its own model uses the main model's).
              */
             context_size?: number | null;
-            /**
-             * Draft Tokens
-             * @description How many tokens the draft model proposes per step of speculative decoding (Ollama's
-             *     draft_num_predict). Empty = the backend decides. Ollama only: applied through the model
-             *     variant `<model>-asm` like the context size; on llama-server it is a launch parameter and
-             *     cannot be applied here.
-             */
-            draft_tokens?: number | null;
             /**
              * Extra Body
              * @description Extra provider-specific request fields (JSON), passed through verbatim.
@@ -2888,9 +2846,8 @@ export interface components {
             no_progress_minutes: number;
             /**
              * Reads Images
-             * @description Tick it if the model reads images (a vision model) and the server does not say so itself;
-             *     the chat then takes image attachments. Ollama says it itself (the model's capabilities), and
-             *     then this box is not used.
+             * @description Tick it if the model reads images (a vision model); the chat then takes image attachments.
+             *     The app does not ask the server.
              * @default false
              */
             reads_images: boolean;
@@ -2920,7 +2877,7 @@ export interface components {
             /**
              * Temperature
              * @description Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent,
-             *     so the model's own default applies (for Ollama models it is shown above).
+             *     so the model's own default applies.
              * @default auto
              */
             temperature: number | "auto";
@@ -2938,7 +2895,8 @@ export interface components {
             /**
              * Top K
              * @description Only the this-many most likely words are considered at each step (0 = no limit). auto =
-             *     not sent, the model's own default applies. Not every endpoint honours it.
+             *     not sent, the model's own default applies. Sent as `top_k` in the request body; a `top_k`
+             *     written by hand in Extra body wins over this field. Not every endpoint honours it.
              * @default auto
              */
             top_k: number | "auto";
@@ -3203,6 +3161,11 @@ export interface components {
         ModelDetail: {
             /** Base Url */
             base_url: string;
+            /**
+             * Context Size
+             * @description The context window typed for a chat model of this run (None: a decision model, or a run from before 0.16.0).
+             */
+            context_size?: number | null;
             /** Error */
             error?: string | null;
             /** @description None: not recorded (a run from before). */
@@ -3218,7 +3181,7 @@ export interface components {
             levels: components["schemas"]["LevelRun"][];
             /**
              * Levels Note
-             * @description Why it was played at fewer levels than ticked.
+             * @description Runs from before 0.16.0: why it was played at fewer levels than ticked.
              */
             levels_note?: string | null;
             /** Model */
@@ -3250,7 +3213,9 @@ export interface components {
         };
         /**
          * ModelFacts
-         * @description What the backend says about the model (None: it did not say).
+         * @description What a run kept about the model: its sampling and the GPUs. The backend, its version, the
+         *     quantization, the size and the context are only in runs from before 0.16.0 (the app no longer
+         *     asks the server for them).
          */
         ModelFacts: {
             /** Backend */
@@ -3284,47 +3249,15 @@ export interface components {
             /** Version */
             version?: string | null;
         };
-        /**
-         * ModelInfoResult
-         * @description What the selected LLM model says about itself (Ollama only), for Settings → Main model.
-         */
-        ModelInfoResult: {
-            /** Available */
-            available: boolean;
-            /** Backend */
-            backend?: ("ollama" | "llama-server") | null;
-            /** Capabilities */
-            capabilities?: string[];
-            /** Context Length */
-            context_length?: number | null;
-            /**
-             * Context Source
-             * @enum {string}
-             */
-            context_source: "typed" | "loaded" | "assumed";
-            /** Context Window */
-            context_window: number;
-            /** Loaded Context */
-            loaded_context?: number | null;
-            /** Parameters */
-            parameters?: {
-                [key: string]: number;
-            };
-            /**
-             * Served Model
-             * @default
-             */
-            served_model: string;
-            /**
-             * Variant
-             * @default false
-             */
-            variant: boolean;
-        };
         /** ModelRun */
         ModelRun: {
             /** Base Url */
             base_url: string;
+            /**
+             * Context Size
+             * @description The context window typed for a chat model of this run (None: a decision model, or a run from before 0.16.0).
+             */
+            context_size?: number | null;
             /** Error */
             error?: string | null;
             /** @description None: not recorded (a run from before). */
@@ -3340,7 +3273,7 @@ export interface components {
             levels: components["schemas"]["LevelRun"][];
             /**
              * Levels Note
-             * @description Why it was played at fewer levels than ticked.
+             * @description Runs from before 0.16.0: why it was played at fewer levels than ticked.
              */
             levels_note?: string | null;
             /** Model */
@@ -3466,6 +3399,11 @@ export interface components {
         Pick: {
             /** Base Url */
             base_url: string;
+            /**
+             * Context Size
+             * @description The model's context window in tokens, as configured on the server. Required for a chat model (the scratch app is sized from it); a decision model needs none.
+             */
+            context_size?: number | null;
             /** Model */
             model: string;
             /**
@@ -3583,13 +3521,13 @@ export interface components {
             setting: number | "auto";
             /**
              * Source
-             * @description set: the owner's number. model: the model's own default. ollama: Ollama's built-in default. server: the server's, which it does not report.
+             * @description set: the owner's number. server: the server's own default, which it does not report. model and ollama: a default read from Ollama in a run from before 0.16.0.
              * @enum {string}
              */
             source: "set" | "model" | "ollama" | "server";
             /**
              * Text
-             * @description e.g. "0.8 (Ollama default)".
+             * @description e.g. "0.2 (set)".
              */
             text: string;
             /**
@@ -4263,21 +4201,13 @@ export interface components {
             base_url: string;
             /**
              * Context Size
-             * @description Context window in tokens (Ollama's num_ctx). Empty = the backend decides: runs are then
-             *     sized from the context it has loaded, or assume 200,000 tokens when it does not say. On
-             *     Ollama it is applied through a model variant named `<model>-asm` that the app creates when
-             *     you save and at start-up; on llama-server it is a launch parameter and cannot be applied
-             *     here (the real n_ctx is shown read-only).
+             * @description Required once a model is set: the model's context window in tokens, as configured on the
+             *     server (Ollama: OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). The app never
+             *     reads it from the server: it sizes compaction, tool results and Explain with it. A model
+             *     without it counts as not configured. The Decision model does not need it (a worker model
+             *     without its own model uses the main model's).
              */
             context_size?: number | null;
-            /**
-             * Draft Tokens
-             * @description How many tokens the draft model proposes per step of speculative decoding (Ollama's
-             *     draft_num_predict). Empty = the backend decides. Ollama only: applied through the model
-             *     variant `<model>-asm` like the context size; on llama-server it is a launch parameter and
-             *     cannot be applied here.
-             */
-            draft_tokens?: number | null;
             /**
              * Extra Body
              * @description Extra provider-specific request fields (JSON), passed through verbatim.
@@ -4343,7 +4273,7 @@ export interface components {
             /**
              * Temperature
              * @description Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent,
-             *     so the model's own default applies (for Ollama models it is shown above).
+             *     so the model's own default applies.
              * @default auto
              */
             temperature: number | "auto";
@@ -4361,7 +4291,8 @@ export interface components {
             /**
              * Top K
              * @description Only the this-many most likely words are considered at each step (0 = no limit). auto =
-             *     not sent, the model's own default applies. Not every endpoint honours it.
+             *     not sent, the model's own default applies. Sent as `top_k` in the request body; a `top_k`
+             *     written by hand in Extra body wins over this field. Not every endpoint honours it.
              * @default auto
              */
             top_k: number | "auto";
@@ -5211,6 +5142,7 @@ export interface operations {
             query?: {
                 limit?: number;
                 offset?: number;
+                channel?: ("web" | "telegram") | null;
             };
             header?: never;
             path?: never;
@@ -5808,6 +5740,8 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                status?: ("running" | "ok" | "warn" | "crit" | "error") | null;
+                trigger?: ("schedule" | "manual" | "llm") | null;
             };
             header?: never;
             path: {
@@ -6535,43 +6469,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SettingsValues"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    llm_model_info_api_settings_llm_model_info_post: {
-        parameters: {
-            query?: {
-                profile?: "main" | "worker" | "decision";
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ModelInfoResult"];
                 };
             };
             /** @description Validation Error */

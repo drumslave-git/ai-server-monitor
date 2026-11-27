@@ -16,23 +16,28 @@ from fastapi.testclient import TestClient
 
 from ai_server_monitor.agent.models import ModelHub, decision_config, worker_config
 from ai_server_monitor.config import Bootstrap, DecisionLLMSettings, LLMSettings, Settings
-from ai_server_monitor.llm.variant import served_model, wanted
 from ai_server_monitor.main import create_app
 
-from .conftest import LLM_URL
+from .conftest import CTX, LLM_URL
 from .mcp_fake import FakeMcp
 from .test_chat import FakeLLM, final, make_app, say
 from .test_check_model import run_test
 from .test_mcp_chat import start_app
 from .test_mcp_jobs import JOB, client, sorted_app
 from .test_mcp_turns import mcp_llm, settings
-from .test_variant import OLLAMA, Recorder, _client, _ollama
 
 WORKER_URL = "http://worker.test/v1"
 
 
 def _llm(**over: Any) -> dict[str, Any]:
-    return {"base_url": LLM_URL, "model": "fake", "api_key": "main-key", "max_retries": 0, **over}
+    return {
+        "base_url": LLM_URL,
+        "context_size": CTX,
+        "model": "fake",
+        "api_key": "main-key",
+        "max_retries": 0,
+        **over,
+    }
 
 
 # --------------------------------------------------------------------------- the settings
@@ -50,7 +55,12 @@ def test_an_empty_decision_model_is_the_workers_configuration() -> None:
 def test_a_decision_model_takes_the_workers_endpoint_and_key_when_it_has_none() -> None:
     settings = Settings(
         llm=_llm(),
-        worker={"model": "small", "base_url": WORKER_URL, "api_key": "worker-key"},
+        worker={
+            "model": "small",
+            "base_url": WORKER_URL,
+            "api_key": "worker-key",
+            "context_size": CTX,
+        },
         decision={"model": "tiny", "temperature": 0.0, "context_size": 2048},
     )
     cfg = decision_config(settings)
@@ -70,7 +80,12 @@ def test_a_decision_model_takes_the_workers_endpoint_and_key_when_it_has_none() 
 def test_a_decision_model_with_its_own_endpoint_keeps_it() -> None:
     settings = Settings(
         llm=_llm(),
-        worker={"model": "small", "base_url": WORKER_URL, "api_key": "worker-key"},
+        worker={
+            "model": "small",
+            "base_url": WORKER_URL,
+            "api_key": "worker-key",
+            "context_size": CTX,
+        },
         decision={"model": "tiny", "base_url": "http://own.test/v1", "api_key": "own-key"},
     )
     cfg = decision_config(settings)
@@ -78,7 +93,7 @@ def test_a_decision_model_with_its_own_endpoint_keeps_it() -> None:
 
 
 def test_settings_without_the_decision_section_still_load() -> None:
-    old = {"llm": _llm(), "worker": {"model": "small"}}
+    old = {"llm": _llm(), "worker": {"model": "small", "context_size": CTX}}
     settings = Settings.model_validate(old)
     assert isinstance(settings.decision, DecisionLLMSettings)
     assert settings.decision.model == "" and settings.decision.base_url == ""
@@ -104,7 +119,7 @@ def test_the_settings_document_has_the_section_and_old_rows_save_back(
 
 
 async def test_the_hub_gives_an_empty_decision_profile_the_workers_objects() -> None:
-    for worker in ({}, {"model": "small"}):
+    for worker in ({}, {"model": "small", "context_size": CTX}):
         hub = ModelHub(Settings(llm=_llm(), worker=worker))
         try:
             assert hub.model("decision") is hub.model("worker")
@@ -112,7 +127,7 @@ async def test_the_hub_gives_an_empty_decision_profile_the_workers_objects() -> 
             assert hub.name("decision") == hub.name("worker")
             assert hub.configured("decision") == hub.configured("worker")
             assert hub.settings("decision") == hub.settings("worker")
-            assert hub.window("decision")._cfg == hub.config("worker")  # type: ignore[attr-defined]
+            assert hub.context_window("decision") == hub.context_window("worker")
         finally:
             await hub.aclose()
 
@@ -121,7 +136,7 @@ async def test_a_decision_model_is_its_own_model_with_its_own_settings() -> None
     hub = ModelHub(
         Settings(
             llm=_llm(),
-            worker={"model": "small"},
+            worker={"model": "small", "context_size": CTX},
             decision={"model": "tiny", "temperature": 0.0, "context_size": 2048},
         )
     )
@@ -132,93 +147,55 @@ async def test_a_decision_model_is_its_own_model_with_its_own_settings() -> None
         assert hub.config("decision").context_size == 2048
         assert hub.settings("decision")["temperature"] == 0.0
         assert hub.settings("worker").get("temperature") != 0.0
-        assert hub.window("decision")._cfg.model == "tiny"  # type: ignore[attr-defined]
+        assert hub.context_window("decision") == 2048
     finally:
         await hub.aclose()
 
 
-# --------------------------------------------------------------------------- the variant
+# --------------------------------------------------------------------------- the context size
 
 
-def test_the_decision_variant_is_wanted_only_with_a_model_and_a_value_of_its_own() -> None:
-    base = {"llm": _ollama(), "worker": {"model": "small"}}
-    assert wanted(Settings(**base)) == []
-    assert wanted(Settings(**base, decision={"context_size": 2048})) == []  # no model: the worker's
-    assert wanted(Settings(**base, decision={"model": "tiny"})) == []  # no value
-    [(section, cfg)] = wanted(Settings(**base, decision={"model": "tiny", "context_size": 2048}))
-    assert section == "decision" and cfg.base_url == OLLAMA  # the endpoint it inherits
-    assert served_model(cfg) == "tiny-asm"
+def _save(client: TestClient, **sections: dict[str, Any]) -> Any:
+    values = client.get("/api/settings").json()["values"]
+    for name, update in sections.items():
+        values[name].update(update)
+    return client.put("/api/settings", json=values)
 
 
-def test_a_save_creates_the_decision_variant_and_a_failure_names_the_section(
+def _problems(response: Any) -> list[list[str]]:
+    return [p["loc"] for p in response.json()["detail"]]
+
+
+def test_a_save_asks_a_size_of_the_main_model_and_of_an_own_worker_not_of_the_decision_model(
     bootstrap: Bootstrap,
 ) -> None:
-    rec = Recorder()
-    with _client(bootstrap, rec) as client:
-        values = client.get("/api/settings").json()["values"]
-        values["decision"].update(model="tiny", draft_tokens=4, context_size=2048)
-        assert client.put("/api/settings", json=values).status_code == 200
-        assert rec.creates == [
-            {
-                "model": "tiny-asm",
-                "from": "tiny",
-                "parameters": {"num_ctx": 2048, "draft_num_predict": 4},
-                "stream": False,
-            }
-        ]
-    failing = Recorder(create=httpx.Response(500, json={"error": "no such model"}))
-    with _client(bootstrap, failing) as client:
-        values = client.get("/api/settings").json()["values"]
-        values["decision"].update(model="tiny", context_size=2048)
-        got = client.put("/api/settings", json=values)
-        assert got.status_code == 422
-        [problem] = got.json()["detail"]
-        assert problem["loc"] == ["decision", "model"] and "no such model" in problem["msg"]
+    with TestClient(make_app(bootstrap, FakeLLM())) as client:
+        no_size = {"model": "m", "context_size": None}
+        refused = _save(client, llm=no_size)
+        assert refused.status_code == 422 and _problems(refused) == [["llm", "context_size"]]
+        # a worker with a model of its own needs its own size; one without a model does not
+        own = _save(client, worker={"model": "small", "context_size": None})
+        assert own.status_code == 422 and _problems(own) == [["worker", "context_size"]]
+        both = _save(client, llm=no_size, worker={"model": "small", "context_size": None})
+        assert _problems(both) == [["llm", "context_size"], ["worker", "context_size"]]
+        assert _save(client, worker={"model": "", "context_size": None}).status_code == 200
+        assert _save(client, worker={"model": "small", "context_size": 4096}).status_code == 200
+        # the decision model needs none, with a model of its own or without
+        decision = _save(client, decision={"model": "tiny", "context_size": None})
+        assert decision.status_code == 200, decision.text
+        assert _save(client, decision={"model": "", "context_size": None}).status_code == 200
 
 
-def test_start_up_creates_the_decision_variant(bootstrap: Bootstrap) -> None:
-    rec = Recorder()
-    with _client(bootstrap, rec, decision={"model": "tiny", "context_size": 2048}) as client:
-        client.get("/healthz")
-    assert [c["model"] for c in rec.creates] == ["tiny-asm"]
-
-
-async def test_the_hub_sends_the_decision_variant_and_the_workers_name_when_empty() -> None:
-    sent: list[str] = []
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        sent.append(json.loads(request.content)["model"])
-        return httpx.Response(
-            200,
-            json={
-                "id": "1",
-                "object": "chat.completion",
-                "created": 0,
-                "model": sent[-1],
-                "choices": [
-                    {
-                        "index": 0,
-                        "message": {"role": "assistant", "content": "hi"},
-                        "finish_reason": "stop",
-                    }
-                ],
-            },
+def test_the_decision_model_is_configured_without_a_size_and_the_others_are_not() -> None:
+    hub = ModelHub(
+        Settings(
+            llm=_llm(context_size=None),
+            worker={"model": "small"},
+            decision={"model": "tiny"},
         )
-
-    for decision, expected in (({"model": "tiny", "draft_tokens": 3}, "tiny-asm"), ({}, "small")):
-        sent.clear()
-        settings = Settings(
-            llm=_ollama(), worker={"model": "small"}, decision=decision
-        )  # ollama endpoint: variants apply
-        hub = ModelHub(settings, transport=httpx.MockTransport(answer))
-        try:
-            model = hub.model("decision")
-            await model.client.chat.completions.create(
-                model=model.model_name, messages=[{"role": "user", "content": "x"}]
-            )
-            assert sent == [expected]
-        finally:
-            await hub.aclose()
+    )
+    assert hub.configured("decision") and not hub.configured("main")
+    assert not hub.configured("worker")
 
 
 # --------------------------------------------------------------------------- the endpoints
@@ -258,7 +235,9 @@ def test_the_decision_test_is_one_structured_answer_from_the_inherited_endpoint(
 ) -> None:
     llm = Spy(lambda body: final(body, {"word": decision_word(body)}))
     app = make_app(
-        bootstrap, llm, worker={"model": "small", "base_url": WORKER_URL, "api_key": "wk"}
+        bootstrap,
+        llm,
+        worker={"model": "small", "base_url": WORKER_URL, "api_key": "wk", "context_size": CTX},
     )
     with TestClient(app) as client:
         result = client.post(
@@ -310,23 +289,6 @@ def test_the_decision_test_reports_a_model_the_endpoint_lacks(bootstrap: Bootstr
     assert result["ok"] is False and "no model named 'tiny'" in result["error"]
 
 
-def test_the_model_info_of_the_decision_model_reads_the_inherited_endpoint(
-    bootstrap: Bootstrap,
-) -> None:
-    rec = Recorder(ps={"models": [{"name": "tiny-asm", "context_length": 2048}]})
-    with _client(
-        bootstrap, rec, worker={"model": "small", "base_url": OLLAMA.replace("ollama", "w")}
-    ) as client:
-        got = client.post(
-            "/api/settings/llm-model-info?profile=decision",
-            json={"base_url": "", "model": "tiny", "context_size": 2048},
-        ).json()
-    assert got["backend"] == "ollama" and got["served_model"] == "tiny-asm"
-    assert got["loaded_context"] == 2048 and got["variant"] is True
-    assert got["context_window"] == 2048 and got["context_source"] == "typed"
-    assert {r.url.host for r in rec.seen} == {"w.test"}  # the worker's endpoint, not the main's
-
-
 # --------------------------------------------------------------------------- the call sites
 
 
@@ -348,8 +310,12 @@ def _turn(client: TestClient) -> dict[str, Any]:
     ("worker", "decision", "marked_by"),
     [
         ({}, {}, "fake"),  # nothing set: as before, one model does everything
-        ({"model": "small"}, {}, "small"),  # the worker makes the calls the main model made
-        ({"model": "small"}, {"model": "tiny"}, "tiny"),
+        (
+            {"model": "small", "context_size": CTX},
+            {},
+            "small",
+        ),  # the worker makes the calls the main model made
+        ({"model": "small", "context_size": CTX}, {"model": "tiny"}, "tiny"),
     ],
 )
 def test_the_command_marks_are_made_by_the_decision_model(
@@ -372,7 +338,11 @@ def test_the_chat_title_stays_with_the_main_model(bootstrap: Bootstrap) -> None:
     llm = FakeLLM(say("Hello."))
     llm.title_reply = "A title"
     settings = Settings.model_validate(
-        {"llm": _llm(), "worker": {"model": "small"}, "decision": {"model": "tiny"}}
+        {
+            "llm": _llm(),
+            "worker": {"model": "small", "context_size": CTX},
+            "decision": {"model": "tiny"},
+        }
     )
     app = create_app(
         bootstrap, llm_transport=httpx.MockTransport(llm.handler), seed_settings=settings
@@ -399,8 +369,8 @@ def with_models(url: str, worker: dict[str, Any], decision: dict[str, Any]) -> S
 
 MODELS = [
     ({}, {}, "fake"),
-    ({"model": "small"}, {}, "small"),
-    ({"model": "small"}, {"model": "tiny"}, "tiny"),
+    ({"model": "small", "context_size": CTX}, {}, "small"),
+    ({"model": "small", "context_size": CTX}, {"model": "tiny"}, "tiny"),
 ]
 
 
@@ -426,7 +396,9 @@ async def test_the_sort_endpoint_and_the_job_form_classify_use_the_decision_mode
 ) -> None:
     llm = mcp_llm(picks=["climate"])
     async for app in start_app(
-        tmp_path, llm, with_models(fake46.url, {"model": "small"}, {"model": "tiny"})
+        tmp_path,
+        llm,
+        with_models(fake46.url, {"model": "small", "context_size": CTX}, {"model": "tiny"}),
     ):
         async with client(app) as http:
             r = await http.post("/api/mcp/sort", json={})
@@ -441,7 +413,9 @@ async def test_the_form_classify_falls_back_to_the_worker_model(
     tmp_path: Path, fake46: FakeMcp
 ) -> None:
     llm = mcp_llm(picks=["climate"])
-    async for app in start_app(tmp_path, llm, with_models(fake46.url, {"model": "small"}, {})):
+    async for app in start_app(
+        tmp_path, llm, with_models(fake46.url, {"model": "small", "context_size": CTX}, {})
+    ):
         await sorted_app(app)
         async with client(app) as http:
             r = await http.post("/api/jobs/classify-domains", json={"prompt": JOB["prompt"]})
@@ -459,7 +433,7 @@ async def test_no_model_configured_gives_no_sort_model() -> None:
         assert app.sort_model() is None
     finally:
         await app.models.aclose()
-    app.models = ModelHub(Settings(llm=LLMSettings(base_url=LLM_URL, model="m")))
+    app.models = ModelHub(Settings(llm=LLMSettings(base_url=LLM_URL, model="m", context_size=CTX)))
     try:
         assert app.sort_model() is app.models.model("worker")
     finally:

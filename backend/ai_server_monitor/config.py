@@ -223,16 +223,11 @@ class LLMSettings(_Model):
     """Maximum tokens per answer, counting a thinking model's reasoning too. Too low and
     a model that thinks long runs out before it writes the answer (shown as an error)."""
     context_size: int | None = Field(default=None, gt=0)
-    """Context window in tokens (Ollama's num_ctx). Empty = the backend decides: runs are then
-    sized from the context it has loaded, or assume 200,000 tokens when it does not say. On
-    Ollama it is applied through a model variant named `<model>-asm` that the app creates when
-    you save and at start-up; on llama-server it is a launch parameter and cannot be applied
-    here (the real n_ctx is shown read-only)."""
-    draft_tokens: int | None = Field(default=None, gt=0)
-    """How many tokens the draft model proposes per step of speculative decoding (Ollama's
-    draft_num_predict). Empty = the backend decides. Ollama only: applied through the model
-    variant `<model>-asm` like the context size; on llama-server it is a launch parameter and
-    cannot be applied here."""
+    """Required once a model is set: the model's context window in tokens, as configured on the
+    server (Ollama: OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). The app never
+    reads it from the server: it sizes compaction, tool results and Explain with it. A model
+    without it counts as not configured. The Decision model does not need it (a worker model
+    without its own model uses the main model's)."""
     reasoning_effort: ReasoningEffort = "auto"
     """How much a thinking model reasons before answering chat questions, sent as the API's
     reasoning_effort (left out from then on if the endpoint rejects it). auto = not sent, the
@@ -240,13 +235,14 @@ class LLMSettings(_Model):
     supports. Short helper calls (chat titles, tests) always ask for none."""
     temperature: Annotated[float, Field(ge=0, le=2)] | Literal["auto"] = "auto"
     """Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent,
-    so the model's own default applies (for Ollama models it is shown above)."""
+    so the model's own default applies."""
     top_p: Annotated[float, Field(gt=0, le=1)] | Literal["auto"] = "auto"
     """Nucleus sampling: only the most likely words that together cover this share of the
     probability are considered. auto = not sent, the model's own default applies."""
     top_k: Annotated[int, Field(ge=0)] | Literal["auto"] = "auto"
     """Only the this-many most likely words are considered at each step (0 = no limit). auto =
-    not sent, the model's own default applies. Not every endpoint honours it."""
+    not sent, the model's own default applies. Sent as `top_k` in the request body; a `top_k`
+    written by hand in Extra body wins over this field. Not every endpoint honours it."""
     timeout: Duration = timedelta(minutes=3)
     """Per-request timeout. Local models on CPU can be slow."""
     no_progress_minutes: int = Field(default=10, gt=0)
@@ -280,9 +276,8 @@ class MainLLMSettings(LLMSettings):
     """The main model (the worker and decision models do not take images)."""
 
     reads_images: bool = False
-    """Tick it if the model reads images (a vision model) and the server does not say so itself;
-    the chat then takes image attachments. Ollama says it itself (the model's capabilities), and
-    then this box is not used."""
+    """Tick it if the model reads images (a vision model); the chat then takes image attachments.
+    The app does not ask the server."""
 
 
 class WorkerLLMSettings(LLMSettings):

@@ -24,7 +24,7 @@ from ai_server_monitor.config import Bootstrap, Settings
 from ai_server_monitor.db import Database, load_migrations
 from ai_server_monitor.main import create_app
 
-from .conftest import LLM_URL
+from .conftest import CTX, LLM_URL
 from .jobfakes import ScriptedModels, tool
 from .test_chat import ask
 from .test_check_model import echo_shell, run_test  # noqa: F401  (echo_shell: a fixture)
@@ -42,7 +42,9 @@ def short_minute(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def agent(models: ScriptedModels, tools: list[AgentTool] | None = None, **cfg: Any) -> AgentConfig:
     model = FunctionModel(stream_function=models.stream, model_name="scripted")
-    return AgentConfig(model=model, instructions="test", tools=tools or [], **cfg)
+    return AgentConfig(
+        context_window=CTX, model=model, instructions="test", tools=tools or [], **cfg
+    )
 
 
 def a_tool(name: str, handler: Any) -> AgentTool:
@@ -106,7 +108,7 @@ async def test_a_model_that_keeps_streaming_is_not_stalled(
             yield f"w{word} "
 
     model = FunctionModel(stream_function=slow_stream, model_name="slow")
-    cfg = AgentConfig(model=model, instructions="test", no_progress_minutes=1)
+    cfg = AgentConfig(context_window=CTX, model=model, instructions="test", no_progress_minutes=1)
     events = await collect(cfg)
     assert events[-1]["stopped"] is None and events[-1]["output"].startswith("w0 ")
 
@@ -202,7 +204,7 @@ def test_the_chat_takes_the_minutes_of_the_main_model(
 ) -> None:
     monkeypatch.setattr(runtime, "MINUTE_S", 0.05)
     models.script = ["<sleep>"]
-    llm = {"base_url": LLM_URL, "model": "big", "no_progress_minutes": 1}
+    llm = {"base_url": LLM_URL, "context_size": CTX, "model": "big", "no_progress_minutes": 1}
     with TestClient(make_app(bootstrap, llm=llm)) as client:
         done = ask(client, "hello")[-1]
     assert done["stopped"] == "stalled" and done["text"] == "No progress for 1 minute - stopped."
@@ -242,7 +244,7 @@ def test_the_workers_minutes_govern_a_worker_job(
 ) -> None:
     monkeypatch.setattr(runtime, "MINUTE_S", 0.05)
     models.script = ["<sleep>"]
-    worker = {"model": "small", "no_progress_minutes": 3}
+    worker = {"model": "small", "context_size": CTX, "no_progress_minutes": 3}
     with TestClient(make_app(bootstrap, worker=worker)) as client:
         assert run(client, "storage:usage")["error"] == "No progress for 3 minutes - stopped."
 
@@ -291,7 +293,9 @@ def test_a_test_connection_that_goes_silent_says_how_long_it_waited(
     profile: str,
 ) -> None:
     monkeypatch.setattr(runtime, "MINUTE_S", 0.05)
-    settings = Settings.model_validate({"llm": {"base_url": LLM_URL, "model": "fake"}})
+    settings = Settings.model_validate(
+        {"llm": {"base_url": LLM_URL, "context_size": CTX, "model": "fake"}}
+    )
     app = create_app(
         bootstrap, llm_transport=httpx.MockTransport(stall_handler), seed_settings=settings
     )
@@ -347,7 +351,7 @@ async def test_migration_29_drops_the_two_job_columns_and_keeps_what_points_at_j
     db = Database(path)
     await db.connect()
     try:
-        assert await db.schema_version() == 34
+        assert await db.schema_version() == 35
         columns = {r["name"] for r in await db.fetchall("PRAGMA table_info(jobs)")}
         assert not {"timeout_s", "max_steps"} & columns
         assert {"slug", "prompt", "model", "notify", "retired"} <= columns  # the rest is there

@@ -1,4 +1,4 @@
-"""Benchmark runs in SQLite (migrations 0027, 0030-0032): runs, their models (each played as a
+"""Benchmark runs in SQLite (migrations 0027, 0030-0032, 0035): runs, their models (each played as a
 chat model or as a decision model), the thinking levels a model was played at (each with its
 scores, speed and verdict), and the scenarios (or decision cases) it played at each level, once
 per attempt."""
@@ -23,6 +23,9 @@ class Pick(NamedTuple):
     base_url: str
     model: str
     role: Role = "chat"
+    context_size: int | None = None
+    """The context window typed for a chat model (the scratch app is sized from it); none for a
+    decision model."""
 
 
 def _loads(raw: Any) -> Any:
@@ -77,8 +80,9 @@ class BenchmarkStore:
             (time.time(), judge, pass_score, json.dumps(list(levels)), attempts),
         )
         await self.db.executemany(
-            "INSERT INTO benchmark_models (run_id, position, base_url, model, role, status) "
-            "VALUES (?, ?, ?, ?, ?, 'queued')",
+            "INSERT INTO benchmark_models "
+            "(run_id, position, base_url, model, role, context_size, status) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'queued')",
             [(run_id, i, *Pick(*pick)) for i, pick in enumerate(models, 1)],
         )
         return run_id

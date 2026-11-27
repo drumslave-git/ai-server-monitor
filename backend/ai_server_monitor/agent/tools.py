@@ -361,7 +361,7 @@ def app_delegate(
             ),
             tools=[app_bash(app, audit_session, shell, "worker")],
             no_progress_minutes=app.models.config("worker").no_progress_minutes,
-            window=app.models.window("worker"),
+            context_window=app.models.context_window("worker"),
             summarizer=app.models.model("worker"),
             scrub=scrub,
             tracing=app.tracing,

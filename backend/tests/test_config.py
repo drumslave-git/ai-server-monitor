@@ -103,7 +103,7 @@ def test_schema_has_help_text_and_widgets() -> None:
     assert "OpenAI-compatible" in llm["base_url"]["description"]  # from attribute docstrings
     assert llm["api_key"]["format"] == "password"
     assert llm["timeout"]["format"] == "duration" and llm["timeout"]["default"] == "3m"
-    assert "does not say" in llm["reads_images"]["description"]
+    assert "does not ask the server" in llm["reads_images"]["description"]
     worker = schema["$defs"]["WorkerLLMSettings"]["properties"]
     assert "reads_images" not in worker  # only the main model takes images
 

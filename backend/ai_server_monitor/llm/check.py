@@ -91,6 +91,7 @@ def _test_config(
     model: Any,
     word: str,
     no_progress_minutes: int,
+    context_window: int,
 ) -> tuple[AgentConfig, str]:
     """The agent configuration and prompt of a real run of `profile`, asking for the echo."""
     from ..agent.prompts import chat_prompt, host_line
@@ -105,6 +106,7 @@ def _test_config(
         "model": model,
         "tools": tools,
         "no_progress_minutes": no_progress_minutes,
+        "context_window": context_window,
         # the test is waited for on a button: a model that keeps calling tools is stopped like
         # an unattended job (Settings → Jobs → max steps)
         "max_steps": settings.jobs.max_steps,
@@ -163,7 +165,9 @@ async def check_model(
         word = f"check-{secrets.token_hex(3)}"
         if profile == "decision":
             return await _decision_test(model, cfg, word, models, listed)
-        agent_cfg, prompt = _test_config(app, profile, model, word, cfg.no_progress_minutes)
+        agent_cfg, prompt = _test_config(
+            app, profile, model, word, cfg.no_progress_minutes, hub.context_window("main")
+        )
         called = False
         printed: str | None = None
         output: Any = None

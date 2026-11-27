@@ -6,7 +6,7 @@ import asyncio
 import json
 import re
 from collections.abc import AsyncIterator
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Response, UploadFile
@@ -148,10 +148,8 @@ async def chat(body: ChatRequest, request: Request) -> StreamingResponse:
     without it the session keeps the title cut from the first message)."""
     ctx = _ctx(request)
     ctx.guard()
-    if not ctx.settings.llm.configured:
-        raise HTTPException(
-            status_code=409, detail="The LLM is not configured (Settings → Main model)."
-        )
+    if not ctx.models.configured("main"):
+        raise HTTPException(status_code=409, detail=attachments.NOT_CONFIGURED)
     if body.session_id and not await ctx.chat.store.session_exists(body.session_id):
         raise HTTPException(status_code=404, detail=f"no session {body.session_id}")
 
@@ -185,7 +183,7 @@ async def chat_upload(
     (`meta.attachments` of the question, `GET /api/chat/sessions/{id}/attachments/{id}`)."""
     ctx = _ctx(request)
     ctx.guard()
-    if not ctx.settings.llm.configured:
+    if not ctx.models.configured("main"):
         raise HTTPException(status_code=409, detail=attachments.NOT_CONFIGURED)
     session_id = session_id or None
     if session_id and not await ctx.chat.store.session_exists(session_id):
@@ -207,9 +205,8 @@ async def chat_upload(
 @router.get("/api/chat/capabilities")
 async def chat_capabilities(request: Request) -> attachments.Capability:
     """What the main model can take: `images` (reads images) and `reason` (where the answer comes
-    from: Ollama's own capabilities, the Reads images setting, or why it is not known). Asked
-    again on every call."""
-    return await attachments.image_capability(_ctx(request))
+    from: the Reads images setting, or why it is not known)."""
+    return attachments.image_capability(_ctx(request))
 
 
 @router.get(
@@ -277,8 +274,11 @@ async def list_sessions(
     request: Request,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    channel: Literal["web", "telegram"] | None = None,
 ) -> ChatSessionList:
-    items, total = await _ctx(request).chat.store.list_sessions(limit, offset)
+    """The conversations, newest first; `channel` keeps only those of that channel (`total`
+    counts only those too)."""
+    items, total = await _ctx(request).chat.store.list_sessions(limit, offset, channel)
     return ChatSessionList.model_validate(
         {"items": items, "total": total, "limit": limit, "offset": offset}
     )

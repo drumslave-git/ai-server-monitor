@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from ai_server_monitor.config import Bootstrap, Settings
 from ai_server_monitor.main import create_app
 
-from .conftest import LLM_URL
+from .conftest import CTX, LLM_URL
 from .test_chat import FakeLLM, final
 from .test_decision_model import Spy, decision_word
 
@@ -22,7 +22,13 @@ JUDGE_URL = "http://judge.test/v1"
 def judge_app(bootstrap: Bootstrap, llm: Any, **benchmark: Any) -> Any:
     settings = Settings.model_validate(
         {
-            "llm": {"base_url": LLM_URL, "model": "fake", "api_key": "main-key", "max_retries": 0},
+            "llm": {
+                "base_url": LLM_URL,
+                "context_size": CTX,
+                "model": "fake",
+                "api_key": "main-key",
+                "max_retries": 0,
+            },
             "benchmark": benchmark,
         }
     )

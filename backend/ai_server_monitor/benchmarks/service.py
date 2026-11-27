@@ -1,15 +1,15 @@
-"""Runs a benchmark: the owner's list of models, one after another, each on a free GPU.
+"""Runs a benchmark: the owner's list of models, one after another.
 
-Per chat model: its scenarios run in scratch apps (`runner.play_scenarios`), as many times
-(attempts) as the run asked, at each thinking level ticked -> the model is unloaded and the
-backend confirms it is gone -> the judge model rates the dialogs of every attempt -> the verdict
-(from the median over the attempts) is computed and stored -> (after the last model of the run,
-and between models) the judge is unloaded too. Per decision model: its decision cases run in one
-scratch app per attempt (`decide.py`) -> the model is unloaded -> the verdict is stored; no judge.
-The whole run holds the benchmark lock (`lock.py`): nothing else uses the models.
+Per chat model: its scenarios run in scratch apps (`runner.play_scenarios`, sized from the context
+size typed for the pick), as many times (attempts) as the run asked, at each thinking level ticked
+-> the judge model rates the dialogs of every attempt -> the verdict (from the median over the
+attempts) is computed and stored. Per decision model: its decision cases run in one scratch app per
+attempt (`decide.py`) -> the verdict is stored; no judge. Models are not unloaded between runs: the
+server's own memory settings decide what stays loaded. The whole run holds the benchmark lock
+(`lock.py`): nothing else uses the models.
 
-A model that fails (the backend errors, the judge gives no rating, it cannot be unloaded) is
-stored as failed with the reason, and the run goes on with the next one. Stop cancels the task.
+A model that fails (the backend errors, the judge gives no rating) is stored as failed with the
+reason, and the run goes on with the next one. Stop cancels the task.
 """
 
 from __future__ import annotations
@@ -25,11 +25,11 @@ import httpx
 from pydantic import SecretStr
 
 from ..agent.models import worker_config
-from ..llm.modelinfo import read_loaded, read_model_info
 from . import decide
-from .facts import read_facts
+from .facts import sampling_facts
 from .hardware import SAMPLE_S, HardwareSampler, stats
-from .runner import JudgeFailed, judge_config, judge_dialogs, play_scenarios
+from .listing import list_models
+from .runner import JudgeFailed, judge_dialogs, play_scenarios
 from .scenarios import Scenario, load_scenarios
 from .score import (
     LEVELS,
@@ -44,7 +44,6 @@ from .score import (
 )
 from .scratch import scratch_settings
 from .store import BenchmarkStore, Pick
-from .unload import POLL_S, list_models, unload
 
 if TYPE_CHECKING:
     from ..context import AppContext
@@ -82,12 +81,9 @@ class _Played:
 
 
 class BenchmarkService:
-    def __init__(
-        self, app: AppContext, *, poll_s: float | None = None, sample_s: float | None = None
-    ):
+    def __init__(self, app: AppContext, *, sample_s: float | None = None):
         self.app = app
         self.store = BenchmarkStore(app.db)
-        self._poll_s = poll_s
         self._sample_s = sample_s
         self._task: asyncio.Task[None] | None = None
         self._closing = False
@@ -229,13 +225,8 @@ class BenchmarkService:
         try:
             run = await self.store.run(run_id)
             assert run is not None
-            async with self._client() as client:
-                for position, entry in enumerate(run["models"]):
-                    await self._model(client, run, entry, position + 1, len(run["models"]))
-                    if position + 1 < len(run["models"]) and self._judged(run, position):
-                        await self._unload_judge(client, run["models"][position]["id"])
-                if run["models"] and self._judged(run, len(run["models"]) - 1):
-                    await self._unload_judge(client, run["models"][-1]["id"])
+            for position, entry in enumerate(run["models"]):
+                await self._model(run, entry, position + 1, len(run["models"]))
         except asyncio.CancelledError:
             status = "interrupted" if self._closing else "stopped"
             error = "the app stopped during the run" if self._closing else "stopped by the owner"
@@ -249,12 +240,6 @@ class BenchmarkService:
             finally:
                 await app.benchmark_lock.release()
             app.events.publish("benchmark.run", {"run_id": run_id, "status": status})
-
-    @staticmethod
-    def _judged(run: dict[str, Any], position: int) -> bool:
-        """Did the model at `position` leave the judge loaded? Only a chat model has its dialogs
-        rated."""
-        return run["models"][position]["role"] == "chat"
 
     def _owner(self, base_url: str) -> Any:
         """The owner's settings with the key of the backend this model is on."""
@@ -274,33 +259,16 @@ class BenchmarkService:
             {"run_id": run_id, "model_id": entry["id"], "status": status, "phase": phase},
         )
 
-    async def _levels(self, run: dict[str, Any], entry: dict[str, Any], owner: Any) -> list[str]:
-        """The thinking levels this model is played at: the ones ticked, except for a model its
-        backend says does not think (Ollama lists the capabilities): `reasoning_effort` changes
-        nothing there, so it is played once, at the first level ticked, and the model says so."""
-        ticked: list[str] = list(run["levels"] or ["auto"])
-        if len(ticked) > 1:
-            cfg = scratch_settings(owner, entry["base_url"], entry["model"]).llm
-            info = await read_model_info(cfg, transport=self.app._llm_transport, force=True)
-            if info is not None and not info.thinks:
-                note = f"Does not think: played once, at {ticked[0]}."
-                await self.store.set_model(entry["id"], levels_note=note)
-                return ticked[:1]
-        return ticked
-
-    async def _model(
-        self, client: httpx.AsyncClient, run: dict[str, Any], entry: dict[str, Any], n: int, of: int
-    ) -> None:
+    async def _model(self, run: dict[str, Any], entry: dict[str, Any], n: int, of: int) -> None:
         app, store = self.app, self.store
         run_id, model_id = run["id"], entry["id"]
         base_url, model = entry["base_url"], entry["model"]
         owner = self._owner(base_url)
-        key = owner.llm.api_key.get_secret_value()
         decision = entry["role"] == "decision"
         scenarios = self.cases() if decision else self.scenarios()
         await store.set_model(model_id, started_at=time.time())
         try:
-            levels = await self._levels(run, entry, owner)
+            levels: list[str] = list(run["levels"] or ["auto"])
             attempts = int(run["attempts"] or 1)
             done, level, attempt = 0, levels[0], 1
 
@@ -314,12 +282,9 @@ class BenchmarkService:
                 text = f"model {n}/{of}: {where}{again}{kind} {done}/{total} ({scenario_id})"
                 await self._phase(run_id, entry, "running", text)
 
-            async def waiting(text: str) -> None:
-                await self._phase(run_id, entry, "running", f"model {n}/{of}: {text}")
-
             await self._phase(run_id, entry, "running", f"model {n}/{of}: starting")
-            cfg = scratch_settings(owner, base_url, model).llm
-            facts = await read_facts(cfg, transport=app._llm_transport)
+            cfg = scratch_settings(owner, base_url, model, entry.get("context_size")).llm
+            facts = sampling_facts(cfg)
             await store.set_model(model_id, facts=facts)
             played: list[_Played] = []
             for position, level in enumerate(levels, 1):
@@ -346,6 +311,7 @@ class BenchmarkService:
                                 owner=owner,
                                 base_url=base_url,
                                 model=model,
+                                context_size=entry.get("context_size"),
                                 transport=app._llm_transport,
                                 progress=playing,
                                 level=level,  # type: ignore[arg-type]
@@ -361,15 +327,11 @@ class BenchmarkService:
                         if invalid is not None:
                             here.invalid += invalid
                         await self._store_level(here, decision, model_id)
-                        if position == 1 and attempt == 1:
-                            await self._loaded(model_id, cfg, facts)
                 finally:
                     await sampler.stop()
                     await self._store_hardware(here.id, model_id, sampler, facts)
                 played.append(here)
 
-            await self._phase(run_id, entry, "running", f"model {n}/{of}: unloading {model}")
-            await unload(client, base_url, model, key, waiting=waiting, poll_s=self._poll())
             if not decision:
                 await self._phase(
                     run_id, entry, "judging", f"model {n}/{of}: judge rates the dialogs"
@@ -407,14 +369,6 @@ class BenchmarkService:
                 "benchmark.progress",
                 {"run_id": run_id, "model_id": model_id, "status": "done", "phase": ""},
             )
-
-    async def _loaded(self, model_id: int, cfg: Any, facts: dict[str, Any]) -> None:
-        """The model is loaded now: ask the backend which context it loaded it with."""
-        backend, context = await read_loaded(cfg, transport=self.app._llm_transport)
-        if context is not None:
-            facts["context_loaded"] = context
-            facts["backend"] = facts["backend"] or backend
-            await self.store.set_model(model_id, facts=facts)
 
     async def _store_hardware(
         self, level_id: int, model_id: int, sampler: HardwareSampler, facts: dict[str, Any]
@@ -460,26 +414,5 @@ class BenchmarkService:
             {"run_id": run_id, "model_id": entry["id"], "status": "failed", "phase": ""},
         )
 
-    async def _unload_judge(self, client: httpx.AsyncClient, model_id: int) -> None:
-        """The judge leaves the GPU before the next model (or the end). A failure is noted on
-        the model it followed; the run goes on."""
-        cfg = judge_config(self.app.settings)
-        try:
-            await unload(
-                client,
-                cfg.base_url,
-                cfg.model,
-                cfg.api_key.get_secret_value(),
-                poll_s=self._poll(),
-            )
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            log.warning("benchmark: could not unload the judge %s: %s", cfg.model, exc)
-            await self.store.set_model(model_id, error=f"could not unload the judge: {exc}")
-
     def _sample(self) -> float:
         return self._sample_s if self._sample_s is not None else SAMPLE_S
-
-    def _poll(self) -> float:
-        return self._poll_s if self._poll_s is not None else POLL_S

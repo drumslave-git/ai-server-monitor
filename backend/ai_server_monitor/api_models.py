@@ -62,6 +62,7 @@ class StatusResponse(BaseModel):
     uptime_s: float
     now: float
     llm_configured: bool
+    """The main model has an address, a model name and a context size."""
     main_model: str
     worker_model: str
     """The worker model's name (the main model's when no own worker model is set)."""
@@ -115,37 +116,6 @@ class SettingsResponse(BaseModel):
 
 class SettingsValues(BaseModel):
     values: Settings
-
-
-class ModelInfoResult(BaseModel):
-    """What the selected LLM model says about itself (Ollama only), for Settings → Main model."""
-
-    available: bool
-    """False when the endpoint is not Ollama, is unreachable, or no model is set."""
-    parameters: dict[str, float] = Field(default_factory=dict)
-    """The model's own sampling defaults, e.g. temperature, top_k, top_p."""
-    capabilities: list[str] = Field(default_factory=list)
-    """e.g. completion, vision, tools, thinking."""
-    context_length: int | None = None
-    """The model's maximum context, in tokens. Information only."""
-    backend: Literal["ollama", "llama-server"] | None = None
-    """What answered the question about the loaded model; null when it is neither (or is not
-    reachable)."""
-    served_model: str = ""
-    """The model name the requests are sent to: `<model>-asm` when the context size or draft
-    tokens are applied through an Ollama model variant, else the model's own name."""
-    loaded_context: int | None = None
-    """The context, in tokens, the backend has loaded right now (Ollama `/api/ps`, llama-server
-    `/props`); null when the model is not loaded or the backend does not say."""
-    variant: bool = False
-    """Whether a model variant is in use (context size or draft tokens on Ollama)."""
-    context_window: int
-    """The context window, in tokens, that runs are sized from: compaction, the longest tool
-    result, the source data of an explain turn. See `context_source`."""
-    context_source: Literal["typed", "loaded", "assumed"]
-    """Where `context_window` comes from: `typed` (the Context size of the model), `loaded` (what
-    the backend reports it has loaded) or `assumed` (nothing is known: the 200,000 tokens the
-    compaction assumes)."""
 
 
 class ConnectionTestResult(BaseModel):

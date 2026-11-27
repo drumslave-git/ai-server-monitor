@@ -23,6 +23,7 @@ from ai_server_monitor.mcp_client import (
     kind_of,
 )
 
+from .conftest import CTX
 from .mcp_fake import LONG_DESCRIPTION, SECRET_IN_RESULT, FakeMcp, free_port
 
 TRANSPORTS = ["streamable_http", "sse"]
@@ -93,6 +94,7 @@ async def run(servers: McpServers, script: Script, **cfg: Any) -> list[dict[str,
     mcp = servers.run("test", **cfg.pop("run", {}))
     config = AgentConfig(
         model=script.model,
+        context_window=CTX,
         instructions="test",
         toolsets=mcp.toolsets,
         notes=lambda: "\n".join(mcp.unavailable()),

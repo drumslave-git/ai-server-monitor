@@ -16,7 +16,7 @@ from ai_server_monitor.config import Bootstrap, LLMSettings, Settings, settings_
 from ai_server_monitor.main import create_app
 from ai_server_monitor.settings_store import upgrade_stored
 
-from .conftest import LLM_URL, sse
+from .conftest import CTX, LLM_URL, sse
 from .test_chat import FakeLLM, ask, call, make_app, say, streamed
 from .test_chat_title import QUESTION
 
@@ -71,7 +71,8 @@ def test_settings_test_sends_the_saved_settings(bootstrap: Bootstrap, shell: lis
     )
     with TestClient(create_app(bootstrap)) as client:
         result = client.post(
-            "/api/settings/test-llm", json={"base_url": LLM_URL, "model": "thinker"}
+            "/api/settings/test-llm",
+            json={"base_url": LLM_URL, "context_size": CTX, "model": "thinker"},
         ).json()
     assert result["ok"] is True
     sent = json.loads(route.calls.last.request.content)
@@ -96,7 +97,8 @@ def test_settings_test_reports_a_model_that_only_thought(bootstrap: Bootstrap) -
     )
     with TestClient(create_app(bootstrap)) as client:
         result = client.post(
-            "/api/settings/test-llm", json={"base_url": LLM_URL, "model": "thinker"}
+            "/api/settings/test-llm",
+            json={"base_url": LLM_URL, "context_size": CTX, "model": "thinker"},
         ).json()
     assert result["ok"] is False and result["error"]
 
@@ -123,6 +125,7 @@ def test_chat_says_so_when_the_model_spent_its_whole_limit_thinking(bootstrap: B
         {
             "llm": {
                 "base_url": LLM_URL,
+                "context_size": CTX,
                 "model": "m",
                 "max_retries": 0,
                 "max_output_tokens": 2000,

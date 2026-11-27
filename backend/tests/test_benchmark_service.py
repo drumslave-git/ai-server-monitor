@@ -1,6 +1,6 @@
-"""A benchmark run end to end: the picked models one after another, each unloaded before the
-next, the judge's ratings, the verdicts, Stop, failures and the page's API. The backends are
-mocked HTTP; no real model runs."""
+"""A benchmark run end to end: the picked models one after another, the judge's ratings, the
+verdicts, Stop, failures and the page's API. The backends are mocked HTTP, `/v1` only; no real
+model runs."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from ai_server_monitor.benchmarks.service import BUSY, NO_JUDGE
 from ai_server_monitor.config import Bootstrap, Settings
 from ai_server_monitor.main import create_app
 
+from .conftest import CTX
 from .test_benchmark_runner import _scenarios
 from .test_chat import FakeLLM, call, say
 
@@ -29,7 +30,7 @@ RATING = {"reason": "short and right", "pass": True, "score": 0.5}
 def _settings(**bench: Any) -> Settings:
     return Settings.model_validate(
         {
-            "llm": {"base_url": BASE, "model": "main-m", "max_retries": 0},
+            "llm": {"base_url": BASE, "model": "main-m", "context_size": CTX, "max_retries": 0},
             "benchmark": {"judge_model": "judge", **bench},
         }
     )
@@ -42,15 +43,15 @@ def _answers(*, tool: bool = True) -> FakeLLM:
 
 
 class Backends:
-    """One mocked host: a model per FakeLLM, Ollama's unload calls, and a record of the order."""
+    """One mocked host: a model per FakeLLM behind `/v1`, and a record of the order the models
+    were used in. Anything outside `/v1` is a native call the app must not make: it is recorded
+    in `native` and answered 404."""
 
     def __init__(self, **models: FakeLLM):
         self.models = models
         self.log: list[str] = []
-        self.loaded: set[str] = set()
+        self.native: list[str] = []
         self.hold: Callable[[str], Awaitable[None]] | None = None
-        self.capabilities: dict[str, list[str]] = {}
-        """Models Ollama's /api/show knows, with their capabilities; the others are not Ollama's."""
 
     def note(self, entry: str) -> None:
         if not self.log or self.log[-1] != entry:
@@ -58,24 +59,14 @@ class Backends:
 
     async def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
+        if not path.startswith("/v1/"):
+            self.native.append(path)
+            return httpx.Response(404, json={})
         if path == "/v1/models":
             return httpx.Response(200, json={"data": [{"id": "b"}, {"id": "a"}]})
-        if path == "/api/generate":
-            model = json.loads(request.content)["model"]
-            self.note(f"unload {model}")
-            self.loaded.discard(model)
-            return httpx.Response(200, json={"done": True})
-        if path == "/api/show":
-            caps = self.capabilities.get(json.loads(request.content)["model"])
-            if caps is None:
-                return httpx.Response(404, json={})
-            return httpx.Response(200, json={"capabilities": caps, "parameters": ""})
-        if path == "/api/ps":
-            return httpx.Response(200, json={"models": [{"name": m} for m in self.loaded]})
         if path == "/v1/chat/completions":
             model = json.loads(request.content)["model"]
             self.note(f"use {model}")
-            self.loaded.add(model)
             if self.hold:
                 await self.hold(model)
             return self.models[model].handler(request)
@@ -110,7 +101,7 @@ def _finished(client: TestClient, run_id: int) -> dict[str, Any]:
 
 def _pick(*models: str, levels: tuple[str, ...] = ("auto",), attempts: int = 1) -> dict[str, Any]:
     return {
-        "models": [{"base_url": BASE, "model": m} for m in models],
+        "models": [{"base_url": BASE, "model": m, "context_size": CTX} for m in models],
         "levels": list(levels),
         "attempts": attempts,
     }
@@ -120,7 +111,9 @@ def _app(client: TestClient) -> Any:
     return client.app.state  # type: ignore[attr-defined]
 
 
-def test_a_run_plays_each_model_then_unloads_it_then_judges(bootstrap: Bootstrap) -> None:
+def test_a_run_plays_each_model_then_judges_and_asks_the_server_nothing_native(
+    bootstrap: Bootstrap,
+) -> None:
     backends = Backends(
         **{
             "bench-a": _answers(),
@@ -146,17 +139,9 @@ def test_a_run_plays_each_model_then_unloads_it_then_judges(bootstrap: Bootstrap
         assert run["status"] == "done" and run["finished_at"]
         a, b = run["models"]
         assert (a["status"], b["status"]) == ("done", "done")
-        # each test model is unloaded before the judge speaks, the judge before the next model
-        assert backends.log == [
-            "use bench-a",
-            "unload bench-a",
-            "use judge",
-            "unload judge",
-            "use bench-b",
-            "unload bench-b",
-            "use judge",
-            "unload judge",
-        ]
+        # each test model plays, then the judge speaks, then the next model: nothing is unloaded
+        assert backends.log == ["use bench-a", "use judge", "use bench-b", "use judge"]
+        assert backends.native == []  # only /v1 was ever asked
         # 'up' scored 2/3 of its checks, the dialog 1 check + the judge's 0.5
         assert run["levels"] == ["auto"]
         [level] = a["levels"]
@@ -248,8 +233,7 @@ def test_a_backend_that_errors_fails_that_model_only(bootstrap: Bootstrap) -> No
     backends = Backends(**{"bench-b": _answers(), "judge": FakeLLM(call("final_result", RATING))})
     with _client(bootstrap, backends) as client:
         _app(client).benchmarks._scenarios = _scenarios()
-        # bench-a is not served at all: the scenarios fail, the unload of the missing model
-        # succeeds on Ollama, so it is the scores that say so
+        # "gone" is not served at all: the scenarios fail, so it is the scores that say so
         run = client.post("/api/benchmarks/runs", json=_pick("bench-b", "gone")).json()
         run = _finished(client, run["id"])
         assert run["status"] == "done"
@@ -266,7 +250,7 @@ def test_a_run_that_cannot_start_says_why(bootstrap: Bootstrap) -> None:
         _app(client).benchmarks._scenarios = _scenarios()
         assert client.post("/api/benchmarks/runs", json=_pick()).status_code == 409
         other = {
-            "models": [{"base_url": "http://elsewhere.test/v1", "model": "x"}],
+            "models": [{"base_url": "http://elsewhere.test/v1", "model": "x", "context_size": CTX}],
             "levels": ["auto"],
         }
         assert client.post("/api/benchmarks/runs", json=other).status_code == 409
@@ -282,7 +266,9 @@ def test_a_run_a_stop_left_behind_is_marked_interrupted(bootstrap: Bootstrap) ->
     with _client(bootstrap, backends) as client:
         store = _app(client).benchmarks.store
         run_id = client.portal.call(  # type: ignore[union-attr]
-            lambda: store.create_run([(BASE, "m")], judge="j", pass_score=80, levels=["auto"])
+            lambda: store.create_run(
+                [(BASE, "m", "chat", CTX)], judge="j", pass_score=80, levels=["auto"]
+            )
         )
     with _client(bootstrap, backends) as client:
         run = client.get(f"/api/benchmarks/runs/{run_id}").json()
@@ -328,3 +314,51 @@ def test_a_backend_that_cannot_be_asked_is_listed_with_the_reason(bootstrap: Boo
 def test_unknown_runs_and_models_are_404(bootstrap: Bootstrap, path: str) -> None:
     with _client(bootstrap, Backends()) as client:
         assert client.get(path).status_code == 404
+
+
+def test_a_chat_pick_needs_its_context_size_and_a_decision_pick_does_not(
+    bootstrap: Bootstrap,
+) -> None:
+    backends = Backends(**{"bench-a": _answers(), "judge": FakeLLM(call("final_result", RATING))})
+    with _client(bootstrap, backends) as client:
+        _app(client).benchmarks._scenarios = _scenarios()
+        for pick in (
+            {"base_url": BASE, "model": "bench-a"},
+            {"base_url": BASE, "model": "bench-a", "role": "chat", "context_size": None},
+            {"base_url": BASE, "model": "bench-a", "context_size": 0},
+        ):
+            refused = client.post(
+                "/api/benchmarks/runs", json={"models": [pick], "levels": ["auto"]}
+            )
+            assert refused.status_code == 422, pick
+        assert client.get("/api/benchmarks/runs").json() == {"items": []}
+        decision = {"base_url": BASE, "model": "bench-a", "role": "decision"}
+        accepted = client.post(
+            "/api/benchmarks/runs", json={"models": [decision], "levels": ["auto"]}
+        )
+        assert accepted.status_code == 202, accepted.text
+        _finished(client, accepted.json()["id"])
+
+
+def test_the_typed_size_of_a_pick_is_stored_shown_and_played_with(bootstrap: Bootstrap) -> None:
+    backends = Backends(
+        **{
+            "bench-a": _answers(),
+            "bench-b": _answers(),
+            "judge": FakeLLM(call("final_result", RATING), call("final_result", RATING)),
+        }
+    )
+    with _client(bootstrap, backends) as client:
+        _app(client).benchmarks._scenarios = _scenarios()
+        picks = [
+            {"base_url": BASE, "model": "bench-a", "context_size": 12288},
+            {"base_url": BASE, "model": "bench-b", "context_size": 4096},
+        ]
+        run = client.post(
+            "/api/benchmarks/runs", json={"models": picks, "levels": ["auto"], "attempts": 1}
+        )
+        run = _finished(client, run.json()["id"])
+        a, b = run["models"]
+        assert (a["status"], b["status"]) == ("done", "done")
+        assert (a["context_size"], b["context_size"]) == (12288, 4096)
+        assert backends.native == []

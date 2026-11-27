@@ -507,10 +507,18 @@ class JobStore:
         )
         return [run_dict(r) for r in rows]
 
-    async def runs(self, slug: str, limit: int = 20) -> list[dict[str, Any]]:
+    async def runs(
+        self,
+        slug: str,
+        limit: int = 20,
+        status: str | None = None,
+        trigger: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """The job's runs, newest first; only those with `status` / `trigger` when given."""
         rows = await self.db.fetchall(
-            "SELECT * FROM job_runs WHERE job_slug = ? ORDER BY started DESC, id DESC LIMIT ?",
-            (slug, limit),
+            "SELECT * FROM job_runs WHERE job_slug = ? AND (? IS NULL OR status = ?) "
+            "AND (? IS NULL OR trigger = ?) ORDER BY started DESC, id DESC LIMIT ?",
+            (slug, status, status, trigger, trigger, limit),
         )
         return [run_dict(r) for r in rows]
 

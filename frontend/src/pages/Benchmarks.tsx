@@ -233,11 +233,14 @@ function NewRun({ setup }: { setup: Setup }) {
   const noJudge = setup.judge_model === "";
   const running = setup.running_run_id !== null;
   const needsJudge = noJudge && picked.some((p) => p.role === "chat");
+  const sizeOk = (p: Pick) => p.role !== "chat" || (p.context_size ?? 0) >= 1;
+  const sizesOk = picked.every(sizeOk);
   const attemptsOk = /^\d+$/.test(attempts) && Number(attempts) >= 1 && Number(attempts) <= setup.max_attempts;
 
   const same = (a: Pick, b: Pick) => a.base_url === b.base_url && a.model === b.model;
   const has = (p: Pick) => picked.some((x) => same(x, p));
   const toggle = (p: Pick, on: boolean) => setPicked(on ? [...picked, p] : picked.filter((x) => !same(x, p)));
+  const size = (p: Pick, value: string) => setPicked(picked.map((x) => (same(x, p) ? { ...x, context_size: /^\d+$/.test(value) ? Number(value) : null } : x)));
   const play = (p: Pick, role: Played) => setPicked(picked.map((x) => (same(x, p) ? { ...x, role } : x)));
   // the ticked levels stay in the order the page lists them, whatever order they were ticked in
   const tick = (level: Level, on: boolean) => setLevels(setup.levels.filter((l) => (l === level ? on : levels.includes(l))));
@@ -265,7 +268,7 @@ function NewRun({ setup }: { setup: Setup }) {
       }}
       foot={
         <SaveBar>
-          <Button variant="primary" icon="run" type="submit" disabled={busy || needsJudge || running || picked.length === 0 || levels.length === 0 || !attemptsOk}>
+          <Button variant="primary" icon="run" type="submit" disabled={busy || needsJudge || running || picked.length === 0 || !sizesOk || levels.length === 0 || !attemptsOk}>
             start run
           </Button>
           {picked.length > 0 && <Meta>{picked.length === 1 ? "1 model" : `${picked.length} models`}</Meta>}
@@ -310,6 +313,22 @@ function NewRun({ setup }: { setup: Setup }) {
                     {`${i + 1} · ${p.model}`}
                   </Chip>
                   <Segmented label={`how ${p.model} is played`} options={PLAYED} value={p.role} onChange={(role) => play(p, role)} />
+                  {p.role === "chat" && (
+                    <>
+                      <Input
+                        type="number"
+                        min={1}
+                        step={1}
+                        aria-label={`context size of ${p.model}`}
+                        placeholder="tokens"
+                        value={p.context_size ?? ""}
+                        onChange={(e) => size(p, e.target.value)}
+                        invalid={!sizeOk(p)}
+                        width="120px"
+                      />
+                      {!sizeOk(p) && <ErrorText>Required</ErrorText>}
+                    </>
+                  )}
                 </Actions>
               ))}
             </Stack>
@@ -320,8 +339,8 @@ function NewRun({ setup }: { setup: Setup }) {
             <Checkbox key={l} label={l} checked={levels.includes(l)} onChange={(on) => tick(l, on)} />
           ))}
           <Meta block>
-            Every scenario is played at each level ticked, the model stays loaded for all of them. auto sends no reasoning effort; the others send it as
-            that. A model that does not think is played once, at the first level ticked. Each level gets its own scores, speed and verdict.
+            Every scenario is played at each level ticked, the model is not unloaded between them. auto sends no reasoning effort; the others send it as
+            that. Each level gets its own scores, speed and verdict.
           </Meta>
         </Field>
         <Field
@@ -644,22 +663,21 @@ function HardwareTable({ models }: { models: ModelRun[] }) {
   );
 }
 
-/** What is known of the model and how it was run: the server and its version, the quantization, the context and the sampling
- *  values with where each comes from. A run from before this was recorded says so. */
-function factItems(facts: ModelFacts | null | undefined): [string, string][] {
-  if (!facts) return [["model info", "not recorded for this run"]];
+/** What is known of the model and how it was run: the context size typed for the run and the sampling values with where
+ *  each comes from. A run from before 0.16.0 also shows what the server was asked then, when it was recorded. */
+function factItems(contextSize: number | null | undefined, facts: ModelFacts | null | undefined): [string, string][] {
+  const rows: [string, string][] = [];
+  if (contextSize) rows.push(["context size", `${count(contextSize)} tokens`]);
+  if (!facts) return rows.length > 0 ? rows : [["model info", "not recorded for this run"]];
   const server = [facts.backend === "ollama" ? "Ollama" : facts.backend === "llama-server" ? "llama-server" : null, facts.version].filter(Boolean).join(" ");
   const context = [facts.context_max ? `${count(facts.context_max)} tokens at most` : null, facts.context_loaded ? `${count(facts.context_loaded)} loaded` : null].filter(Boolean).join(" · ");
-  return [
-    ["server software", server || "—"],
-    ["quantization", facts.quantization ?? "—"],
-    ["parameters", facts.parameter_size ?? "—"],
-    ["context", context || "—"],
-    ["temperature", facts.sampling.temperature?.text ?? "—"],
-    ["top P", facts.sampling.top_p?.text ?? "—"],
-    ["top K", facts.sampling.top_k?.text ?? "—"],
-    ...(facts.gpus.length > 0 ? ([["GPUs", facts.gpus.join(", ")]] as [string, string][]) : []),
-  ];
+  if (server) rows.push(["server software", server]);
+  if (facts.quantization) rows.push(["quantization", facts.quantization]);
+  if (facts.parameter_size) rows.push(["parameters", facts.parameter_size]);
+  if (context) rows.push(["context at the time", context]);
+  rows.push(["temperature", facts.sampling.temperature?.text ?? "—"], ["top P", facts.sampling.top_p?.text ?? "—"], ["top K", facts.sampling.top_k?.text ?? "—"]);
+  if (facts.gpus.length > 0) rows.push(["GPUs", facts.gpus.join(", ")]);
+  return rows;
 }
 
 // ---- one model -------------------------------------------------------------------------------------------------------------
@@ -696,7 +714,7 @@ function ModelView({ run, modelId, setup }: { run: RunT; modelId: number; setup:
             ["played as", playedLabel(m.role)],
             ["status", <ModelStatus key="s" model={m} />],
             ["thinking levels", m.levels.length === 0 ? "—" : m.levels.map((l) => levelLabel(l.level)).join(", ")],
-            ...factItems(m.facts),
+            ...factItems(m.context_size, m.facts),
           ]}
         />
         {m.levels_note && <Meta block>{m.levels_note}</Meta>}
