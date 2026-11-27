@@ -86,7 +86,7 @@ describe("ApprovalsPage: audit log", () => {
     await waitFor(() => expect(logRows().length).toBeGreaterThan(0));
     const notify = logRows()[0];
     expect(notify).toHaveTextContent("scheduler");
-    expect(within(notify).queryByRole("link")).not.toBeInTheDocument();
+    expect(within(notify).queryByRole("link", { name: /scheduler|approval #/ })).not.toBeInTheDocument();
   });
 
   it("says in the detail why an action did not happen or what it did", async () => {

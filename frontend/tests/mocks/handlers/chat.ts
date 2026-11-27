@@ -2,7 +2,11 @@ import { http, HttpResponse, type RequestHandler } from "msw";
 import { answerEvents, capabilitiesYes, explainEvents, pictureSvg, runEvents, sessionDocs, sessionList, sseResponse } from "../fixtures/chat";
 
 export const chatHandlers: RequestHandler[] = [
-  http.get("/api/chat/sessions", () => HttpResponse.json(sessionList)),
+  // `channel` filters the list on the server (web or telegram), as the backend does
+  http.get("/api/chat/sessions", ({ request }) => {
+    const channel = new URL(request.url).searchParams.get("channel");
+    return HttpResponse.json(channel ? { ...sessionList, items: sessionList.items.filter((s) => s.channel === channel) } : sessionList);
+  }),
   http.get("/api/chat/sessions/:id", ({ params }) => {
     const doc = sessionDocs[String(params.id)];
     return doc ? HttpResponse.json(doc) : HttpResponse.json({ detail: "no such conversation" }, { status: 404 });

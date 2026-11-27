@@ -83,7 +83,7 @@ describe("app log: rows", () => {
     await loaded();
     const row = within(screen.getByText("slow").closest("tr")!);
     expect(row.getByText("WARN")).toBeInTheDocument();
-    expect(row.getByText("mcp.client")).toHaveAttribute("title", "ai_server_monitor.mcp.client");
+    expect(row.getByText("mcp.client").closest(".fd-meta")).toHaveAttribute("title", "ai_server_monitor.mcp.client");
     expect(row.getByText(new Date(ts * 1000).toLocaleTimeString(undefined, { hour12: false }))).toBeInTheDocument();
   });
 
@@ -91,7 +91,7 @@ describe("app log: rows", () => {
     server.use(http.get("/api/logs/app", () => HttpResponse.json(appLog([at(0, { seq: 1, logger: "uvicorn.error", message: "up" })]))));
     render(<AppLogView />);
     await loaded();
-    expect(screen.getByText("uvicorn.error", { selector: "td span" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "uvicorn.error" })).toHaveAttribute("href", "#/logs/app?logger=uvicorn.error");
   });
 
   it("says nothing matches when there are no records", async () => {

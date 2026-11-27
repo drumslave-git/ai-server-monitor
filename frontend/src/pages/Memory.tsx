@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { api, type Schemas } from "../api";
 import { ChatRef, RunRef } from "../components/EntityRefs";
+import { useSearchBox, useUrlFilters, withQuery } from "../route";
 import { ago } from "../fmt";
 import { errorText } from "../jobs";
 import {
@@ -53,8 +54,10 @@ export function MemoryPage({ params }: { params: string[] }) {
   useStream(["memory"], notes.reload);
   const now = useNow(30_000);
   const onePane = useMatchMedia(ONE_PANE);
-  const [query, setQuery] = useState("");
-  const [area, setArea] = useState("all");
+  // the list's filters are in the address (`#/memory?area=chat`, also with a note open: `#/memory/4?area=chat`)
+  const [filter, setFilter] = useUrlFilters(["q", "area"] as const);
+  const [query, setQuery] = useSearchBox(filter.q, (text) => setFilter({ q: text }));
+  const area = filter.area || "all";
 
   const items = notes.data?.items;
   const shown = useMemo(() => {
@@ -90,7 +93,7 @@ export function MemoryPage({ params }: { params: string[] }) {
       }
     >
       <Field label="area" flex="1 1 150px">
-        <Select value={area} onChange={(e) => setArea(e.target.value)} aria-label="Area">
+        <Select value={area} onChange={(e) => setFilter({ area: e.target.value === "all" ? "" : e.target.value })} aria-label="Area">
           <option value="all">all areas</option>
           <option value="none">no area</option>
           {domains.map((d) => (
@@ -125,7 +128,7 @@ export function MemoryPage({ params }: { params: string[] }) {
                   {shown.map((n) => (
                     <ListItem
                       key={n.id}
-                      href={noteHref(n.id)}
+                      href={withQuery(noteHref(n.id), { q: filter.q, area: filter.area })}
                       selected={n.id === id}
                       title={n.title}
                       meta={[n.domains.join(", ") || "no area", ago(n.updated, now)].join(" · ")}
@@ -191,7 +194,7 @@ function NoteView({ note, now, onDeleted }: { note: Note; now: number; onDeleted
         {error && <ErrorText>{error}</ErrorText>}
         <KeyValue
           items={[
-            ["area", note.domains.length ? note.domains.map((d) => <Tag key={d}>{d}</Tag>) : "none"],
+            ["area", note.domains.length ? note.domains.map((d) => <Tag key={d} href={withQuery(noteHref(note.id), { area: d })}>{d}</Tag>) : "none"],
             ["written in", <Writer key="w" note={note} />],
             ["created", ago(note.created, now)],
             ...(note.author === "owner" ? ([["edited by", "you: the model can read this note but not change it"]] as [string, string][]) : []),

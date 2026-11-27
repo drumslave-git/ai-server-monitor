@@ -7,6 +7,7 @@ import { server } from "./mocks/server";
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => {
   cleanup();
+  window.history.replaceState(null, "", "/"); // the address is state now (filters): each test starts on the start page
   server.resetHandlers();
 });
 afterAll(() => server.close());

@@ -34,8 +34,22 @@ export function LogsHead({ tab, link, tools }: { tab: "llm" | "app"; link?: Call
 }
 
 /** The state of one LLM call: OK, failed or cancelled. */
-export function CallStatus({ status }: { status: string }) {
-  if (status === "ok") return <Status tone="ok">OK</Status>;
-  if (status === "cancelled") return <Status tone="off">cancelled</Status>;
-  return <Status tone="crit">failed</Status>;
+export function CallStatus({ status, href }: { status: string; href?: string }) {
+  if (status === "ok")
+    return (
+      <Status tone="ok" href={href}>
+        OK
+      </Status>
+    );
+  if (status === "cancelled")
+    return (
+      <Status tone="off" href={href}>
+        cancelled
+      </Status>
+    );
+  return (
+    <Status tone="crit" href={href}>
+      failed
+    </Status>
+  );
 }

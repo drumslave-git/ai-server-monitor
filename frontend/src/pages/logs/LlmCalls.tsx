@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api";
-import { OwnerRef } from "../../components/EntityRefs";
-import { Actions, Button, Empty, ErrorText, Field, Input, Legend, Meta, Meter, Notice, Pane, Panel, Panes, Row, Select, Stack, Status, Table, Td, Text, TitleLink, Toolbar } from "../../kit";
+import { ActiveFilters, type ActiveFilter } from "../../components/ActiveFilters";
+import { OwnerRef, callHref, llmCallsHref } from "../../components/EntityRefs";
+import { Actions, Button, Empty, ErrorText, Field, Input, Legend, Link, Meta, Meter, Notice, Pane, Panel, Panes, Row, Select, Stack, Status, Table, Td, Text, TitleLink, Toolbar } from "../../kit";
 import { useStream } from "../../live";
+import { useUrlFilters } from "../../route";
 import { ms, purposeLabel, stampParts, tokens } from "./format";
 import { CallStatus, LogsHead, type CallsLink } from "./parts";
 import type { LlmCallList, LlmCallSummary, TraceStats } from "./types";
@@ -18,35 +20,50 @@ const RANGES: { key: string; label: string; seconds: number | null }[] = [
 const TOKEN_CELLS = 12;
 const TIME_CELLS = 16;
 
-export function LlmCallsList({ link }: { link: CallsLink | null }) {
-  const [purpose, setPurpose] = useState("");
-  const [status, setStatus] = useState("");
-  const [range, setRange] = useState("all");
-  const [text, setText] = useState("");
-  const [q, setQ] = useState("");
-  const [offset, setOffset] = useState(0);
+/** The filters of the list, in the address (`#/logs/llm?status=error&model=x`). `since` and `until` (seconds) are one day,
+ *  from a day link; `link_kind` and `link_id` are the chat or job the calls belong to. */
+const FILTER_KEYS = ["purpose", "status", "range", "q", "model", "link_kind", "link_id", "since", "until"] as const;
+
+export function LlmCallsList({ link: pathLink }: { link: CallsLink | null }) {
+  const [filters, setFilters] = useUrlFilters(FILTER_KEYS);
+  const { purpose, status, model, since, until, q } = filters;
+  const range = filters.range || "all";
+  const link: CallsLink | null = pathLink ?? (filters.link_kind && filters.link_id ? { kind: filters.link_kind, id: filters.link_id } : null);
+  const [text, setText] = useState(q);
+  // the page the list is on: the first again whenever a filter changes (a click on a link included)
+  const sig = [purpose, status, range, q, model, since, until, link?.kind, link?.id, link?.turn].join("|");
+  const [paging, setPaging] = useState({ sig, offset: 0 });
+  const offset = paging.sig === sig ? paging.offset : 0;
+  const setOffset = (o: number) => setPaging({ sig, offset: o });
   const [data, setData] = useState<LlmCallList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<TraceStats | null>(null);
   const [tick, setTick] = useState(0);
 
+  // the search box follows the address (Back, a link), and the address follows the box after a pause
+  useEffect(() => setText(q), [q]);
   useEffect(() => {
     const t = setTimeout(() => {
       // a search that stays the same (also the empty one at the start) leaves the page where it is
       if (text.trim() === q) return;
-      setQ(text.trim());
-      setOffset(0);
+      setFilters({ q: text.trim() });
     }, 350);
     return () => clearTimeout(t);
-  }, [text, q]);
+  }, [text, q, setFilters]);
 
   useEffect(() => {
     let alive = true;
     const params = new URLSearchParams({ limit: String(PAGE), offset: String(offset) });
     if (purpose) params.set("purpose", purpose);
     if (status) params.set("status", status);
-    const seconds = RANGES.find((r) => r.key === range)?.seconds;
-    if (seconds) params.set("since", String(Date.now() / 1000 - seconds));
+    if (model) params.set("model", model);
+    if (since) {
+      params.set("since", since);
+      if (until) params.set("until", until);
+    } else {
+      const seconds = RANGES.find((r) => r.key === range)?.seconds;
+      if (seconds) params.set("since", String(Date.now() / 1000 - seconds));
+    }
     if (q) params.set("q", q);
     if (link) {
       params.set("link_kind", link.kind);
@@ -59,7 +76,7 @@ export function LlmCallsList({ link }: { link: CallsLink | null }) {
         setData(d);
         setError(null);
         // One call, or a chat turn: open it (a turn's detail page carries the whole timeline).
-        if (link && d.items.length > 0 && (d.items.length === 1 || link.turn)) {
+        if (pathLink && d.items.length > 0 && (d.items.length === 1 || pathLink.turn)) {
           location.replace(`#/logs/llm/${d.items[d.items.length - 1].id}`);
         }
       },
@@ -69,7 +86,7 @@ export function LlmCallsList({ link }: { link: CallsLink | null }) {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [purpose, status, range, q, offset, tick, link?.kind, link?.id, link?.turn]);
+  }, [purpose, status, range, q, model, since, until, offset, tick, link?.kind, link?.id, link?.turn]);
 
   useEffect(() => {
     api.get<TraceStats>("/api/logs/llm/stats").then(setStats, () => undefined);
@@ -83,7 +100,8 @@ export function LlmCallsList({ link }: { link: CallsLink | null }) {
   useStream(["llm"], () => offset === 0 && reload());
 
   const items = data?.items ?? [];
-  const filtered = Boolean(purpose || status || q || range !== "all" || link);
+  const filtered = Boolean(purpose || status || q || model || since || range !== "all" || link);
+  const dayLabel = since ? new Date(Number(since) * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
   // The meters of every row share one maximum, so the rows of a page compare.
   const maxTokens = Math.max(0, ...items.map((c) => c.prompt_tokens ?? 0));
   const maxMs = Math.max(0, ...items.map((c) => c.total_ms ?? 0));
@@ -98,7 +116,7 @@ export function LlmCallsList({ link }: { link: CallsLink | null }) {
           <Input type="search" placeholder="Search prompts and answers" value={text} onChange={(e) => setText(e.target.value)} aria-label="Search in messages" />
         </Field>
         <Field label="purpose" flex="1 1 180px">
-          <Select value={purpose} onChange={(e) => { setPurpose(e.target.value); setOffset(0); }} aria-label="Purpose">
+          <Select value={purpose} onChange={(e) => setFilters({ purpose: e.target.value })} aria-label="Purpose">
             <option value="">all purposes</option>
             {(stats?.purposes ?? []).map((p) => (
               <option key={p.purpose} value={p.purpose}>{purposeLabel(p.purpose)} ({p.count})</option>
@@ -106,7 +124,7 @@ export function LlmCallsList({ link }: { link: CallsLink | null }) {
           </Select>
         </Field>
         <Field label="status" flex="1 1 150px">
-          <Select value={status} onChange={(e) => { setStatus(e.target.value); setOffset(0); }} aria-label="Status">
+          <Select value={status} onChange={(e) => setFilters({ status: e.target.value })} aria-label="Status">
             <option value="">any status</option>
             <option value="ok">OK</option>
             <option value="error">failed</option>
@@ -114,10 +132,16 @@ export function LlmCallsList({ link }: { link: CallsLink | null }) {
           </Select>
         </Field>
         <Field label="range" flex="1 1 180px">
-          <Select value={range} onChange={(e) => { setRange(e.target.value); setOffset(0); }} aria-label="Time range">
+          <Select
+            value={since ? "day" : range}
+            onChange={(e) => setFilters({ range: e.target.value === "all" ? "" : e.target.value, since: "", until: "" })}
+            aria-label="Time range"
+          >
+            {since && <option value="day">{dayLabel}</option>}
             {RANGES.map((r) => (<option key={r.key} value={r.key}>{r.label}</option>))}
           </Select>
         </Field>
+        <ActiveFilters items={[model && { label: "model", value: model, onClear: () => setFilters({ model: "" }) }].filter((x): x is ActiveFilter => Boolean(x))} />
       </Toolbar>
         }
       />
@@ -182,22 +206,42 @@ export function LlmCallsList({ link }: { link: CallsLink | null }) {
 function CallRow({ call: c, maxTokens, maxMs }: { call: LlmCallSummary; maxTokens: number; maxMs: number }) {
   const preview = c.status !== "ok" && c.error ? c.error : c.response_preview || c.request_preview || "";
   const when = stampParts(c.ts);
+  // the whole local day of the call, for the link on its date
+  const dayStart = new Date(c.ts * 1000);
+  dayStart.setHours(0, 0, 0, 0);
+  const dayEnd = new Date(dayStart);
+  dayEnd.setDate(dayEnd.getDate() + 1);
+  const day = { start: dayStart.getTime() / 1000, end: dayEnd.getTime() / 1000 };
   return (
     <tr>
       <Td nowrap>
         <Stack gap={1}>
-          <Meta>{when.day}</Meta>
+          <Meta>
+            <Link href={llmCallsHref({ since: day.start, until: day.end })}>{when.day}</Link>
+          </Meta>
           <Meta>{when.time}</Meta>
         </Stack>
       </Td>
       <Td>
         <Stack>
           <Text kind="label">
-            {purposeLabel(c.purpose).toLowerCase()}
-            {c.attempt > 1 && ` · retry ${c.attempt}`}
-            {c.tool_calls_count > 0 && ` · ${c.tool_calls_count} tool call${c.tool_calls_count === 1 ? "" : "s"}`}
+            <Link href={llmCallsHref({ purpose: c.purpose })}>{purposeLabel(c.purpose).toLowerCase()}</Link>
+            {c.attempt > 1 && (
+              <>
+                {" · "}
+                {c.link_kind && c.link_id ? <Link href={llmCallsHref({ link_kind: c.link_kind, link_id: c.link_id })}>retry {c.attempt}</Link> : `retry ${c.attempt}`}
+              </>
+            )}
+            {c.tool_calls_count > 0 && (
+              <>
+                {" · "}
+                <Link href={callHref(c.id)}>
+                  {c.tool_calls_count} tool call{c.tool_calls_count === 1 ? "" : "s"}
+                </Link>
+              </>
+            )}
           </Text>
-          <Meta>{c.model ?? "—"}</Meta>
+          <Meta>{c.model ? <Link href={llmCallsHref({ model: c.model })}>{c.model}</Link> : "—"}</Meta>
         </Stack>
       </Td>
       <Td fill tone={c.status === "error" ? "crit" : undefined}>
@@ -214,7 +258,7 @@ function CallRow({ call: c, maxTokens, maxMs }: { call: LlmCallSummary; maxToken
         </Stack>
       </Td>
       <Td>
-        <CallStatus status={c.status} />
+        <CallStatus status={c.status} href={llmCallsHref({ status: c.status })} />
       </Td>
       <Td nowrap>
         <Stack gap={1}>

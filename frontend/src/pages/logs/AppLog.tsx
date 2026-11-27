@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api";
+import { appLogHref } from "../../components/EntityRefs";
 import { clock } from "../../fmt";
-import { Axis, Button, Cells, Code, Column, Counter, Counters, Empty, ErrorText, Field, Inline, Input, Meta, Notice, Pane, Panel, Panes, Row, Select, Status, Switch, Table, Td, Text, Toolbar, type Cell } from "../../kit";
+import { Axis, Button, Cells, Code, Column, Counter, Counters, Empty, ErrorText, Field, Inline, Input, Link, Meta, Notice, Pane, Panel, Panes, Row, Select, Status, Switch, Table, Td, Text, Toolbar, type Cell } from "../../kit";
+import { useSearchBox, useUrlFilters } from "../../route";
 import { clockTime } from "./format";
 import { LogsHead } from "./parts";
 import type { AppLogList, AppLogRecord } from "./types";
@@ -15,13 +17,17 @@ const STRIP_CELLS = 60;
 /** error and above → crit, warning → warn, info → info, debug → off. */
 const levelTone = (levelno: number) => (levelno >= 40 ? "crit" : levelno >= 30 ? "warn" : levelno >= 20 ? "info" : "off");
 
+/** The filters of the log, in the address (`#/logs/app?level=error&logger=ai_server_monitor.chat.engine`). */
+const FILTER_KEYS = ["level", "logger", "q", "source"] as const;
+
 export function AppLogView() {
-  const [source, setSource] = useState<"memory" | "stored">("memory");
-  const [level, setLevel] = useState<string>("INFO");
-  const [logger, setLogger] = useState("");
+  const [filters, setFilters] = useUrlFilters(FILTER_KEYS);
+  const source: "memory" | "stored" = filters.source === "stored" ? "stored" : "memory";
+  const level = LEVELS.find((l) => l === filters.level.toUpperCase()) ?? "INFO";
+  const logger = filters.logger;
+  const q = filters.q;
+  const [text, setText] = useSearchBox(q, (t) => setFilters({ q: t }));
   const [loggers, setLoggers] = useState<string[]>([]);
-  const [text, setText] = useState("");
-  const [q, setQ] = useState("");
   const [live, setLive] = useState(true);
   const [rows, setRows] = useState<AppLogRecord[]>([]);
   const [more, setMore] = useState(false);
@@ -33,10 +39,7 @@ export function AppLogView() {
   const [connected, setConnected] = useState(false);
   const generation = useRef(0);
 
-  useEffect(() => {
-    const t = setTimeout(() => setQ(text.trim()), 300);
-    return () => clearTimeout(t);
-  }, [text]);
+  // (the search box and its pause are useSearchBox, above)
 
   useEffect(() => {
     api.get<string[]>("/api/logs/app/loggers").then(setLoggers, () => undefined);
@@ -130,18 +133,18 @@ export function AppLogView() {
           <Input type="search" placeholder="Search messages" value={text} onChange={(e) => setText(e.target.value)} aria-label="Search the log" />
         </Field>
         <Field label="minimum level" flex="1 1 170px">
-          <Select value={level} onChange={(e) => setLevel(e.target.value)} aria-label="Minimum level">
+          <Select value={level} onChange={(e) => setFilters({ level: e.target.value === "INFO" ? "" : e.target.value.toLowerCase() })} aria-label="Minimum level">
             {LEVELS.map((l) => (<option key={l} value={l}>{l === "DEBUG" ? "all levels" : `${l.toLowerCase()} and above`}</option>))}
           </Select>
         </Field>
         <Field label="logger" flex="1 1 170px">
-          <Select value={logger} onChange={(e) => setLogger(e.target.value)} aria-label="Logger">
+          <Select value={logger} onChange={(e) => setFilters({ logger: e.target.value })} aria-label="Logger">
             <option value="">all loggers</option>
             {loggers.map((l) => (<option key={l} value={l}>{l.replace(/^ai_server_monitor\./, "")}</option>))}
           </Select>
         </Field>
         <Field label="source" flex="1 1 210px">
-          <Select value={source} onChange={(e) => setSource(e.target.value as "memory" | "stored")} aria-label="Source">
+          <Select value={source} onChange={(e) => setFilters({ source: e.target.value === "stored" ? "stored" : "" })} aria-label="Source">
             <option value="memory">since the last start</option>
             <option value="stored">saved warnings and errors</option>
           </Select>
@@ -222,9 +225,9 @@ function LoadedSummary({ rows, debug }: { rows: AppLogRecord[]; debug: boolean }
       <Inline align="end" gap={5}>
         <Counters flush>
           {debug && <Counter size="sm" value={counts.off} label="debug" tone="off" />}
-          <Counter size="sm" value={counts.info} label="info" tone={counts.info ? "info" : "off"} />
-          <Counter size="sm" value={counts.warn} label="warn" tone={counts.warn ? "warn" : "off"} />
-          <Counter size="sm" value={counts.crit} label="error" tone={counts.crit ? "crit" : "off"} />
+          <Counter size="sm" value={counts.info} label="info" tone={counts.info ? "info" : "off"} href={appLogHref({ level: "info" })} />
+          <Counter size="sm" value={counts.warn} label="warn" tone={counts.warn ? "warn" : "off"} href={appLogHref({ level: "warning" })} />
+          <Counter size="sm" value={counts.crit} label="error" tone={counts.crit ? "crit" : "off"} href={appLogHref({ level: "error" })} />
         </Counters>
         <Column gap={2} flex="1 1 420px">
           <Cells cells={cells} label={`Worst level logged in each stretch of ${cell}, from ${clock(from)} to ${clock(to)}`} />
@@ -251,10 +254,12 @@ function LogRow({ rec }: { rec: AppLogRecord }) {
         <Meta>{clockTime(rec.ts)}</Meta>
       </Td>
       <Td nowrap>
-        <Status tone={levelTone(rec.levelno)}>{rec.level === "WARNING" ? "WARN" : rec.level}</Status>
+        <Status tone={levelTone(rec.levelno)} href={appLogHref({ level: rec.level.toLowerCase() })}>{rec.level === "WARNING" ? "WARN" : rec.level}</Status>
       </Td>
       <Td nowrap>
-        <Meta title={rec.logger}>{rec.logger.replace(/^ai_server_monitor\./, "")}</Meta>
+        <Meta title={rec.logger}>
+          <Link href={appLogHref({ logger: rec.logger })}>{rec.logger.replace(/^ai_server_monitor\./, "")}</Link>
+        </Meta>
       </Td>
       <Td fill>
         {rec.exc ? (

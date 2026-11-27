@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "../../api";
-import { OwnerRef } from "../../components/EntityRefs";
+import { OwnerRef, callsOfHref, llmCallsHref, mcpToolsHref } from "../../components/EntityRefs";
 import { attachmentUrl, type CallImage } from "../../chat/attachments";
 import { bytes } from "../../fmt";
-import { Actions, AttachmentChip, AttachmentImage, AttachmentRow, Bar, Button, Code, Column, Empty, ErrorText, Fold, IconButton, IconLink, KeyValue, Labeled, Legend, Meta, Notice, PageHeader, Pad, Panel, Row, Split, Status, Text } from "../../kit";
+import { Actions, AttachmentChip, AttachmentImage, AttachmentRow, Bar, Button, Code, Column, Empty, ErrorText, Fold, IconButton, IconLink, KeyValue, Labeled, Legend, Link, Meta, Notice, PageHeader, Pad, Panel, Row, Split, Status, Text } from "../../kit";
 import { approxTokens, messageText, ms, prettyJson, purposeLabel, stamp, tokens } from "./format";
 import { CallStatus } from "./parts";
 import { TimelinePanel } from "./Timeline";
@@ -59,7 +59,7 @@ function Loaded({ call }: { call: LlmCall }) {
 
   const facts: [ReactNode, ReactNode][] = [
     ["when", stamp(call.ts)],
-    ["model", call.model ?? "—"],
+    ["model", call.model ? <Link href={llmCallsHref({ model: call.model })}>{call.model}</Link> : "—"],
     ["endpoint", `${call.base_url ?? "—"}${call.stream ? " · streamed" : ""}`],
     [
       "tokens",
@@ -73,11 +73,13 @@ function Loaded({ call }: { call: LlmCall }) {
   ];
   if (call.attempt > 1) facts.push(["attempt", `${call.attempt} (earlier ones failed)`]);
   if (call.link_kind) facts.push(["belongs to", <OwnerRef kind={call.link_kind} id={call.link_id} step={call.link_step} />]);
+  if (call.turn && call.link_id && (call.link_kind === "chat" || call.link_kind === "job"))
+    facts.push(["turn", <Link href={callsOfHref(call.link_kind, call.link_id, call.turn)}>{call.turn}</Link>]);
 
   return (
     <>
       <PageHeader title={purposeLabel(call.purpose)} back={BACK} meta={`call #${call.id}`}>
-        <CallStatus status={call.status} />
+        <CallStatus status={call.status} href={llmCallsHref({ status: call.status })} />
         <IconButton icon="expandAll" label="expand all" onClick={() => setFold({ open: true, n: (fold?.n ?? 0) + 1 })} />
         <IconButton icon="collapseAll" label="collapse all" onClick={() => setFold({ open: false, n: (fold?.n ?? 0) + 1 })} />
         <IconButton icon={copied ? "copied" : "copy"} label={copied ? "copied" : "copy as JSON"} onClick={copy} />
@@ -302,7 +304,12 @@ function ToolsSent({ tools, tokensEstimate, fold }: { tools: ToolSpec[]; tokensE
       stats={`${json.length.toLocaleString()} chars · ~${(tokensEstimate ?? approxTokens(json.length)).toLocaleString()} tokens`}
       peek={tools.map((t) => t.function?.name).filter(Boolean).join(", ")}
     >
-      <KeyValue items={tools.map((t): [ReactNode, ReactNode] => [t.function?.name, (t.function?.description ?? "").split("\n")[0].slice(0, 140)])} />
+      <KeyValue
+        items={tools.map((t): [ReactNode, ReactNode] => [
+          t.function?.name?.includes("__") ? <Link href={mcpToolsHref({ tool: t.function.name })}>{t.function.name}</Link> : t.function?.name,
+          (t.function?.description ?? "").split("\n")[0].slice(0, 140),
+        ])}
+      />
       <Body text={json} wrap={false} />
     </Folded>
   );

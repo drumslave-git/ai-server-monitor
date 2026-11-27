@@ -2,7 +2,7 @@
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { useEffect, useState } from "react";
-import { Prose, type Tone } from "./kit";
+import { Prose, Rich, type Tone } from "./kit";
 
 /** A status level; the kit calls it a tone. */
 export type Level = Tone;
@@ -71,4 +71,9 @@ export function usePoll<T>(load: () => Promise<T>, intervalMs: number, deps: rea
 export function Markdown({ text }: { text: string }) {
   const html = DOMPurify.sanitize(marked.parse(text, { async: false, gfm: true }) as string);
   return <Prose html={html} />;
+}
+
+/** One line of markdown (`**bold**`, `code`), as inline markup: a headline or a clause the model wrote. */
+export function InlineMarkdown({ text }: { text: string }) {
+  return <Rich html={DOMPurify.sanitize(marked.parseInline(text, { async: false, gfm: true }) as string)} />;
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../../api";
-import { callHref } from "../../components/EntityRefs";
+import { callHref, llmCallsHref } from "../../components/EntityRefs";
 import { bytes } from "../../fmt";
 import { Axis, Bar, Button, Code, Column, EntityLink, ErrorText, Labeled, Legend, Meta, Panel, Row, Split, Status, Text } from "../../kit";
 import { ms, num, prettyJson } from "./format";
@@ -38,7 +38,7 @@ export function TimelineView({ timeline }: { timeline: Timeline }) {
             <Status tone="info" plain>waiting for the first token</Status>
             <Status tone="ok" plain>generating</Status>
             <Status tone="text" plain>tool running</Status>
-            {entries.some(failed) && <Status tone="crit" plain>failed</Status>}
+            {entries.some(failed) && <Status tone="crit" plain href={llmCallsHref({ status: "error" })}>failed</Status>}
           </Legend>
       </Row>
     </Panel>
@@ -80,7 +80,7 @@ function TimelineRow({ entry: e, t0, span, selected }: { entry: TimelineEntry; t
           {e.result_size !== null && e.result_size !== undefined && <Text dim>{bytes(e.result_size)}</Text>}
         </>
       )}
-      {bad && <CallStatus status={llm ? (e.status ?? "") : "error"} />}
+      {bad && <CallStatus status={llm ? (e.status ?? "") : "error"} href={llm ? llmCallsHref({ status: e.status ?? "error" }) : undefined} />}
       <Text kind="data" toEnd>
         {ms(duration(e))}
       </Text>

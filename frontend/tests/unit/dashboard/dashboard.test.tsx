@@ -53,7 +53,8 @@ function watch(method: "get" | "post", path: string, answer: () => Response = ()
 }
 
 const card = async () => (await screen.findByRole("heading", { level: 2, name: "Disk is filling up on host-a" })).closest("section")!;
-const laneOf = (name: string) => screen.getByRole("link", { name }).closest(".fd-lane") as HTMLElement;
+const laneLink = (name: string) => screen.getAllByRole("link", { name }).find((a) => a.classList.contains("fd-lane-name"))!;
+const laneOf = (name: string) => laneLink(name).closest(".fd-lane") as HTMLElement;
 const laneNames = () => screen.getAllByRole("link").filter((a) => a.classList.contains("fd-lane-name")).map((a) => a.textContent);
 
 describe("summary card", () => {
@@ -193,8 +194,8 @@ describe("jobs on the clock", () => {
     renderDashboard();
     await card();
     expect(laneNames()).toEqual(["Disk usage", "Services", "Solo check", "Fresh check", "Example daily"]);
-    expect(screen.getByRole("link", { name: "Disk usage" })).toHaveAttribute("href", "#/jobs/test:disk");
-    expect(screen.getByRole("link", { name: "Example daily" })).toHaveAttribute("href", "#/jobs/daily");
+    expect(laneLink("Disk usage")).toHaveAttribute("href", "#/jobs/test:disk");
+    expect(laneLink("Example daily")).toHaveAttribute("href", "#/jobs/daily");
   });
 
   it("says in each lane what the job last said, what the summary quoted, and when it runs next", async () => {

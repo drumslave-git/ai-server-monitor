@@ -99,6 +99,17 @@
 .fd-counters > .fd-counter::before { content: ""; position: absolute; inset-block: 0; left: calc(-1 * (var(--fd-counter-pad) + 1px)); width: 1px; background: var(--line); }
 .fd-counter-value { font: 800 6rem/0.88 var(--font-display); }
 .fd-counter-sm .fd-counter-value { font-size: 3.5rem; }
+/* A linked counter, status word, tag, count or meta (href): the same element, with a link's look. Resting, a dotted
+   underline under the words (the numeral of a counter stays clean); on hover or focus the underline is solid and the
+   numeral gets it too. Underlines take no room, so nothing moves. */
+:where(a.fd-link) { color: inherit; text-decoration: none; cursor: pointer; }
+a.fd-link { text-decoration: underline dotted 1px; text-underline-offset: 0.25em; }
+a.fd-link.fd-counter { text-decoration: none; }
+a.fd-link.fd-counter .fd-counter-label { text-decoration: underline dotted 1px; text-underline-offset: 0.25em; }
+a.fd-link:hover, a.fd-link:focus-visible { text-decoration: underline solid 1px; text-underline-offset: 0.25em; }
+a.fd-link.fd-counter:hover, a.fd-link.fd-counter:focus-visible { text-decoration: underline solid 2px; text-underline-offset: 0.12em; }
+a.fd-link.fd-counter:hover .fd-counter-label, a.fd-link.fd-counter:focus-visible .fd-counter-label { text-decoration: underline solid 1px; }
+.fd a.fd-link.fd-counter:focus-visible { outline-offset: -2px; }
 .fd-counter-label { font: 400 0.9286rem/1.5 var(--font-mono); color: var(--dim); }
 
 /* Cells: schedule strips and meters */

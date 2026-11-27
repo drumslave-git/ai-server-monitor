@@ -489,7 +489,8 @@ describe("the queue of a summary run", () => {
     await named("Example daily");
     await screen.findByRole("navigation", { name: "Job runs of this summary run" });
     expect(seen[0].url.pathname).toBe("/api/jobs/runs/41");
-    expect(screen.getByText("2 jobs in the order they ran · 1 failed")).toBeInTheDocument();
+    expect(screen.getByText(/2 jobs in the order they ran/)).toHaveTextContent("2 jobs in the order they ran · 1 failed");
+    expect(screen.getAllByRole("link", { name: "1 failed" })[0]).toHaveAttribute("href", "#/jobs/daily?status=error");
     expect(runRegion()).toHaveTextContent("queue2 jobs · 1 failed");
     // only the first line of an error
     const list = screen.getByRole("navigation", { name: "Job runs of this summary run" });

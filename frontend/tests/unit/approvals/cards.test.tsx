@@ -172,7 +172,10 @@ describe("ApprovalCards", () => {
     it("has no buttons once nothing waits, and says what became of the items", async () => {
       answers([decidedBatch]);
       render(<ApprovalCards items={[109]} />);
-      expect(await screen.findByText(/1 executed, 1 rejected, 1 failed/)).toBeInTheDocument();
+      await screen.findByRole("link", { name: "open in Approvals" });
+      expect(screen.getByRole("link", { name: "1 executed" })).toHaveAttribute("href", "#/approvals?batch=46&status=executed");
+      expect(screen.getByRole("link", { name: "1 failed" })).toHaveAttribute("href", "#/approvals?batch=46&status=failed");
+      expect(document.body).toHaveTextContent("1 executed, 1 rejected, 1 failed");
       expect(screen.queryByRole("button", { name: /approve|deny/ })).not.toBeInTheDocument();
       expect(screen.getByRole("link", { name: "open in Approvals" })).toHaveAttribute("href", "#/approvals/46");
     });

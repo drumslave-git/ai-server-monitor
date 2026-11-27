@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { STOPPED_REASON, useAutomation, useStopped } from "../automation";
-import { JobRef, ModelRef, ServerRef, runHref } from "../components/EntityRefs";
+import { ActiveFilters, type ActiveFilter } from "../components/ActiveFilters";
+import { JobRef, ModelRef, ServerRef, jobEditHref, jobRunsHref, jobsHref, mcpToolsHref, runHref } from "../components/EntityRefs";
 import { ExplainButton } from "../components/Explain";
 import { Findings } from "../components/Findings";
 import { api } from "../api";
@@ -12,6 +13,7 @@ import {
   firstLine,
   jobGroups,
   logsHref,
+  NO_PREFIX_GROUP,
   NOTIFY_CHOICES,
   NOTIFY_WORD,
   originWord,
@@ -45,6 +47,7 @@ import {
   Inline,
   Input,
   KeyValue,
+  Link,
   LinkButton,
   List,
   ListItem,
@@ -71,6 +74,7 @@ import {
   Text,
   Textarea,
   TitleLink,
+  Toolbar,
   Tr,
   useFieldId,
   type Choice,
@@ -78,6 +82,7 @@ import {
   type Tone,
 } from "../kit";
 import { useStream } from "../live";
+import { useUrlFilters } from "../route";
 import { Markdown, useNow, usePoll } from "../ui";
 
 type JobListResponse = components["schemas"]["JobList"];
@@ -110,7 +115,12 @@ let savedNotice: { slug: string; text: string } | null = null;
 
 // ---------------------------------------------------------------- list
 
+/** The filters of the list, in the address (`#/jobs?status=crit`): the jobs are all loaded, so they are applied here. */
+const LIST_FILTERS = ["kind", "summary", "notify", "group", "status", "origin"] as const;
+const groupOf = (slug: string) => (slug.indexOf(":") > 0 ? slug.slice(0, slug.indexOf(":")) : NO_PREFIX_GROUP);
+
 function JobList() {
+  const [filters, setFilters] = useUrlFilters(LIST_FILTERS);
   const jobs = usePoll(() => api.get<JobListResponse>("/api/jobs"), 30_000);
   const items = jobs.data?.items ?? [];
   const running = useRunning(jobs.data?.items);
@@ -131,11 +141,31 @@ function JobList() {
   const names = summaryNames(items);
   const bySlug = Object.fromEntries(items.map((j) => [j.slug, j]));
   const paused = Boolean(auto?.paused || auto?.emergency.active);
+  const keep = (j: Job) =>
+    (!filters.kind || (j.kind === "summary" ? "summary" : "topic") === filters.kind) &&
+    (!filters.summary || j.summaries.includes(filters.summary)) &&
+    (!filters.notify || j.notify === filters.notify) &&
+    (!filters.group || groupOf(j.slug) === filters.group) &&
+    (!filters.status || (running.has(j.slug) ? "running" : j.last_run?.status) === filters.status) &&
+    (!filters.origin || originWord(j) === filters.origin);
+  const shownSummaries = summaries.filter(keep);
+  const shownTopics = topics.filter(keep);
+  const filtered = LIST_FILTERS.some((k) => filters[k]);
+  const active: ActiveFilter[] = [
+    filters.kind && { label: "kind", value: filters.kind, onClear: () => setFilters({ kind: "" }) },
+    filters.summary && { label: "in summary", value: names[filters.summary] ?? filters.summary, onClear: () => setFilters({ summary: "" }) },
+    filters.notify && { label: "notify", value: NOTIFY_WORD[filters.notify as Job["notify"]] ?? filters.notify, onClear: () => setFilters({ notify: "" }) },
+    filters.group && { label: "group", value: filters.group, onClear: () => setFilters({ group: "" }) },
+    filters.status && { label: "last result", value: filters.status, onClear: () => setFilters({ status: "" }) },
+    filters.origin && { label: "origin", value: filters.origin, onClear: () => setFilters({ origin: "" }) },
+  ].filter((x): x is ActiveFilter => Boolean(x));
 
   return (
     <>
       <PageHeader
         title="Jobs"
+        tools={filtered ? <Toolbar><ActiveFilters items={active} /></Toolbar> : undefined}
+        fold="filters"
         note="A job is an LLM run with one narrow topic. A summary runs its jobs one after another, sums up their results and sets its status on the Dashboard. A job in a summary has no schedule of its own: the summary runs it."
       >
         <IconLink icon="newSummary" label="new summary" href="#/jobs/new/summary" />
@@ -150,15 +180,28 @@ function JobList() {
       ) : (
         <Panes>
           <Pane bare label="Summaries and jobs">
-          <Panel title="Summaries" meta={`${summaries.length} · each runs its jobs in order, then sums them up`}>
-            {summaries.length === 0 ? (
+          <Panel
+            title="Summaries"
+            meta={
+              <>
+                <Link href={jobsHref({ kind: "summary" })}>{summaries.length}</Link> · each runs its jobs in order, then sums them up
+              </>
+            }
+          >
+            {shownSummaries.length === 0 ? (
               <Empty>
-                No summaries. <a href="#/jobs/new/summary">Create one</a>
+                {summaries.length > 0 ? (
+                  "No summary matches these filters."
+                ) : (
+                  <>
+                    No summaries. <a href="#/jobs/new/summary">Create one</a>
+                  </>
+                )}
               </Empty>
             ) : (
               <Table stack stickyHead head={["on", "summary", "schedule", "jobs", "notify", "last result", "next run", ""]}>
                 <tbody>
-                  {summaries.map((s) => (
+                  {shownSummaries.map((s) => (
                     <Tr key={s.slug} off={!s.enabled}>
                       <Td>
                         <Switch checked={s.enabled} onChange={() => void toggle(s)} label={`${s.name} enabled`} title={s.enabled ? "Turn off" : "Turn on"} />
@@ -166,7 +209,9 @@ function JobList() {
                       <Td>
                         <Stack>
                           <TitleLink href={`#/jobs/${s.slug}`}>{s.name}</TitleLink>
-                          <Meta>{originWord(s)}</Meta>
+                          <Meta>
+                            <Link href={jobsHref({ origin: originWord(s) })}>{originWord(s)}</Link>
+                          </Meta>
                         </Stack>
                       </Td>
                       <Td>
@@ -182,15 +227,19 @@ function JobList() {
                       <Td>
                         <Stack>
                           <Text kind="data">
-                            {s.members.length} job{s.members.length === 1 ? "" : "s"}
+                            <Link href={jobsHref({ summary: s.slug })}>
+                              {s.members.length} job{s.members.length === 1 ? "" : "s"}
+                            </Link>
                           </Text>
                           <Meta>
-                            <MemberPreview members={s.members} bySlug={bySlug} />
+                            <MemberPreview summary={s.slug} members={s.members} bySlug={bySlug} />
                           </Meta>
                         </Stack>
                       </Td>
                       <Td>
-                        <Text kind="data">{NOTIFY_WORD[s.notify]}</Text>
+                        <Text kind="data">
+                          <Link href={jobsHref({ notify: s.notify })}>{NOTIFY_WORD[s.notify]}</Link>
+                        </Text>
                       </Td>
                       <Td>
                         <LastResult job={s} running={running.has(s.slug)} now={now} />
@@ -209,17 +258,23 @@ function JobList() {
           </Panel>
 
           <Panel title="Jobs" meta="grouped by the part of the slug before the colon">
-            {topics.length === 0 ? (
+            {shownTopics.length === 0 ? (
               <Empty>
-                No jobs. <a href="#/jobs/new">Create one</a>
+                {topics.length > 0 ? (
+                  "No job matches these filters."
+                ) : (
+                  <>
+                    No jobs. <a href="#/jobs/new">Create one</a>
+                  </>
+                )}
               </Empty>
             ) : (
               <Table stack stickyHead head={["on", "job", "runs", "notify", "last result", "next run", ""]}>
-                {jobGroups(topics).map((g) => (
+                {jobGroups(shownTopics).map((g) => (
                   <tbody key={g.label}>
                     <Tr group>
                       <Td colSpan={7}>
-                        {g.label} <Meta>· {g.jobs.length}</Meta>
+                        <Link href={jobsHref({ group: g.label })}>{g.label}</Link> <Meta>· {g.jobs.length}</Meta>
                       </Td>
                     </Tr>
                     {g.jobs.map((job) => {
@@ -232,7 +287,9 @@ function JobList() {
                           <Td>
                             <Stack>
                               <TitleLink href={`#/jobs/${job.slug}`}>{job.name}</TitleLink>
-                              <Meta>{originWord(job)}</Meta>
+                              <Meta>
+                                <Link href={jobsHref({ origin: originWord(job) })}>{originWord(job)}</Link>
+                              </Meta>
                             </Stack>
                           </Td>
                           <Td>
@@ -251,7 +308,9 @@ function JobList() {
                                 its summary reports
                               </Text>
                             ) : (
-                              <Text kind="data">{NOTIFY_WORD[job.notify]}</Text>
+                              <Text kind="data">
+                                <Link href={jobsHref({ notify: job.notify })}>{NOTIFY_WORD[job.notify]}</Link>
+                              </Text>
                             )}
                           </Td>
                           <Td>
@@ -279,20 +338,25 @@ function JobList() {
 }
 
 /** The first members of a summary by name, each a link: "Containers, Disks and 7 more". */
-function MemberPreview({ members, bySlug }: { members: string[]; bySlug: Record<string, Job> }) {
+function MemberPreview({ summary, members, bySlug }: { summary: string; members: string[]; bySlug: Record<string, Job> }) {
   if (members.length === 0) return <>none yet</>;
   const shown = members.slice(0, 2);
   const rest = members.length - shown.length;
   return (
     <>
       <EntityList items={shown.map((m) => <JobRef key={m} slug={m} name={bySlug[m]?.name} />)} />
-      {rest > 0 && ` and ${rest} more`}
+      {rest > 0 && (
+        <>
+          {" and "}
+          <Link href={jobsHref({ summary })}>{rest} more</Link>
+        </>
+      )}
     </>
   );
 }
 
 /** What whereWord says, with the summaries a job is in as links. */
-function Where({ job, names }: { job: Pick<Job, "kind" | "summaries" | "interval_s" | "cron">; names: Record<string, string> }) {
+function Where({ job, names }: { job: Pick<Job, "slug" | "kind" | "summaries" | "interval_s" | "cron">; names: Record<string, string> }) {
   if (job.kind === "topic" && job.summaries.length)
     return (
       <>
@@ -300,7 +364,8 @@ function Where({ job, names }: { job: Pick<Job, "kind" | "summaries" | "interval
         <EntityList items={job.summaries.map((slug) => <JobRef key={slug} summary slug={slug} name={names[slug]} />)} />
       </>
     );
-  return <>{whereWord(job, names)}</>;
+  // its schedule: the words open the form that sets it
+  return job.interval_s || job.cron ? <Link href={jobEditHref(job.slug)}>{whereWord(job, names)}</Link> : <>{whereWord(job, names)}</>;
 }
 
 function LastResult({ job, running, now }: { job: Job; running: boolean; now: number }) {
@@ -308,17 +373,23 @@ function LastResult({ job, running, now }: { job: Job; running: boolean; now: nu
   return (
     <Stack>
       {running ? (
-        <Status tone="info" blink>
+        <Status tone="info" blink href={jobsHref({ status: "running" })}>
           running
         </Status>
       ) : run ? (
-        <Status tone={STATUS_LEVEL[run.status]}>{STATUS_WORD[run.status]}</Status>
+        <Status tone={STATUS_LEVEL[run.status]} href={jobsHref({ status: run.status })}>
+          {STATUS_WORD[run.status]}
+        </Status>
       ) : (
         <Status tone="off" hollow>
           never run
         </Status>
       )}
-      {run && !running && <Meta title={run.finished ? clock(run.finished) : undefined}>{ago(run.finished, now)}</Meta>}
+      {run && !running && (
+        <Meta title={run.finished ? clock(run.finished) : undefined}>
+          <Link href={runHref(job.slug, run.id)}>{ago(run.finished, now)}</Link>
+        </Meta>
+      )}
     </Stack>
   );
 }
@@ -348,7 +419,7 @@ function NextRun({ job, paused, now, via = [] }: { job: Job; paused: boolean; no
   return (
     <Stack>
       <Text kind="data" title={clock(at)}>
-        {until(at, now)}
+        <Link href={jobEditHref(job.slug)}>{until(at, now)}</Link>
       </Text>
       {!job.next_run && soonest && (
         <Meta>
@@ -925,9 +996,17 @@ function DomainsField({ prompt, value, onChange }: { prompt: string; value: stri
 
 // ---------------------------------------------------------------- detail
 
+/** The filters of a job's page: the runs by status and by trigger (the server filters them), the findings of the open run by severity. */
+const RUN_FILTERS = ["status", "trigger", "severity"] as const;
+
 function JobDetail({ slug, runId }: { slug: string; runId: number | null }) {
+  const [filters, setFilters] = useUrlFilters(RUN_FILTERS);
   const job = usePoll(() => api.get<Job>(`/api/jobs/${encodeURIComponent(slug)}`), 60_000);
-  const runs = usePoll(() => api.get<{ items: JobRun[] }>(`/api/jobs/${encodeURIComponent(slug)}/runs?limit=50`), 60_000);
+  const runs = usePoll(
+    () => api.get<{ items: JobRun[] }>(`/api/jobs/${encodeURIComponent(slug)}/runs?${new URLSearchParams({ limit: "50", ...(filters.status && { status: filters.status }), ...(filters.trigger && { trigger: filters.trigger }) })}`),
+    60_000,
+    [slug, filters.status, filters.trigger],
+  );
   const others = useAllJobs();
   const now = useNow();
   const [error, setError] = useState<string | null>(null);
@@ -973,16 +1052,30 @@ function JobDetail({ slug, runId }: { slug: string; runId: number | null }) {
     );
 
   const shown = selected && full.run?.id === selected.id ? { ...selected, queue: full.run.queue } : selected;
+  const active: ActiveFilter[] = [
+    filters.status && { label: "status", value: STATUS_WORD[filters.status as JobRun["status"]] ?? filters.status, onClear: () => setFilters({ status: "" }) },
+    filters.trigger && { label: "trigger", value: TRIGGER_WORD[filters.trigger as JobRun["trigger"]] ?? filters.trigger, onClear: () => setFilters({ trigger: "" }) },
+    filters.severity && { label: "severity", value: SEVERITY_WORD[filters.severity] ?? filters.severity, onClear: () => setFilters({ severity: "" }) },
+  ].filter((x): x is ActiveFilter => Boolean(x));
 
   return (
     <>
       <PageHeader
         title={j.name}
         back={{ label: "jobs", href: "#/jobs" }}
+        tools={active.length > 0 ? <Toolbar><ActiveFilters items={active} /></Toolbar> : undefined}
+        fold="filters"
         meta={
           <>
             {j.enabled ? <Where job={j} names={names} /> : "off"} · <ModelRef model={j.model} /> ·{" "}
-            {j.kind === "topic" && j.summaries.length ? "its summary reports" : `notify ${NOTIFY_WORD[j.notify]}`} · {originWord(j)}
+            {j.kind === "topic" && j.summaries.length ? (
+              "its summary reports"
+            ) : (
+              <>
+                notify <Link href={jobsHref({ notify: j.notify })}>{NOTIFY_WORD[j.notify]}</Link>
+              </>
+            )}{" "}
+            · <Link href={jobsHref({ origin: originWord(j) })}>{originWord(j)}</Link>
             {j.enabled && j.next_run && (
               <>
                 {" · "}
@@ -1009,7 +1102,9 @@ function JobDetail({ slug, runId }: { slug: string; runId: number | null }) {
       {runs.data && items.length === 0 ? (
         <Panel>
           <Empty>
-            {isSummary
+            {filters.status || filters.trigger
+              ? "No run matches these filters."
+              : isSummary
               ? "No runs yet. The first comes on schedule, or start one with run now: its jobs run one after another, then the summary."
               : j.summaries.length
                 ? "No runs yet. It runs with its summary, or alone with run alone."
@@ -1026,6 +1121,7 @@ function JobDetail({ slug, runId }: { slug: string; runId: number | null }) {
                 isSummary={isSummary}
                 queueError={isSummary ? full.error : null}
                 parent={parent.run}
+                severity={filters.severity}
                 names={Object.fromEntries(all.map((x) => [x.slug, x.name]))}
               />
               {isSummary && <QueuePanel run={shown} loading={!full.run && !full.error} names={Object.fromEntries(all.map((x) => [x.slug, x.name]))} now={now} />}
@@ -1111,12 +1207,15 @@ function seconds(s: number): string {
 
 const failed = (r: JobRun) => r.status === "error";
 
+const SEVERITY_WORD: Record<string, string> = { crit: "critical", warn: "warning", info: "info" };
+
 function RunView({
   run,
   now,
   isSummary,
   queueError,
   parent,
+  severity,
   names,
 }: {
   run: JobRun;
@@ -1124,6 +1223,8 @@ function RunView({
   isSummary: boolean;
   queueError: string | null;
   parent: JobRun | null;
+  /** Only the findings of this severity, when the address says so. */
+  severity: string;
   names: Record<string, string>;
 }) {
   const running = run.status === "running";
@@ -1133,11 +1234,12 @@ function RunView({
       <>
         <span title={new Date(run.started * 1000).toLocaleString()}>{clock(run.started)}</span>
         <Text dim>
-          {" "}· {ago(run.started, now)} · {TRIGGER_WORD[run.trigger]}
+          {" "}· {ago(run.started, now)} ·{" "}
+          <Link href={jobRunsHref(run.job_slug, { trigger: run.trigger })}>{TRIGGER_WORD[run.trigger]}</Link>
         </Text>
       </>,
     ],
-    ["duration", run.duration_s != null ? seconds(run.duration_s) : running ? "still running" : "—"],
+    ["duration", run.duration_s != null ? <Link href={logsHref(run)}>{seconds(run.duration_s)}</Link> : running ? "still running" : "—"],
   ];
   if (isSummary && run.queue.length > 0) {
     const bad = run.queue.filter((r) => r.status === "error").length;
@@ -1145,7 +1247,12 @@ function RunView({
       "queue",
       <>
         {run.queue.length} job{run.queue.length === 1 ? "" : "s"}
-        {bad > 0 && <Text tone="crit"> · {bad} failed</Text>}
+        {bad > 0 && (
+          <Text tone="crit">
+            {" "}
+            · <Link href={jobRunsHref(run.job_slug, { status: "error" })}>{bad} failed</Link>
+          </Text>
+        )}
       </>,
     ]);
   }
@@ -1163,7 +1270,7 @@ function RunView({
   facts.push([
     "model",
     <>
-      {run.model ?? "—"}
+      {run.model ? <Link href={logsHref(run)}>{run.model}</Link> : "—"}
       {run.steps != null && (
         <Text dim>
           {" "}· {run.steps} step{run.steps === 1 ? "" : "s"}
@@ -1171,7 +1278,10 @@ function RunView({
       )}
       {tokenSum(run) > 0 && (
         <Text dim>
-          {" "}· {(run.prompt_tokens ?? 0).toLocaleString()} in, {(run.completion_tokens ?? 0).toLocaleString()} out
+          {" "}·{" "}
+          <Link href={logsHref(run)}>
+            {(run.prompt_tokens ?? 0).toLocaleString()} in, {(run.completion_tokens ?? 0).toLocaleString()} out
+          </Link>
         </Text>
       )}
     </>,
@@ -1180,7 +1290,11 @@ function RunView({
     facts.push([
       "MCP",
       <>
-        {run.mcp.domains.length ? run.mcp.domains.join(", ") : "—"}
+        {run.mcp.domains.length ? (
+          <EntityList items={run.mcp.domains.map((d) => <Link key={d} href={mcpToolsHref({ domain: d })}>{d}</Link>)} />
+        ) : (
+          "—"
+        )}
         {Object.entries(run.mcp.unreachable ?? {}).map(([server, why]) => (
           <Text key={server} dim>
             {" "}· server <ServerRef name={server} /> unreachable: {why}
@@ -1192,7 +1306,7 @@ function RunView({
   return (
     <Panel
       title={
-        <Status tone={STATUS_LEVEL[run.status]} blink={running}>
+        <Status tone={STATUS_LEVEL[run.status]} blink={running} href={jobRunsHref(run.job_slug, { status: run.status })}>
           {STATUS_WORD[run.status]}
         </Status>
       }
@@ -1216,7 +1330,12 @@ function RunView({
         )}
         {run.summary && <Markdown text={run.summary} />}
       </Row>
-      {run.findings.length > 0 && <Findings findings={run.findings} runId={run.id} />}
+      {run.findings.length > 0 &&
+        (severity && !run.findings.some((f) => f.severity === severity) ? (
+          <Empty>This run has no {SEVERITY_WORD[severity] ?? severity} finding.</Empty>
+        ) : (
+          <Findings findings={severity ? run.findings.filter((f) => f.severity === severity) : run.findings} runId={run.id} />
+        ))}
       {!running && !run.summary && !run.error && run.findings.length === 0 && <Empty>The run left no summary.</Empty>}
     </Panel>
   );
@@ -1226,7 +1345,24 @@ function RunView({
 function QueuePanel({ run, loading, names, now }: { run: JobRun; loading: boolean; names: Record<string, string>; now: number }) {
   const bad = run.queue.filter(failed).length;
   return (
-    <Panel title="Queue" meta={loading ? "loading…" : `${run.queue.length} job${run.queue.length === 1 ? "" : "s"} in the order they ran${bad ? ` · ${bad} failed` : ""}`}>
+    <Panel
+      title="Queue"
+      meta={
+        loading ? (
+          "loading…"
+        ) : (
+          <>
+            {run.queue.length} job{run.queue.length === 1 ? "" : "s"} in the order they ran
+            {bad > 0 && (
+              <>
+                {" · "}
+                <Link href={jobRunsHref(run.job_slug, { status: "error" })}>{bad} failed</Link>
+              </>
+            )}
+          </>
+        )
+      }
+    >
       {run.queue.length === 0 ? (
         !loading && <Empty>{run.status === "running" ? "No job of this run has ended yet." : "This run has no job runs (it ran before 0.10, or its summary had no jobs)."}</Empty>
       ) : (

@@ -66,6 +66,11 @@ The design kit with live previews of every component: https://claude.ai/artifact
   from, with a filter), `SortableList` (rows put in order by dragging the handle, by keyboard on the
   handle — space, arrows, space — or by the up/down icon buttons; `onRemove` adds a take-out icon).
 - Status: `Status` (a lamp plus a word; never colour alone), `Lamp`, `Tag`, `Count`, `Counter`.
+  `Status`, `Tag`, `Count` and `Counter` take an `href`: a real link (class `fd-link`: the link colour, a dotted
+  underline that turns solid on hover and focus, cursor, focus ring) that opens the list the number or word counts,
+  with the filter in the address (`#/logs/llm?status=error`). It changes no size, so nothing moves. `Link` is the
+  same look around any words; `Rich` puts HTML a page has already made safe (inline markdown) in a span.
+  A row that is itself a link (`ListItem`) cannot hold another link: put the link outside the row.
 - Data: `Schedule` and `Lane` (time as cells), `Meter` (an amount out of a maximum shared by the list;
   `fluid`), `Gauge` (one reading now with its label and value, for `Rail` `meters`), `Bar` (a span on a
   shared axis: queued, first part, rest), `Axis`, `Chart` (a line chart of readings over time, drawn with recharts: `points` in seconds from the start, one `lines` entry per line with its `tone`, `unit` appended to the numbers, `max` a known ceiling such as 100 for a percentage, `digits`; hover, focus or touch shows the values at that moment; the key under it is plain HTML), `Cells`, `Code`

@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { api, ApiError, type ActionRecord, type ApprovalBatch } from "../api";
-import { Actions, Approval, Button, Code, Column, EntityLink, ErrorText, Inline, Lamp, Meta, Scroll, Stack, Status, Text, type Tone } from "../kit";
+import { Actions, Approval, Button, Code, Column, EntityLink, ErrorText, Inline, Lamp, Link, Meta, Scroll, Stack, Status, Text, type Tone } from "../kit";
 import { useStream } from "../live";
 import { usePoll } from "../ui";
-import { approvalHref } from "./EntityRefs";
+import { approvalHref, approvalsHref } from "./EntityRefs";
 import { HostCommand } from "./HostCommand";
 
 /** Items of a long approval shown before "show n more". */
@@ -121,10 +121,15 @@ function ApprovalCard({ batch, onChange }: { batch: ApprovalBatch; onChange: () 
   const shared = command ? [] : sharedArguments(batch.items);
   // (when the calls differ in nothing, each line keeps all of its arguments)
   const perItem = shared.length > 0 && shared.length < Object.keys(given(batch.items[0])).length;
+  // each count opens the audit log for this approval and that status
   const settled = Object.entries(batch.counts)
     .filter(([status]) => status !== "pending")
-    .map(([status, n]) => `${n} ${status.replace(/_/g, " ")}`)
-    .join(", ");
+    .flatMap(([status, n], i) => [
+      i > 0 ? ", " : "",
+      <Link key={status} href={approvalsHref({ batch: batch.id, status })}>
+        {n} {status.replace(/_/g, " ")}
+      </Link>,
+    ]);
   const tone = batchDot(batch);
   // The kit's Approval, with the list of items between its title and its buttons; the stripe
   // stays only while something waits.
@@ -185,7 +190,13 @@ function ApprovalCard({ batch, onChange }: { batch: ApprovalBatch; onChange: () 
           )}
           <Status tone={tone} blink={tone === "info"}>
             {many
-              ? [waiting ? `${waiting} waiting for your approval` : "", settled].filter(Boolean).join(" · ")
+              ? (
+                <>
+                  {waiting ? `${waiting} waiting for your approval` : ""}
+                  {waiting && settled.length ? " · " : ""}
+                  {settled}
+                </>
+              )
               : (STATUS_TEXT[batch.items[0]?.status ?? ""] ?? settled)}{" "}
             · <EntityLink kind="approval" href={approvalHref(batch.id)}>open in Approvals</EntityLink>
           </Status>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { STOPPED_REASON, useAutomation, useStopped } from "../automation";
 import { api, type StatusResponse } from "../api";
-import { RunRef } from "../components/EntityRefs";
+import { callsOfHref, jobEditHref, jobHref, jobsHref, RunRef, runFindingsHref, runHref } from "../components/EntityRefs";
 import { ExplainButton } from "../components/Explain";
 import { Findings } from "../components/Findings";
 import { ago, clock, until } from "../fmt";
@@ -17,6 +17,7 @@ import {
   Hero,
   Lane,
   Legend,
+  Link,
   LinkButton,
   Meta,
   Notice,
@@ -29,7 +30,7 @@ import {
   type Tone,
 } from "../kit";
 import { useStream } from "../live";
-import { useNow, usePoll } from "../ui";
+import { InlineMarkdown, useNow, usePoll } from "../ui";
 
 /** The clock of the lanes: half-hour slots, twelve hours back and three ahead. */
 const SLOT_S = 1800;
@@ -70,7 +71,7 @@ export function DashboardPage() {
   return (
     <>
       {!s.llm_configured && (
-        <Notice title="No model is configured, so no job can run.">
+        <Notice title="No model is configured, so no job can run. A model without its Context size does not count.">
           <a href="#/settings/llm">Open the model settings</a>
         </Notice>
       )}
@@ -101,10 +102,10 @@ export function DashboardPage() {
         meta="one cell = 30 minutes · the last 12 h, then the next 3 h"
         aside={
           <Legend>
-            <Status tone="ok" plain>ok</Status>
-            <Status tone="warn" plain>warning</Status>
-            <Status tone="crit" plain>critical</Status>
-            <Status tone="info" plain>running</Status>
+            <Status tone="ok" plain href={jobsHref({ status: "ok" })}>ok</Status>
+            <Status tone="warn" plain href={jobsHref({ status: "warn" })}>warning</Status>
+            <Status tone="crit" plain href={jobsHref({ status: "crit" })}>critical</Status>
+            <Status tone="info" plain href={jobsHref({ status: "running" })}>running</Status>
             <Status tone="next" plain>scheduled</Status>
           </Legend>
         }
@@ -121,7 +122,18 @@ export function DashboardPage() {
       </Panel>
 
       {withFindings.length > 0 && (
-        <Panel title="Findings" meta={`${findings} from ${withFindings.length === 1 ? withFindings[0].name : `${withFindings.length} summaries`}`}>
+        <Panel
+          title="Findings"
+          meta={
+            withFindings.length === 1 ? (
+              `${findings} from ${withFindings[0].name}`
+            ) : (
+              <>
+                {findings} from <Link href={jobsHref({ kind: "summary" })}>{withFindings.length} summaries</Link>
+              </>
+            )
+          }
+        >
           {withFindings.map((job) => (
             <Findings key={job.slug} findings={job.last_run?.findings ?? []} runId={job.last_run?.id} source={withFindings.length > 1 && job.last_run ? <RunRef slug={job.slug} id={job.last_run.id}>{job.name}</RunRef> : undefined} />
           ))}
@@ -151,19 +163,27 @@ function useRunHistory(jobs: Job[]) {
 function JobLane({ job, runs, clause, running, paused, now }: { job: Job; runs: ScheduleRun[]; clause?: string; running: boolean; paused: boolean; now: number }) {
   const run = job.last_run ?? null;
   const tone: Tone = running ? "info" : !job.enabled || !run ? "off" : STATUS_LEVEL[run.status];
-  const line = running
-    ? run
-      ? "running now"
-      : "first run in progress"
-    : !job.enabled
-      ? "turned off"
-      : !run
-        ? "waiting for its first run"
-        : run.status === "error"
-          ? (run.error ?? "the run failed")
-          : clause || firstLine(run.summary) || "no summary";
+  const said = run && job.enabled && !running ? (run.status === "error" ? (run.error ?? "the run failed") : clause || firstLine(run.summary) || "no summary") : null;
+  const line =
+    said === null ? (
+      running ? (
+        run ? "running now" : "first run in progress"
+      ) : !job.enabled ? (
+        "turned off"
+      ) : (
+        "waiting for its first run"
+      )
+    ) : (
+      <Link href={runHref(job.slug, run!.id)}>{run!.status === "error" ? said : <InlineMarkdown text={said} />}</Link>
+    );
   const next = !job.enabled ? null : paused ? "schedule paused" : job.next_run ? `next ${until(job.next_run, now)}` : null;
-  const when = [run?.finished ? `ran ${ago(run.finished, now)}` : null, next].filter(Boolean).join(" · ");
+  const when = (
+    <>
+      {run?.finished ? <Link href={callsOfHref("job", job.slug)}>ran {ago(run.finished, now)}</Link> : null}
+      {run?.finished && next ? " · " : null}
+      {next}
+    </>
+  );
   return (
     <Lane name={job.name} tone={tone} blink={running} href={`#/jobs/${job.slug}`} line={line} when={when}>
       <Schedule
@@ -210,14 +230,21 @@ function SummaryCard({ job, state, running, paused, now }: { job: Job; state: Su
         compact
         meta={
           <>
-            {job.name} · {scheduleWord(job)}
+            <Link href={jobHref(job.slug)}>{job.name}</Link> · <Link href={jobEditHref(job.slug)}>{scheduleWord(job)}</Link>
             {finished ? (
               <>
                 {" · "}
-                <span title={clock(finished)}>ran {ago(finished, now)}</span>
+                <span title={clock(finished)}>
+                  <Link href={callsOfHref("job", job.slug)}>ran {ago(finished, now)}</Link>
+                </span>
               </>
             ) : null}
-            {next && <> · {next}</>}
+            {next && (
+              <>
+                {" · "}
+                <Link href={jobHref(job.slug)}>{next}</Link>
+              </>
+            )}
             {" · "}
             <a href={`#/jobs/${job.slug}`} aria-label={`History of ${job.name}`}>
               history
@@ -233,13 +260,25 @@ function SummaryCard({ job, state, running, paused, now }: { job: Job; state: Su
         }
         word={result ? STATUS_TEXT[result] : undefined}
         tone={tone}
-        headline={result ? state?.headline || firstLine(run?.summary) || `${job.name} has no headline` : `${job.name} has not run yet`}
+        headline={
+          result ? (
+            state?.headline || firstLine(run?.summary) ? (
+              <Link href={run ? runHref(job.slug, run.id) : jobHref(job.slug)}>
+                <InlineMarkdown text={state?.headline || firstLine(run?.summary)} />
+              </Link>
+            ) : (
+              `${job.name} has no headline`
+            )
+          ) : (
+            `${job.name} has not run yet`
+          )
+        }
         aside={
           run ? (
             <Counters flex="1 1 220px">
-              <Counter size="sm" value={counts.crit} label="critical" tone={counts.crit ? "crit" : "off"} />
-              <Counter size="sm" value={counts.warn} label="warning" tone={counts.warn ? "warn" : "off"} />
-              <Counter size="sm" value={counts.info} label="info" tone={counts.info ? "info" : "off"} />
+              <Counter size="sm" value={counts.crit} label="critical" tone={counts.crit ? "crit" : "off"} href={runFindingsHref(job.slug, run.id, "crit")} />
+              <Counter size="sm" value={counts.warn} label="warning" tone={counts.warn ? "warn" : "off"} href={runFindingsHref(job.slug, run.id, "warn")} />
+              <Counter size="sm" value={counts.info} label="info" tone={counts.info ? "info" : "off"} href={runFindingsHref(job.slug, run.id, "info")} />
             </Counters>
           ) : undefined
         }

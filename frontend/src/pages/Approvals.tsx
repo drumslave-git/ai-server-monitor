@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type ActionRecord, type ApprovalBatch, type StatusResponse } from "../api";
 import { callArguments } from "../components/ApprovalCards";
-import { ApprovalRef, ItemTarget, SourceRef } from "../components/EntityRefs";
+import { ApprovalRef, ItemTarget, SourceRef, approvalHref, approvalsHref } from "../components/EntityRefs";
 import { HostCommand } from "../components/HostCommand";
 import { ago, clock, until } from "../fmt";
 import { useAutomation } from "../automation";
+import { useUrlFilters } from "../route";
 import {
   Actions,
   Button,
@@ -18,6 +19,7 @@ import {
   Heading,
   IconLink,
   Inline,
+  Link,
   Meta,
   Notice,
   PageHeader,
@@ -58,9 +60,9 @@ const statusLevel = (s: string): Tone =>
 const label = (s: string) => s.replace(/_/g, " ");
 
 /** The status of an action as lamp and word; an approved one is running. */
-function ActionStatus({ status, count }: { status: string; count?: number }) {
+function ActionStatus({ status, count, href }: { status: string; count?: number; href?: string }) {
   return (
-    <Status tone={statusLevel(status)} blink={status === "approved"}>
+    <Status tone={statusLevel(status)} blink={status === "approved"} href={href}>
       {count === undefined ? "" : `${count} `}
       {label(status)}
     </Status>
@@ -150,7 +152,7 @@ function BatchCard({ batch, now, focused, busy, error, onDecide, onAudit }: Card
   return (
     <Row current={focused} column label={batch.title} ref={ref}>
         <Meta>
-          #{batch.id} · from <SourceRef source={batch.source} /> · requested {ago(batch.ts, now)}
+          <Link href={approvalHref(batch.id)}>#{batch.id}</Link> · from <SourceRef source={batch.source} /> · requested {ago(batch.ts, now)}
           {waiting.length > 0 && <> · expires {until(batch.expires_at, now)}</>}
         </Meta>
         <Heading>{batch.title}</Heading>
@@ -162,7 +164,7 @@ function BatchCard({ batch, now, focused, busy, error, onDecide, onAudit }: Card
         {done.length > 0 && (
           <Inline gap={4}>
             {done.map(([status, n]) => (
-              <ActionStatus key={status} status={status} count={n} />
+              <ActionStatus key={status} status={status} count={n} href={approvalsHref({ batch: batch.id, status })} />
             ))}
             {batch.queued > 0 && <Meta>{paused ? "approved; waiting because automation is paused, it runs after the resume" : batch.queue_note.replace(/^, /, "")}</Meta>}
           </Inline>
@@ -250,9 +252,10 @@ export function ApprovalsPage({ params = [] }: { params?: string[] }) {
     () => (focusId ? api.get<ApprovalBatch>(`/api/approvals/${focusId}`) : Promise.resolve(null)),
     30_000,
   );
-  const [status, setStatus] = useState("");
-  const [action, setAction] = useState("");
-  const [batch, setBatch] = useState<number | null>(null);
+  // the audit log's filters are in the address (`#/approvals?batch=12&status=failed`)
+  const [filters, setFilters] = useUrlFilters(["status", "action", "batch"] as const);
+  const { status, action } = filters;
+  const batch = /^\d+$/.test(filters.batch) ? Number(filters.batch) : null;
   const [limit, setLimit] = useState(25);
   const query = new URLSearchParams({ limit: String(limit) });
   if (status) query.set("status", status);
@@ -289,9 +292,7 @@ export function ApprovalsPage({ params = [] }: { params?: string[] }) {
     }
   };
   const showAudit = (b: ApprovalBatch) => {
-    setBatch(b.id);
-    setStatus("");
-    setAction("");
+    setFilters({ batch: String(b.id), status: "", action: "" });
     setLimit(100);
     document.getElementById("audit-log")?.scrollIntoView({ behavior: "smooth" });
   };
@@ -336,6 +337,7 @@ export function ApprovalsPage({ params = [] }: { params?: string[] }) {
               tone={batches.length ? "warn" : "off"}
               size="xl"
               plain
+              href={batches.length ? approvalsHref({ status: "pending" }) : undefined}
               title="Waiting for you"
               label={
                 batches.length
@@ -376,18 +378,18 @@ export function ApprovalsPage({ params = [] }: { params?: string[] }) {
           aside={
             <Toolbar>
               {batch && (
-                <Button onClick={() => setBatch(null)} title="Show all actions again">
+                <Button onClick={() => setFilters({ batch: "" })} title="Show all actions again">
                   approval #{batch} · clear
                 </Button>
               )}
               <Field label="status" width="180px">
-                <Select aria-label="Status" value={status} onChange={(e) => { setStatus(e.target.value); setLimit(25); }}>
+                <Select aria-label="Status" value={status} onChange={(e) => { setFilters({ status: e.target.value }); setLimit(25); }}>
                   <option value="">all statuses</option>
                   {STATUSES.map((s) => <option key={s} value={s}>{label(s)}</option>)}
                 </Select>
               </Field>
               <Field label="action" width="180px">
-                <Select aria-label="Action" value={action} onChange={(e) => { setAction(e.target.value); setLimit(25); }}>
+                <Select aria-label="Action" value={action} onChange={(e) => { setFilters({ action: e.target.value }); setLimit(25); }}>
                   <option value="">all actions</option>
                   {actionNames.map((s) => <option key={s} value={s}>{s}</option>)}
                 </Select>
@@ -412,14 +414,16 @@ export function ApprovalsPage({ params = [] }: { params?: string[] }) {
                     </Td>
                     <Td fill>
                       <Stack>
-                        <Meta>{a.action}</Meta>
+                        <Meta>
+                          <Link href={approvalsHref({ action: a.action })}>{a.action}</Link>
+                        </Meta>
                         <Text kind="data">
                           <ItemTarget item={a} />
                         </Text>
                       </Stack>
                     </Td>
                     <Td>
-                      <ActionStatus status={a.status} />
+                      <ActionStatus status={a.status} href={approvalsHref({ status: a.status })} />
                     </Td>
                     <Td>
                       <Stack>

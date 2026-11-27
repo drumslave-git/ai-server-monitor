@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { api } from "../api";
 import type { components } from "../api-types";
 import { ago } from "../fmt";
-import { JobRef, ServerRef } from "../components/EntityRefs";
+import { ActiveFilters, type ActiveFilter } from "../components/ActiveFilters";
+import { JobRef, ServerRef, appLogHref, mcpToolsHref } from "../components/EntityRefs";
+import { useSearchBox, useUrlFilters } from "../route";
 import { errorText } from "../jobs";
 import {
   Actions,
@@ -24,6 +26,7 @@ import {
   Inline,
   Input,
   Legend,
+  Link,
   Meta,
   Notice,
   PageHeader,
@@ -54,8 +57,9 @@ import {
 type Page = components["schemas"]["McpToolsPage"];
 type Tool = components["schemas"]["McpTool"];
 type Domain = components["schemas"]["McpDomain"];
-type Kind = "all" | "read" | "write";
-type OnOff = "all" | "on" | "off";
+/** The filters of the page, in the address (`#/mcp?kind=write&state=on`). `domain` is a domain's name, `tool` a tool's
+ *  full name (`server__tool`); the others are the controls of the page head. */
+const FILTER_KEYS = ["q", "server", "kind", "state", "domain", "tool"] as const;
 type Act = (p: Promise<unknown>) => Promise<unknown>;
 /** One line of the list: a domain, or the tools without one (`domain` undefined). */
 type Entry = { key: string; name: string; domain?: Domain; rows: Tool[]; all: Tool[] };
@@ -92,10 +96,12 @@ function UsedBy({ jobs }: { jobs: Domain["used_by"] }) {
 export function McpToolsPage() {
   const [page, setPage] = useState<Page | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [server, setServer] = useState("all");
-  const [kind, setKind] = useState<Kind>("all");
-  const [onOff, setOnOff] = useState<OnOff>("all");
+  const [filter, setFilter] = useUrlFilters(FILTER_KEYS);
+  const [query, setQuery] = useSearchBox(filter.q, (text) => setFilter({ q: text }));
+  const server = filter.server || "all";
+  const kind = filter.kind || "all";
+  const onOff = filter.state || "all";
+  const { domain: domainFilter, tool: toolFilter } = filter;
   const [opened, setOpenedState] = useState<Set<string>>(readOpened);
   const setOpened = (next: Set<string>) => { setOpenedState(next); writeOpened(next); };
   const [sortOpen, setSortOpen] = useState(false);
@@ -122,17 +128,20 @@ export function McpToolsPage() {
     return done;
   };
 
-  const filtering = query.trim() !== "" || server !== "all" || kind !== "all" || onOff !== "all";
+  const filtering = query.trim() !== "" || server !== "all" || kind !== "all" || onOff !== "all" || domainFilter !== "" || toolFilter !== "";
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const domainId = domainFilter ? page?.domains.find((d) => d.name === domainFilter)?.id : undefined;
     return (page?.tools ?? []).filter(
       (t) =>
         (server === "all" || t.server === server) &&
         (kind === "all" || t.kind === kind) &&
         (onOff === "all" || (onOff === "on") === t.enabled) &&
+        (!domainFilter || t.domain_id === domainId) &&
+        (!toolFilter || t.name === toolFilter) &&
         (!q || t.tool.toLowerCase().includes(q) || t.description.toLowerCase().includes(q)),
     );
-  }, [page, query, server, kind, onOff]);
+  }, [page, query, server, kind, onOff, domainFilter, toolFilter]);
 
   if (!page) {
     return (
@@ -173,6 +182,10 @@ export function McpToolsPage() {
   /** One cell per tool: read and on, then write and on, then off. */
   const cells: Cell[] = [...Array<Cell>(on - writesOn).fill("ok"), ...Array<Cell>(writesOn).fill("warn"), ...Array<Cell>(tools.length - on).fill("")];
 
+  const active: ActiveFilter[] = [
+    domainFilter && { label: "domain", value: domainFilter, onClear: () => setFilter({ domain: "" }) },
+    toolFilter && { label: "tool", value: toolFilter, onClear: () => setFilter({ tool: "" }) },
+  ].filter((x): x is ActiveFilter => Boolean(x));
   const filters = (
     <Toolbar
       side={
@@ -182,25 +195,26 @@ export function McpToolsPage() {
       }
     >
       <Field label="server" flex="1 1 150px">
-        <Select value={server} onChange={(e) => setServer(e.target.value)} aria-label="Server">
+        <Select value={server} onChange={(e) => setFilter({ server: e.target.value === "all" ? "" : e.target.value })} aria-label="Server">
           <option value="all">all servers</option>
           {servers.map((s) => <option key={s.name} value={s.name}>{s.name}</option>)}
         </Select>
       </Field>
       <Field label="kind" flex="1 1 150px">
-        <Select value={kind} onChange={(e) => setKind(e.target.value as Kind)} aria-label="Read or write">
+        <Select value={kind} onChange={(e) => setFilter({ kind: e.target.value === "all" ? "" : e.target.value })} aria-label="Read or write">
           <option value="all">read and write</option>
           <option value="read">read</option>
           <option value="write">write</option>
         </Select>
       </Field>
       <Field label="state" flex="1 1 150px">
-        <Select value={onOff} onChange={(e) => setOnOff(e.target.value as OnOff)} aria-label="On or off">
+        <Select value={onOff} onChange={(e) => setFilter({ state: e.target.value === "all" ? "" : e.target.value })} aria-label="On or off">
           <option value="all">on and off</option>
           <option value="on">on</option>
           <option value="off">off</option>
         </Select>
       </Field>
+      <ActiveFilters items={active} />
       <Actions toEnd>
         <IconButton
           icon={anyClosed ? "expandAll" : "collapseAll"}
@@ -246,8 +260,8 @@ export function McpToolsPage() {
                 <Counters flush flex="0 1 720px">
                   <Counter size="sm" value={tools.length} label={`tool${tools.length === 1 ? "" : "s"} on ${plural(nServers, "server")}`} />
                   <Counter size="sm" value={page.domains.length} label={`domain${page.domains.length === 1 ? "" : "s"}`} />
-                  <Counter size="sm" value={on} label="on" tone={on ? "ok" : "off"} />
-                  <Counter size="sm" value={writes} label="write" tone={writes ? "warn" : "off"} />
+                  <Counter size="sm" value={on} label="on" tone={on ? "ok" : "off"} href={mcpToolsHref({ state: "on" })} />
+                  <Counter size="sm" value={writes} label="write" tone={writes ? "warn" : "off"} href={mcpToolsHref({ kind: "write" })} />
                 </Counters>
                 <Column gap={2} flex="1 1 380px">
                   <Cells cells={cells} label={`${plural(tools.length, "tool")}: ${on - writesOn} read and on, ${writesOn} write and on, ${tools.length - on} off`} />
@@ -268,7 +282,8 @@ export function McpToolsPage() {
             {down.map((s) => (
               <Notice key={s.name} tone="warn">
                 <Text tone="warn">
-                  Server <strong>{s.name}</strong> could not be listed{s.listed_ts ? ` ${ago(s.listed_ts)}` : ""}: {s.error}. Its tools are shown as last listed.
+                  Server <strong>{s.name}</strong>{" "}
+                  <Link href={appLogHref({ logger: "ai_server_monitor.mcp_client.toolsets", level: "warning", q: s.name })}>could not be listed</Link>{s.listed_ts ? ` ${ago(s.listed_ts)}` : ""}: {s.error}. Its tools are shown as last listed.
                 </Text>
               </Notice>
             ))}
@@ -346,10 +361,19 @@ function Section({
         meta={
           <>
             <Meta tone={domain ? (on ? "ok" : "off") : "warn"}>
-              {part ? `${count.length} shown · ${on} of ${total.length} on in this ${domain ? "domain" : "group"}` : `${on} of ${total.length} on`}
+              {domain ? (
+                <Link href={mcpToolsHref({ domain: domain.name, state: "on" })}>
+                  {part ? `${count.length} shown · ${on} of ${total.length} on in this domain` : `${on} of ${total.length} on`}
+                </Link>
+              ) : part ? (
+                `${count.length} shown · ${on} of ${total.length} on in this group`
+              ) : (
+                `${on} of ${total.length} on`
+              )}
             </Meta>
             {" · "}
-            {total.length - writes} read · {writes} write
+            <Link href={mcpToolsHref({ domain: domain?.name, kind: "read" })}>{total.length - writes} read</Link> ·{" "}
+            <Link href={mcpToolsHref({ domain: domain?.name, kind: "write" })}>{writes} write</Link>
             {domain && domain.used_by.length > 0 && <> · used by <UsedBy jobs={domain.used_by} /></>}
           </>
         }
@@ -486,7 +510,7 @@ function ToolRow({
             {tool.tool}
           </Text>
           <Inline gap={2}>
-            <Tag tone={tool.kind === "write" ? "warn" : undefined}>{tool.kind}</Tag>
+            <Tag tone={tool.kind === "write" ? "warn" : undefined} href={mcpToolsHref({ kind: tool.kind })}>{tool.kind}</Tag>
             <ServerRef name={tool.server} />
             {state && !state.enabled && <Status tone="off" hollow>server off</Status>}
             {state?.error && <Status tone="crit">unreachable</Status>}

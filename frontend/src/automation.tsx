@@ -2,7 +2,8 @@
 // the notices shown while paused or stopped, and the hook.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "./api";
-import { Button, Confirm, ErrorText, LinkButton, Notice, Status } from "./kit";
+import { approvalsHref } from "./components/EntityRefs";
+import { Button, Confirm, ErrorText, Link, LinkButton, Notice, Status } from "./kit";
 import { useStream } from "./live";
 
 export type AutomationState = {
@@ -104,7 +105,7 @@ export function AutomationSwitch() {
   const stopped = state.emergency.active === true;
   return (
     <>
-      <Status tone={state.paused ? "warn" : "ok"} plain>
+      <Status tone={state.paused ? "warn" : "ok"} plain href="#/jobs">
         {state.paused ? "automation paused" : "automation running"}
       </Status>
       {state.paused ? (
@@ -178,7 +179,15 @@ export function AutomationNotice() {
       }
     >
       Scheduled jobs and automations are stopped: no scheduled agent runs. Chat, approvals and the Telegram bot keep working.
-      {state.queued_actions > 0 && ` ${state.queued_actions} approved action${state.queued_actions > 1 ? "s" : ""} wait${state.queued_actions > 1 ? "" : "s"} and will run after the resume.`}
+      {state.queued_actions > 0 && (
+        <>
+          {" "}
+          <Link href={approvalsHref({ status: "queued" })}>
+            {state.queued_actions} approved action{state.queued_actions > 1 ? "s" : ""}
+          </Link>{" "}
+          wait{state.queued_actions > 1 ? "" : "s"} and will run after the resume.
+        </>
+      )}
       {error && <ErrorText>{error}</ErrorText>}
     </Notice>
   );

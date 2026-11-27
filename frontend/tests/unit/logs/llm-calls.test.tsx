@@ -89,9 +89,10 @@ describe("LLM calls list: rows", () => {
     await screen.findByRole("table");
     const row = rowOf("The disk on host-a is 61 percent full.");
     const cell = row.getByText("total 2.50 s").closest("tr")!.querySelector("td")!;
-    const lines = [...cell.querySelectorAll("span, p, div")].filter((el) => el.children.length === 0).map((el) => el.textContent);
+    const lines = [...cell.querySelectorAll("span, p, div, a")].filter((el) => el.children.length === 0).map((el) => el.textContent);
     const { day, time } = stampParts(calls.find((c) => c.id === 4)!.ts);
     expect(lines).toEqual([day, time]);
+    expect(within(cell).getByRole("link", { name: day })).toHaveAttribute("href", expect.stringMatching(/^#\/logs\/llm\?since=/));
     expect(cell).toHaveClass("fd-nowrap");
   });
 
@@ -99,7 +100,8 @@ describe("LLM calls list: rows", () => {
     renderList();
     await screen.findByRole("table");
     const row = rowOf("I will list the folder first.");
-    expect(row.getByText("job · 1 tool call")).toBeInTheDocument();
+    expect(row.getByRole("link", { name: "1 tool call" })).toBeInTheDocument();
+    expect(row.getByRole("link", { name: "job" })).toHaveAttribute("href", "#/logs/llm?purpose=job");
     expect(row.getByText("test-worker")).toBeInTheDocument();
     expect(row.getByRole("link", { name: "job example-job · step 2" })).toHaveAttribute("href", "#/jobs/example-job");
   });
@@ -116,7 +118,7 @@ describe("LLM calls list: rows", () => {
     const row = rowOf("Upstream returned 503: model is loading");
     expect(row.getByRole("link", { name: "Upstream returned 503: model is loading" })).toHaveAttribute("href", "#/logs/llm/2");
     expect(row.getByText("failed")).toBeInTheDocument();
-    expect(row.getByText("chat · retry 2")).toBeInTheDocument();
+    expect(row.getByText(/retry 2/)).toBeInTheDocument();
     // no tokens were counted: a dash, and no first token
     expect(row.getByText("—", { selector: ".fd-meta" })).toBeInTheDocument();
     expect(row.getByText("first —")).toBeInTheDocument();
@@ -129,7 +131,7 @@ describe("LLM calls list: rows", () => {
     const row = rowOf("Name this chat");
     expect(row.getByText("cancelled")).toBeInTheDocument();
     expect(row.getByText("chat title")).toBeInTheDocument();
-    expect(row.getAllByRole("link")).toHaveLength(1);
+    expect(row.getAllByRole("link").map((a) => a.getAttribute("href")).filter((h) => /^#\/(chat|jobs)\//.test(h ?? ""))).toEqual([]);
   });
 
   it("names a call by its number when nothing was stored to show", async () => {
@@ -141,7 +143,7 @@ describe("LLM calls list: rows", () => {
   it("says a tool call in the plural for more than one", async () => {
     server.use(http.get("/api/logs/llm", () => HttpResponse.json(callList([makeCall({ tool_calls_count: 3 })]))));
     renderList();
-    expect(await screen.findByText("chat · 3 tool calls")).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "3 tool calls" })).toBeInTheDocument();
   });
 
   it("calls the purposes of removed features 'earlier feature'", async () => {

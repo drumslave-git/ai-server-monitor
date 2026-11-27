@@ -1370,30 +1370,46 @@ export function Status({
   plain,
   hollow,
   blink,
+  href,
   children,
 }: {
   tone?: Tone | "text" | "next";
   plain?: boolean;
   hollow?: boolean;
   blink?: boolean;
+  /** Makes the word a link: it opens the list of what has this state. */
+  href?: string;
   children: ReactNode;
 }) {
   const word = !plain && tone && tone !== "text" && tone !== "next" ? toneText(tone) : undefined;
-  return (
-    <span className={cx("fd-status", word)}>
+  const body = (
+    <>
       <Lamp tone={tone} hollow={hollow} blink={blink} />
       <span>{children}</span>
-    </span>
+    </>
   );
+  return href === undefined ? <span className={cx("fd-status", word)}>{body}</span> : <a className={cx("fd-status", word, "fd-link")} href={href}>{body}</a>;
 }
 
-export function Tag({ tone, children }: { tone?: Exclude<Tone, "off">; children: ReactNode }) {
-  return <span className={cx("fd-tag", tone && `fd-tag-${tone}`)}>{children}</span>;
+export function Tag({ tone, href, children }: { tone?: Exclude<Tone, "off">; /** Makes the tag a link to the list of what carries it. */ href?: string; children: ReactNode }) {
+  const className = cx("fd-tag", tone && `fd-tag-${tone}`);
+  return href === undefined ? <span className={className}>{children}</span> : <a className={cx(className, "fd-link")} href={href}>{children}</a>;
 }
 
 /** A small number that asks for attention: waiting approvals (warn), errors (crit). */
-export function Count({ tone, children }: { tone?: "warn" | "crit"; children: ReactNode }) {
-  return <span className={cx("fd-count", tone === "crit" && "fd-count-crit")}>{children}</span>;
+export function Count({ tone, href, children }: { tone?: "warn" | "crit"; /** Makes the number a link to what it counts. */ href?: string; children: ReactNode }) {
+  const className = cx("fd-count", tone === "crit" && "fd-count-crit");
+  return href === undefined ? <span className={className}>{children}</span> : <a className={cx(className, "fd-link")} href={href}>{children}</a>;
+}
+
+/** A few words or a number in a line of text that open the list of what they speak of ("ran 5 min ago", "3 jobs"). It
+ *  keeps the colour and size of the line it stands in; a dotted underline says it is a link. */
+export function Link({ children, ...rest }: Omit<NoLook<AnchorHTMLAttributes<HTMLAnchorElement>>, "children"> & { href: string; children: ReactNode }) {
+  return (
+    <a {...rest} className="fd-link">
+      {children}
+    </a>
+  );
 }
 
 /** A name in a table row or list that opens the thing it names. mono for machine names and commands. */
@@ -1494,6 +1510,7 @@ export function Counter({
   size,
   plain,
   title,
+  href,
 }: {
   value: ReactNode;
   label: ReactNode;
@@ -1503,14 +1520,18 @@ export function Counter({
   plain?: boolean;
   /** A heading between the numeral and its label. */
   title?: ReactNode;
+  /** Makes the counter a link: it opens the list of what it counts. */
+  href?: string;
 }) {
-  return (
-    <div className={cx("fd-counter", size && `fd-counter-${size}`, plain && "fd-counter-plain")}>
+  const className = cx("fd-counter", size && `fd-counter-${size}`, plain && "fd-counter-plain", href !== undefined && "fd-link");
+  const body = (
+    <>
       <span className={cx("fd-counter-value", toneText(tone))}>{value}</span>
       {title && <h2 className="fd-counter-title">{title}</h2>}
       <span className="fd-counter-label">{label}</span>
-    </div>
+    </>
   );
+  return href === undefined ? <div className={className}>{body}</div> : <a className={className} href={href}>{body}</a>;
 }
 
 type StripLook = { size?: "sm" | "lg"; fixed?: boolean; label?: string } & Place;
@@ -2322,6 +2343,12 @@ export function Prose({ html, onClick }: { html: string; onClick?: (e: MouseEven
     });
   }, [html, prefix]);
   return <div ref={ref} className="fd-md" onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+/** Sanitised HTML of inline markup (bold, code, emphasis) inside a line of words: it stands in a heading or a
+ *  sentence, in the text style around it. For blocks of markdown use Prose. */
+export function Rich({ html }: { html: string }) {
+  return <span dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 /** Cards under each other, with room between them so each stands apart. */

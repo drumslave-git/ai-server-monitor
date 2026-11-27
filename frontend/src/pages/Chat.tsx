@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useDropzone } from "react-dropzone";
 import { api, type Schemas } from "../api";
 import { STOPPED_REASON, useStopped } from "../automation";
 import { ApprovalCards } from "../components/ApprovalCards";
-import { ToolName } from "../components/EntityRefs";
+import { ToolName, callsOfHref, llmCallsHref, mcpToolsHref } from "../components/EntityRefs";
 import { HostCommand } from "../components/HostCommand";
 import { PromptCard, type ChatCard } from "../components/PromptCard";
 import { RunnableMarkdown } from "../components/RunnableMarkdown";
@@ -11,9 +11,10 @@ import { pendingToThread, storedToThread, useAttachments, type ThreadAttachment 
 import { ago, bytes } from "../fmt";
 import { takeExplain, type ExplainRequest } from "../components/Explain";
 import { ThinkingFold, ThinkingPreview, ToolArguments } from "../components/Thinking";
-import { AttachmentChip, AttachmentImage, AttachmentRow, Code, Column, Command, Composer, Empty, EntityLink, ErrorText, Fold, IconButton, Inline, LinkButton, List, ListItem, Message, Meta, PageHeader, Pad, Pane, Panes, Status, Text, type Tone } from "../kit";
+import { AttachmentChip, AttachmentImage, AttachmentRow, Code, Column, Command, Composer, Empty, EntityLink, ErrorText, Field, Fold, IconButton, Inline, Link, LinkButton, List, ListItem, Message, Meta, PageHeader, Pad, Pane, Panes, Select, Status, Text, Toolbar, type Tone } from "../kit";
 import { useStream } from "../live";
 import { useMatchMedia, useNow, usePoll } from "../ui";
+import { parseHash, useUrlFilters } from "../route";
 
 type SessionList = Schemas["ChatSessionList"];
 type SessionDoc = Schemas["ChatSession"];
@@ -99,19 +100,40 @@ type McpDomainsLog = {
 };
 
 /** "domains: sonarr (picked), torrents (loaded) · server arr unreachable": one quiet line. */
-function domainsText(d: McpDomainsLog): string {
+function DomainsText({ d }: { d: McpDomainsLog }) {
   const picked = d.picked ?? [];
   const earlier = (d.offered ?? []).filter((n) => !picked.includes(n));
-  const names = [
-    ...picked.map((n) => `${n} (picked)`),
-    ...earlier.map((n) => `${n} (loaded before)`),
-    ...(d.loaded ?? []).map((n) => `${n} (loaded)`),
+  const names: [string, string][] = [
+    ...picked.map((n): [string, string] => [n, "picked"]),
+    ...earlier.map((n): [string, string] => [n, "loaded before"]),
+    ...(d.loaded ?? []).map((n): [string, string] => [n, "loaded"]),
   ];
-  const parts = [`domains: ${names.length ? names.join(", ") : "none"}`];
+  const parts: ReactNode[] = [
+    <>
+      domains:{" "}
+      {names.length
+        ? names.map(([n, how], i) => (
+            <Fragment key={`${n}-${how}`}>
+              {i > 0 && ", "}
+              <Link href={mcpToolsHref({ domain: n })}>{n}</Link> ({how})
+            </Fragment>
+          ))
+        : "none"}
+    </>,
+  ];
   if (d.classify_error) parts.push("classification failed");
   for (const server of Object.keys(d.unreachable ?? {})) parts.push(`server ${server} unreachable`);
   if (d.unsorted?.length) parts.push(`${d.unsorted.length} tool${d.unsorted.length === 1 ? "" : "s"} not sorted`);
-  return parts.join(" · ");
+  return (
+    <>
+      {parts.map((p, i) => (
+        <Fragment key={i}>
+          {i > 0 && " · "}
+          {p}
+        </Fragment>
+      ))}
+    </>
+  );
 }
 
 /** "45 s", "3 min 20 s": how long a tool has been running. */
@@ -209,7 +231,8 @@ function toTurns(doc: SessionDoc): Turn[] {
   return turns;
 }
 
-const chatRoute = () => location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).slice(1);
+// (the address may carry a filter of the list: `#/chat?channel=telegram`; the path is what names the conversation)
+const chatRoute = () => parseHash(location.hash).path.slice(1);
 
 /** Below this width the page shows the conversations or the thread, not both. */
 const ONE_PANE = "(max-width: 820px)";
@@ -225,7 +248,8 @@ export function ChatPage() {
   }, []);
   const now = useNow(30_000);
   const onePane = useMatchMedia(ONE_PANE);
-  const sessions = usePoll(() => api.get<SessionList>("/api/chat/sessions?limit=50"), 60_000);
+  const [{ channel }, setChannel] = useUrlFilters(["channel"] as const);
+  const sessions = usePoll(() => api.get<SessionList>(`/api/chat/sessions?${new URLSearchParams({ limit: "50", ...(channel && { channel }) })}`), 60_000, [channel]);
   const routeId = params[0] && params[0] !== "new" ? params[0] : null;
   const showThread = params[0] !== undefined;
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -491,7 +515,22 @@ export function ChatPage() {
   const items = sessions.data?.items ?? [];
   return (
     <>
-      <PageHeader title="Chat" back={onePane && showThread ? { label: "all conversations", href: "#/chat" } : undefined}>
+      <PageHeader
+        title="Chat"
+        back={onePane && showThread ? { label: "all conversations", href: "#/chat" } : undefined}
+        tools={
+          <Toolbar>
+            <Field label="channel" width="180px">
+              <Select aria-label="Channel" value={channel} onChange={(e) => setChannel({ channel: e.target.value })}>
+                <option value="">all channels</option>
+                <option value="web">web</option>
+                <option value="telegram">Telegram</option>
+              </Select>
+            </Field>
+          </Toolbar>
+        }
+        fold="filters"
+      >
         <LinkButton variant="primary" icon="add" href="#/chat/new">
           new conversation
         </LinkButton>
@@ -499,7 +538,7 @@ export function ChatPage() {
       <Panes>
         {(!onePane || !showThread) && (
           <Pane side label="Conversations">
-            {sessions.data && items.length === 0 && <Empty>No conversations yet.</Empty>}
+            {sessions.data && items.length === 0 && <Empty>{channel ? "No conversation in this channel." : "No conversations yet."}</Empty>}
             <List label="Conversations">
               {items.map((s) => (
                 <ListItem
@@ -717,7 +756,7 @@ function AssistantMessage({
           .filter((t) => t.ok === undefined)
           .map((t) => (
             <Inline key={t.id + t.name} align="baseline" gap={2}>
-              <Status tone="info" blink>
+              <Status tone="info" blink href={turn.session ? callsOfHref("chat", turn.session) : undefined}>
                 running {displayName(t.name)}
                 {t.elapsed ? ` for ${running(t.elapsed)}` : "…"}
               </Status>
@@ -755,7 +794,7 @@ function AssistantMessage({
       ) : turn.text ? (
         <RunnableMarkdown text={turn.text} onRun={turn.live ? undefined : onRun} />
       ) : active && turn.retry ? (
-        <Status tone="warn" blink>
+        <Status tone="warn" blink href={turn.session ? llmCallsHref({ link_kind: "chat", link_id: turn.session, status: "error" }) : undefined}>
           answer broke off, asking again ({turn.retry.attempt} of {turn.retry.of})
         </Status>
       ) : active ? (
@@ -772,7 +811,12 @@ function AssistantMessage({
       {!turn.live && turn.trace && turn.session && (
         <Meta>
           <EntityLink kind="call" href={`#/logs/llm/for/chat/${turn.session}/${turn.trace}`}>trace</EntityLink>
-          {turn.domains && <> · {domainsText(turn.domains)}</>}
+          {turn.domains && (
+            <>
+              {" · "}
+              <DomainsText d={turn.domains} />
+            </>
+          )}
           {turn.unmarked && (
             <>
               {" · "}

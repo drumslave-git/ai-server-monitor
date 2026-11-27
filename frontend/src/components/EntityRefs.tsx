@@ -3,13 +3,27 @@
 // the same way. A source that is no entity of its own (the scheduler, an action, a Telegram chat) stays text.
 import type { ReactNode } from "react";
 import { MODEL_WORD } from "../jobs";
-import { EntityLink, EntityTail } from "../kit";
+import { EntityLink, EntityTail, Link } from "../kit";
+import { withQuery } from "../route";
 
 export const chatHref = (id: string) => `#/chat/${encodeURIComponent(id)}`;
 export const jobHref = (slug: string) => `#/jobs/${encodeURIComponent(slug)}`;
 export const runHref = (slug: string, id: number | string) => `#/jobs/${encodeURIComponent(slug)}/runs/${id}`;
 export const approvalHref = (batch: number | string) => `#/approvals/${batch}`;
 export const serverHref = (name: string) => `#/settings/mcp/${encodeURIComponent(name)}`;
+const enc = encodeURIComponent;
+type Filters = Record<string, string | number | null | undefined>;
+/** The lists, filtered: a count or a word that names a state opens the list of what is in it. */
+export const jobsHref = (filters: Filters = {}) => withQuery("#/jobs", filters);
+export const jobRunsHref = (slug: string, filters: Filters) => withQuery(jobHref(slug), filters);
+export const runFindingsHref = (slug: string, id: number | string, severity: string) => withQuery(runHref(slug, id), { severity });
+export const jobEditHref = (slug: string) => `#/jobs/${enc(slug)}/edit`;
+export const approvalsHref = (filters: Filters = {}) => withQuery("#/approvals", filters);
+export const llmCallsHref = (filters: Filters = {}) => withQuery("#/logs/llm", filters);
+/** The calls of one job (or chat), as the Logs page opens them; a turn opens that turn. */
+export const callsOfHref = (kind: "job" | "chat", id: string, turn?: number | string) => `#/logs/llm/for/${kind}/${enc(id)}${turn === undefined ? "" : `/${turn}`}`;
+export const appLogHref = (filters: Filters = {}) => withQuery("#/logs/app", filters);
+export const mcpToolsHref = (filters: Filters = {}) => withQuery("#/mcp", filters);
 export const callHref = (id: number | string) => `#/logs/llm/${id}`;
 
 /** A chat session, by the start of its id. */
@@ -80,7 +94,12 @@ export function ItemTarget({ item }: { item: { target: string | null; args: Reco
 export function ToolName({ name }: { name: string }) {
   const i = name.indexOf("__");
   if (i <= 0) return <>{name}</>;
-  return <EntityTail link={<ServerRef name={name.slice(0, i)} />}> · {name.slice(i + 2)}</EntityTail>;
+  return (
+    <EntityTail link={<ServerRef name={name.slice(0, i)} />}>
+      {" · "}
+      <Link href={mcpToolsHref({ tool: name })}>{name.slice(i + 2)}</Link>
+    </EntityTail>
+  );
 }
 
 /** What an LLM call belongs to (its link kind, id and step): a chat or a job opens that chat or job. The kinds of
