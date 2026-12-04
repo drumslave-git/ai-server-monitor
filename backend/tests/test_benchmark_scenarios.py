@@ -32,8 +32,8 @@ from .test_chat import FakeLLM, call, say
 
 def test_the_shipped_scenarios_load_and_cover_every_category() -> None:
     scenarios = load_scenarios()
-    # topic and summary have no scenarios any more (their stored results stay readable)
-    assert {s.category for s in scenarios} == set(CATEGORIES) - {"topic", "summary"}
+    # topic has no scenarios any more (its stored results stay readable)
+    assert {s.category for s in scenarios} == set(CATEGORIES) - {"topic"}
     assert len({s.id for s in scenarios}) == len(scenarios)
     for s in scenarios:
         assert (s.judge is not None) == (s.category in JUDGED), s.id

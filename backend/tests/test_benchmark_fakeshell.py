@@ -149,3 +149,11 @@ async def test_date_hostname_and_friends(world: World) -> None:
     assert "2026" in out and "quartz-lab" in out and "6.1.0" in out and "uid=0" in out
     out, _ = await run(world, "head -2 /etc/os-release | wc -l; wc -c /etc/hostname")
     assert out.splitlines()[0] == "2"
+
+
+async def test_a_check_script_is_not_run_and_fails_like_the_sandbox(world: World) -> None:
+    shell = FakeShell(world)
+    ran = await shell.run_script("#!/bin/sh\necho 'OK - fine'\n", {"A": "1"}, 5)
+    assert (ran.exit_code, ran.output, ran.timed_out) == (None, "", False)
+    assert ran.failure == "the benchmark's invented server runs no scripts"
+    assert shell.commands == []

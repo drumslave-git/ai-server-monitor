@@ -20,7 +20,7 @@ from typing import Any
 import yaml
 
 from ..agent.output import HeadTail
-from ..agent.shell import ShellResult
+from ..agent.shell import ScriptRun, ShellResult
 
 SCENARIOS = Path(__file__).parent / "scenarios"
 WORLD_FILE = SCENARIOS / "world.yaml"
@@ -118,6 +118,11 @@ class FakeShell:
             output_bytes=sink.total,
             truncated=sink.truncated,
         )
+
+    async def run_script(self, script: str, env: dict[str, str], timeout_s: float) -> ScriptRun:
+        """A summary in a benchmark may Test-run a script (`check_test`): the invented server
+        runs none, and says so the way the sandbox reports its own failures."""
+        return ScriptRun(None, "", 0, False, 0.0, "the benchmark's invented server runs no scripts")
 
 
 # --------------------------------------------------------------------------- the interpreter

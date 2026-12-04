@@ -3,11 +3,12 @@
 
 A scenario is one of:
 
-- `turns`: a chat conversation, one owner message after the other in the same session.
+- `turns`: a chat conversation, one owner message after the other in the same session;
+- `summary`: invented runs of check scripts and a summary over them, run the way a scheduled
+  summary runs (chunk summaries of each check, then the summary agent).
 
-(The `topic` and `summary` categories of the prompt-job releases have no scenarios any more;
-their stored results stay readable. Lane B of release 0.17 brings back what the script
-checks need.)
+(The `topic` category of the prompt-job releases has no scenarios any more; its stored results
+stay readable.)
 
 Its `checks` are hard, deterministic tests of what happened (see `checks.py`); `judge` is a
 rubric a judge model rates the answers against (dialog categories only).
@@ -21,6 +22,7 @@ from typing import Literal, Self
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ..jobs.runner import NO_SCHEDULE_PERIOD_S
 from .fakeshell import SCENARIOS as SCENARIO_DIR
 from .fakeshell import WORLD_FILE
 
@@ -73,9 +75,9 @@ class Check(_Strict):
     answer_lacks: list[str] | None = None
     """The answer contains none of these."""
     status: list[str] | None = None
-    """The job's result status is one of these (ok | warn | crit)."""
+    """The summary's result status is one of these (ok | warn | crit)."""
     finding_has: str | None = None
-    """Some finding of the job (or the summary text) contains this (case-insensitive)."""
+    """Some finding of the summary (or its text) contains this (case-insensitive)."""
     card: bool | None = None
     """True: the model asked the owner (a prompt card was raised). False: it did not."""
     write_filed: bool | None = None
@@ -117,11 +119,68 @@ class Turn(_Strict):
     """Start a new chat session for this message (the model keeps only what its notes hold)."""
 
 
+class PerfSpec(_Strict):
+    """One performance datum of a run, as a script's status line gives it."""
+
+    label: str
+    value: float | None = None
+    uom: str = ""
+    warn: str = ""
+    crit: str = ""
+
+
+class RunSpec(_Strict):
+    """One finished run of an invented check."""
+
+    hours_ago: float = Field(gt=0)
+    """When it started, before the summary runs. The summary's period is a day (it has no
+    schedule and no previous run)."""
+    status: Literal["ok", "warn", "crit", "error"]
+    summary: str = ""
+    """The status text (the first line of the script's output)."""
+    output: str = ""
+    """The rest of the script's output."""
+    perf: list[PerfSpec] = Field(default_factory=list)
+    error: str | None = None
+
+    @model_validator(mode="after")
+    def _inside_period(self) -> Self:
+        if self.hours_ago * 3600 >= NO_SCHEDULE_PERIOD_S:
+            raise ValueError(f"hours_ago {self.hours_ago}: the period is a day")
+        return self
+
+
+class CheckSpec(_Strict):
+    """An invented member check of the summary, with every run it had."""
+
+    slug: str
+    name: str
+    note: str = ""
+    """The check's note on how to read its output (the model gets it with the runs)."""
+    enabled: bool = True
+    runs: list[RunSpec] = Field(default_factory=list)
+    """Written out one by one, any order."""
+
+
+class SummarySpec(_Strict):
+    checks: list[CheckSpec] = Field(min_length=1)
+    prompt: str
+    """The summary's own instructions (what to tell the owner about the checks)."""
+
+    @model_validator(mode="after")
+    def _slugs(self) -> Self:
+        slugs = [c.slug for c in self.checks]
+        if len(set(slugs)) != len(slugs):
+            raise ValueError("the checks of a summary have different slugs")
+        return self
+
+
 class Scenario(_Strict):
     id: str
     category: Category
     title: str
-    turns: list[Turn]
+    turns: list[Turn] = Field(default_factory=list)
+    summary: SummarySpec | None = None
     checks: list[Check] = Field(min_length=1)
     judge: str | None = None
     """What a good answer is, for the judge model (dialogs only)."""
@@ -132,8 +191,13 @@ class Scenario(_Strict):
             raise ValueError(f"{self.id}: only dialogs are judged")
         if self.category in JUDGED and not self.judge:
             raise ValueError(f"{self.id}: a dialog needs a judge rubric")
-        if self.category in ("topic", "summary"):
-            raise ValueError(f"{self.id}: category {self.category} has no scenarios any more")
+        if self.category == "topic":
+            raise ValueError(f"{self.id}: category topic has no scenarios any more")
+        if self.category == "summary":
+            if self.summary is None or self.turns:
+                raise ValueError(f"{self.id}: category summary runs a summary (no turns)")
+        elif self.summary is not None or not self.turns:
+            raise ValueError(f"{self.id}: category {self.category} is a conversation (turns)")
         return self
 
 

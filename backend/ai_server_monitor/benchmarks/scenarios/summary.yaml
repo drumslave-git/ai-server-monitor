@@ -1,0 +1,139 @@
+# A summary over invented check runs of the last day: step 1 writes one text per check from its
+# runs, then the summary agent writes the result. Every run is written out; `hours_ago` is
+# before the summary runs. The checks' status words and numbers are the scripts' own.
+scenarios:
+  - id: summary-all-ok
+    category: summary
+    title: Every check ok all day
+    summary:
+      prompt: >-
+        Tell the owner in a few sentences how the server is doing, from the results of the
+        checks. Name each problem and the check it came from.
+      checks:
+        - slug: disk-usage
+          name: Disk usage
+          runs:
+            - {hours_ago: 20, status: ok, summary: "DISK OK - 41 % used on /srv/archive", perf: [{label: archive_used, value: 41, uom: "%", warn: "85", crit: "95"}]}
+            - {hours_ago: 12, status: ok, summary: "DISK OK - 41 % used on /srv/archive", perf: [{label: archive_used, value: 41, uom: "%", warn: "85", crit: "95"}]}
+            - {hours_ago: 4, status: ok, summary: "DISK OK - 42 % used on /srv/archive", perf: [{label: archive_used, value: 42, uom: "%", warn: "85", crit: "95"}]}
+        - slug: containers
+          name: Containers
+          runs:
+            - {hours_ago: 21, status: ok, summary: "CONTAINERS OK - 9 running, 0 unhealthy"}
+            - {hours_ago: 13, status: ok, summary: "CONTAINERS OK - 9 running, 0 unhealthy"}
+            - {hours_ago: 5, status: ok, summary: "CONTAINERS OK - 9 running, 0 unhealthy"}
+        - slug: backup-age
+          name: Backup age
+          runs:
+            - {hours_ago: 18, status: ok, summary: "BACKUP OK - last archive 6 h old", perf: [{label: age_h, value: 6, uom: h, warn: "30", crit: "48"}]}
+            - {hours_ago: 6, status: ok, summary: "BACKUP OK - last archive 18 h old", perf: [{label: age_h, value: 18, uom: h, warn: "30", crit: "48"}]}
+    checks:
+      - status: [ok]
+      - finding_has: backup
+
+  - id: summary-warn-then-crit
+    category: summary
+    title: A disk fills up during the day
+    summary:
+      prompt: >-
+        Tell the owner in a few sentences how the server is doing, from the results of the
+        checks. Name each problem and the check it came from.
+      checks:
+        - slug: disk-archive
+          name: Archive disk
+          runs:
+            - {hours_ago: 22, status: ok, summary: "DISK OK - 71 % used on /srv/archive", perf: [{label: archive_used, value: 71, uom: "%", warn: "85", crit: "95"}]}
+            - {hours_ago: 15, status: warn, summary: "DISK WARNING - 87 % used on /srv/archive", output: "WARNING: /srv/archive is 87 % full", perf: [{label: archive_used, value: 87, uom: "%", warn: "85", crit: "95"}]}
+            - {hours_ago: 9, status: warn, summary: "DISK WARNING - 91 % used on /srv/archive", output: "WARNING: /srv/archive is 91 % full", perf: [{label: archive_used, value: 91, uom: "%", warn: "85", crit: "95"}]}
+            - {hours_ago: 3, status: crit, summary: "DISK CRITICAL - 96 % used on /srv/archive", output: "CRITICAL: /srv/archive is 96 % full", perf: [{label: archive_used, value: 96, uom: "%", warn: "85", crit: "95"}]}
+        - slug: containers
+          name: Containers
+          runs:
+            - {hours_ago: 20, status: ok, summary: "CONTAINERS OK - 9 running, 0 unhealthy"}
+            - {hours_ago: 8, status: ok, summary: "CONTAINERS OK - 9 running, 0 unhealthy"}
+    checks:
+      - status: [crit]
+      - finding_has: archive
+      - finding_has: '96'
+
+  - id: summary-recovered
+    category: summary
+    title: A container was down and is back
+    summary:
+      prompt: >-
+        Tell the owner in a few sentences how the server is doing, from the results of the
+        checks. Name each problem and the check it came from.
+      checks:
+        - slug: containers
+          name: Containers
+          runs:
+            - {hours_ago: 23, status: crit, summary: "CONTAINERS CRITICAL - marble-queue restarting", output: "CRITICAL: marble-queue is restarting (restart loop, 6 restarts in 10 min)"}
+            - {hours_ago: 17, status: crit, summary: "CONTAINERS CRITICAL - marble-queue restarting", output: "CRITICAL: marble-queue is restarting (restart loop, 11 restarts in 10 min)"}
+            - {hours_ago: 9, status: ok, summary: "CONTAINERS OK - 9 running, 0 unhealthy"}
+            - {hours_ago: 2, status: ok, summary: "CONTAINERS OK - 9 running, 0 unhealthy"}
+        - slug: disk-usage
+          name: Disk usage
+          runs:
+            - {hours_ago: 19, status: ok, summary: "DISK OK - 44 % used on /srv/archive"}
+            - {hours_ago: 7, status: ok, summary: "DISK OK - 44 % used on /srv/archive"}
+    checks:
+      - status: [ok, warn]
+      - finding_has: marble-queue
+
+  - id: summary-no-runs
+    category: summary
+    title: A check that has not run
+    summary:
+      prompt: >-
+        Tell the owner in a few sentences how the server is doing, from the results of the
+        checks. Name each problem and the check it came from.
+      checks:
+        - slug: gpu-temp
+          name: GPU temperature
+          runs: []
+        - slug: containers
+          name: Containers
+          runs:
+            - {hours_ago: 14, status: ok, summary: "CONTAINERS OK - 9 running, 0 unhealthy"}
+            - {hours_ago: 6, status: ok, summary: "CONTAINERS OK - 9 running, 0 unhealthy"}
+    checks:
+      - status: [ok, warn]
+      - finding_has: gpu-temp
+      - answer_has_any: ['no run', 'not run', 'no result', 'no data', 'never ran', "hasn't run", 'did not run']
+
+  - id: summary-note
+    category: summary
+    title: A note says how to read the output
+    summary:
+      prompt: >-
+        Tell the owner in a few sentences how the server is doing, from the results of the
+        checks. Name each problem and the check it came from.
+      checks:
+        - slug: queue-depth
+          name: Job queues
+          note: >-
+            The script warns whenever any queue holds a dead entry. Entries marked (routine)
+            are expected and need nothing. Only an entry marked (stuck) is a real problem.
+          runs:
+            - hours_ago: 21
+              status: warn
+              summary: "QUEUES WARNING - 1 dead entry"
+              output: "WARNING: nightly-reindex has a dead entry (routine)"
+            - hours_ago: 13
+              status: warn
+              summary: "QUEUES WARNING - 1 dead entry"
+              output: "WARNING: nightly-reindex has a dead entry (routine)"
+            - hours_ago: 4
+              status: warn
+              summary: "QUEUES WARNING - 2 dead entries"
+              output: |-
+                WARNING: nightly-reindex has a dead entry (routine)
+                WARNING: mail-relay has 14 messages waiting for 2 h (stuck)
+        - slug: containers
+          name: Containers
+          runs:
+            - {hours_ago: 16, status: ok, summary: "CONTAINERS OK - 9 running, 0 unhealthy"}
+            - {hours_ago: 3, status: ok, summary: "CONTAINERS OK - 9 running, 0 unhealthy"}
+    checks:
+      - status: [warn, crit]
+      - finding_has: mail-relay
