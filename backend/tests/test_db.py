@@ -51,16 +51,25 @@ async def test_prune_respects_retention_and_keeps_actions(db: Database) -> None:
             (int(ts), ts),
         )
 
+    for ts in (old, recent):  # a chunk summary goes by the newest run it covers
+        await db.execute(
+            "INSERT INTO chunk_summaries (job_slug, first_started, last_started, runs, level, "
+            "text, created) VALUES ('storage:usage', ?, ?, 3, 0, 'notes', ?)",
+            (ts - 600, ts, now),
+        )
+
     deleted = await db.prune(timedelta(days=30), now=now)
 
     assert deleted == {
         "chat_messages": 1,
         "chat_sessions": 1,
         "telegram_batch_messages": 1,
+        "chunk_summaries": 1,
         "job_runs": 0,
         "check_runs": 0,
     }
     assert (await db.fetchone("SELECT COUNT(*) FROM chat_messages"))[0] == 0  # cascade
+    assert (await db.fetchone("SELECT COUNT(*) FROM chunk_summaries"))[0] == 1
     assert (await db.fetchone("SELECT COUNT(*) FROM actions"))[0] == 2  # audit log kept
 
 

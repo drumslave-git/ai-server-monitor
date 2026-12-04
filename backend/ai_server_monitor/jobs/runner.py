@@ -21,7 +21,9 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from apscheduler.triggers.cron import CronTrigger
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from pydantic_ai import ModelRetry
+from pydantic_ai import Agent, ModelRetry
+from pydantic_ai.messages import TextPart
+from pydantic_ai.run import AgentRunResultEvent
 
 from ..agent.prompts import host_line
 from ..agent.runtime import NOT_FINISHED, AgentConfig, AgentTool, run_agent
@@ -33,8 +35,10 @@ from ..llm.text import strip_reasoning
 from ..mcp_client import turn as mcp_turn
 from ..memory.store import Writer
 from ..memory.tools import WRITER_NOTE, memory_tools, titles_section
+from ..tracing import trace_scope
+from .chunks import Answer, Ask, chunk_budget, period_runs, summarize_check
 from .evidence import EvidenceCheck, RecordingShell
-from .prompts import summary_input, summary_instructions
+from .prompts import chunk_instructions, summary_input, summary_instructions
 from .script import run_check
 from .script_mcp import tokens
 from .store import INTERRUPTED, JobStore
@@ -413,23 +417,81 @@ class JobRunner:
         fields = await self._agent(job, turn, run_id, start, end)
         return {"period_start": start, "period_end": end, **fields}
 
+    def _ask(self, slug: str, turn: str) -> Ask:
+        """One plain call of the main model (no tools) for step 1, traced under the run's turn
+        like the agent's calls."""
+        app = self.app
+        host = host_line(app.host_env.root)
+        language = app.settings.general.language
+
+        async def ask(combine: bool, prompt: str) -> Answer:
+            agent: Agent[None, str] = Agent(
+                app.models.model("main"),
+                instructions=chunk_instructions(host, language, combine),
+            )
+            result = None
+            with trace_scope("job", link_kind="job", link_id=slug, turn=turn):
+                async with agent.run_stream_events(prompt) as stream:
+                    async for event in stream:
+                        if isinstance(event, AgentRunResultEvent):
+                            result = event.result
+            if result is None:
+                raise RuntimeError("the model gave no answer to a chunk of runs")
+            text = "".join(p.content for p in result.response.parts if isinstance(p, TextPart))
+            text = strip_reasoning(text).strip()
+            if not text:
+                raise RuntimeError("the model's answer to a chunk of runs was empty")
+            usage = result.usage
+            return Answer(
+                text,
+                app.models.name("main"),
+                getattr(usage, "input_tokens", None),
+                getattr(usage, "output_tokens", None),
+            )
+
+        return ask
+
     async def _summary_input(
-        self, job: dict[str, Any], start: float, end: float
-    ) -> tuple[str, dict[str, str]]:
-        """The summary's input (every enabled member check's runs in the period and the
-        previous summary), and the status of every check it must list."""
+        self, job: dict[str, Any], start: float, end: float, turn: str
+    ) -> tuple[str, dict[str, str], dict[str, int]]:
+        """The summary's input (for every enabled member check the text step 1 wrote about its
+        runs in the period, and the previous summary), the status of every check it must list,
+        and how many chunk summaries were reused and written."""
         slug = job["slug"]
+        app = self.app
+        ask = self._ask(slug, turn)
+        budget = chunk_budget(app.models.context_window("main"))
+        zone = host_zone(app)
         checks = []
         expected: dict[str, str] = {}
+        chunks = {"reused": 0, "written": 0}
         for member in await self.store.members(slug):
             if not member["enabled"]:
                 continue
-            counts = await self.store.period_counts(member["slug"], start, end)
-            latest = await self.store.period_latest(member["slug"], start, end)
-            checks.append({"job": member, "counts": counts, "latest": latest})
+            runs = await period_runs(app.db, member["slug"], start, end)
+            counts: dict[str, int] = {}
+            for run in runs:
+                counts[run["status"]] = counts.get(run["status"], 0) + 1
+            done = await summarize_check(
+                app.db,
+                ask,
+                slug=member["slug"],
+                name=member["name"],
+                note=member.get("note") or "",
+                runs=runs,
+                start=start,
+                end=end,
+                budget=budget,
+                zone=zone,
+                turn=turn,
+            )
+            chunks["reused"] += done.reused
+            chunks["written"] += done.written
+            latest = runs[-1] if runs else None
+            checks.append({"job": member, "counts": counts, "latest": latest, "text": done.text})
             expected[member["slug"]] = str(latest["status"]) if latest else "none"
         previous = (await self.store.latest_runs()).get(slug)
-        return summary_input(checks, previous, start, end, zone=host_zone(self.app)), expected
+        return summary_input(checks, previous, start, end, zone=zone), expected, chunks
 
     async def _agent(
         self, job: dict[str, Any], turn: str, run_id: int, start: float, end: float
@@ -450,7 +512,7 @@ class JobRunner:
         instructions = summary_instructions(
             host, settings.general.language, job["prompt"], settings.general.instructions
         )
-        prompt, expected = await self._summary_input(job, start, end)
+        prompt, expected, chunks = await self._summary_input(job, start, end, turn)
         topic_check = TopicCheck(expected)
         # Memory: the summary keeps notes like the chat does and sees every title.
         tools += memory_tools(app, Writer("run", str(run_id), slug))
@@ -531,6 +593,7 @@ class JobRunner:
             mcp_info["unreachable"] = unreachable()
         usage = end_event.get("usage", {})
         fields: dict[str, Any] = {
+            "chunks": chunks,
             "mcp": mcp_info,
             "steps": end_event.get("steps"),
             "prompt_tokens": usage.get("prompt_tokens"),

@@ -67,8 +67,35 @@ class ScriptedModels:
     def __init__(self) -> None:
         self.script: list[Step] = []
         self.requests: list[dict[str, Any]] = []
+        self.chunks: list[dict[str, Any]] = []
+        """The step-1 calls (a chunk of runs, or a merge of notes): they take no step of the
+        script. `kind` is "chunk" or "combine"; `text` is the user message."""
+        self.chunk_reply: Callable[[dict[str, Any]], str] | None = None
+        self.chunk_delay = 0.0
 
     async def stream(self, messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        instructions = info.instructions or ""
+        if "You condense the recorded runs" in instructions or (
+            "You merge the notes" in instructions
+        ):
+            prompt = "\n".join(
+                str(part.content)
+                for m in messages
+                for part in getattr(m, "parts", [])
+                if isinstance(part, UserPromptPart)
+            )
+            call = {
+                "kind": "combine" if "You merge the notes" in instructions else "chunk",
+                "instructions": instructions,
+                "text": prompt,
+                "tools": [t.name for t in info.function_tools],
+            }
+            self.chunks.append(call)
+            if self.chunk_delay:
+                await asyncio.sleep(self.chunk_delay)
+            reply = self.chunk_reply
+            yield reply(call) if reply else f"Notes {len(self.chunks)}: nothing special."
+            return
         self.requests.append(
             {
                 "tools": [t.name for t in info.function_tools],

@@ -32,6 +32,8 @@ _PRUNABLE: dict[str, str] = {
     "chat_messages": "ts",
     "chat_sessions": "updated",
     "telegram_batch_messages": "created_ts",
+    # A chunk summary goes when the newest run it covers is that old.
+    "chunk_summaries": "last_started",
 }
 
 

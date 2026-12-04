@@ -479,7 +479,11 @@ def test_the_summary_reads_its_checks_runs_of_the_period(
         load, disk = text.index("(resources:load)"), text.index("(storage:usage)")
         assert load < disk
         assert "runs in the period: 2 (2 crit)" in text and "latest run: crit" in text
-        assert "load 9" in text and "metric used = 40%" in text
+        # the final input holds the step-1 text of each check, the runs went to the chunk calls
+        assert "Notes 1: nothing special." in text and "load 9" not in text
+        prompts = "\n".join(c["text"] for c in models.chunks)
+        assert "CRITICAL: load 9" in prompts and "used=40%" in prompts
+        assert len(models.chunks) == 2  # one chunk call per check that ran
         assert "(docker:status)" not in text  # a disabled check is left out
         docker = text.split("(docker:resources)", 1)[1].split("## ", 1)[0]
         assert "no runs in this period" in docker  # an enabled check that did not run
@@ -698,5 +702,6 @@ def test_the_check_status_word_is_on_a_line_of_its_own_in_the_summary_input(
         run(client, "night")
     seen = models.requests[-1]
     section = seen["text"].split("(storage:usage)", 1)[1].split("## ", 1)[0]
-    assert "\\nlatest run: warn\\n" in section and "output (last 3 lines):" in section
+    assert "\\nlatest run: warn\\n" in section and "runs in the period: 1 (1 warn)" in section
+    assert "/dev/sda1 88%" in models.chunks[0]["text"]  # the output went to its chunk call
     assert "One word" in TopicLine.model_fields["status"].description
