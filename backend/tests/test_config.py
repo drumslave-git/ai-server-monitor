@@ -224,3 +224,95 @@ async def test_a_new_old_default_entry_applies_once(
     assert (await SettingsStore(db).load()).llm.model == Settings().llm.model
     await store.save(Settings(llm={"model": "old-model"}))
     assert (await SettingsStore(db).load()).llm.model == "old-model"
+
+
+def test_scripts_section_defaults_and_secret_map() -> None:
+    assert Settings().scripts.run_retention == timedelta(days=7)
+    assert Settings().scripts.secrets == [] and Settings().scripts.secret_map() == {}
+    s = Settings(
+        scripts={
+            "run_retention": "3d",
+            "secrets": [
+                {"name": " GITHUB_TOKEN ", "value": "ghp-abcdef"},
+                {"name": "EMPTY", "value": ""},
+            ],
+        }
+    )
+    assert s.scripts.run_retention == timedelta(days=3)
+    assert s.scripts.secret_map() == {"GITHUB_TOKEN": "ghp-abcdef"}  # trimmed name, empty left out
+    assert s.public_dict()["scripts"]["secrets"][0]["value"] == SECRET_MASK
+    assert s.public_dict()["scripts"]["secrets"][1]["value"] == ""
+    assert s.storage_dict()["scripts"]["secrets"][0]["value"] == "ghp-abcdef"
+    assert Settings.model_validate(s.storage_dict()) == s
+
+
+def test_script_secrets_are_scrubbed_like_every_other_secret() -> None:
+    from ai_server_monitor.agent.safety import Scrubber, secret_values
+
+    s = Settings(scripts={"secrets": [{"name": "API_KEY", "value": "zz-long-secret-9"}]})
+    assert "zz-long-secret-9" in secret_values(s)
+    assert Scrubber(s).text("got zz-long-secret-9 back") == "got [redacted] back"
+
+
+@pytest.mark.parametrize(
+    "name", ["lower", "1ST", "BAD-NAME", "", "ASM_TOKEN", "PATH", "HOME", "DOCKER_HOST"]
+)
+def test_script_secret_names_must_be_usable_variables(name: str) -> None:
+    with pytest.raises(ValidationError):
+        Settings.model_validate({"scripts": {"secrets": [{"name": name, "value": "x"}]}})
+
+
+def test_duplicate_script_secret_names_are_refused() -> None:
+    with pytest.raises(ValidationError, match="duplicate secret names: A"):
+        Settings.model_validate(
+            {"scripts": {"secrets": [{"name": "A", "value": "1"}, {"name": "A", "value": "2"}]}}
+        )
+
+
+def test_merge_secrets_keeps_script_secrets_by_name() -> None:
+    current = {"secrets": [{"name": "A", "value": "va-123456"}, {"name": "B", "value": "vb-1234"}]}
+    incoming = {"secrets": [{"name": "B", "value": SECRET_MASK}, {"name": "C", "value": "new"}]}
+    assert merge_secrets(incoming, current) == {
+        "secrets": [{"name": "B", "value": "vb-1234"}, {"name": "C", "value": "new"}]
+    }
+
+
+def test_schema_renders_script_secrets_as_a_list_of_password_objects() -> None:
+    defs = settings_json_schema()["$defs"]
+    assert defs["ScriptSecret"]["properties"]["value"]["format"] == "password"
+    props = defs["ScriptsSettings"]["properties"]
+    assert props["secrets"]["type"] == "array" and props["run_retention"]["format"] == "duration"
+    assert "environment variable" in defs["ScriptSecret"]["properties"]["name"]["description"]
+
+
+async def test_the_old_docker_hub_login_moves_into_script_secrets_once(db: Database) -> None:
+    stored = Settings().storage_dict()
+    stored["general"] = {
+        **stored["general"],
+        "docker_hub_user": "  shelf-keeper ",
+        "docker_hub_token": "tok-123",
+    }
+    await db.kv_set(KV_KEY, stored)
+    loaded = await SettingsStore(db).load()
+    assert loaded.scripts.secret_map() == {
+        "DOCKER_HUB_USER": "shelf-keeper",
+        "DOCKER_HUB_TOKEN": "tok-123",
+    }
+    assert not hasattr(loaded.general, "docker_hub_user")
+    # reported in what was dropped, and gone from the stored general section
+    data, dropped = settings_store.upgrade_stored(stored)
+    assert any("docker_hub_user" in d and "DOCKER_HUB_USER" in d for d in dropped)
+    assert any("docker_hub_token" in d for d in dropped)
+    assert "docker_hub_user" not in data["general"]
+
+    # only the one that was set moves; an empty one is just dropped
+    only_token = {**stored, "general": {**stored["general"], "docker_hub_user": ""}}
+    data, _ = settings_store.upgrade_stored(only_token)
+    assert [s["name"] for s in data["scripts"]["secrets"]] == ["DOCKER_HUB_TOKEN"]
+
+    # a secret the owner already has is not overwritten; stored settings without the keys load
+    own = {**stored, "scripts": {"secrets": [{"name": "DOCKER_HUB_USER", "value": "mine"}]}}
+    data, _ = settings_store.upgrade_stored(own)
+    assert {s["name"]: s["value"] for s in data["scripts"]["secrets"]}["DOCKER_HUB_USER"] == "mine"
+    await db.kv_set(KV_KEY, Settings().storage_dict())
+    assert (await SettingsStore(db).load()).scripts.secret_map() == {}

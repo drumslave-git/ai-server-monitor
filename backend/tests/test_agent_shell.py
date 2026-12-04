@@ -3,6 +3,7 @@ container (docs/DESIGN.md, "Security boundaries"); here: its command line, and r
 
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
 
@@ -31,6 +32,15 @@ def host_root(tmp_path: Path) -> Path:
         binary.write_text("#!/bin/sh\n")
         binary.chmod(0o755)
     return tmp_path
+
+
+def alive(pid: int) -> bool:
+    """Running (a zombie nobody reaped counts as gone)."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return False
+    return stat.rsplit(")", 1)[1].split()[0] != "Z"
 
 
 def isolated(monkeypatch: pytest.MonkeyPatch, *, read_all: bool) -> None:
@@ -155,3 +165,138 @@ def test_processes_run_under_uvloop_as_in_the_image() -> None:
     done, slow = uvloop.run(both())
     assert done.exit_code == 0 and done.output == "hi\n"
     assert slow.stopped == "timeout" and slow.duration_s < 10
+
+
+def test_isolated_script_command_line_carries_no_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = host_root(tmp_path)
+    isolated(monkeypatch, read_all=True)
+    argv = HostShell(root).isolation(30)
+    assert argv[1] == str(root) and argv[2] == "prlimit" and "env" not in argv
+    assert "--fsize=0" in argv and argv[-1] == "--" and "--no-new-privs" in argv
+    # with an environment it is the `bash -c` path's prefix, unchanged
+    assert HostShell(root).isolation(30, {"A": "b"})[2:5] == ["/usr/bin/env", "-i", "A=b"]
+
+
+@linux_only
+async def test_run_script_passes_the_environment_not_the_arguments(tmp_path: Path) -> None:
+    shell = HostShell(tmp_path)
+    if shell.isolated:
+        pytest.skip("as root the shell chroots into the host root")
+    script = "#!/bin/bash\necho \"value=$SECRET_VALUE\"\ntr '\\0' ' ' < /proc/$$/cmdline; echo\n"
+    run = await shell.run_script(script, {"SECRET_VALUE": "tok-123456"}, 20)
+    assert run.exit_code == 0 and run.failure is None and not run.timed_out
+    lines = run.output.splitlines()
+    assert lines[0] == "value=tok-123456"
+    assert "tok-123456" not in "\n".join(lines[1:])
+    assert lines[1].startswith("/bin/bash /proc/self/fd/")
+
+
+@linux_only
+async def test_run_script_big_text_and_stdin_readers(tmp_path: Path) -> None:
+    shell = HostShell(tmp_path)
+    if shell.isolated:
+        pytest.skip("as root the shell chroots into the host root")
+    padding = "# " + "x" * 100 + "\n"
+    script = "#!/bin/bash\n" + padding * 2000 + 'cat\necho "[$(cat | wc -c)]"\necho end\n'
+    assert len(script) > 200_000
+    run = await shell.run_script(script, {}, 20)
+    assert run.exit_code == 0 and run.output == "[0]\nend\n"  # stdin is empty, the text is intact
+
+
+@linux_only
+async def test_run_script_failures(tmp_path: Path) -> None:
+    shell = HostShell(tmp_path)
+    if shell.isolated:
+        pytest.skip("as root the shell chroots into the host root")
+    none = await shell.run_script("echo hi", {}, 5)
+    assert none.exit_code is None and "shebang" in (none.failure or "")
+    gone = await shell.run_script("#!/no/such/interpreter\nx", {}, 5)
+    assert gone.exit_code is None and gone.failure and not gone.timed_out
+    code = await shell.run_script("#!/bin/bash\necho out; echo err >&2; exit 2", {}, 5)
+    assert code.exit_code == 2 and code.output == "out\nerr\n" and code.output_bytes == 8
+
+
+@linux_only
+async def test_run_script_timeout_kills_the_whole_group(tmp_path: Path) -> None:
+    shell = HostShell(tmp_path)
+    if shell.isolated:
+        pytest.skip("as root the shell chroots into the host root")
+    marker = tmp_path / "pid"
+    script = f"#!/bin/bash\n(sleep 60 & echo $! > {marker}; wait) &\necho started\nsleep 60\n"
+    run = await shell.run_script(script, {}, 1)
+    assert run.timed_out and run.exit_code is None and run.output == "started\n"
+    assert run.duration_s < 15
+    pid = int(marker.read_text())
+    await asyncio.sleep(0.3)
+    assert not alive(pid)
+
+
+@linux_only
+async def test_run_script_stops_at_the_output_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shell = HostShell(tmp_path)
+    if shell.isolated:
+        pytest.skip("as root the shell chroots into the host root")
+    monkeypatch.setattr(shell_module, "MAX_STREAM_BYTES", 1 << 20)
+    run = await shell.run_script("#!/bin/bash\nyes\n", {}, 30)
+    assert run.failure == "output over 1 MiB" and run.exit_code is None and not run.timed_out
+    assert run.output_bytes > 1 << 20 and run.duration_s < 15
+
+
+@linux_only
+async def test_run_script_cancellation_kills_and_reraises(tmp_path: Path) -> None:
+    shell = HostShell(tmp_path)
+    if shell.isolated:
+        pytest.skip("as root the shell chroots into the host root")
+    marker = tmp_path / "pid"
+    task = asyncio.create_task(
+        shell.run_script(f"#!/bin/bash\necho $$ > {marker}\nsleep 60\n", {}, 60)
+    )
+    for _ in range(100):
+        await asyncio.sleep(0.05)
+        if marker.exists() and marker.read_text().strip():
+            break
+    pid = int(marker.read_text())
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await asyncio.sleep(0.3)
+    assert not alive(pid)
+
+
+@linux_only
+def test_run_script_under_uvloop(tmp_path: Path) -> None:
+    import uvloop
+
+    shell = HostShell(tmp_path)
+    if shell.isolated:
+        pytest.skip("as root the shell chroots into the host root")
+    run = uvloop.run(shell.run_script("#!/bin/bash\necho hi\n", {"A": "1"}, 10))
+    assert run.exit_code == 0 and run.output == "hi\n"
+    slow = uvloop.run(shell.run_script("#!/bin/bash\nsleep 30\n", {}, 0.5))
+    assert slow.timed_out
+
+
+@linux_only
+async def test_isolated_run_script_chain_keeps_secrets_out_of_every_cmdline(
+    tmp_path: Path,
+) -> None:
+    """As root: chroot -> prlimit -> nice -> ionice -> setpriv -> bash. Needs util-linux."""
+    shell = HostShell(Path("/"))
+    if not shell.isolated or shell.missing_tools():
+        pytest.skip("needs root and util-linux (run in a privileged container)")
+    script = (
+        "#!/bin/bash\n"
+        'echo "value=$SECRET_VALUE"\n'
+        "ls -l /proc/self/fd | head -5 >/dev/null\n"
+        "p=$$; while [ \"$p\" -gt 1 ]; do tr '\\0' ' ' < /proc/$p/cmdline; echo;"
+        " p=$(awk '{print $4}' /proc/$p/stat) ; done\n"
+    )
+    run = await shell.run_script(script, {"SECRET_VALUE": "tok-654321"}, 30)
+    assert run.failure is None and run.exit_code == 0, run.output
+    assert run.output.splitlines()[0] == "value=tok-654321"
+    assert "tok-654321" not in "\n".join(run.output.splitlines()[1:])
+    assert "/proc/self/fd/" in run.output

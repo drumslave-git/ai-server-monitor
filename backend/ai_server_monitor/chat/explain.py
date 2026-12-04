@@ -19,7 +19,6 @@ from typing import TYPE_CHECKING, Any
 from ..agent.prompts import language_name, zone_name
 from ..agent.safety import wrap_untrusted
 from ..hostenv import resolve_timezone
-from ..jobs.prompts import render_run
 from ..tracing import codec
 from .attachments import NOT_CONFIGURED
 
@@ -112,13 +111,13 @@ async def build(app: AppContext, run_id: int, finding: int | None = None) -> Exp
     job = await app.jobs.store.get(run["job_slug"]) or {
         "slug": run["job_slug"],
         "name": run["job_slug"],
-        "kind": "topic",
+        "kind": "check",
         "prompt": "(the job has been deleted)",
     }
     if not app.models.configured("main"):
         raise ExplainError(NOT_CONFIGURED)
     commands = await trace_data(app, run.get("trace_turn"))
-    given = await queue_results(app, run) if job["kind"] == "summary" else None
+    given = str(run["output"]) if job["kind"] == "check" and run.get("output") else None
     budget = budget_chars(app)
     zone = host_zone(app)
     prompt = compose(
@@ -144,23 +143,6 @@ def budget_chars(app: AppContext) -> int:
     (Settings → Main model), the number the runs are sized from."""
     tokens = app.models.context_window("main")
     return max(MIN_BUDGET_CHARS, int(tokens * SOURCE_SHARE * CHARS_PER_TOKEN))
-
-
-async def queue_results(app: AppContext, run: dict[str, Any]) -> str | None:
-    """The results a summary run was given: the job runs of its queue run (stored with the
-    link to it), in the order they ran. None for a run without any (from before 0.10.0)."""
-    members = await app.jobs.store.queue_runs(int(run["id"]))
-    if not members:
-        return None
-    now = run.get("finished") or run["started"]
-    parts: list[str] = []
-    for member in members:
-        job = await app.jobs.store.get(member["job_slug"], retired=True)
-        name = job["name"] if job else member["job_slug"]
-        parts.append(f"## {name} ({member['job_slug']})")
-        parts.extend(render_run(member, now))
-        parts.append("")
-    return "\n".join(parts).strip()
 
 
 async def trace_data(app: AppContext, turn: str | None) -> list[Command]:
@@ -271,20 +253,31 @@ def compose(
         ]
     head += [
         "",
-        f"## Job: {job['name']} ({job['slug']}, {job.get('kind', 'topic')})",
-        "What it checks (its instructions):",
-        str(job.get("prompt") or "").strip(),
+        f"## Job: {job['name']} ({job['slug']}, {job.get('kind', 'check')})",
+        *_job_lines(job),
         "",
         f"## Run #{run['id']}",
         f"started {stamp(run.get('started'), zone)}, finished "
         f"{stamp(run.get('finished'), zone)} ({zone_name(zone)}), "
-        f"trigger {run.get('trigger')}, model {run.get('model') or '?'}",
+        f"trigger {run.get('trigger')}"
+        + (f", model {run.get('model') or '?'}" if job.get("kind") == "summary" else ""),
         f"status: {run['status']}",
     ]
+    if run.get("period_start") and run.get("period_end"):
+        head.append(
+            f"period covered: {stamp(run['period_start'], zone)} to "
+            f"{stamp(run['period_end'], zone)}"
+        )
+    if run.get("exit_code") is not None:
+        head.append(f"exit code: {run['exit_code']}")
     if run.get("error"):
         head.append(f"error: {run['error']}")
     if run.get("summary"):
-        head += ["summary:", str(run["summary"]).strip()]
+        head += ["status text:" if job.get("kind") == "check" else "summary:"]
+        head += [str(run["summary"]).strip()]
+    for item in run.get("perf") or []:
+        if item.get("value") is not None:
+            head.append(f"metric {item['label']} = {item['value']:g}{item.get('uom') or ''}")
     if findings:
         head += ["", "## Findings of the run"]
         for i, f in enumerate(findings):
@@ -308,19 +301,18 @@ def compose(
         language=language_name(language),
     )
 
-    # What is left for the outputs (and the summary's input, treated like an output that the
-    # summary always rests on).
+    # What is left for the outputs (and a check's own output, which the findings rest on and
+    # which is cut like any other command output: the same share and `cut_middle`).
     pieces = list(commands)
     if given:
-        label = "(the job results this summary run was given)"
-        pieces.insert(0, Command(label, given, related=True))
+        pieces.insert(0, Command("(the output of the check's script)", given, related=True))
     overhead = sum(len(c.command) + 220 for c in pieces)
     room = max(budget - len(fixed) - len(request) - overhead, MIN_OUTPUT_CHARS)
     texts, dropped = fit_outputs(pieces, room)
 
     body: list[str] = [fixed]
     if given:
-        body += ["", "## Job results this summary was given", _wrapped("input", texts[0])]
+        body += ["", "## Output of the check's script", _wrapped("output", texts[0])]
         pieces, texts = pieces[1:], texts[1:]
         dropped = [i - 1 for i in dropped if i > 0]
     body += ["", f"## Commands the run executed ({len(pieces)})"]
@@ -346,6 +338,15 @@ def compose(
         )
     body += ["", "# Request", request]
     return "\n".join(body)
+
+
+def _job_lines(job: dict[str, Any]) -> list[str]:
+    if job.get("kind") == "check":
+        lines = ["What it runs (its script):", cut_middle(str(job.get("script") or ""), 3000)]
+        if job.get("note"):
+            lines += ["Note on reading its output:", str(job["note"]).strip()]
+        return lines
+    return ["What it covers (its instructions):", str(job.get("prompt") or "").strip()]
 
 
 def _wrapped(name: str, text: str | None) -> str:

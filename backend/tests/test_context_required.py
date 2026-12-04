@@ -60,12 +60,12 @@ def test_chat_and_upload_are_refused_without_a_size(bootstrap: Bootstrap) -> Non
         assert upload.status_code == 409 and "context size" in upload.json()["detail"]
 
 
-def test_a_job_run_without_a_size_ends_in_an_error_that_names_the_field(
+def test_a_summary_run_without_a_size_ends_in_an_error_that_names_the_field(
     bootstrap: Bootstrap,
 ) -> None:
     with TestClient(app_with(bootstrap, **NO_SIZE)) as client:
         ctx = client.app.state.ctx  # type: ignore[union-attr]
-        done = client.portal.call(ctx.jobs.run, "storage:usage", "manual")  # type: ignore[union-attr]
+        done = client.portal.call(ctx.jobs.run, "summary:daily", "manual")  # type: ignore[union-attr]
         assert done["status"] == "error" and "not configured" in done["error"]
 
 

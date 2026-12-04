@@ -15,7 +15,6 @@ SLUGS = ("journal", "systemd", "summary", "docker", "resources")
 
 async def test_concurrent_job_runs_do_not_interleave_transactions(db: Database) -> None:
     store = JobStore(db)
-    await store.seed_builtins()
 
     async def run(slug: str) -> int:
         run_id = await store.start_run(slug, "schedule", None)

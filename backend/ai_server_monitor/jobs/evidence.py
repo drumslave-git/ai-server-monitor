@@ -3,7 +3,7 @@
 A finding carries `evidence`: the exact line(s) of command output it rests on (required for
 warn and crit). Every command a run executes, directly or through `delegate`, goes through a
 `RecordingShell`, and every evidence line must occur in that output (or in the run's input,
-for the summary, whose sources are the topic results). This validates the model's claims; it
+for the summary, whose sources are the checks' runs). This validates the model's claims; it
 collects nothing on its own.
 
 The agent loop gets one retry naming the mismatches (`EvidenceCheck` as a Pydantic AI output

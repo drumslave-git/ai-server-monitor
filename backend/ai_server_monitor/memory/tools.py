@@ -1,6 +1,6 @@
-"""Memory as tools. The main model (the chat, and a summary run that uses the main model) lists,
-reads, writes and deletes notes; any other run gets `memory_read` for the notes of its area
-(the domains of the job) only: it cannot write.
+"""Memory as tools. The main model (the chat, and a summary run) lists, reads, writes and
+deletes notes; a run that cannot write gets `memory_read` for the notes of its area (domains)
+only.
 
 The titles of the notes a run may read stand in its instructions, the bodies are read on demand:
 a note has no size limit, so they are not put into a prompt whole."""
@@ -97,7 +97,7 @@ def titles_section(notes: Sequence[dict[str, Any]], read_tool: str = "memory_rea
 
 
 def read_tool(store: MemoryStore, domains: list[str] | None) -> AgentTool:
-    """`memory_read` of a run that cannot write: `domains` the job's own (None: every note)."""
+    """`memory_read` of a run that cannot write: `domains` its own (None: every note)."""
 
     async def read(args: dict[str, Any]) -> Any:
         title = str(args.get("title") or "")

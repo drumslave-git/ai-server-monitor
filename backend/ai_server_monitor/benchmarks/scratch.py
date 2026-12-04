@@ -86,7 +86,7 @@ class ScratchApp(AppContext):
         self.change_shell = OfferedChangeShell()
 
     async def start(self) -> None:
-        """A light start: the database, the settings, the built-in jobs and the services the
+        """A light start: the database, the settings and the services the
         scenarios use. No scheduler, no Telegram, no application log, no MCP servers."""
         self.bootstrap.data_dir.mkdir(parents=True, exist_ok=True)
         await self.db.connect()
@@ -94,7 +94,6 @@ class ScratchApp(AppContext):
         await self.store.save(self._seed)
         self.settings = await self.store.load()
         self.tracing.apply_settings(self.settings.logs)
-        await self.jobs.store.seed_builtins()
         self.models = ModelHub(self.settings, tracing=self.tracing, transport=self._llm_transport)
         self.jobs.apply_settings(self.settings)
         self.mcp = McpServers(self.settings.mcp, audit=audit_hook(self.db, "mcp"), oauth=self.oauth)

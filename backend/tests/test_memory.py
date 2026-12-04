@@ -316,25 +316,21 @@ def test_the_chat_writes_a_note_and_the_next_conversation_sees_its_title(
         assert "Titles:\n- Backup disk" in models.requests[-1]["instructions"]
 
 
-def test_a_summary_on_the_main_model_keeps_notes_and_sees_every_title(
+def test_a_summary_keeps_notes_and_sees_every_title(
     bootstrap: Bootstrap, models: ScriptedModels, shell: list[str]
 ) -> None:
     with TestClient(make_app(bootstrap)) as client:
         add_domain(client, "climate")
         save(client, "Kitchen", "k", ["climate"])
         save(client, "Loose", "l")
-        make_summary(client, "summary:notes", ["docker:status"], model="main")
+        make_summary(client, "summary:notes", ["docker:status"])
         models.script = [
-            tool("bash", command="docker ps"),
-            finish("ok", "Up."),
             tool("memory_write", title="Docker is calm", body="No restarts this week."),
             finish("ok", "All fine."),
         ]
         finished = run(client, "summary:notes")
         assert finished["status"] == "ok", finished
-        topic, summary = models.requests[0], models.requests[2]
-        assert "memory_write" not in topic["tools"] and "memory_read" not in topic["tools"]
-        assert "Titles:" not in topic["instructions"]  # a job without domains: no area, no notes
+        summary = models.requests[0]
         assert {"memory_list", "memory_write", "memory_delete", "memory_read"} <= set(
             summary["tools"]
         )
@@ -351,47 +347,3 @@ def test_a_summary_on_the_main_model_keeps_notes_and_sees_every_title(
             "label": "summary:notes",
             "exists": True,
         }
-
-
-def test_a_worker_run_gets_the_titles_of_its_areas_notes_and_can_only_read(
-    bootstrap: Bootstrap, models: ScriptedModels, shell: list[str]
-) -> None:
-    with TestClient(make_app(bootstrap)) as client:
-        for name in ("climate", "nas"):
-            add_domain(client, name)
-        save(client, "Kitchen", "The kitchen reads 2 C warm.", ["climate"])
-        save(client, "Pool", "p", ["nas"])
-        save(client, "Loose", "l")
-        created = client.post(
-            "/api/jobs",
-            json={
-                "slug": "heating",
-                "name": "Heating",
-                "prompt": "Check the heating.",
-                "interval_s": 3600,
-                "domains": ["climate"],
-            },
-        )
-        assert created.status_code == 201, created.text
-        models.script = [
-            tool("bash", command="uptime"),
-            tool("memory_read", title="Kitchen"),
-            finish("ok", "Fine."),
-        ]
-        assert run(client, "heating")["status"] == "ok"
-        first = models.requests[0]
-        assert "memory_read" in first["tools"] and "memory_write" not in first["tools"]
-        assert "Titles:\n- Kitchen [climate]" in first["instructions"]
-        assert "Pool" not in first["instructions"] and "Loose" not in first["instructions"]
-        assert "The kitchen reads 2 C warm." in models.requests[-1]["text"]  # what it read
-
-
-def test_a_job_without_notes_in_its_area_has_no_memory_tool(
-    bootstrap: Bootstrap, models: ScriptedModels, shell: list[str]
-) -> None:
-    with TestClient(make_app(bootstrap)) as client:
-        save(client, "Loose", "no domain")
-        models.script = [tool("bash", command="df -h /"), finish("ok", "Fine.")]
-        run(client, "docker:status")
-        assert "memory_read" not in models.requests[0]["tools"]
-        assert "Titles:" not in models.requests[0]["instructions"]

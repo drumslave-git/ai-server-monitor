@@ -225,47 +225,29 @@ def test_a_delegate_whose_worker_stalls_returns_the_sentence_to_the_main_model(
 # --------------------------------------------------------------------------- jobs
 
 
-def test_a_stalled_job_run_ends_with_the_sentence_as_its_error(
+def test_a_stalled_summary_run_ends_with_the_sentence_as_its_error(
     bootstrap: Bootstrap, models: ScriptedModels, shell: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(runtime, "MINUTE_S", 0.03)
     models.script = [tool("bash", command="df -h /"), "<sleep>"]
     with TestClient(make_app(bootstrap)) as client:
-        stalled = run(client, "storage:usage")
+        stalled = run(client, "summary:daily")
         assert stalled["status"] == "error" and stalled["error"] == SENTENCE
         assert stalled["steps"] == 2
-        status = client.get("/api/status").json()
-        headline = next(j for j in status["jobs"] if j["slug"] == "storage:usage")
-        assert headline["status"] == "error"
 
 
-def test_the_workers_minutes_govern_a_worker_job(
-    bootstrap: Bootstrap, models: ScriptedModels, shell: list[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(runtime, "MINUTE_S", 0.05)
-    models.script = ["<sleep>"]
-    worker = {"model": "small", "context_size": CTX, "no_progress_minutes": 3}
-    with TestClient(make_app(bootstrap, worker=worker)) as client:
-        assert run(client, "storage:usage")["error"] == "No progress for 3 minutes - stopped."
-
-
-def test_a_job_has_no_time_or_step_fields_any_more(bootstrap: Bootstrap) -> None:
+def test_a_job_has_no_step_field_any_more(bootstrap: Bootstrap) -> None:
     with TestClient(make_app(bootstrap)) as client:
-        job = client.get("/api/jobs/storage:usage").json()
-        assert "timeout_s" not in job and "max_steps" not in job
-        body = {"slug": "own", "name": "Own", "prompt": "Check the own thing please."}
-        for field, value in (("timeout_s", 600), ("max_steps", 4)):
-            refused = client.post("/api/jobs", json={**body, field: value})
-            assert refused.status_code == 422, field
-            assert client.put("/api/jobs/storage:usage", json={field: value}).status_code == 422
-        made = client.post("/api/jobs", json=body)
-        assert made.status_code == 201 and "timeout_s" not in made.json()
+        job = client.get("/api/jobs/summary:daily").json()
+        assert "max_steps" not in job
+        body = {"slug": "own", "kind": "summary", "name": "Own", "prompt": "Sum up the checks."}
+        refused = client.post("/api/jobs", json={**body, "max_steps": 4})
+        assert refused.status_code == 422
+        assert client.patch("/api/jobs/summary:daily", json={"max_steps": 4}).status_code == 422
+        assert client.post("/api/jobs", json=body).status_code == 201
 
 
-def test_the_builtin_summaries_use_the_global_job_step_guard(bootstrap: Bootstrap) -> None:
-    from ai_server_monitor.jobs.builtins import BUILTINS
-
-    assert not any(hasattr(d, "max_steps") for d in BUILTINS)
+def test_the_summaries_use_the_global_job_step_guard(bootstrap: Bootstrap) -> None:
     with TestClient(make_app(bootstrap)) as client:
         jobs = client.get("/api/settings").json()["values"]["jobs"]
         assert set(jobs) == {"max_concurrent_runs", "max_steps"} and jobs["max_steps"] == 12
@@ -351,14 +333,15 @@ async def test_migration_29_drops_the_two_job_columns_and_keeps_what_points_at_j
     db = Database(path)
     await db.connect()
     try:
-        assert await db.schema_version() == 35
+        assert await db.schema_version() == 36
         columns = {r["name"] for r in await db.fetchall("PRAGMA table_info(jobs)")}
-        assert not {"timeout_s", "max_steps"} & columns
-        assert {"slug", "prompt", "model", "notify", "retired"} <= columns  # the rest is there
-        assert (await db.fetchone("SELECT COUNT(*) FROM jobs"))[0] == 2
-        assert (await db.fetchone("SELECT COUNT(*) FROM job_domains"))[0] == 1
-        assert (await db.fetchone("SELECT COUNT(*) FROM summary_members"))[0] == 1
-        assert (await db.fetchone("SELECT COUNT(*) FROM job_runs"))[0] == 1
+        assert "max_steps" not in columns
+        assert {"slug", "prompt", "notify", "script"} <= columns  # the rest is there
+        # the topic job went with its domains, membership and runs; the summary stays
+        assert [r["slug"] for r in await db.fetchall("SELECT slug FROM jobs")] == ["night"]
+        assert (await db.fetchone("SELECT COUNT(*) FROM job_domains"))[0] == 0
+        assert (await db.fetchone("SELECT COUNT(*) FROM summary_members"))[0] == 0
+        assert (await db.fetchone("SELECT COUNT(*) FROM job_runs"))[0] == 0
         assert await db.fetchall("PRAGMA foreign_key_check") == []
     finally:
         await db.close()
@@ -370,5 +353,5 @@ def test_an_unattended_job_that_keeps_calling_tools_ends_at_the_jobs_step_guard(
 ) -> None:
     models.script = [tool("bash", command="df -h /")] * 40
     with TestClient(make_app(bootstrap, jobs={"max_steps": 3})) as client:
-        stuck = run(client, "storage:usage")
+        stuck = run(client, "summary:daily")
     assert stuck["status"] == "error" and "(the limit is 3)" in stuck["error"]

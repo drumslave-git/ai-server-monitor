@@ -32,7 +32,6 @@ _PRUNABLE: dict[str, str] = {
     "chat_messages": "ts",
     "chat_sessions": "updated",
     "telegram_batch_messages": "created_ts",
-    "job_runs": "started",
 }
 
 
@@ -158,10 +157,31 @@ class Database:
 
     # ------------------------------------------------------------------ retention
 
-    async def prune(self, retention: timedelta, now: float | None = None) -> dict[str, int]:
-        cutoff = (now if now is not None else time.time()) - retention.total_seconds()
+    async def prune(
+        self,
+        retention: timedelta,
+        now: float | None = None,
+        check_retention: timedelta | None = None,
+    ) -> dict[str, int]:
+        """Delete rows older than `retention`. The runs of checks go by `check_retention`
+        (default: `retention`), the runs of summaries and of jobs that are gone by `retention`."""
+        now = now if now is not None else time.time()
+        cutoff = now - retention.total_seconds()
+        check_cutoff = now - (check_retention or retention).total_seconds()
         deleted: dict[str, int] = {}
         async with self.transaction() as conn:
+            cur = await conn.execute(
+                "DELETE FROM job_runs WHERE started < ? AND job_slug IN "
+                "(SELECT slug FROM jobs WHERE kind = 'check')",
+                (check_cutoff,),
+            )
+            deleted["check_runs"] = cur.rowcount
+            cur = await conn.execute(
+                "DELETE FROM job_runs WHERE started < ? AND job_slug NOT IN "
+                "(SELECT slug FROM jobs WHERE kind = 'check')",
+                (cutoff,),
+            )
+            deleted["job_runs"] = cur.rowcount
             for table, column in _PRUNABLE.items():
                 cur = await conn.execute(f"DELETE FROM {table} WHERE {column} < ?", (cutoff,))
                 deleted[table] = cur.rowcount

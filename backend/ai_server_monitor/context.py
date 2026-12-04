@@ -32,6 +32,7 @@ from .emergency import EmergencyStopped
 from .events import EventBus
 from .hostenv import HostEnv, resolve_timezone
 from .jobs import JobRunner
+from .jobs.seed import seed_gallery
 from .mcp_client import McpServers
 from .mcp_client.domains import DomainStore
 from .mcp_client.oauth import McpOAuth
@@ -141,7 +142,7 @@ class AppContext:
         status = await self.change_shell.probe()
         if not status.available:
             log.info("changing shell commands are off: %s", status.reason)
-        await self.jobs.store.seed_builtins()
+        await seed_gallery(self.db, self.jobs.store)
         if interrupted := await self.jobs.store.mark_interrupted():
             log.warning("%d job run(s) were interrupted by the last stop", interrupted)
         await self._start_services()
@@ -210,7 +211,7 @@ class AppContext:
         self.jobs.apply_settings(s)
         self.schedule.add_housekeeping(
             "prune",
-            lambda: self._prune(s.storage.retention),
+            lambda: self._prune(s.storage.retention, s.scripts.run_retention),
             s.storage.prune_interval,
             initial_delay=timedelta(seconds=30),
         )
@@ -240,9 +241,11 @@ class AppContext:
             self.telegram = TelegramBot(self, tg, transport=self._telegram_transport)
             await self.telegram.start()
 
-    async def _prune(self, retention: timedelta) -> dict[str, int]:
+    async def _prune(
+        self, retention: timedelta, check_retention: timedelta | None = None
+    ) -> dict[str, int]:
         """Retention: old rows, then the attachment folders of chats that are gone."""
-        deleted = await self.db.prune(retention)
+        deleted = await self.db.prune(retention, check_retention=check_retention)
         rows = await self.db.fetchall("SELECT id FROM chat_sessions")
         live = {r["id"] for r in rows}
         removed = await asyncio.to_thread(remove_orphans, self.bootstrap.data_dir, live)

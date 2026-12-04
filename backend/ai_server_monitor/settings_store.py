@@ -76,13 +76,41 @@ def upgrade_id(section: str, key: str) -> str:
     return f"{section}.{key}"
 
 
+DOCKER_HUB_SECRETS = {"docker_hub_user": "DOCKER_HUB_USER", "docker_hub_token": "DOCKER_HUB_TOKEN"}
+"""0.17.0: the Docker Hub login (`general.docker_hub_user` and `docker_hub_token`) became two
+script secrets, for the gallery check that looks for newer images."""
+
+
+def _docker_hub_login_to_secrets(data: dict[str, Any]) -> list[str]:
+    """Move the old Docker Hub login fields into `scripts.secrets` (each only when set), in
+    place. Runs on every load, but finds the old keys only once."""
+    general = data.get("general")
+    if not isinstance(general, dict):
+        return []
+    moved = []
+    for old, name in DOCKER_HUB_SECRETS.items():
+        if old not in general:
+            continue
+        value = general.pop(old)
+        moved.append(f"general.{old} (moved to the script secret {name})")
+        if not isinstance(value, str) or not value.strip():
+            continue
+        scripts = data.setdefault("scripts", {})
+        secrets = scripts.setdefault("secrets", [])
+        if isinstance(secrets, list) and not any(
+            isinstance(x, dict) and x.get("name") == name for x in secrets
+        ):
+            secrets.append({"name": name, "value": value.strip()})
+    return moved
+
+
 def upgrade_stored(
     raw: dict[str, Any], applied: Iterable[str] = ()
 ) -> tuple[dict[str, Any], list[str]]:
     """`raw` minus the `OLD_DEFAULTS` values not yet in `applied` (a copy), and what was dropped."""
     data = copy.deepcopy(raw)
     done = set(applied)
-    dropped = []
+    dropped = _docker_hub_login_to_secrets(data)
     for (section, key), old in OLD_DEFAULTS.items():
         if upgrade_id(section, key) in done:
             continue

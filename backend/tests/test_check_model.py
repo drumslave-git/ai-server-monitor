@@ -25,9 +25,6 @@ CHAT_TOOLS = [
     "delegate",
     "jobs_list",
     "job_results",
-    "job_save",
-    "job_delete",
-    "summary_member",
     "job_run",
 ]
 
@@ -98,13 +95,13 @@ def test_other_chat_tools_are_offered_but_do_nothing(
     bootstrap: Bootstrap, echo_shell: list[str]
 ) -> None:
     llm = FakeLLM(
-        call("job_delete", {"slug": "docker:status"}),
+        call("job_run", {"slug": "storage:usage"}),
         lambda body: call("bash", {"command": f"echo {word_of(body)}"}),
         say("done"),
     )
     with TestClient(make_app(bootstrap, llm)) as client:
         result = run_test(client)
-        assert client.get("/api/jobs/docker:status").status_code == 200  # not deleted
+        assert client.get("/api/jobs/storage:usage/runs").json()["items"] == []  # not run
     assert result["ok"] is True
     assert "Not available in the connection test" in json.dumps(llm.requests[1]["messages"])
 

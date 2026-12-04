@@ -39,6 +39,7 @@ from .context import AppContext
 from .emergency import EmergencyStopped
 from .hardware import hardware as read_hardware
 from .jobs.api import router as jobs_router
+from .jobs.script_mcp import router as script_mcp_router
 from .jobs.status import job_status
 from .llm.check import check_model
 from .mcp_client.api import router as mcp_router
@@ -64,6 +65,7 @@ SECTION_TITLES = {
     "outputs": "Outputs",
     "mcp": "MCP servers",
     "benchmark": "Benchmarks",
+    "scripts": "Scripts",
 }
 
 
@@ -178,6 +180,7 @@ def create_app(
     app.include_router(mcp_router)
     app.include_router(mcp_oauth_router)
     app.include_router(memory_router)
+    app.include_router(script_mcp_router)
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz(request: Request) -> JSONResponse:

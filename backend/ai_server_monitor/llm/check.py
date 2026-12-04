@@ -4,7 +4,7 @@ a real run needs it?
 
 The tool-call part runs like a real run of that profile (`agent.runtime.run_agent`: streamed,
 the saved model settings, nothing forced): main = the chat's instructions and its own tools,
-worker = a topic job's instructions and tools. The model is asked to run `echo check-<word>`
+worker = a sub-task run with the chat tools. The model is asked to run `echo check-<word>`
 with `bash` (the read-only shell). Only a real `bash` tool call passes; a model that writes
 the call as text, or answers without it, fails with that said plainly. Of the chat's other
 tools only the definitions are offered: they do nothing here.
@@ -116,11 +116,10 @@ def _test_config(
         "zone": host_zone(app),  # the date line every real run gets
     }
     if profile == "worker":
-        from ..jobs.prompts import topic_instructions
         from ..jobs.runner import JobResult
 
         cfg = AgentConfig(
-            instructions=topic_instructions(host, language, _request(word)),
+            instructions=f"{chat_prompt(host, language)}\n\n{_request(word)}",
             output_type=JobResult,
             **common,
         )

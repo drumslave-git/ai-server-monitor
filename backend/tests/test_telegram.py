@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 
 from ai_server_monitor.actions import REGISTRY
 from ai_server_monitor.config import Bootstrap, Settings
-from ai_server_monitor.jobs.builtins import BUILTINS
+from ai_server_monitor.jobs.examples import EXAMPLES
 from ai_server_monitor.main import create_app
 from ai_server_monitor.outputs import telegram as telegram_module
 from ai_server_monitor.outputs.telegram import (
@@ -33,7 +33,7 @@ from ai_server_monitor.outputs.telegram import (
 
 from .actionfakes import NAME, FakeAction
 from .conftest import CTX, LLM_URL
-from .jobfakes import ScriptedModels, finish, tool
+from .jobfakes import OK_OUTPUT, WARN_OUTPUT, ScriptedModels, ScriptShell, finish, tool
 from .test_chat import FakeLLM, say
 
 TOKEN = "123456:TESTTOKEN-abcdefghijklmnopqrstuvwxyz012"
@@ -1117,11 +1117,18 @@ def run_job(client: TestClient, slug: str) -> int:
 
 
 def night(client: TestClient, notify: str = "changed") -> None:
-    """The builtin summaries off and an own summary "night" with no jobs in it."""
+    """The seeded summaries off and an own summary "night" with no checks in it."""
     for slug in ("summary:daily", "summary:health"):
-        assert client.put(f"/api/jobs/{slug}", json={"enabled": False}).status_code == 200
+        assert client.patch(f"/api/jobs/{slug}", json={"enabled": False}).status_code == 200
     body = {"slug": "night", "kind": "summary", "name": "Night", "prompt": "Sum it up briefly."}
     made = client.post("/api/jobs", json={**body, "members": [], "notify": notify})
+    assert made.status_code == 201, made.text
+
+
+def disk(client: TestClient, notify: str) -> None:
+    """An own check "disk" with the given notify (the seeded checks never notify)."""
+    body = {"slug": "disk", "kind": "check", "name": "Disk", "script": "#!/bin/sh\necho x\n"}
+    made = client.post("/api/jobs", json={**body, "notify": notify})
     assert made.status_code == 201, made.text
 
 
@@ -1173,14 +1180,8 @@ def test_summary_changed_does_not_resend_after_a_restart(
     assert len(tg.texts()) == 1
 
 
-def test_summary_every_sends_each_run_and_only_summaries(
-    bootstrap: Bootstrap, models: ScriptedModels
-) -> None:
-    models.script = [
-        finish("ok", "Quiet."),
-        finish("ok", "Quiet."),
-        finish("ok", "Quiet."),
-    ]
+def test_summary_every_sends_each_run(bootstrap: Bootstrap, models: ScriptedModels) -> None:
+    models.script = [finish("ok", "Quiet."), finish("ok", "Quiet.")]
     tg = FakeTelegram()
     app = make_app(bootstrap, tg)
     with running(app, tg) as client:
@@ -1188,8 +1189,86 @@ def test_summary_every_sends_each_run_and_only_summaries(
         run_job(client, "night")
         run_job(client, "night")
         assert len(tg.texts()) == 2 and tg.texts()[0].startswith("✅ Night: OK — Quiet.")
-        run_job(client, "storage:usage")  # a job in a summary: the summary speaks for it
-        assert len(tg.texts()) == 2
+
+
+def test_check_notify_always_sends_every_run_with_its_status_text_and_findings(
+    bootstrap: Bootstrap, script_shell: ScriptShell
+) -> None:
+    script_shell.queue = [(1, WARN_OUTPUT), (0, OK_OUTPUT)]
+    tg = FakeTelegram()
+    app = make_app(bootstrap, tg)
+    with running(app, tg) as client:
+        disk(client, "always")
+        run_job(client, "disk")
+        [first] = tg.texts()
+        assert first.startswith("⚠️ Disk — Warning")
+        assert marked(tg.of("sendMessage")[0], "bold") == ["Disk"]
+        assert "root is 88% full" in first and "\n⚠️ / is 88% full" in first
+        keyboard = tg.of("sendMessage")[0]["reply_markup"]["inline_keyboard"]
+        assert keyboard[0][0]["text"] == "Explain"
+        run_job(client, "disk")
+        assert len(tg.texts()) == 2 and tg.texts()[1].startswith("✅ Disk — OK")
+
+
+def test_check_notify_changed_sends_the_first_run_and_then_only_a_change(
+    bootstrap: Bootstrap, script_shell: ScriptShell
+) -> None:
+    other = WARN_OUTPUT.replace("/ is 88% full", "/var is 88% full")
+    script_shell.queue = [
+        (1, WARN_OUTPUT),
+        (1, WARN_OUTPUT),  # same status and the same finding titles
+        (1, other),  # same status, another finding
+        (0, OK_OUTPUT),  # another status
+        (0, OK_OUTPUT),
+    ]
+    tg = FakeTelegram()
+    app = make_app(bootstrap, tg)
+    with running(app, tg) as client:
+        disk(client, "changed")
+        for expected in (1, 1, 2, 3, 3):
+            run_job(client, "disk")
+            assert len(tg.texts()) == expected
+
+
+def test_check_notify_warn_crit_skips_ok_and_never_sends_nothing(
+    bootstrap: Bootstrap, script_shell: ScriptShell
+) -> None:
+    script_shell.queue = [(0, OK_OUTPUT), (2, WARN_OUTPUT.replace("WARNING", "CRITICAL"))]
+    tg = FakeTelegram()
+    app = make_app(bootstrap, tg)
+    with running(app, tg) as client:
+        disk(client, "warn_crit")
+        run_job(client, "disk")
+        assert tg.texts() == []
+        run_job(client, "disk")
+        assert len(tg.texts()) == 1 and tg.texts()[0].startswith("🔴 Disk — Critical")
+        client.patch("/api/jobs/disk", json={"notify": "never"})
+        script_shell.queue = [(2, WARN_OUTPUT)]
+        run_job(client, "disk")
+        assert len(tg.texts()) == 1
+
+
+def test_a_check_that_is_in_a_summary_still_notifies_for_itself(
+    bootstrap: Bootstrap, script_shell: ScriptShell
+) -> None:
+    script_shell.queue = [(0, OK_OUTPUT)]
+    tg = FakeTelegram()
+    app = make_app(bootstrap, tg)
+    with running(app, tg) as client:
+        disk(client, "always")
+        made = client.post(
+            "/api/jobs",
+            json={
+                "slug": "all",
+                "kind": "summary",
+                "name": "All",
+                "prompt": "x",
+                "members": ["disk"],
+            },
+        )
+        assert made.status_code == 201, made.text
+        run_job(client, "disk")
+        assert len(tg.texts()) == 1
 
 
 def test_summary_never_sends_nothing_but_the_command_still_answers(
@@ -1228,13 +1307,10 @@ def test_summary_command_runs_it_and_replies_here_others_get_the_change(
     assert len(tg.texts(OTHER)) == 1
 
 
-def test_run_command_runs_a_job_and_replies_with_its_result(
-    bootstrap: Bootstrap, models: ScriptedModels, shell: list[str]
+def test_run_command_runs_a_check_and_replies_with_its_result(
+    bootstrap: Bootstrap, script_shell: ScriptShell
 ) -> None:
-    models.script = [
-        tool("bash", command="df -h /"),
-        finish("warn", "Root is 88% full.", [FINDING]),
-    ]
+    script_shell.queue = [(1, WARN_OUTPUT)]
     tg = FakeTelegram()
     app = make_app(bootstrap, tg)
     with running(app, tg) as client:
@@ -1244,11 +1320,12 @@ def test_run_command_runs_a_job_and_replies_with_its_result(
         assert running_text.startswith("Running <b>")
         assert result.startswith("⚠️ Storage: usage — Warning")
         assert marked(tg.of("sendMessage")[1], "bold") == ["Storage: usage"]
-        assert "Root is 88% full." in result and "/ is 88% full" in result
+        assert "root is 88% full" in result and "/ is 88% full" in result
+        assert tg.of("sendMessage")[1]["reply_markup"]["inline_keyboard"][0][0]["text"] == "Explain"
         runs = client.get("/api/jobs/storage:usage/runs").json()["items"]
         assert len(runs) == 1 and runs[0]["trigger"] == "manual"
         settle()
-        assert len(tg.texts()) == 2  # a topic result is not broadcast on top
+        assert len(tg.texts()) == 2  # the asker's run is not broadcast on top
 
 
 def test_run_with_an_unknown_job_lists_the_valid_ones(bootstrap: Bootstrap) -> None:
@@ -1264,18 +1341,15 @@ def test_run_with_an_unknown_job_lists_the_valid_ones(bootstrap: Bootstrap) -> N
 
 
 def test_status_command_shows_the_headline_and_one_line_per_job(
-    bootstrap: Bootstrap, models: ScriptedModels
+    bootstrap: Bootstrap, models: ScriptedModels, script_shell: ScriptShell
 ) -> None:
-    models.script = [
-        tool("bash", command="df -h /"),
-        finish("warn", "Root is 88% full.", [FINDING]),
-        finish("crit", "Server in trouble."),
-    ]
+    script_shell.queue = [(1, WARN_OUTPUT)]
+    models.script = [finish("crit", "Server in trouble.")]
     tg = FakeTelegram()
     app = make_app(bootstrap, tg)
     with running(app, tg) as client:
         night(client, "never")
-        names = {j["slug"]: j["name"] for j in client.get("/api/jobs").json()["items"]}
+        names = {j["slug"]: j["name"] for j in client.get("/api/jobs").json()["jobs"]}
         run_job(client, "storage:usage")
         run_job(client, "night")
         text = ask(client, tg, message("/status"), 1)[0]
@@ -1296,7 +1370,7 @@ def test_status_command_before_any_summary(bootstrap: Bootstrap) -> None:
     with running(app, tg) as client:
         text = ask(client, tg, message("/status"), 1)[0]
     assert text.startswith("No summary has run yet.\n")
-    assert text.count("never ran") == len(BUILTINS)
+    assert text.count("never ran") == len(EXAMPLES)
 
 
 def test_status_command_shows_every_enabled_summary_and_the_worst(
@@ -1318,7 +1392,7 @@ def test_status_command_shows_every_enabled_summary_and_the_worst(
         text = ask(client, tg, message("/status"), 1)[0]
     assert overall["status"] == "warn"
     states = {s["slug"]: s for s in overall["summaries"]}
-    assert set(states) == {"night", "noon", "dawn"}  # the builtin ones are off
+    assert set(states) == {"night", "noon", "dawn"}  # the seeded ones are off
     assert states["noon"]["status"] == "ok" and states["noon"]["headline"] == "Quiet."
     assert states["dawn"]["status"] is None and states["dawn"]["run_id"] is None
     lines = text.splitlines()
@@ -1342,9 +1416,9 @@ def test_summary_command_without_a_name_offers_the_enabled_summaries_as_buttons(
     tg = FakeTelegram()
     app = make_app(bootstrap, tg)
     with running(app, tg) as client:
-        client.put("/api/jobs/summary:daily", json={"enabled": False})
-        night(client, "never")  # turns both builtins off and adds "night"
-        client.put("/api/jobs/summary:health", json={"enabled": True})
+        client.patch("/api/jobs/summary:daily", json={"enabled": False})
+        night(client, "never")  # turns both seeded ones off and adds "night"
+        client.patch("/api/jobs/summary:health", json={"enabled": True})
         texts = ask(client, tg, message("/summary"), 1)
         assert texts[0] == "Which summary should run now?"
         buttons = summary_buttons(tg)
@@ -1370,7 +1444,7 @@ def test_summary_command_takes_the_slug_with_or_without_the_prefix(
     app = make_app(bootstrap, tg)
     with running(app, tg) as client:
         for slug in ("summary:health", "summary:daily"):  # no members: quick runs
-            assert client.put(f"/api/jobs/{slug}", json={"members": []}).status_code == 200
+            assert client.patch(f"/api/jobs/{slug}", json={"members": []}).status_code == 200
         ask(client, tg, message("/summary health"), 2)
         ask(client, tg, message("/summary summary:daily"), 4)
         settle()
@@ -1396,7 +1470,7 @@ def test_summary_command_with_no_summary_enabled_says_so(bootstrap: Bootstrap) -
     app = make_app(bootstrap, tg)
     with running(app, tg) as client:
         for slug in ("summary:daily", "summary:health"):
-            client.put(f"/api/jobs/{slug}", json={"enabled": False})
+            client.patch(f"/api/jobs/{slug}", json={"enabled": False})
         texts = ask(client, tg, message("/summary"), 1)
     assert texts == ["No summary is enabled."]
     assert "reply_markup" not in tg.of("sendMessage")[0]
@@ -1421,31 +1495,30 @@ def test_a_forged_or_stale_summary_button_runs_nothing(bootstrap: Bootstrap) -> 
     assert len(tg.texts()) == 1  # nothing ran
 
 
-def test_jobs_command_lists_origin_state_and_next_run(bootstrap: Bootstrap) -> None:
+def test_jobs_command_lists_kind_state_and_next_run(bootstrap: Bootstrap) -> None:
     tg = FakeTelegram()
     app = make_app(bootstrap, tg)
     with running(app, tg) as client:
-        client.put("/api/jobs/updates:reboot", json={"enabled": False})
+        client.patch("/api/jobs/updates:reboot", json={"enabled": False})
         made = client.post(
             "/api/jobs",
             json={
                 "slug": "mine",
+                "kind": "check",
                 "name": "My check",
-                "prompt": "Look at the backup folder.",
+                "script": "#!/bin/sh\necho 'OK - fine'\n",
                 "interval_s": 1800,
             },
         )
-        assert made.status_code == 201
+        assert made.status_code == 201, made.text
         text = ask(client, tg, message("/jobs"), 1)[0]
     lines = text.splitlines()
-    assert len(lines) == len(BUILTINS) + 1
+    assert len(lines) == len(EXAMPLES) + 1
     health = next(ln for ln in lines if "(<code>summary:health</code>)" in ln)
-    assert "Builtin" in health and "next run in" in health
-    storage = next(ln for ln in lines if "(<code>storage:usage</code>)" in ln)
-    assert "on, runs in <code>summary:health</code>" in storage
-    assert "Builtin, off" in next(ln for ln in lines if "(<code>updates:reboot</code>)" in ln)
+    assert "Summary by user" in health and "next run in" in health
+    assert "Check by user, off" in next(ln for ln in lines if "(<code>updates:reboot</code>)" in ln)
     mine = next(ln for ln in lines if "<code>mine</code>" in ln)
-    assert "<b>My check</b>" in mine and "Custom, by user" in mine and "in 30 min" in mine
+    assert "<b>My check</b>" in mine and "Check by user" in mine and "in 30 min" in mine
 
 
 def test_a_command_approved_later_continues_in_the_telegram_chat(

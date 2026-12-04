@@ -22,16 +22,16 @@ from typing import Any
 from .scenarios import CATEGORIES, DECIDE_CATEGORIES
 
 ROLES: dict[str, tuple[str, ...]] = {
-    "worker": ("topic", "summary", "tools"),
+    "worker": ("tools",),
     "main": ("dialog_short", "dialog_long", "tools", "memory", "marks"),
     "decision": ("decision", "cards"),
 }
-"""What each role needs: a worker runs topic jobs and sub-tasks, the main model talks to the owner
+"""What each role needs: a worker runs sub-tasks, the main model talks to the owner
 and writes the summaries' notes, the `decision` role files change requests: it proposes changes
 and asks before acting."""
 
 ROLE_TEXT: dict[str, str] = {
-    "worker": "runs topic jobs and sub-tasks",
+    "worker": "runs sub-tasks",
     "main": "talks to the owner, keeps notes",
     "decision": "files change requests and asks before acting",
 }

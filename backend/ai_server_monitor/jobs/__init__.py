@@ -1,4 +1,4 @@
-"""Scheduled LLM jobs: topic checks on the worker model, a summary on the main model."""
+"""Checks (scripts on their own schedules) and summaries (the main model over their runs)."""
 
 from .runner import JobResult, JobRunner
 from .store import JobError, JobStore

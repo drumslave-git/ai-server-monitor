@@ -1,7 +1,7 @@
-"""Jobs with MCP domains (fake MCP server with 46 tools): a run gets exactly the enabled tools
-of its domains, nothing to classify or load; MCP results count as looked and as evidence;
-"missing tools" fails the run; writes are filed as approvals; a down server is named; the
-domain list in the API, the form's Classify call and `job_save`."""
+"""Summaries with MCP domains (fake MCP server with 46 tools): a run gets exactly the enabled
+tools of its domains, nothing to classify or load; MCP results count as evidence; "missing
+tools" fails the run; writes are filed as approvals; a down server is named; the domain list in
+the API and the form's Classify call."""
 
 from __future__ import annotations
 
@@ -16,8 +16,6 @@ from fastapi import FastAPI
 
 from ai_server_monitor.context import AppContext
 from ai_server_monitor.jobs.api import router as jobs_router
-from ai_server_monitor.jobs.runner import RAN_NO_COMMAND
-from ai_server_monitor.jobs.tools import job_tools
 from ai_server_monitor.mcp_client.api import router as mcp_router
 
 from .mcp_fake import FakeMcp
@@ -27,9 +25,11 @@ from .test_mcp_turns import mcp_llm, mcp_tools, offered, settings
 
 JOB = {
     "slug": "heating",
+    "kind": "summary",
     "name": "Heating",
     "prompt": "Check the kitchen temperature with the climate tools.",
     "interval_s": 3600,
+    "members": [],
 }
 
 
@@ -81,12 +81,12 @@ async def test_a_run_gets_exactly_its_domains_tools(tmp_path: Path, fake46: Fake
         assert mcp_tools(first) == {"home_get_temperature", "home_set_heating"}
         assert "load_capability" not in offered(first)
         assert llm.classify_requests == []  # no classification at run time
-        assert run["status"] == "warn", run  # an MCP call alone counts as having looked
+        assert run["status"] == "warn", run
         assert run["findings"][0]["verified"] is True  # MCP output is evidence
         assert run["mcp"] == {"domains": ["climate"], "unsorted": [], "unreachable": {}}
-        # a builtin job ships without domains and gets no MCP tools
-        builtin = await app.jobs.store.get("docker:status")
-        assert builtin is not None and builtin["domains"] == []
+        # a seeded summary ships without domains and gets no MCP tools
+        seeded = await app.jobs.store.get("summary:health")
+        assert seeded is not None and seeded["domains"] == []
 
 
 async def test_missing_tools_fail_the_run(tmp_path: Path, fake46: FakeMcp) -> None:
@@ -137,14 +137,14 @@ async def test_a_down_server_is_named_and_does_not_fail_the_run(
         await fake46.stop()
         run = await app.jobs.run("heating", "manual")
         await fake46.start()
-        # the server being down did not end the run; it failed only because it called nothing
-        assert run["status"] == "error" and run["error"] == RAN_NO_COMMAND
+        # the server being down did not end the run: the summary is written without its tools
+        assert run["status"] == "ok", run
         assert "home" in run["mcp"]["unreachable"]
         assert "unavailable this run" in json.dumps(llm.requests[0]["messages"])
         assert mcp_tools(llm.requests[0]) == set()
 
 
-async def test_domains_in_the_api_classify_and_job_save(tmp_path: Path, fake46: FakeMcp) -> None:
+async def test_domains_in_the_api_and_classify(tmp_path: Path, fake46: FakeMcp) -> None:
     llm = mcp_llm(picks=["climate"])
     async for app in start_app(tmp_path, llm, settings(fake46.url)):
         await sorted_app(app)
@@ -165,16 +165,11 @@ async def test_domains_in_the_api_classify_and_job_save(tmp_path: Path, fake46: 
             assert climate["used_by"] == [{"slug": "heating", "name": "Heating"}]
             r = await http.delete(f"/api/mcp/domains/{climate['id']}")
             assert r.status_code == 409 and "used by: Heating" in r.text
-            # a builtin with domains is edited; reset empties them again
-            r = await http.put("/api/jobs/docker:status", json={"domains": ["bulk"]})
-            assert r.json()["domains"] == ["bulk"] and r.json()["edited"]
-            r = await http.post("/api/jobs/docker:status/reset")
-            assert r.json()["domains"] == [] and not r.json()["edited"]
-        save = next(t for t in job_tools(app, "s1") if t.name == "job_save")
-        with pytest.raises(Exception, match="existing domains: bulk, climate, misc"):
-            await save.handler({"slug": "heating", "domains": ["nope"]})
-        out = await save.handler({"slug": "heating", "domains": ["bulk", "climate"]})
-        assert out["domains"] == ["bulk", "climate"]
+            # a summary's domains are changed with PATCH
+            r = await http.patch("/api/jobs/heating", json={"domains": ["bulk"]})
+            assert r.json()["domains"] == ["bulk"]
+            r = await http.patch("/api/jobs/heating", json={"domains": ["nope"]})
+            assert r.status_code == 422
 
 
 def test_a_missing_tools_failure_keeps_its_sentence_in_the_headline() -> None:

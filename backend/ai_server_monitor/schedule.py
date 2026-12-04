@@ -130,10 +130,10 @@ class Schedule:
     def sync_jobs(
         self, jobs: list[dict[str, Any]], run_job: Callable[[str], Awaitable[Any]]
     ) -> None:
-        """Make the scheduled LLM jobs match the table: enabled ones that have a schedule
-        (interval or cron) with their trigger, nothing else. A job in a summary has none: the
-        summary runs it. A start due while the previous run is still going is skipped
-        (`max_instances=1`)."""
+        """Make the scheduled checks and summaries match the table: enabled ones that have a
+        schedule (interval or cron) with their trigger, nothing else. A check has its own
+        schedule whether or not a summary reads it. A start due while the previous run is
+        still going is skipped (`max_instances=1`)."""
         wanted = {
             JOB_PREFIX + j["slug"]: j
             for j in jobs

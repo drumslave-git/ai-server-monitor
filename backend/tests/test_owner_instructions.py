@@ -1,5 +1,5 @@
 """The owner's instructions (Settings -> General -> instructions): one text, added as a section
-of its own after the built-in instructions of the chat, its worker, topic jobs and summaries;
+of its own after the built-in instructions of the chat, its worker and summaries;
 not to the utility calls (command marks, domain classification, MCP tool sorting)."""
 
 from __future__ import annotations
@@ -10,8 +10,7 @@ from fastapi.testclient import TestClient
 from ai_server_monitor.agent.prompts import chat_prompt, worker_prompt
 from ai_server_monitor.chat.marks import MARKS_SYSTEM
 from ai_server_monitor.config import Bootstrap, Settings
-from ai_server_monitor.jobs.builtins import DAILY
-from ai_server_monitor.jobs.prompts import summary_instructions, topic_instructions
+from ai_server_monitor.jobs.prompts import summary_instructions
 
 from .jobfakes import ScriptedModels, finish, tool
 from .test_chat_run import frames
@@ -36,7 +35,6 @@ def follows(instructions: str, built_in: str) -> bool:
 PROMPTS = {
     "chat": lambda owner: chat_prompt("box", "en", owner=owner),
     "worker": lambda owner: worker_prompt("box", "en", owner=owner),
-    "topic": lambda owner: topic_instructions("box", "en", "Check the disks.", owner),
     "summary": lambda owner: summary_instructions("box", "en", "Write the picture.", owner),
 }
 
@@ -58,9 +56,9 @@ def test_no_text_adds_nothing(name: str, empty: str) -> None:
     assert "owner_instructions" not in PROMPTS[name](empty)
 
 
-def test_the_job_prompt_stays_before_the_owner_section() -> None:
-    text = topic_instructions("box", "en", "Check the disks.", OWNER)
-    assert text.index("The check:\nCheck the disks.") < text.index(HEADING)
+def test_the_summary_prompt_stays_before_the_owner_section() -> None:
+    text = summary_instructions("box", "en", "Write the picture.", OWNER)
+    assert text.index("Write the picture.") < text.index(HEADING)
 
 
 def test_the_turn_notes_come_before_the_owner_section() -> None:
@@ -103,20 +101,15 @@ def test_chat_without_the_text_has_no_section(bootstrap: Bootstrap, models: Scri
 
 
 @pytest.mark.parametrize("owner", [OWNER, ""])
-def test_topic_and_summary_runs(
+def test_summary_runs(
     bootstrap: Bootstrap, models: ScriptedModels, shell: list[str], owner: str
 ) -> None:
     with TestClient(make_app(bootstrap, general={"instructions": owner})) as client:
-        models.script = [tool("bash", command="df -h /"), finish("ok", "Fine.")]
-        run(client, "storage:usage")
-        topic = models.requests[-1]["instructions"]
-        for slug in DAILY:  # the summary alone: its jobs are off
-            client.put(f"/api/jobs/{slug}", json={"enabled": False})
         models.script = [finish("ok", "Fine.")]
         run(client, "summary:daily")
         summary = models.requests[-1]["instructions"]
-    assert "Disk space and inodes" in topic and "Write the overall picture" in summary
+    assert "overall picture" in summary
     if owner:
-        assert follows(topic, "Disk space and inodes") and follows(summary, "overall picture")
+        assert follows(summary, "overall picture")
     else:
-        assert "owner_instructions" not in topic + summary
+        assert "owner_instructions" not in summary

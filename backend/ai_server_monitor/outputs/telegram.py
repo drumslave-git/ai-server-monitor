@@ -85,11 +85,13 @@ MESSAGE_ITEMS = 10
 SUMMARY_ITEMS = 8
 """How many warnings a summary message lists (the rest is "+N more")."""
 SUMMARY_KEY = "telegram.summary_seen"
-"""kv key (+ ":" + the job's slug): status and warnings of the last run of a summary or
-detached job, for notify "changed" (kept in the database, so a restart does not resend it)."""
+"""kv key (+ ":" + the summary's slug): status and warnings of its last run, for notify
+"changed" (kept in the database, so a restart does not resend it)."""
+CHECK_ITEMS = 10
+"""How many findings a check's message lists (the rest is "+N more")."""
 NOTIFY_ON = {"always": ("ok", "warn", "crit", "error"), "warn_crit": ("warn", "crit", "error")}
-"""A job's `notify` → the run statuses that are sent (changed: as the last run tells; never:
-none)."""
+"""A job's `notify` → the run statuses that are sent (changed: as the previous run tells;
+never: none)."""
 STOP_GRACE = 10.0
 """Seconds a stopping bot lets running handlers finish before they are cancelled."""
 HELP = (
@@ -119,7 +121,7 @@ COMMANDS = [
 ID_COOLDOWN = 10.0
 """Seconds between two /id answers in the same chat: it works for everybody, so it is limited."""
 ICONS = {"ok": "✅", "warn": "⚠️", "crit": "🔴", "error": "❗"}
-ORIGINS = {"builtin": "Builtin", "user": "Custom, by user", "llm": "Custom, by LLM"}
+ORIGINS = {"user": "by user", "llm": "by LLM"}
 """Where a job comes from, in the words of the web UI."""
 WORDS = {"ok": "OK", "warn": "Warning", "crit": "Critical", "error": "Error"}
 
@@ -335,7 +337,7 @@ def summary_message(run: dict[str, Any], name: str | None = None) -> str:
         f"{ICONS.get(status, '❔')} **{title}{WORDS.get(status, status)}**"
         + (f" — {first}" if first else "")
     ]
-    for topic in run.get("topics") or []:  # one line per topic job, the fine ones too
+    for topic in run.get("topics") or []:  # one line per check, the fine ones too
         icon = ICONS.get(str(topic.get("status")), "▫️")
         clause = _one_line(str(topic.get("clause") or ""), 120)
         lines.append(f"{icon} {md_escape(str(topic.get('slug') or ''))}: {clause}")
@@ -344,6 +346,39 @@ def summary_message(run: dict[str, Any], name: str | None = None) -> str:
         lines.append("")
         lines.extend(_finding_lines(attention, SUMMARY_ITEMS))
     return "\n".join(lines)
+
+
+def check_message(name: str, run: dict[str, Any]) -> str:
+    """A check's run (Markdown): its name, status, the status text and one line per finding
+    (its title)."""
+    status = str(run.get("status") or "error")
+    lines = [f"{ICONS.get(status, '❔')} **{md_escape(name)}** — {WORDS.get(status, status)}"]
+    text = (run.get("summary") or "").strip() or (run.get("error") or "").strip()
+    if text:
+        lines += ["", md_escape(_one_line(text, 300))]
+    findings = run.get("findings") or []
+    if findings:
+        lines.append("")
+        for f in findings[:CHECK_ITEMS]:
+            icon = {"crit": ICONS["crit"], "warn": ICONS["warn"]}.get(f.get("severity"), "•")
+            lines.append(f"{icon} {md_escape(_one_line(str(f.get('title') or ''), 120))}")
+        if len(findings) > CHECK_ITEMS:
+            lines.append(md_escape(f"+{len(findings) - CHECK_ITEMS} more"))
+    return "\n".join(lines)
+
+
+def check_changed(run: dict[str, Any], previous: dict[str, Any] | None) -> bool:
+    """notify "changed": the status or the set of finding titles differs from the check's
+    previous run (a check without one counts as changed)."""
+    if previous is None:
+        return True
+
+    def key(r: dict[str, Any]) -> tuple[Any, frozenset[str]]:
+        return r.get("status"), frozenset(
+            str(f.get("title") or "") for f in r.get("findings") or []
+        )
+
+    return key(run) != key(previous)
 
 
 def run_message(name: str, run: dict[str, Any]) -> str:
@@ -706,19 +741,17 @@ class TelegramBot:
             nxt = self.app.job_next_run(job["slug"])
             if not job["enabled"]:
                 when = "off"
-            elif job["summaries"]:
-                where = ", ".join(f"<code>{html.escape(s)}</code>" for s in job["summaries"])
-                when = f"on, runs in {where}"
             elif not (job["interval_s"] or job["cron"]):
                 when = "on, no schedule"
             elif nxt is None:
                 when = "on, not scheduled (paused)"
             else:
                 when = f"on, next run {_in(nxt, now)}"
-            origin = ORIGINS.get(job.get("created_by"), "Custom")
+            origin = ORIGINS.get(job.get("created_by"), "")
+            kind = job["kind"].capitalize() + (f" {origin}" if origin else "")
             lines.append(
                 f"• <b>{html.escape(job['name'])}</b> (<code>{html.escape(job['slug'])}</code>)"
-                f" — {origin}, {when}"
+                f" — {kind}, {when}"
             )
         await self.send(
             update.effective_chat.id,  # type: ignore[union-attr]
@@ -824,8 +857,8 @@ class TelegramBot:
         if run is None:
             await self.send(chat_id, "The run is gone.", markdown=False)
             return
-        keyboard = self._explain_keyboard(run_id) if job["kind"] == "summary" else None
-        await self.send(chat_id, run_message(job["name"], run), reply_markup=keyboard)
+        message = (check_message if job["kind"] == "check" else run_message)(job["name"], run)
+        await self.send(chat_id, message, reply_markup=self._explain_keyboard(run_id))
 
     # ------------------------------------------------------------------ chat
 
@@ -1033,36 +1066,38 @@ class TelegramBot:
     # ------------------------------------------------------------------ results
 
     async def _on_job_finished(self, data: dict[str, Any]) -> None:
-        """A summary or a job in no summary ended: tell the chats as its `notify` says
-        (changed: when the status or the warnings differ from its last run's). A job run
-        inside a summary's queue, or a job that is in a summary, sends nothing: the summary
-        speaks for it."""
+        """A check or summary ended: tell the chats as its `notify` says. A check: changed =
+        its status or the titles of its findings differ from its previous run's. A summary:
+        changed = its status or warnings differ from its last run's."""
         run_id = int(data["run_id"])
         asked_by = self._own_runs.pop(run_id, None)  # it answered there already
-        if data.get("queue_run_id") is not None:
-            return
         store = self.app.jobs.store
         job = await store.get(str(data.get("slug") or ""))
         run = await store.get_run(run_id)
-        if job is None or run is None or job["summaries"]:
+        if job is None or run is None:
             return
         notify = job["notify"]
         if notify == "never":
             return
-        key = f"{SUMMARY_KEY}:{job['slug']}"
-        signature = summary_signature(run)
-        seen = await self.app.db.kv_get(key)
-        await self.app.db.kv_set(key, signature)
-        if notify == "changed":
-            if seen == signature:
+        if job["kind"] == "check":
+            if notify == "changed":
+                if not check_changed(run, await store.previous_run(job["slug"], run_id)):
+                    return
+            elif run["status"] not in NOTIFY_ON.get(notify, ()):
                 return
-        elif run["status"] not in NOTIFY_ON.get(notify, ()):
-            return
-        await self.broadcast(
-            summary_message(run, job["name"]),
-            skip=asked_by,
-            reply_markup=self._explain_keyboard(run_id),
-        )
+            message = check_message(job["name"], run)
+        else:
+            key = f"{SUMMARY_KEY}:{job['slug']}"
+            signature = summary_signature(run)
+            seen = await self.app.db.kv_get(key)
+            await self.app.db.kv_set(key, signature)
+            if notify == "changed":
+                if seen == signature:
+                    return
+            elif run["status"] not in NOTIFY_ON.get(notify, ()):
+                return
+            message = summary_message(run, job["name"])
+        await self.broadcast(message, skip=asked_by, reply_markup=self._explain_keyboard(run_id))
 
     def _explain_keyboard(self, run_id: int) -> InlineKeyboardMarkup:
         data = f"x:{run_id}:{self.sign('x', run_id)}"

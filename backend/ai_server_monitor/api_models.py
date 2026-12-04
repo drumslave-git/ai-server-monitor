@@ -34,7 +34,7 @@ class OverallStatus(BaseModel):
 class JobStatus(BaseModel):
     slug: str
     name: str
-    kind: Literal["topic", "summary"]
+    kind: Literal["check", "summary"]
     enabled: bool
     status: Literal["ok", "warn", "crit", "error"] | None
     """Of the newest finished run; None = never ran."""

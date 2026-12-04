@@ -17,11 +17,10 @@ from fastapi.testclient import TestClient
 from ai_server_monitor.agent import prompts
 from ai_server_monitor.config import Bootstrap, Settings
 from ai_server_monitor.context import AppContext
-from ai_server_monitor.jobs.builtins import DAILY
 from ai_server_monitor.jobs.prompts import summary_input
 
 from .conftest import CTX, LLM_URL
-from .jobfakes import ScriptedModels, finish, tool
+from .jobfakes import ScriptedModels, finish
 from .mcp_fake import FakeMcp
 from .test_chat import FakeLLM, say
 from .test_jobs import make_app, run
@@ -85,24 +84,22 @@ async def test_chat_turns_get_the_line_and_it_is_recomputed(
         await app.stop()
 
 
-def test_job_runs_get_the_line_in_the_configured_zone(
+def test_summary_runs_get_the_line_in_the_configured_zone(
     bootstrap: Bootstrap, models: ScriptedModels, shell: list[str], clock: list[float]
 ) -> None:
     with TestClient(make_app(bootstrap, general={"timezone": "Europe/Kyiv"})) as client:
-        models.script = [tool("bash", command="df -h /"), finish("ok", "Fine.")]
-        run(client, "storage:usage")
+        models.script = [finish("ok", "Fine.")]
+        run(client, "summary:daily")
         assert KYIV_LINE in models.requests[-1]["instructions"]
         clock[0] += 86400
-        for slug in DAILY:  # the summary alone: its jobs are off
-            client.put(f"/api/jobs/{slug}", json={"enabled": False})
         models.script = [finish("ok", "Fine.")]
         run(client, "summary:daily")
         assert NEXT_DAY_LINE in models.requests[-1]["instructions"]
 
 
 def test_the_summary_input_stamp_is_in_the_owner_zone_not_container_time() -> None:
-    text = summary_input([], None, now=THU_2230_UTC, zone=ZoneInfo("Europe/Kyiv"))
-    assert "(now 2026-11-20 00:30 Europe/Kyiv)" in text
+    text = summary_input([], None, THU_2230_UTC - 3600, THU_2230_UTC, zone=ZoneInfo("Europe/Kyiv"))
+    assert "2026-11-19 23:30 Europe/Kyiv to 2026-11-20 00:30 Europe/Kyiv" in text
 
 
 async def test_the_classification_gets_the_line_and_the_tool_names_per_domain(

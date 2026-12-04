@@ -18,7 +18,7 @@ from ai_server_monitor.emergency import CANCELLED, MESSAGE, TELEGRAM_LINE, Emerg
 from ai_server_monitor.main import create_app
 
 from .conftest import CTX, LLM_URL
-from .jobfakes import ScriptedModels, finish, tool
+from .jobfakes import ScriptedModels, ScriptShell, finish, tool
 from .test_telegram import FakeTelegram, make_app, message, running, wait_for
 
 pytestmark = pytest.mark.usefixtures("skip_evidence")
@@ -191,10 +191,10 @@ def test_the_tool_that_runs_a_command_is_refused_and_the_model_reads_why(
             return tool("bash", command="df -h")
 
         models.script = [engage_then_ask, finish("ok", "Nothing ran.")]
-        run = _call(client, ctx.jobs.run, "docker:status", "manual")
+        run = _call(client, ctx.jobs.run, "summary:health", "manual")
         assert shell == []  # the command never reached the host
         assert "Emergency stop is on" in models.requests[1]["text"]  # the model read why
-        assert run["status"] == "error"  # a job that could not look at anything cannot report
+        assert run["status"] == "ok", run  # a summary needs no command to be written
 
 
 def test_the_gate_tells_about_the_benchmark_first_and_the_stop_it_holds(
@@ -219,12 +219,12 @@ def test_the_gate_tells_about_the_benchmark_first_and_the_stop_it_holds(
 
 
 def test_stopping_cancels_a_scheduled_run_a_manual_run_and_the_models_own_run(
-    bootstrap: Bootstrap, models: ScriptedModels, shell: list[str]
+    bootstrap: Bootstrap, models: ScriptedModels, shell: list[str], script_shell: ScriptShell
 ) -> None:
     app = create_app(bootstrap, seed_settings=_settings())
     with TestClient(app) as client:
         ctx = app.state.ctx
-        models.script = ["<sleep>"] * 3
+        script_shell.delay = 30  # the scripts of the checks hang until they are cancelled
         out: dict[str, Any] = {}
 
         async def go() -> None:
@@ -428,14 +428,14 @@ def test_telegram_answers_a_button_press_with_the_line_while_stopped(
 
 
 def test_a_job_the_telegram_run_command_starts_is_cancelled_by_the_stop(
-    bootstrap: Bootstrap, models: ScriptedModels
+    bootstrap: Bootstrap, script_shell: ScriptShell
 ) -> None:
     tg = FakeTelegram()
     app = make_app(bootstrap, tg)
     with running(app, tg) as client:
-        models.script = ["<sleep>"]
+        script_shell.delay = 30
         tg.feed(message("/run docker:status"))
-        wait_for(lambda: len(models.requests) == 1)
+        wait_for(lambda: len(script_shell.calls) == 1)
         _stop(client)
         runs = wait_for(
             lambda: [

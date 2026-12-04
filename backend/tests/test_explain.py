@@ -14,12 +14,14 @@ from ai_server_monitor.chat.explain import Command, compose, host_zone, zone_nam
 from ai_server_monitor.config import Bootstrap
 from ai_server_monitor.tracing import codec
 
-from .jobfakes import ScriptedModels, finish, tool
+from .jobfakes import WARN_OUTPUT, ScriptedModels, ScriptShell, finish, tool
 from .test_jobs import FINDING, make_app, make_summary, run
 from .test_telegram import FakeTelegram, press, running, wait_for
 from .test_telegram import make_app as telegram_app
 
 EVIDENCE = FINDING["evidence"][0]
+CHECK_FINDING = "/ is 88% full"  # the finding of WARN_OUTPUT
+CHECK_EVIDENCE = "/dev/sda1 88%"
 
 
 def explain(client: TestClient, run_id: int, finding: int | None = None) -> list[dict[str, Any]]:
@@ -42,13 +44,15 @@ def flush(client: TestClient) -> None:
 
 
 def test_explain_a_finding_and_a_run_starts_a_chat_with_the_source_data(
-    bootstrap: Bootstrap, models: ScriptedModels, shell: list[str]
+    bootstrap: Bootstrap,
+    models: ScriptedModels,
+    shell: list[str],
+    script_shell: ScriptShell,
 ) -> None:
+    script_shell.queue = [(1, WARN_OUTPUT)]
     models.script = [
-        tool("bash", command="df -h /"),
-        finish("warn", "Root is 40% full.", [FINDING]),
         tool("bash", command="df -h /"),  # an explain turn looks at the current state first
-        "It is the root disk; 60G are free.",
+        "It is the root disk; 12 GB are free.",
         tool("bash", command="df -h /"),
         "The storage check looked at one disk.",
     ]
@@ -57,29 +61,32 @@ def test_explain_a_finding_and_a_run_starts_a_chat_with_the_source_data(
         flush(client)
         events = explain(client, result["id"], 0)
         assert events[0]["type"] == "session" and events[-1]["type"] == "done"
-        assert events[0]["explain"]["label"] == "Explain: / is 40% full"
+        assert events[0]["explain"]["label"] == f"Explain: {CHECK_FINDING}"
         assert "".join(e["text"] for e in events if e["type"] == "token").startswith("It is the")
         session = session_of(client, events)
-        assert session["title"] == "Explain: / is 40% full"  # no extra model call for it
+        assert session["title"] == f"Explain: {CHECK_FINDING}"  # no extra model call for it
         first = session["messages"][0]
         assert first["role"] == "user"
         assert first["meta"]["explain"] == {
-            "label": "Explain: / is 40% full",
+            "label": f"Explain: {CHECK_FINDING}",
             "run_id": result["id"],
             "job": "storage:usage",
             "finding": 0,
         }
         text = first["content"]
-        subject = text.index("## Subject: finding 1 of 1")
-        assert text.index(EVIDENCE) > subject and "found in the command output" in text
-        assert "Disk space and inodes" in text  # what the job checks
-        assert "status: warn" in text and "Root is 40% full." in text
-        assert "### 1. `df -h /`" in text and 'trust="untrusted"' in text
-        assert "/dev/sda1  100G  40G  60G  40% /" in text.split("### 1.")[1]
+        assert "## Subject: finding 1 of 1" in text
+        assert "What it runs (its script):" in text and "Note on reading its output:" in text
+        assert "status: warn" in text and "exit code: 1" in text
+        assert "status text:\nWARNING - root is 88% full" in text
+        assert "metric used = 88%" in text  # the performance data
+        # the script's own output, wrapped as untrusted, holds the evidence line
+        output = text.split("## Output of the check's script")[1].split("## Commands")[0]
+        assert CHECK_EVIDENCE in output and 'trust="untrusted"' in output
+        assert "none recorded" in text  # a check run has no model commands
         assert "Answer in English" in text and "bash_write" in text
         assert "about 300 words" in text and '"Guess:"' in text
         # The model got exactly that message, with the chat's tools.
-        request = models.requests[2]
+        request = models.requests[0]
         assert "bash" in request["tools"] and "delegate" in request["tools"]
         assert "## Subject: finding 1 of 1" in request["text"]
 
@@ -152,24 +159,24 @@ def test_an_error_run_is_explained_from_its_error(
         assert "none recorded (the run ran none, or its trace has been pruned)" in text
 
 
-def test_a_summary_run_also_gets_the_job_results_of_its_queue_run(
+def test_a_summary_run_is_explained_from_its_period_and_its_commands(
     bootstrap: Bootstrap, models: ScriptedModels
 ) -> None:
     models.script = ["Explained."]
     with TestClient(make_app(bootstrap)) as client:
         store = client.app.state.ctx.jobs.store  # type: ignore[union-attr]
 
-        async def queue() -> int:
+        async def summary() -> int:
             run_id = await store.start_run("summary:health", "schedule", "big")
-            member = await store.start_run("storage:usage", "schedule", "small", run_id)
-            await store.finish_run(member, status="warn", summary="warn 88% on /data")
-            other = await store.start_run("docker:status", "schedule", "small", run_id)
-            await store.finish_run(other, status="ok", summary="7 containers up")
             await store.finish_run(
-                run_id, trace_turn="t-sum", status="ok", summary="All fine.", findings=[]
+                run_id,
+                trace_turn="t-sum",
+                status="ok",
+                summary="All fine.",
+                findings=[],
+                period_start=time.time() - 3600,
+                period_end=time.time(),
             )
-            unrelated = await store.start_run("updates:packages", "schedule", "small")
-            await store.finish_run(unrelated, status="ok", summary="no updates pending")
             bash = {"command": "uptime"}
             await client.app.state.ctx.db.execute(  # type: ignore[union-attr]
                 "INSERT INTO llm_tool_calls (ts, turn, tool, ok, args, result) "
@@ -178,25 +185,13 @@ def test_a_summary_run_also_gets_the_job_results_of_its_queue_run(
             )
             return int(run_id)
 
-        run_id = client.portal.call(queue)  # type: ignore[union-attr]
+        run_id = client.portal.call(summary)  # type: ignore[union-attr]
         events = explain(client, run_id)
         text = session_of(client, events)["messages"][0]["content"]
-        given = text.split("## Job results this summary was given")[1].split("## Commands")[0]
-        assert "warn 88% on /data" in given and "7 containers up" in given
-        assert given.index("storage:usage") < given.index("docker:status")
-        assert "no updates pending" not in text
-        assert "### 1. `uptime` (by the worker model)" in text and "up 3 days" in text
-
-
-def test_a_summary_run_without_a_queue_gets_no_given_section(
-    bootstrap: Bootstrap, models: ScriptedModels
-) -> None:
-    models.script = ["Explained."]
-    with TestClient(make_app(bootstrap)) as client:
-        run_id = seed_run(client, "summary:health", status="ok", summary="All fine.", findings=[])
-        events = explain(client, run_id)
-        text = session_of(client, events)["messages"][0]["content"]
+        assert "period covered: " in text and "What it covers (its instructions):" in text
         assert "results this summary was given" not in text
+        assert "### 1. `uptime` (by the worker model)" in text and "up 3 days" in text
+        assert "## Output of the check's script" not in text
 
 
 def test_missing_runs_and_findings_are_404_and_a_running_run_409(
@@ -225,7 +220,7 @@ def test_the_context_budget_keeps_the_subject_and_its_evidence_and_cuts_outputs(
         Command("df -h /", quoted),  # holds the evidence line
         Command("ls /var", "a\nb\n"),
     ]
-    job = {"slug": "storage:usage", "name": "Storage", "kind": "topic", "prompt": "Check disks."}
+    job = {"slug": "storage:usage", "name": "Storage", "kind": "check", "script": "df -h /"}
     finding = {**FINDING, "verified": True}
     run_row = {"id": 7, "status": "warn", "summary": "Root.", "findings": [finding]}
     # A tight budget: every output is cut in the middle to a fair share first.

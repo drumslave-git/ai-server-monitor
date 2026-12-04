@@ -19,7 +19,7 @@ code.
 | Root shell for approved changes | `agent/change_shell.py` | util-linux `nsenter` |
 | Tools: `bash`, `delegate`, `bash_write` | `agent/tools.py` | Pydantic AI |
 | MCP servers: toolsets, domains, classification, the MCP tools page's API | `mcp_client/` | Pydantic AI `MCPToolset` (FastMCP 4, `mcp` SDK 2, `httpx2`) |
-| Jobs: store, builtins, prompts, runner, API, chat tools | `jobs/` | — |
+| Checks and summaries: store, script engine (`script.py`, `nagios.py`, `script_mcp.py`), gallery (`examples/`), seeding, prompts, runner, API, chat tools | `jobs/` | — |
 | Schedule: jobs + housekeeping, pause | `schedule.py`, `automation.py` | APScheduler 3 |
 | Chat engine and sessions | `chat/` | — |
 | Memory: notes of the main model, read by jobs; the Memory page's API | `memory/` | — |
@@ -77,11 +77,11 @@ context and an optional structured `output_type`.
   answer (also after a reload); every tool row shows its arguments as pretty JSON above the result.
 
 **Explain** (`chat/explain.py`): `POST /api/chat/explain` (run id, optional finding index)
-composes the first message of a new chat from what is stored for the run: the job and its
-prompt, the run, all findings with evidence and the `verified` mark (the chosen one first, as the
-subject), the `bash` calls of the run's trace turn with their output, and for a summary the job
-runs of its queue run in the order they ran (`queue_results`: the job results it was given; none
-for runs from before 0.10.0). It is fitted to 40 % of the
+composes the first message of a new chat from what is stored for the run: the check's script and
+note (a summary's prompt and the period it covered), the run (status, exit code, the status text,
+performance data), all findings with evidence and the `verified` mark (the chosen one first, as the
+subject), a check's own script output, and the `bash` calls of the run's trace turn with their
+output (a summary's). It is fitted to 40 % of the
 main model's typed context size: the subject stays
 whole, outputs are cut in the middle to a fair share, then the oldest outputs the findings do not
 quote are left out, each with a note. Outputs are wrapped as untrusted data. The chat engine runs
@@ -90,36 +90,66 @@ title and what the UI shows (the source folded under it). The turn must look bef
 `LookFirst` (an output validator) sends an answer given before any `bash`/`delegate` call back
 once; a forced `tool_choice` is not used because some servers ignore it and some endpoints reject
 `required`. Run times in the data are in the host's time zone. Telegram's result messages (of a
-summary, or of a job in no summary) have an Explain button (signed callback `x:<run>:<sig>`) that runs the same turn in that chat.
+summary or of a check) have an Explain button (signed callback `x:<run>:<sig>`) that runs the same turn in that chat.
 
-## Jobs and scheduling
+## Checks, summaries and scheduling
 
-`jobs` holds the definitions (builtins are seeded from `jobs/builtins.py`; unedited ones follow
-later releases, edited ones keep the owner's version until *Reset*); `job_runs` holds the runs.
-`JobRunner` runs a job as one agent run with `output_type=JobResult` (status, summary, findings)
-under a per-job lock and a global semaphore (`jobs.max_concurrent_runs`), ended by the no-progress rule or the step guard.
+`jobs` holds two kinds of definition (`kind`): a **check** is a script in Nagios plugin format
+(first line a shebang, any interpreter) with its own schedule (`interval_s` or `cron`),
+`timeout_s`, owner values for the params the script declares, and `notify`; a **summary** is the
+main model's write-up over the runs of its member checks, with a prompt, MCP domains and its own
+schedule. `job_runs` holds the runs of both. Nothing is built in: on the first start (and once
+when 0.17 migrates a database, kv flag `jobs.gallery_seeded`; `jobs/seed.py`) the gallery of
+`jobs/examples/` is copied into `jobs` as the owner's own rows (`example` = the gallery slug,
+`example_hash` = the hash of the text copied). `example_update` in the API is true when the
+gallery's current hash differs; *update from example* replaces the script and note (or a
+summary's prompt) and records the new hash, and leaves schedule, params, notify, enabled and
+members as they are. Migration 0036 deletes the 0.16 topic jobs with their runs, domains and
+memberships, keeps summaries with their runs, and `seed.py` re-links the remembered members.
+
+**A check run** (`jobs/script.py`, `JobRunner`): the script text goes to its interpreter through
+a pipe (`/proc/self/fd/N`, N the pipe's number in the child: not an argument, not stdin, which
+stays `/dev/null`), in the read-only sandbox of the shell with its limits (CPU, memory, file
+size, processes, the `timeout_s` of the check or else Settings -> Chat -> command timeout).
+The environment goes only through `env=` of the process, never an argument, because `ps`
+shows arguments to every user: the owner's param values, the secrets of Settings -> Scripts
+that the script declares (`DOCKER_HUB_USER` and `DOCKER_HUB_TOKEN` are such secrets since the
+Docker Hub login moved there), `ASM_CHECK` (the slug), `ASM_SINCE` (the start of the check's
+previous run, any status; empty on the first) and the `mcp` command's variables. Stdout and
+stderr are merged and kept up to a cap; secrets are scrubbed from the stored output. The output
+is parsed (`jobs/nagios.py`): exit code 0, 1, 2 = ok, warn, crit; 3 and anything else, or no
+output, is an `error` run; the first line is the status text, `| label=value[uom];warn;crit;min;max`
+the performance data (`job_runs.perf`), `CRITICAL:`/`WARNING:`/`INFO:` lines are findings and
+the lines that follow them are their evidence. A run stores `exit_code`, `output`,
+`output_bytes`, `perf`, `status`, `summary` (the status text), `findings`, `error` and
+`duration_s`. No model is involved and the runs are not gated by `jobs.max_concurrent_runs`.
+Raw check runs are pruned after `scripts.run_retention`; summary runs after `storage.retention`.
+
+**A summary run** is one agent run on the main model with `output_type=SummaryResult` (status,
+summary, findings, `topics`) under a per-slug lock and the semaphore `jobs.max_concurrent_runs`,
+ended by the no-progress rule or the step guard. Its period is from the start of this summary's
+previous run to now (the first run: one schedule interval back); it is stored as
+`period_start`/`period_end`. Its input is, per member check, the runs in the period per status
+and the latest run in it (status, status text, findings, performance data, the last 50 lines of
+the output), plus the previous summary. `TopicCheck` sends a `topics` list that misses a check or
+states another status than that check's latest run in the period (`none` without runs) back once;
+what is stored has every check with its real status (`job_runs.topics`). The agent keeps `bash`,
+its domains' MCP tools, `delegate`, memory and `EvidenceCheck`. A summary's members are any checks;
+each keeps its own schedule. `chunk_summaries` and `proposals` (0036) are filled by the chunked
+summaries and the proposals that follow in this release.
+
 Every failure is stored as `error` with the reason; the overall headline turns it into plain
 words (`jobs/status.py`); the overall status is the worst of the enabled summaries' newest runs.
-
-A **summary** is a queue: one schedule and an ordered list of jobs (`summary_members`, by
-`position`). A job in a summary has no schedule of its own (it loses it when it joins, and a
-scheduled job cannot be added); a job can be in several summaries; a summary cannot be a member.
-`JobRunner` runs the summary's enabled members one after another, each run stored with
-`job_runs.queue_run_id` pointing at the summary run, then the summary itself. Its input is the
-results of this queue run and the previous summary. Its result (`SummaryResult`) also has
-`topics`: one entry per job of this queue run (slug, status, one clause). `TopicCheck` sends a
-list with a missing job or a status other than that job's run back once; what is stored has every
-job with its real status (`job_runs.topics`), shown under the headline on the Dashboard and in
-Telegram. `jobs.notify` (`always`, `changed`, `warn_crit`, `never`) decides what goes to Telegram:
-a summary's and a job's in no summary; a run inside a queue run sends nothing. Builtins: 14 topic
-jobs and the summaries `summary:health` and `summary:daily`; the builtins of 0.9.1 that 0.10.0
-replaced are `retired` (hidden from the list and the scheduler, their runs readable). List
+`notify` (`always`, `changed`, `warn_crit`, `never`) decides what goes to Telegram, per check
+and per summary. A check's `changed` means its status or the set of its finding titles differs
+from its previous run's (the first run counts as changed); a summary's means its status or its
+warnings differ from the last one sent. A check in a summary notifies for itself. List
 fields sent as a JSON string are read from their first JSON array (trailing characters ignored);
 an unreadable one is answered with what was sent, what is expected and an example.
 
 `schedule.py` is APScheduler's `AsyncIOScheduler` in memory, rebuilt from the `jobs` table after
 every change (`sync_jobs`): interval or cron triggers in the host's time zone, `coalesce`,
-`max_instances=1`. Housekeeping (pruning, approval sweeps, the hourly-cap queue) is jittered and
+`max_instances=1`. Every enabled check and summary with a schedule has a trigger. Housekeeping (pruning, approval sweeps, the hourly-cap queue) is jittered and
 skips runs missed while paused. Pause pauses the scheduler and cancels scheduled runs in flight.
 The **emergency stop** (`emergency.py`, `AppContext.engage_emergency` / `release_emergency`) is a second flag in
 kv (`emergency.stop`: `{active, since, by}`), independent of the pause flag: the scheduler is held while either is
@@ -138,10 +168,8 @@ too (the bash and bash_write tools, approval decisions). Telegram has a group -1
 while stopped, and `/stop` and `/release`. Hardware and LLM checks, and in-flight approved background actions,
 are not cancelled.
 A stop stores runs in flight as `interrupted (the service stopped)`; after the start those jobs
-are moved to run about a minute later (summaries last; only jobs with a schedule: an
-interrupted summary reruns its whole queue, a job in a summary waits for its next run), and the
-latest-run queries skip an
-interrupted run when the job has a real result.
+are moved to run about a minute later (summaries last; only those with a schedule), and the
+latest-run queries skip an interrupted run when the job has a real result.
 
 ## Approvals and continuation
 
@@ -280,9 +308,11 @@ run resumed after an approval gets the same domains it had (`Suspended.domains`)
 `pydantic_ai._deferred_capabilities.parse_loaded_capabilities`, a **private** import
 (`agent/runtime.py`): a Pydantic AI upgrade can move it; `tests/test_mcp_turns.py` fails then.
 
-**Jobs**: a job has a domain list (`job_domains`; Jobs → Domains, with a *Classify* button that
+**Summaries**: a summary has a domain list (`job_domains`; with a *Classify* button that
 asks the worker model). A run gets exactly the enabled tools of those domains, all given
-directly, nothing classified or loadable; builtin jobs start with none. If the tools are not
+directly, nothing classified or loadable; the seeded summaries start with none.
+
+**Check scripts** reach the MCP tools through the `mcp` command (see Security boundaries). If the tools are not
 enough the model returns `missing_tools` and the run ends as `error` with "missing tools: …"
 (the instructions tell it not to work around it through `bash`). `job_runs.mcp` keeps the run's
 domains, unsorted tools and unreachable servers.
@@ -321,7 +351,7 @@ label); the API tells whether that chat or run still exists, so the page links t
 
 A note's **area** is the same thing a job's area is: MCP domains (`memory_note_domains`,
 `job_domains`), not a second classification. A run that is not a summary on the main model (a
-worker job, a topic job) cannot write: it gets `memory_read`, which only opens notes filed
+worker run) cannot write: it gets `memory_read`, which only opens notes filed
 under the domains of that job, and the titles of those notes stand in its instructions. A job
 without domains has no notes. Bodies are not put into a prompt, because a note has no size
 limit; nothing limits the number of notes either, and nothing prunes or expires them. The sorter
@@ -336,8 +366,10 @@ publishes `memory.changed` on the event stream.
 | Table | Holds |
 |---|---|
 | `kv` | settings (and backups), the automation switch, the chat audit list, small state |
-| `jobs`, `job_runs` | job and summary definitions; runs with status, summary, findings, error, tokens, trace turn, the summary run they were part of |
-| `summary_members` | the ordered jobs of each summary |
+| `jobs`, `job_runs` | check and summary definitions (script, note, params, schedule, timeout, notify, example and its hash); runs with status, status text or summary, findings, error, exit code, output, performance data, duration, period, tokens, trace turn |
+| `summary_members` | the ordered checks of each summary |
+| `chunk_summaries` | partial summaries of a long period (filled by the chunked summaries) |
+| `proposals` | what the model proposes about a check, waiting for the owner (filled by the proposals feature) |
 | `chat_sessions`, `chat_messages` | conversations |
 | `chat_pending_runs`, `chat_pending_actions` | chat runs waiting for approvals |
 | `actions`, `approval_batches` | the permanent audit log and approval groups |
@@ -345,10 +377,10 @@ publishes `memory.changed` on the event stream.
 | `llm_calls`, `llm_tool_calls` | model requests and tool calls (Logs page) |
 | `app_log` | saved warnings and errors of the app log |
 | `mcp_domains`, `mcp_tools`, `mcp_listings` | MCP domains; every listed tool with its domain, who placed it and a sorting error; the last listing of each server |
-| `job_domains` | the MCP domains of each job (`job_runs.mcp`: what a run had) |
+| `job_domains` | the MCP domains of each summary (`job_runs.mcp`: what a run had) |
 | `memory_notes`, `memory_note_domains` | the notes of the main model (title unique ignoring case, text, who last wrote it: `model` or `owner`, the chat or run that wrote it) and the domains each note is filed under |
 
-Retention: `storage.retention` for chats and runs, `logs.*` for traces; actions and memory notes are never pruned.
+Retention: `storage.retention` for chats and summary runs, `scripts.run_retention` for check runs, `logs.*` for traces; actions and memory notes are never pruned.
 
 ## Security boundaries
 
@@ -370,6 +402,20 @@ systemd's Varlink socket (`io.systemd.Manager.Describe`, `io.systemd.Unit.List`;
 and the journal. That socket is 0666 and also has `Reload`/`Reexecute`, which systemd checks
 only through polkit (`reload-daemon`, admin authentication by default): the sandbox's guarantee
 there rests on the host's polkit policy (measured 2026-11-18 on the live host, systemd 259).
+
+**Check scripts and the `mcp` command.** A script is a program the owner or the model wrote, run
+in the read-only sandbox above with its limits and the check's timeout; it sees only the
+environment the monitor gives it (`env=`, secrets only the ones it declares). It has no MCP
+client, so the monitor offers its MCP tools over HTTP: `POST /api/script-mcp/{server}/{tool}` on
+the app's own port, called by the `mcp` shell function that is exported into the script's
+environment (`BASH_FUNC_mcp%%`; `ASM_MCP_URL` and `ASM_MCP_TOKEN` for other languages). The token
+is created when the run starts (`tokens.grant`), revoked when it ends and never valid again;
+only tools the owner enabled that count as read are served, everything else is a 403 with a
+short message, and every call is written to the MCP audit log as `script`. The API itself has no
+authentication (it is meant for a trusted network), and the sandbox shares the container's
+network, so a sandboxed process can reach all of it on localhost; the token guards only this
+endpoint, and the host mount stays read-only. Runs of `POST /api/checks/test` are run the same
+way and store nothing.
 
 `nsenter` into PID 1 needs both `SYS_ADMIN` and `SYS_PTRACE` (measured: neither alone works).
 Only the chat's main model can propose a root command; a person approves it unless the owner

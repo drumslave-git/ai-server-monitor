@@ -8,7 +8,7 @@ import respx
 from fastapi.testclient import TestClient
 
 from ai_server_monitor.config import SECRET_MASK, Bootstrap, Settings
-from ai_server_monitor.jobs.builtins import BUILTINS
+from ai_server_monitor.jobs.examples import EXAMPLES
 from ai_server_monitor.main import create_app
 
 from .conftest import CTX, LLM_URL
@@ -29,8 +29,8 @@ def test_healthz_and_info(bootstrap: Bootstrap, settings: Settings) -> None:
         "trace_prune",
         "approvals:sweep",
         "approvals:drain",
-        # only jobs with a schedule of their own: the summaries run their jobs
-        *(f"job:{d.slug}" for d in BUILTINS if d.interval_s or d.cron),
+        # every seeded check and summary that has a schedule of its own
+        *(f"job:{d.slug}" for d in EXAMPLES if d.interval_s or d.cron),
     }
     assert (bootstrap.data_dir / "monitor.db").exists()
 

@@ -58,9 +58,33 @@ async def test_prune_respects_retention_and_keeps_actions(db: Database) -> None:
         "chat_sessions": 1,
         "telegram_batch_messages": 1,
         "job_runs": 0,
+        "check_runs": 0,
     }
     assert (await db.fetchone("SELECT COUNT(*) FROM chat_messages"))[0] == 0  # cascade
     assert (await db.fetchone("SELECT COUNT(*) FROM actions"))[0] == 2  # audit log kept
+
+
+async def test_check_runs_are_pruned_by_their_own_retention(db: Database) -> None:
+    now = time.time()
+    day = 86400
+    for slug, kind in (("c", "check"), ("s", "summary")):
+        await db.execute(
+            "INSERT INTO jobs (slug, name, kind, created_by, created, updated) "
+            "VALUES (?, ?, ?, 'user', 0, 0)",
+            (slug, slug, kind),
+        )
+        for age in (20, 2):
+            await db.execute(
+                "INSERT INTO job_runs (job_slug, trigger, started, finished, status) "
+                "VALUES (?, 'schedule', ?, ?, 'ok')",
+                (slug, now - age * day, now - age * day),
+            )
+    deleted = await db.prune(timedelta(days=30), now=now, check_retention=timedelta(days=7))
+    assert deleted["check_runs"] == 1 and deleted["job_runs"] == 0
+    left = await db.fetchall("SELECT job_slug FROM job_runs ORDER BY job_slug, started")
+    assert [r["job_slug"] for r in left] == ["c", "s", "s"]
+    deleted = await db.prune(timedelta(days=10), now=now)  # without its own retention
+    assert deleted["check_runs"] == 0 and deleted["job_runs"] == 1
 
 
 async def test_prune_old_chat_messages_inside_a_live_session(db: Database) -> None:
@@ -137,7 +161,7 @@ async def test_database_at_schema_4_migrates_to_latest(tmp_path: Path) -> None:
     db = Database(path)
     await db.connect()
     try:
-        assert await db.schema_version() == 35
+        assert await db.schema_version() == 36
         info = await db.fetchall("PRAGMA table_info(telegram_batch_messages)")
         cols = {r["name"] for r in info}
         assert cols == {"batch_id", "chat_id", "message_id", "created_ts"}
@@ -160,7 +184,7 @@ async def test_database_at_schema_5_loses_the_planner_query_table(tmp_path: Path
     db = Database(path)
     await db.connect()
     try:
-        assert await db.schema_version() == 35
+        assert await db.schema_version() == 36
         assert not await db.fetchall("PRAGMA table_info(prom_queries)")
     finally:
         await db.close()

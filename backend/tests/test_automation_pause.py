@@ -14,7 +14,7 @@ from ai_server_monitor.main import create_app
 from ai_server_monitor.schedule import Schedule
 
 from .conftest import CTX, LLM_URL
-from .jobfakes import ScriptedModels, finish, tool
+from .jobfakes import ScriptedModels, ScriptShell
 
 
 async def _until(predicate, timeout: float = 4.0) -> None:  # type: ignore[no-untyped-def]
@@ -166,24 +166,27 @@ def test_pause_survives_a_restart_and_nothing_runs(bootstrap: Bootstrap) -> None
 def test_schedule_follows_job_changes(bootstrap: Bootstrap) -> None:
     app = create_app(bootstrap, seed_settings=_settings())
     with TestClient(app) as client:
-        body = {"slug": "certs", "name": "Certificates", "prompt": "Check TLS certificates.",
-                "interval_s": 7200}  # fmt: skip
+        body = {"slug": "certs", "name": "Certificates", "kind": "check",
+                "script": "#!/bin/sh\necho OK - fine\n", "interval_s": 7200}  # fmt: skip
         created = client.post("/api/jobs", json=body).json()
         assert 7100 < created["next_run"] - time.time() <= 7200
         names = lambda: {j["name"] for j in client.get("/api/info").json()["jobs"]}  # noqa: E731
         assert "job:certs" in names()
-        cron = client.put("/api/jobs/certs", json={"cron": "15 3 * * *"}).json()
+        cron = client.patch("/api/jobs/certs", json={"cron": "15 3 * * *"}).json()
         assert cron["next_run"] is not None and cron["interval_s"] is None
-        assert client.put("/api/jobs/certs", json={"enabled": False}).json()["next_run"] is None
+        assert client.patch("/api/jobs/certs", json={"enabled": False}).json()["next_run"] is None
         assert "job:certs" not in names()
-        client.put("/api/jobs/summary:daily", json={"enabled": False})
+        client.patch("/api/jobs/summary:daily", json={"enabled": False})
         assert "job:summary:daily" not in names()
         client.delete("/api/jobs/certs")
         assert "job:certs" not in names()
 
 
 def test_pause_cancels_a_scheduled_run_and_manual_runs_still_work(
-    bootstrap: Bootstrap, models: ScriptedModels, shell: list[str]
+    bootstrap: Bootstrap,
+    models: ScriptedModels,
+    shell: list[str],
+    script_shell: ScriptShell,
 ) -> None:
     app = create_app(bootstrap, seed_settings=_settings())
     with TestClient(app) as client:
@@ -200,15 +203,9 @@ def test_pause_cancels_a_scheduled_run_and_manual_runs_still_work(
         cancelled = client.portal.call(scheduled_then_pause)  # type: ignore[union-attr]
         assert cancelled == ["job:summary:daily"]
         assert client.get("/api/automation").json()["jobs_cancelled"] == ["job:summary:daily"]
-        # the summary's queue was at its first job: both runs stop, the rest never start
         [stopped] = client.get("/api/jobs/summary:daily/runs").json()["items"]
-        [member] = client.get("/api/jobs/docker:updates/runs").json()["items"]
-        for run in (stopped, member):
-            assert run["status"] == "error" and run["trigger"] == "schedule"
-            assert run["error"] == "cancelled (automation paused)"
-        assert member["queue_run_id"] == stopped["id"]
-        assert client.get("/api/jobs/updates:packages/runs").json()["items"] == []
+        assert stopped["status"] == "error" and stopped["trigger"] == "schedule"
+        assert stopped["error"] == "cancelled (automation paused)"
         # what a person starts still runs while paused
-        models.script = [tool("bash", command="docker ps"), finish("ok", "All containers up.")]
-        manual = client.portal.call(ctx.jobs.run, "docker:status", "manual")  # type: ignore[union-attr]
+        manual = client.portal.call(ctx.jobs.run, "resources:load", "manual")  # type: ignore[union-attr]
         assert manual["status"] == "ok"

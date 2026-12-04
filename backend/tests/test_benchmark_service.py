@@ -148,7 +148,7 @@ def test_a_run_plays_each_model_then_judges_and_asks_the_server_nothing_native(
         assert level["level"] == "auto" and a["levels_note"] is None
         assert level["scores"] == {"tools": 66.7, "dialog_short": 75.0}
         assert level["speed"]["requests"] >= 3 and level["speed"]["wall_s"] >= 0
-        assert level["verdict"]["worker"]["fits"] is None  # topic and summary were not played
+        assert level["verdict"]["worker"]["fits"] is False  # tools 66.7 < 80
         assert level["verdict"]["main"]["reason"].startswith("not rated")
         # the level at a glance: 'up' 66.7 and the dialog 75 pass nothing at 80
         summary = level["summary"]
@@ -286,7 +286,7 @@ def test_the_page_asks_what_it_can_pick_and_how_models_are_judged(bootstrap: Boo
         assert roles["decision"] == ["decision", "cards"]
         cats = {c["id"]: c for c in setup["categories"]}
         assert cats["dialog_long"]["judged"] is True and cats["tools"]["judged"] is False
-        assert sum(c["scenarios"] for c in setup["categories"] if c["played_as"] == "chat") == 22
+        assert sum(c["scenarios"] for c in setup["categories"] if c["played_as"] == "chat") == 17
         listed = client.get("/api/benchmarks/backends").json()["items"]
         assert listed == [
             {

@@ -107,7 +107,7 @@ def test_upgrade_drops_removed_features_and_starts_clean(bootstrap: Bootstrap) -
         values = client.get("/api/settings").json()["values"]
         actions = client.get("/api/actions").json()
         status = client.get("/api/status")
-        jobs = {j["slug"]: j for j in client.get("/api/jobs").json()["items"]}
+        jobs = {j["slug"]: j for j in client.get("/api/jobs").json()["jobs"]}
 
     for section in ("arr", "bench", "report", "collectors"):
         assert section not in values

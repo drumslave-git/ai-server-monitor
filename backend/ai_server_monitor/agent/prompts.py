@@ -20,8 +20,8 @@ _LANGUAGES = {
     "pt": "Portuguese",
 }
 
-# Host recipes: commands measured on a real host in this shell. The builtin jobs quote the same
-# constants (jobs/builtins.py), so the chat, the worker and the jobs use one set of commands.
+# Host recipes: commands measured on a real host in this shell, shared by the chat and the
+# worker.
 VARLINK_STATE = (
     "varlinkctl call /run/systemd/io.systemd.Manager io.systemd.Manager.Describe '{}' "
     "| grep -oE '\"(SystemState|NFailedUnits)\":[^,}]*'"
@@ -74,14 +74,13 @@ disk, reading the logs of several services, comparing containers); write the who
 the one message, it cannot ask back, and include the command to start with when you know one \
 (e.g. "run docker stats --no-stream --format '{{{{.Name}}}} {{{{.MemUsage}}}}' and name the top \
 three"). Do quick single checks yourself.
-The monitor checks the server with jobs (small checks such as storage:usage or \
-docker:status) and summaries (such as Health and Daily) that run their jobs in order on a \
-schedule and sum them up. `job_results` without a slug gives the latest run of every summary: \
-a good start for "how is the server". For a question on a topic a job covers, first read that \
-job's latest result with `job_results` (`jobs_list` gives the slugs), then re-check with the \
-same commands (above) instead of starting from nothing. `jobs_list`, `job_save`, \
-`job_delete`, `summary_member` and `job_run` manage jobs and summaries; change them only when \
-the owner asks.
+The monitor checks the server with checks (scripts such as storage:usage or docker:status, \
+each on its own schedule, run without a model) and summaries (such as Health and Daily) that \
+write up what their checks found. `job_results` without a slug gives the latest run of every \
+summary: a good start for "how is the server". For a question on a topic a check covers, \
+first read that check's latest result with `job_results` (`jobs_list` gives the slugs), then \
+re-check with the same commands (above) instead of starting from nothing. `job_run` runs a \
+check or summary now.
 
 Rules:
 - Look before you answer: run the commands. Never tell the owner to run something you can \

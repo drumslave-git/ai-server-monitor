@@ -554,9 +554,6 @@ class ChatEngine:
                 zone=zone,
             )
         fixed = {
-            "job_save": "write",
-            "job_delete": "write",
-            "summary_member": "write",
             "bash_write": "write",
         }
 

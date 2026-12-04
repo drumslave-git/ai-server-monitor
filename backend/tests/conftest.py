@@ -134,7 +134,7 @@ def root_shell(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return commands
 
 
-from .jobfakes import models  # noqa: E402, F401  (the scripted-models fixture)
+from .jobfakes import models, script_shell  # noqa: E402, F401  (the scripted-models fixtures)
 
 
 @pytest.fixture

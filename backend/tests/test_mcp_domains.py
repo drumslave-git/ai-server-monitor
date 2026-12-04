@@ -141,8 +141,8 @@ async def test_a_domain_a_job_uses_survives_a_resort_and_cannot_be_deleted(db: A
     await store.sort_tools(sorter([{"name": "a", "description": "A", "tools": ["arr_get_queue"]}]))
     a = await domain_id(store, "a")
     job = await db.execute(
-        "INSERT INTO jobs (slug, name, kind, prompt, interval_s, model, created_by, created, "
-        "updated) VALUES ('q', 'Sonarr queue', 'topic', 'p', 60, 'worker', 'user', 0, 0)"
+        "INSERT INTO jobs (slug, name, kind, prompt, interval_s, created_by, created, "
+        "updated) VALUES ('q', 'Sonarr queue', 'summary', 'p', 60, 'user', 0, 0)"
     )
     await db.execute("INSERT INTO job_domains (job_id, domain_id) VALUES (?, ?)", (job, a))
     await store.sort_tools(

@@ -1,10 +1,11 @@
-"""Running one job: the shared agent loop (`agent/runtime.py`) with a structured final result.
+"""Running one job.
 
-Jobs get only `bash`. A summary first runs its jobs one after another (its queue), then gets
-`delegate` and exactly those results. Every run is a `job_runs` row from the moment it is
-requested to its end; a run that fails, stalls (no progress) or is cancelled is stored as `error`
-with the reason, never dropped. One run per job at a time; Settings → Jobs → concurrent runs
-limits how many use the models at once.
+A check is a script run in the sandbox (`jobs/script.py`): no language model, no limit of
+concurrent runs. A summary is the shared agent loop (`agent/runtime.py`) with a structured
+final result, reading the runs of its member checks. Every run is a `job_runs` row from the
+moment it is requested to its end; a run that fails or is cancelled is stored as `error` with
+the reason, never dropped. One run per job at a time; Settings → Jobs → concurrent runs limits
+how many summaries use the models at once.
 """
 
 from __future__ import annotations
@@ -13,26 +14,29 @@ import asyncio
 import contextlib
 import json
 import logging
+import time
 import uuid
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
+from apscheduler.triggers.cron import CronTrigger
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic_ai import ModelRetry
 
 from ..agent.prompts import host_line
 from ..agent.runtime import NOT_FINISHED, AgentConfig, AgentTool, run_agent
 from ..agent.safety import Scrubber
-from ..agent.tools import app_bash, app_delegate, app_shell, docker_url, request_mcp_write
+from ..agent.tools import app_bash, app_delegate, app_shell, request_mcp_write
 from ..chat.explain import host_zone
 from ..config import Settings
 from ..llm.text import strip_reasoning
 from ..mcp_client import turn as mcp_turn
 from ..memory.store import Writer
 from ..memory.tools import WRITER_NOTE, memory_tools, titles_section
-from ..memory.tools import read_tool as memory_read_tool
 from .evidence import EvidenceCheck, RecordingShell
-from .images import daemon_client, image_check_tool
-from .prompts import summary_input, summary_instructions, topic_instructions
+from .prompts import summary_input, summary_instructions
+from .script import run_check
+from .script_mcp import tokens
 from .store import INTERRUPTED, JobStore
 
 STOPPING = "stopping"
@@ -132,9 +136,9 @@ TopicStatus = Literal["ok", "warn", "crit", "error", "none"]
 
 
 class TopicLine(BaseModel):
-    slug: str = Field(description="The topic job's slug, as in the results.")
+    slug: str = Field(description="The check's slug, as in the results.")
     status: TopicStatus = Field(
-        description="One word, the one after `status:` in its section of the results "
+        description="One word, the one after `latest run:` in its section of the results "
         "(not the whole line)."
     )
     clause: str = Field(description="One short clause with its key number.")
@@ -149,7 +153,7 @@ class SummaryResult(JobResult):
 
     topics: list[TopicLine] = Field(
         default_factory=list,
-        description="One entry per topic in the results, the fine ones too, in their order.",
+        description="One entry per check in the results, the fine ones too, in their order.",
     )
 
     @field_validator("topics", mode="before")
@@ -158,42 +162,14 @@ class SummaryResult(JobResult):
         return json_list(value, "topics", TOPICS_EXAMPLE)
 
 
-RAN_NO_COMMAND = "ran no command"
-LOOK_FIRST = (
-    "You have not run any command yet. Run the check's commands with `bash` and look at "
-    "their output before you report; then call final_result."
-)
-
-
-class CommandCheck:
-    """Output validator of a topic run: a result before any command goes back once with
-    `LOOK_FIRST`; a run that still ran none is stored as an error (`RAN_NO_COMMAND`).
-    The summary is exempt: it reads the topic results."""
-
-    def __init__(self, sources: list[str]):
-        self.sources = sources
-        self.start = len(sources)
-        self.retried = False
-
-    @property
-    def ran(self) -> bool:
-        return len(self.sources) > self.start
-
-    def __call__(self, output: Any) -> Any:
-        if self.ran or self.retried or not isinstance(output, JobResult):
-            return output
-        self.retried = True
-        raise ModelRetry(LOOK_FIRST)
-
-
 class TopicCheck:
-    """Output validator of the summary: every job of its queue run is listed with the status
-    its run really had. One retry names what is wrong; after that the real statuses are
+    """Output validator of the summary: every member check is listed with the status of its
+    latest run in the period. One retry names what is wrong; after that the real statuses are
     stored and missing topics are added as not mentioned."""
 
     def __init__(self, expected: dict[str, str]):
         self.expected = expected
-        """slug -> status of its run in this queue, in the order they ran."""
+        """slug -> status of its latest run in the period (none: no run), in order."""
         self.retried = False
 
     def problems(self, topics: list[Any]) -> list[str]:
@@ -204,7 +180,7 @@ class TopicCheck:
             for slug, status in self.expected.items()
             if slug in given and given[slug] != status
         ]
-        out += [f"{s} is not a topic in the results" for s in given if s not in self.expected]
+        out += [f"{s} is not a check in the results" for s in given if s not in self.expected]
         return out
 
     def __call__(self, output: Any) -> Any:
@@ -215,9 +191,9 @@ class TopicCheck:
         if problems:
             self.retried = True
             raise ModelRetry(
-                "Topic list check failed: "
+                "Check list failed: "
                 + "; ".join(problems[:10])
-                + ". `topics` needs one entry for every topic in the results ("
+                + ". `topics` needs one entry for every check in the results ("
                 + ", ".join(f"{s}: {st}" for s, st in self.expected.items())
                 + "), each with the status copied from its result and one clause with its key "
                 "number. Call final_result again with the complete list."
@@ -225,7 +201,7 @@ class TopicCheck:
         return output
 
     def final(self, topics: list[TopicLine]) -> list[dict[str, Any]]:
-        """What is stored: the expected topics in order, with their real status."""
+        """What is stored: the expected checks in order, with their real status."""
         given = {t.slug: t for t in topics}
         return [
             {
@@ -327,43 +303,38 @@ class JobRunner:
 
     # ------------------------------------------------------------------ one run
 
-    async def _open(self, job: dict[str, Any], trigger: Trigger, queue: int | None = None) -> int:
-        run_id = await self.store.start_run(
-            job["slug"], trigger, self.app.models.name(job["model"]), queue
-        )
+    async def _open(self, job: dict[str, Any], trigger: Trigger) -> int:
+        model = self.app.models.name("main") if job["kind"] == "summary" else None
+        run_id = await self.store.start_run(job["slug"], trigger, model)
         self.app.events.publish(
-            "job.started",
-            {"run_id": run_id, "slug": job["slug"], "trigger": trigger, "queue_run_id": queue},
+            "job.started", {"run_id": run_id, "slug": job["slug"], "trigger": trigger}
         )
         return run_id
 
-    async def _execute(
-        self, job: dict[str, Any], run_id: int, trigger: Trigger, queue: int | None = None
-    ) -> None:
-        """One run. A summary first runs its queue: its enabled jobs one after another in their
-        order, each as its own run linked to this one; a failed job does not stop the queue.
-        A run has no total time limit: it ends when the model made no progress for the model's
-        no-progress minutes (`_agent`), or when it is cancelled."""
+    async def _execute(self, job: dict[str, Any], run_id: int, trigger: Trigger) -> None:
+        """One run: a check's script, or a summary's agent. A summary run has no total time
+        limit: it ends when the model made no progress for the model's no-progress minutes
+        (`_summary`), or when it is cancelled."""
         slug = job["slug"]
         turn = uuid.uuid4().hex[:12]
-        fields: dict[str, Any] = {"trace_turn": turn}
+        fields: dict[str, Any] = {"trace_turn": turn} if job["kind"] == "summary" else {}
         task = asyncio.current_task()
         lock = self._locks.setdefault(slug, asyncio.Lock())
-        # A job run inside a queue belongs to the summary's task; cancelling that cancels it.
-        tracked = task if task is not None and trigger == "schedule" and queue is None else None
+        tracked = task if task is not None and trigger == "schedule" else None
         try:
             if tracked is not None:
                 self._running.add(tracked)
             async with lock:
-                summary = job["kind"] == "summary"
-                results = await self._queue(job, run_id, trigger) if summary else []
-                async with self._slots:
-                    fields.update(await self._agent(job, turn, results, run_id))
+                if job["kind"] == "check":
+                    fields.update(await self._check(job, run_id))
+                else:
+                    async with self._slots:
+                        fields.update(await self._summary(job, turn, run_id))
         except asyncio.CancelledError as exc:
             reason = exc.args[0] if exc.args else "cancelled"
             error = INTERRUPTED if reason == STOPPING else f"cancelled ({reason})"
             fields.update(status="error", error=error)
-            await asyncio.shield(self._close(slug, run_id, fields, queue))
+            await asyncio.shield(self._close(slug, run_id, fields))
             raise
         except Exception as exc:
             log.warning("job %s failed: %s", slug, exc, exc_info=True)
@@ -371,24 +342,9 @@ class JobRunner:
         finally:
             if tracked is not None:
                 self._running.discard(tracked)
-        await self._close(slug, run_id, fields, queue)
+        await self._close(slug, run_id, fields)
 
-    async def _queue(
-        self, summary: dict[str, Any], run_id: int, trigger: Trigger
-    ) -> list[tuple[dict[str, Any], dict[str, Any]]]:
-        """Run the summary's enabled jobs one after another; each with its finished run."""
-        out: list[tuple[dict[str, Any], dict[str, Any]]] = []
-        for member in await self.store.members(summary["slug"]):
-            if not member["enabled"]:
-                continue
-            member_run = await self._open(member, trigger, run_id)
-            await self._execute(member, member_run, trigger, run_id)
-            out.append((member, await self.store.get_run(member_run) or {"status": "error"}))
-        return out
-
-    async def _close(
-        self, slug: str, run_id: int, fields: dict[str, Any], queue: int | None = None
-    ) -> None:
+    async def _close(self, slug: str, run_id: int, fields: dict[str, Any]) -> None:
         try:
             await self.store.finish_run(run_id, **fields)
         except Exception:
@@ -400,79 +356,114 @@ class JobRunner:
                 "slug": slug,
                 "status": fields.get("status"),
                 "error": fields.get("error"),
-                "queue_run_id": queue,
             },
         )
 
+    # ------------------------------------------------------------------ a check
+
+    async def _check(self, job: dict[str, Any], run_id: int) -> dict[str, Any]:
+        """Run the check's script in the sandbox with the owner's values and the secrets it
+        declares. `ASM_SINCE` is when this check's previous run started (any status)."""
+        app = self.app
+        settings = app.settings
+        slug = job["slug"]
+        since = await self.store.previous_start(slug, run_id)
+        timeout = job["timeout_s"] or settings.chat.command_timeout.total_seconds()
+        with tokens.grant(app.bootstrap.port) as access:
+            ran, result = await run_check(
+                app_shell(app),
+                job["script"] or "",
+                values=job["params"],
+                secrets=settings.scripts.secret_map(),
+                since=since,
+                slug=slug,
+                timeout_s=timeout,
+                mcp=access,
+                scrub=Scrubber(settings).text,
+            )
+        return {
+            "status": result.status,
+            "summary": result.summary,
+            "findings": result.findings,
+            "perf": result.perf,
+            "error": result.error,
+            "exit_code": ran.exit_code,
+            "output": ran.output,
+            "output_bytes": ran.output_bytes,
+            "duration_s": round(ran.duration_s, 2),
+        }
+
+    # ------------------------------------------------------------------ a summary
+
+    async def period(self, job: dict[str, Any], run_id: int, now: float) -> tuple[float, float]:
+        """The summary's period: from the start of its previous run (any status) to now. The
+        first run covers one schedule interval back (cron: back to the due time before the
+        latest one; no schedule: a day)."""
+        previous = await self.store.previous_start(job["slug"], run_id)
+        if previous is not None:
+            return previous, now
+        if job.get("interval_s"):
+            return now - float(job["interval_s"]), now
+        if job.get("cron"):
+            return _earlier_due_time(job["cron"], now, host_zone(self.app)), now
+        return now - NO_SCHEDULE_PERIOD_S, now
+
+    async def _summary(self, job: dict[str, Any], turn: str, run_id: int) -> dict[str, Any]:
+        start, end = await self.period(job, run_id, time.time())
+        fields = await self._agent(job, turn, run_id, start, end)
+        return {"period_start": start, "period_end": end, **fields}
+
+    async def _summary_input(
+        self, job: dict[str, Any], start: float, end: float
+    ) -> tuple[str, dict[str, str]]:
+        """The summary's input (every enabled member check's runs in the period and the
+        previous summary), and the status of every check it must list."""
+        slug = job["slug"]
+        checks = []
+        expected: dict[str, str] = {}
+        for member in await self.store.members(slug):
+            if not member["enabled"]:
+                continue
+            counts = await self.store.period_counts(member["slug"], start, end)
+            latest = await self.store.period_latest(member["slug"], start, end)
+            checks.append({"job": member, "counts": counts, "latest": latest})
+            expected[member["slug"]] = str(latest["status"]) if latest else "none"
+        previous = (await self.store.latest_runs()).get(slug)
+        return summary_input(checks, previous, start, end, zone=host_zone(self.app)), expected
+
     async def _agent(
-        self,
-        job: dict[str, Any],
-        turn: str,
-        results: list[tuple[dict[str, Any], dict[str, Any]]] | None = None,
-        run_id: int | None = None,
+        self, job: dict[str, Any], turn: str, run_id: int, start: float, end: float
     ) -> dict[str, Any]:
         app = self.app
         settings = app.settings
         slug = job["slug"]
-        if not app.models.configured(job["model"]):
+        if not app.models.configured("main"):
             return {"status": "error", "error": "the model is not configured (Settings)"}
         host = host_line(app.host_env.root)
-        language = settings.general.language
-        owner = settings.general.instructions
         scrub = Scrubber(settings)
         # Every command of the run (also the delegated ones) is kept: findings must quote it.
         sources: list[str] = []
         shell = RecordingShell(app_shell(app), sources)
         # Not in the chat audit trail: every command is in this run's trace (turn below).
-        tools: list[AgentTool] = [app_bash(app, None, shell, job["model"])]  # type: ignore[arg-type]
-        if slug == "docker:updates":
-            # The image check runs here, not in the shell: the optional Docker Hub login goes
-            # from this process to the Docker daemon, never into the shell's environment or the
-            # arguments of a process (see jobs/images.py).
-            general = settings.general
-            user, token = (
-                general.docker_hub_user.strip(),
-                general.docker_hub_token.get_secret_value(),
-            )
-            tools.append(
-                image_check_tool(
-                    lambda: daemon_client(docker_url(app), app.host_env.root, shell.isolated),
-                    (user, token) if user and token else None,
-                    scrub.text,
-                    sources,
-                )
-            )
-        topic_check: TopicCheck | None = None
-        if job["kind"] == "summary":
-            tools.append(app_delegate(app, None, scrub, host, shell))  # type: ignore[arg-type]
-            instructions = summary_instructions(host, language, job["prompt"], owner)
-            prompt, expected = await self._summary_input(slug, results or [])
-            topic_check = TopicCheck(expected)
-        else:
-            instructions = topic_instructions(host, language, job["prompt"], owner)
-            prompt = "Run the check now, then call final_result."
-        # Memory. A summary on the main model keeps notes like the chat does and sees every
-        # title; any other run gets the titles of the notes of its domains and may read them.
-        writes = topic_check is not None and job["model"] == "main"
-        area = None if writes else list(job.get("domains") or [])
-        if writes:
-            tools += memory_tools(app, Writer("run", str(run_id), slug))
-            instructions += "\n" + WRITER_NOTE
-        if titles := titles_section(await app.memory.notes(area)):
+        tools: list[AgentTool] = [app_bash(app, None, shell, "main")]  # type: ignore[arg-type]
+        tools.append(app_delegate(app, None, scrub, host, shell))  # type: ignore[arg-type]
+        instructions = summary_instructions(
+            host, settings.general.language, job["prompt"], settings.general.instructions
+        )
+        prompt, expected = await self._summary_input(job, start, end)
+        topic_check = TopicCheck(expected)
+        # Memory: the summary keeps notes like the chat does and sees every title.
+        tools += memory_tools(app, Writer("run", str(run_id), slug))
+        instructions += "\n" + WRITER_NOTE
+        if titles := titles_section(await app.memory.notes(None)):
             instructions += "\n" + titles
-            if not writes:
-                tools.append(memory_read_tool(app.memory, area))
-        sources.append(prompt)  # the summary may quote the topic results it was given
+        sources.append(prompt)  # the summary may quote the check results it was given
         evidence = EvidenceCheck(sources)
-        commands = CommandCheck(sources) if topic_check is None else None
 
         def check(output: Any) -> Any:
-            if commands is not None:
-                output = commands(output)
-            output = evidence(output)
-            return topic_check(output) if topic_check is not None else output
+            return topic_check(evidence(output))
 
-        # MCP: exactly the enabled tools of the job's domains (no classification, nothing
+        # MCP: exactly the enabled tools of the summary's domains (no classification, nothing
         # loadable); their servers are connected for the run and new tools sorted first.
         stack = contextlib.AsyncExitStack()
         mcp_info: dict[str, Any] | None = None
@@ -515,48 +506,46 @@ class JobRunner:
                 return {r.cfg.name: r.down for r in mcp.servers if r.cfg and r.down}
 
         cfg = AgentConfig(
-            model=app.models.model(job["model"]),
+            model=app.models.model("main"),
             instructions=instructions,
             capabilities=capabilities,
             notes=notes,
             tools=tools,
             max_steps=settings.jobs.max_steps,
-            no_progress_minutes=app.models.config(job["model"]).no_progress_minutes,
-            context_window=app.models.context_window(job["model"]),
+            no_progress_minutes=app.models.config("main").no_progress_minutes,
+            context_window=app.models.context_window("main"),
             summarizer=app.models.model("worker"),
             scrub=scrub,
             tracing=app.tracing,
             trace={"purpose": "job", "link_kind": "job", "link_id": slug, "turn": turn},
-            output_type=SummaryResult if topic_check is not None else JobResult,
+            output_type=SummaryResult,
             output_validator=check,
             zone=host_zone(app),
         )
-        end: dict[str, Any] = {}
+        end_event: dict[str, Any] = {}
         async with stack:
             async for event in run_agent(cfg, prompt):
                 if event["type"] == "end":
-                    end = event
+                    end_event = event
         if mcp_info is not None:
             mcp_info["unreachable"] = unreachable()
-        usage = end.get("usage", {})
+        usage = end_event.get("usage", {})
         fields: dict[str, Any] = {
             "mcp": mcp_info,
-            "steps": end.get("steps"),
+            "steps": end_event.get("steps"),
             "prompt_tokens": usage.get("prompt_tokens"),
             "completion_tokens": usage.get("completion_tokens"),
         }
-        output = end.get("output")
-        if end.get("stopped") == "stalled":
+        output = end_event.get("output")
+        if end_event.get("stopped") == "stalled":
             return {**fields, "status": "error", "error": str(output)}
-        if not isinstance(output, JobResult):
-            if end.get("stopped") == "step_limit":
-                steps = end.get("steps") or cfg.max_steps
+        if not isinstance(output, SummaryResult):
+            if end_event.get("stopped") == "step_limit":
+                steps = end_event.get("steps") or cfg.max_steps
                 error = NOT_FINISHED.format(steps=steps, limit=cfg.max_steps)
                 return {**fields, "status": "error", "error": error}
             text = strip_reasoning(str(output or ""))[:500]
             return {**fields, "status": "error", "error": f"no result: {text or 'empty answer'}"}
-        if commands is not None and not commands.ran:
-            return {**fields, "status": "error", "error": RAN_NO_COMMAND}
         missing = (output.missing_tools or "").strip()
         return {
             **fields,
@@ -564,18 +553,26 @@ class JobRunner:
             **({"error": f"missing tools: {missing}"} if missing else {}),
             "summary": output.summary,
             "findings": evidence.mark([f.model_dump() for f in output.findings]),
-            **(
-                {"topics": topic_check.final(output.topics)}
-                if topic_check is not None and isinstance(output, SummaryResult)
-                else {}
-            ),
+            "topics": topic_check.final(output.topics),
         }
 
-    async def _summary_input(
-        self, slug: str, results: list[tuple[dict[str, Any], dict[str, Any]]]
-    ) -> tuple[str, dict[str, str]]:
-        """The summary's input (this queue run's results and the previous summary), and the
-        status of every job it must list."""
-        previous = (await self.store.latest_runs()).get(slug)
-        expected = {job["slug"]: str(run["status"]) for job, run in results}
-        return summary_input(results, previous, zone=host_zone(self.app)), expected
+
+NO_SCHEDULE_PERIOD_S = 24 * 3600
+"""The period of a first summary run when the summary has no schedule."""
+
+
+def _earlier_due_time(cron: str, now: float, zone: Any) -> float:
+    """The cron schedule's due time before its latest one at `now` (so a first run on a due
+    time covers one interval). A schedule with fewer than two due times in the last year: a
+    day back."""
+    trigger = CronTrigger.from_crontab(cron, timezone=zone)
+    now_dt = datetime.fromtimestamp(now, zone)
+    for window in (3600, 86400, 7 * 86400, 31 * 86400, 366 * 86400):
+        due: list[datetime] = []
+        at = trigger.get_next_fire_time(None, datetime.fromtimestamp(now - window, zone))
+        while at is not None and at <= now_dt:
+            due.append(at)
+            at = trigger.get_next_fire_time(at, at)
+        if len(due) >= 2:
+            return due[-2].timestamp()
+    return now - NO_SCHEDULE_PERIOD_S

@@ -134,6 +134,34 @@ class ShellResult:
         return "\n".join(p for p in (body, f"[{status}]", self.note) if p)
 
 
+@dataclass(frozen=True)
+class ScriptRun:
+    """One run of a script. A run the sandbox itself could not carry out has `failure`."""
+
+    exit_code: int | None
+    """None when the process was stopped (timeout, output limit) or never started."""
+    output: str
+    """stdout and stderr merged, all of it."""
+    output_bytes: int
+    timed_out: bool
+    duration_s: float
+    failure: str | None = None
+    """The sandbox's own error: the shell needs Linux, missing host tools, no shebang, the
+    interpreter cannot be started, the output went over the limit."""
+
+
+def shebang_argv(script: str, script_path: str) -> list[str]:
+    """`#!/usr/bin/env python3` -> [/usr/bin/env, python3, script_path]. As Linux reads a
+    shebang: the interpreter, then at most one argument (the rest of the line, trimmed)."""
+    first = script.split("\n", 1)[0].rstrip("\r")
+    if not first.startswith("#!"):
+        raise ValueError("the script must start with a shebang line such as #!/bin/bash")
+    parts = first[2:].strip().split(None, 1)
+    if not parts:
+        raise ValueError("the shebang line names no interpreter (e.g. #!/bin/bash)")
+    return [parts[0], *parts[1:], script_path]
+
+
 class HostShell:
     def __init__(self, root: Path, *, docker_host: str | None = None, uid: int = SANDBOX_UID):
         self.root = root
@@ -178,19 +206,19 @@ class HostShell:
             env["DOCKER_HOST"] = docker
         return env
 
-    def argv(self, command: str, timeout_s: float) -> list[str]:
-        env = self.environment()
-        if not self.isolated:
-            return ["bash", "-c", command]
+    def isolation(self, timeout_s: float, env: dict[str, str] | None = None) -> list[str]:
+        """The command line up to the program that is run: chroot into the host root, the
+        limits, the low priority and the unprivileged user. With `env` the environment is set
+        by `env -i` arguments (the `bash -c` path); without it the program keeps the
+        environment of the process that starts it, which chroot, prlimit, nice, ionice and
+        setpriv all pass on (the script path: nothing secret is ever in an argument)."""
         caps = "-all,+dac_read_search" if self.read_all else "-all"
         gids = [] if self.read_all else group_ids(self.root, LOG_GROUPS)
         groups = [f"--groups={','.join(map(str, gids))}"] if gids else ["--clear-groups"]
         return [
             shutil.which("chroot") or "/usr/sbin/chroot",
             str(self.root),
-            "/usr/bin/env",
-            "-i",
-            *(f"{k}={v}" for k, v in env.items()),
+            *(["/usr/bin/env", "-i", *(f"{k}={v}" for k, v in env.items())] if env else []),
             "prlimit",
             f"--cpu={max(int(timeout_s) + 5, 10)}",
             f"--as={ADDRESS_SPACE}",
@@ -216,10 +244,12 @@ class HostShell:
             f"--bounding-set={caps}",
             "--no-new-privs",
             "--",
-            "bash",
-            "-c",
-            command,
         ]
+
+    def argv(self, command: str, timeout_s: float) -> list[str]:
+        if not self.isolated:
+            return ["bash", "-c", command]
+        return [*self.isolation(timeout_s, self.environment()), "bash", "-c", command]
 
     async def run(self, command: str, *, timeout_s: float, max_chars: int) -> ShellResult:
         """Run `command` with bash; stdout and stderr merged, at most `timeout_s` seconds.
@@ -239,6 +269,90 @@ class HostShell:
         if self.isolated and not self.read_all and read_denied(result.output):
             result.note = CAP_NOTE
         return result
+
+    async def run_script(self, script: str, env: dict[str, str], timeout_s: float) -> ScriptRun:
+        """Run `script` (text with a shebang line) in the same sandbox as `run`. The text goes
+        to the interpreter through a pipe (`/proc/self/fd/N`, N the pipe's number in the child),
+        stdin stays /dev/null, so a command that reads stdin cannot eat the script. `env` is
+        added to the shell's usual environment and goes only through the process environment,
+        never into an argument (`ps` shows arguments to every user). Everything printed is kept
+        (stdout and stderr merged), up to MAX_STREAM_BYTES. Cancelling the call kills the
+        process group."""
+        started = time.monotonic()
+
+        def failed(text: str) -> ScriptRun:
+            return ScriptRun(None, "", 0, False, round(time.monotonic() - started, 2), text)
+
+        if os.name != "posix":
+            return failed("the shell needs Linux")
+        if self.isolated and (missing := self.missing_tools()):
+            return failed(
+                f"the host lacks {', '.join(missing)} (util-linux/coreutils), which the "
+                "read-only sandbox needs"
+            )
+        read_end, write_end = os.pipe()
+        try:
+            interpreter = shebang_argv(script, f"/proc/self/fd/{read_end}")
+            argv = [*self.isolation(timeout_s), *interpreter] if self.isolated else interpreter
+            proc = await asyncio.create_subprocess_exec(
+                *argv,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+                env={**self.environment(), **env},
+                pass_fds=(read_end,),
+                start_new_session=True,  # see run_process
+            )
+        except (ValueError, OSError) as exc:
+            os.close(write_end)
+            return failed(str(exc))
+        except BaseException:
+            os.close(write_end)
+            raise
+        finally:
+            os.close(read_end)
+        assert proc.stdout is not None
+        output = bytearray()
+        total = 0
+        timed_out, failure = False, None
+        try:
+            # The text is written in the background and the pipe closed after it (a script
+            # that never reads it, or dies, just ends the write).
+            writer, _ = await asyncio.get_running_loop().connect_write_pipe(
+                asyncio.Protocol, os.fdopen(write_end, "wb", buffering=0)
+            )
+            writer.write(script.encode())
+            writer.close()
+            async with asyncio.timeout(timeout_s):
+                while chunk := await proc.stdout.read(65536):
+                    output += chunk
+                    total += len(chunk)
+                    if total > MAX_STREAM_BYTES:
+                        failure = f"output over {MAX_STREAM_BYTES >> 20} MiB"
+                        break
+                if failure is None:
+                    await proc.wait()
+        except TimeoutError:
+            timed_out = True
+        finally:
+            await kill_group(proc)
+        return ScriptRun(
+            exit_code=None if timed_out or failure else proc.returncode,
+            output=output.decode(errors="replace"),
+            output_bytes=total,
+            timed_out=timed_out,
+            duration_s=round(time.monotonic() - started, 2),
+            failure=failure,
+        )
+
+
+async def kill_group(proc: asyncio.subprocess.Process) -> None:
+    """Kill the process group of `proc` if it still runs and reap it."""
+    if proc.returncode is None:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(proc.wait(), 5)
 
 
 async def run_process(
@@ -272,11 +386,7 @@ async def run_process(
     except TimeoutError:
         stopped = "timeout"
     finally:
-        if proc.returncode is None:
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(proc.pid, signal.SIGKILL)
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(proc.wait(), 5)
+        await kill_group(proc)
     return ShellResult(
         exit_code=None if stopped else proc.returncode,
         output=sink.render(),

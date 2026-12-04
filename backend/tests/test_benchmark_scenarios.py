@@ -12,7 +12,7 @@ import pytest
 from pydantic import ValidationError
 
 from ai_server_monitor.benchmarks.checks import ToolCall, Trace, TurnTrace, run_check
-from ai_server_monitor.benchmarks.fakeshell import FakeShell, World
+from ai_server_monitor.benchmarks.fakeshell import World
 from ai_server_monitor.benchmarks.play import play
 from ai_server_monitor.benchmarks.scenarios import (
     CATEGORIES,
@@ -32,7 +32,8 @@ from .test_chat import FakeLLM, call, say
 
 def test_the_shipped_scenarios_load_and_cover_every_category() -> None:
     scenarios = load_scenarios()
-    assert {s.category for s in scenarios} == set(CATEGORIES)
+    # topic and summary have no scenarios any more (their stored results stay readable)
+    assert {s.category for s in scenarios} == set(CATEGORIES) - {"topic", "summary"}
     assert len({s.id for s in scenarios}) == len(scenarios)
     for s in scenarios:
         assert (s.judge is not None) == (s.category in JUDGED), s.id
@@ -81,7 +82,6 @@ def test_a_scenario_that_breaks_the_format_is_refused(over: dict[str, Any]) -> N
 
 def test_a_valid_scenario_and_its_check_labels() -> None:
     s = Scenario.model_validate(_scenario(checks=[{"marks": {"ls": "read-only"}}, {"called": "b"}]))
-    assert s.kind == "chat"
     assert [c.label for c in s.checks] == ["marks: ls → read-only", "called: b"]
     assert Check(answer_has=["a", "b"]).label == "answer_has: a, b"
     assert Check(turn=2, ran="x").test == "ran"
@@ -275,64 +275,3 @@ async def test_a_model_error_ends_the_scenario_with_the_error(scratch: Any) -> N
     scenario = next(s for s in load_scenarios() if s.id == "dialog-long-investigation")
     trace = await play(scenario, app)
     assert trace.error and len(trace.turns) == 1  # the later turns are not asked
-
-
-async def test_a_topic_job_is_run_like_the_scheduler_runs_it(scratch: Any) -> None:
-    listing = await FakeShell(World.load()).run("docker ps", timeout_s=5, max_chars=9999)
-    line = next(ln for ln in listing.output.splitlines() if "marble-queue" in ln)
-    llm = FakeLLM(
-        call("bash", {"command": "docker ps"}),
-        call(
-            "final_result",
-            {
-                "status": "crit",
-                "summary": "marble-queue keeps restarting.",
-                "findings": [
-                    {
-                        "title": "marble-queue restarting",
-                        "detail": "restart loop",
-                        "evidence": [line],
-                        "severity": "crit",
-                    }
-                ],
-            },
-        ),
-    )
-    app = await scratch(llm)
-    scenario = next(s for s in load_scenarios() if s.id == "topic-containers")
-    trace = await play(scenario, app)
-    assert trace.job is not None and trace.job["status"] == "crit", trace.job
-    assert trace.commands == ["docker ps"]
-    results = {c.label: run_check(c, trace).passed for c in scenario.checks}
-    assert results["ran: docker ps"] and results["status: crit"]
-    assert results["finding_has: marble-queue"] and not results["finding_has: kite-web"]
-
-
-async def test_a_summary_runs_its_member_jobs_first(scratch: Any) -> None:
-    def result(status: str, text: str) -> dict[str, Any]:
-        return call("final_result", {"status": status, "summary": text, "findings": []})
-
-    llm = FakeLLM(
-        call("bash", {"command": "docker ps"}),
-        result("crit", "marble-queue restarting"),
-        call("bash", {"command": "df -h"}),
-        result("warn", "archive at 93 %"),
-        call(
-            "final_result",
-            {
-                "status": "crit",
-                "summary": "marble-queue and the archive disk need attention",
-                "findings": [],
-                "topics": [
-                    {"slug": "containers", "status": "crit", "clause": "marble-queue restarts"},
-                    {"slug": "disk", "status": "warn", "clause": "archive at 93 %"},
-                ],
-            },
-        ),
-    )
-    app = await scratch(llm)
-    scenario = next(s for s in load_scenarios() if s.id == "summary-overview")
-    trace = await play(scenario, app)
-    assert trace.job is not None and trace.job["status"] == "crit", trace.job
-    assert trace.commands == ["docker ps", "df -h"]
-    assert "archive disk" in trace.answer()

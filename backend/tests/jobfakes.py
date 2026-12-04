@@ -29,7 +29,7 @@ def tool(name: str, /, **args: Any) -> tuple[str, dict[str, Any]]:
 
 
 def finish(status: str = "ok", summary: str = "All good.", findings: Any = ()) -> Step:
-    """The final result. For a summary (its schema asks for `topics`) every topic of its
+    """The final result. For a summary (its schema asks for `topics`) every check of its
     input is listed with the status given there, as a model that follows the prompt does."""
 
     def step(messages: list[ModelMessage], info: AgentInfo) -> tuple[str, dict[str, Any]]:
@@ -43,7 +43,7 @@ def finish(status: str = "ok", summary: str = "All good.", findings: Any = ()) -
 
 
 def topics_of(messages: list[ModelMessage]) -> list[dict[str, str]]:
-    """slug and status of every topic section of the summary input."""
+    """slug and status of every check section of the summary input."""
     text = "\n".join(
         str(part.content)
         for m in messages
@@ -55,7 +55,7 @@ def topics_of(messages: list[ModelMessage]) -> list[dict[str, str]]:
         r"^## .+? \(([a-z0-9_:-]+)(?:, [^\n]*)?\)\n(.*?)(?=^## |\Z)", text, re.M | re.S
     )
     for slug, body in sections:
-        found = re.search(r"^status: (\w+)$", body, re.M)
+        found = re.search(r"^latest run: (\w+)$", body, re.M)
         out.append({"slug": slug, "status": found.group(1) if found else "none", "clause": "fine"})
     return out
 
@@ -93,6 +93,60 @@ class ScriptedModels:
         else:
             name, args = step
             yield {0: DeltaToolCall(name=name, json_args=json.dumps(args), tool_call_id=f"t{n}")}
+
+
+OK_OUTPUT = "OK - all fine | load=0.5;2;4\n"
+WARN_OUTPUT = (
+    "WARNING - root is 88% full | used=88%;85;95;0;100\nWARNING: / is 88% full\n/dev/sda1 88%\n"
+)
+
+
+class ScriptShell:
+    """The sandbox for check scripts, replaced: records what each run was given and prints the
+    output set for the check's slug (`by_slug`), else the next of `queue`, else `default`."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.by_slug: dict[str, tuple[int, str]] = {}
+        self.queue: list[tuple[int, str]] = []
+        self.default: tuple[int, str] = (0, OK_OUTPUT)
+        self.delay = 0.0
+
+    @property
+    def slugs(self) -> list[str]:
+        return [c["env"].get("ASM_CHECK", "") for c in self.calls]
+
+    async def run_script(self, script: str, env: dict[str, str], timeout_s: float) -> Any:
+        from ai_server_monitor.agent.shell import ScriptRun
+
+        self.calls.append({"script": script, "env": dict(env), "timeout_s": timeout_s})
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        slug = env.get("ASM_CHECK", "")
+        code, output = (
+            self.by_slug[slug]
+            if slug in self.by_slug
+            else self.queue.pop(0)
+            if self.queue
+            else self.default
+        )
+        return ScriptRun(code, output, len(output.encode()), False, 0.01, None)
+
+
+@pytest.fixture
+def script_shell(monkeypatch: pytest.MonkeyPatch) -> ScriptShell:
+    """Check scripts do not run for real: `HostShell.run_script` answers from the fake."""
+    from ai_server_monitor.agent.shell import HostShell
+
+    fake = ScriptShell()
+
+    async def run_script(
+        self: HostShell, script: str, env: dict[str, str], timeout_s: float
+    ) -> Any:
+        return await fake.run_script(script, env, timeout_s)
+
+    monkeypatch.setattr(HostShell, "run_script", run_script)
+    return fake
 
 
 @pytest.fixture

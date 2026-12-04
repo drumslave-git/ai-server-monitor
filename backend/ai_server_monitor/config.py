@@ -162,22 +162,13 @@ class GeneralSettings(_Model):
     """Docker API the shell's `docker` commands use, e.g. tcp://docker-proxy:2375 or
     unix:///var/run/docker.sock. Empty = $DOCKER_HOST (set by the compose file), else the local
     socket."""
-    docker_hub_user: str = ""
-    """Docker Hub user name for the image check (the `docker:updates` job). With the access
-    token below, its lookups of Docker Hub images are logged in, which raises Docker Hub's
-    rate limit for anonymous requests (the cause of "Not checked, registry rate limit"). Empty
-    = anonymous. Other registries are never sent this login."""
-    docker_hub_token: Secret = SecretStr("")
-    """Docker Hub access token of that user (Docker Hub → Account settings → Personal access
-    tokens; read-only is enough). Kept secret: never shown again, never sent to the model.
-    Both fields must be set for the login to be used."""
     timezone: str = ""
     """Time zone of cron schedules, e.g. Europe/Berlin. Empty = the host's own time zone (its
     /etc/timezone or /etc/localtime), UTC when that cannot be read."""
     instructions: str = Field("", json_schema_extra={"format": "multiline"})
     """Your standing instructions for the model, in your own words: how this server is run, what
     matters to you, how answers should look. Added after the built-in instructions of the chat,
-    its worker, topic jobs and summaries. Empty = nothing is added."""
+    its worker and summaries. Empty = nothing is added."""
 
     @field_validator("timezone")
     @classmethod
@@ -304,17 +295,17 @@ class DecisionLLMSettings(LLMSettings):
 
 
 class JobsSettings(_Model):
-    """Scheduled checks by the language model: jobs (storage:usage, docker:status, ...) on the
-    worker model, and summaries (Health, Daily) on the main model that run their jobs in order
-    and sum them up. The jobs themselves are on the Jobs page."""
+    """Summaries: the language model's write-ups over the runs of the checks (Health, Daily).
+    The checks themselves are scripts, run without the model; they are on the Jobs page."""
 
     max_concurrent_runs: int = Field(default=1, ge=1, le=8)
-    """How many job runs may use the models at the same time. 1 suits one local GPU: runs that
-    come due together wait for each other."""
+    """How many summary runs may use the models at the same time. 1 suits one local GPU: runs
+    that come due together wait for each other. Check runs are scripts and are not limited by
+    this."""
     max_steps: int = Field(default=12, ge=1, le=60)
-    """Most tool-use rounds of one job run: the only thing that ends a job that keeps working
-    without ever finishing (a run that goes silent is stopped by the model's no-progress limit).
-    Past it the model gets no more tools and must answer with what it has."""
+    """Most tool-use rounds of one summary run: the only thing that ends a run that keeps
+    working without ever finishing (a run that goes silent is stopped by the model's
+    no-progress limit). Past it the model gets no more tools and must answer with what it has."""
 
 
 class ChatSettings(_Model):
@@ -531,6 +522,73 @@ class McpSettings(_Model):
         return next((s for s in self.servers if s.name == name), None)
 
 
+SCRIPT_VARIABLE = re.compile(r"[A-Z][A-Z0-9_]*")
+"""The name of a script's parameter or secret: an environment variable."""
+SCRIPT_RESERVED = (
+    "PATH",
+    "HOME",
+    "LANG",
+    "TERM",
+    "PAGER",
+    "SYSTEMD_PAGER",
+    "SYSTEMD_COLORS",
+    "DOCKER_HOST",
+)
+"""The shell's own variables, which a script's parameter or secret may not be named."""
+
+
+def script_variable_problem(name: str) -> str | None:
+    """Why `name` cannot be a script parameter or secret (None = it can)."""
+    if not SCRIPT_VARIABLE.fullmatch(name):
+        return f"{name!r} must be upper case letters, digits and _, starting with a letter"
+    if name.startswith("ASM_"):
+        return f"{name!r} must not start with ASM_ (those are the monitor's own variables)"
+    if name in SCRIPT_RESERVED:
+        return f"{name!r} is one of the shell's own variables ({', '.join(SCRIPT_RESERVED)})"
+    return None
+
+
+class ScriptSecret(_Model):
+    name: str
+    """The name a script declares with `# secret NAME description`; it gets the value in the
+    environment variable of that name. Upper case letters, digits and _, not starting with ASM_."""
+    value: Secret
+    """The secret. Kept secret: never shown again, never sent to the model, and removed from the
+    output of every script run."""
+
+    @field_validator("name")
+    @classmethod
+    def _variable_name(cls, value: str) -> str:
+        value = value.strip()
+        if problem := script_variable_problem(value):
+            raise ValueError(problem)
+        return value
+
+
+class ScriptsSettings(_Model):
+    """The scripts of checks: the secrets they may ask for and how long their runs are kept."""
+
+    secrets: list[ScriptSecret] = Field(default_factory=list)
+    """Secrets (API keys, tokens, passwords) that scripts can ask for by name. A script gets
+    only the ones it declares with `# secret NAME`, as environment variables, and never in a
+    command line. Script output is scrubbed of them."""
+    run_retention: Duration = timedelta(days=7)
+    """How long the runs of checks (their output and performance data) are kept; older ones are
+    deleted. Summary runs and their chunk summaries are kept as long as Data retention says."""
+
+    @model_validator(mode="after")
+    def _unique_secret_names(self) -> ScriptsSettings:
+        names = [s.name for s in self.secrets]
+        dupes = sorted({n for n in names if names.count(n) > 1})
+        if dupes:
+            raise ValueError(f"duplicate secret names: {', '.join(dupes)}")
+        return self
+
+    def secret_map(self) -> dict[str, str]:
+        """Name → value of every secret that has a value."""
+        return {s.name: v for s in self.secrets if (v := s.value.get_secret_value())}
+
+
 class BenchmarkSettings(_Model):
     """The Benchmarks page: which model rates the answers, and when a model counts as a fit."""
 
@@ -562,6 +620,7 @@ class Settings(_Model):
     mcp: McpSettings = McpSettings()
     approvals: ApprovalsSettings = ApprovalsSettings()
     benchmark: BenchmarkSettings = BenchmarkSettings()
+    scripts: ScriptsSettings = ScriptsSettings()
 
     @field_validator("llm", mode="before")
     @classmethod

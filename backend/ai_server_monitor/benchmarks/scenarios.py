@@ -3,9 +3,11 @@
 
 A scenario is one of:
 
-- `job`: a topic job (its prompt) run the way the scheduler runs it;
-- `summary`: topic jobs and a summary over them, run as a queue;
 - `turns`: a chat conversation, one owner message after the other in the same session.
+
+(The `topic` and `summary` categories of the prompt-job releases have no scenarios any more;
+their stored results stay readable. Lane B of release 0.17 brings back what the script
+checks need.)
 
 Its `checks` are hard, deterministic tests of what happened (see `checks.py`); `judge` is a
 rubric a judge model rates the answers against (dialog categories only).
@@ -108,18 +110,6 @@ class Check(_Strict):
         return f"{self.test}: {shown}"
 
 
-class JobSpec(_Strict):
-    slug: str
-    prompt: str
-    name: str | None = None
-
-
-class SummarySpec(_Strict):
-    jobs: list[JobSpec] = Field(min_length=1)
-    prompt: str
-    """The summary's own prompt (what to tell the owner about the jobs' results)."""
-
-
 class Turn(_Strict):
     say: str
     """What the owner writes."""
@@ -131,32 +121,20 @@ class Scenario(_Strict):
     id: str
     category: Category
     title: str
-    job: JobSpec | None = None
-    summary: SummarySpec | None = None
-    turns: list[Turn] | None = None
+    turns: list[Turn]
     checks: list[Check] = Field(min_length=1)
     judge: str | None = None
     """What a good answer is, for the judge model (dialogs only)."""
 
     @model_validator(mode="after")
     def _shape(self) -> Self:
-        kinds = [n for n in ("job", "summary", "turns") if getattr(self, n) is not None]
-        if len(kinds) != 1:
-            raise ValueError(f"{self.id}: exactly one of job, summary, turns (got {kinds})")
         if self.judge is not None and self.category not in JUDGED:
             raise ValueError(f"{self.id}: only dialogs are judged")
         if self.category in JUDGED and not self.judge:
             raise ValueError(f"{self.id}: a dialog needs a judge rubric")
-        wants = {"topic": "job", "summary": "summary"}
-        if self.category in wants and kinds[0] != wants[self.category]:
-            raise ValueError(f"{self.id}: category {self.category} runs a {wants[self.category]}")
-        if self.category not in wants and kinds[0] != "turns":
-            raise ValueError(f"{self.id}: category {self.category} is a conversation (turns)")
+        if self.category in ("topic", "summary"):
+            raise ValueError(f"{self.id}: category {self.category} has no scenarios any more")
         return self
-
-    @property
-    def kind(self) -> Literal["job", "summary", "chat"]:
-        return "job" if self.job else "summary" if self.summary else "chat"
 
 
 def load_scenarios(folder: Path = SCENARIO_DIR) -> list[Scenario]:
