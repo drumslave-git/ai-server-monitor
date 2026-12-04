@@ -50,7 +50,7 @@ export function JobList() {
   const checks = items.filter((j) => j.kind === "check");
   const names = summaryNames(items);
   const bySlug = Object.fromEntries(items.map((j) => [j.slug, j]));
-  const paused = Boolean(auto?.paused || auto?.emergency.active);
+  const paused = Boolean(auto?.paused);
   const keep = (j: Job) =>
     (!filters.kind || j.kind === filters.kind) &&
     (!filters.summary || j.summaries.includes(filters.summary)) &&

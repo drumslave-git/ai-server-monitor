@@ -4,7 +4,6 @@ import { callArguments } from "../components/ApprovalCards";
 import { ApprovalRef, ItemTarget, SourceRef, approvalHref, approvalsHref } from "../components/EntityRefs";
 import { HostCommand } from "../components/HostCommand";
 import { ago, clock, until } from "../fmt";
-import { useAutomation } from "../automation";
 import { useUrlFilters } from "../route";
 import {
   Actions,
@@ -91,7 +90,6 @@ type CardProps = {
 };
 
 function BatchCard({ batch, now, focused, busy, error, onDecide, onAudit }: CardProps) {
-  const paused = Boolean(useAutomation().state?.paused);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [all, setAll] = useState(false);
   const ref = useRef<HTMLElement>(null);
@@ -166,7 +164,7 @@ function BatchCard({ batch, now, focused, busy, error, onDecide, onAudit }: Card
             {done.map(([status, n]) => (
               <ActionStatus key={status} status={status} count={n} href={approvalsHref({ batch: batch.id, status })} />
             ))}
-            {batch.queued > 0 && <Meta>{paused ? "approved; waiting because automation is paused, it runs after the resume" : batch.queue_note.replace(/^, /, "")}</Meta>}
+            {batch.queued > 0 && <Meta>{batch.queue_note.replace(/^, /, "")}</Meta>}
           </Inline>
         )}
 

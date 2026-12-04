@@ -112,12 +112,12 @@ describe("ApprovalsPage: waiting approvals", () => {
     expect(screen.getByRole("article", { name: queuedBatch.title })).not.toHaveTextContent("expires");
   });
 
-  it("says the queued items wait for the resume while automation is paused", async () => {
-    server.use(http.get("/api/automation", () => HttpResponse.json({ paused: true, since: 1_800_000_000, by: "ui", queued_actions: 2, emergency: { active: false, since: null, by: null } })));
+  it("shows the queue note also while the LLM is paused: queued actions do not wait for the switch", async () => {
+    server.use(http.get("/api/automation", () => HttpResponse.json({ paused: true, since: 1_800_000_000, by: "ui", benchmark: { active: false, run_id: null, since: null } })));
     renderPage();
     await screen.findByRole("article", { name: queuedBatch.title });
-    await waitFor(() => expect(card(queuedBatch.title).getByText("approved; waiting because automation is paused, it runs after the resume")).toBeInTheDocument());
-    expect(card(queuedBatch.title).queryByText("the next one runs in 12m")).not.toBeInTheDocument();
+    await waitFor(() => expect(card(queuedBatch.title).getByText("the next one runs in 12m")).toBeInTheDocument());
+    expect(card(queuedBatch.title).queryByText(/waiting because/)).not.toBeInTheDocument();
   });
 
   it("offers 'approve for the whole run' only for an approval that can cover later requests", async () => {

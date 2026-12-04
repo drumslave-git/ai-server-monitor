@@ -222,3 +222,24 @@ describe("filters in the address", () => {
     expect(within(checksTable()).queryByText("Loose check")).not.toBeInTheDocument();
   });
 });
+
+describe("while the LLM is paused", () => {
+  it("says paused for a summary's next run, and keeps the real next run of a check", async () => {
+    serve();
+    server.use(http.get("/api/automation", () => HttpResponse.json({ paused: true, since: nowSeconds() - 60, by: "ui", benchmark: { active: false, run_id: null, since: null } })));
+    renderJobs();
+    await loaded();
+    await waitFor(() => expect(rowOf(summariesTable(), /Example daily/)).toHaveTextContent("paused"));
+    expect(rowOf(checksTable(), /Disk of the root volume/)).toHaveTextContent("in 5m");
+    expect(rowOf(checksTable(), /Disk of the root volume/)).not.toHaveTextContent("paused");
+  });
+
+  it("leaves every button on: run now is not disabled by the switch", async () => {
+    serve();
+    server.use(http.get("/api/automation", () => HttpResponse.json({ paused: true, since: nowSeconds() - 60, by: "ui", benchmark: { active: false, run_id: null, since: null } })));
+    renderJobs();
+    await loaded();
+    await waitFor(() => expect(rowOf(summariesTable(), /Example daily/)).toHaveTextContent("paused"));
+    expect(screen.getByRole("button", { name: "Run Example daily now: sums up its 2 checks" })).not.toHaveAttribute("aria-disabled", "true");
+  });
+});

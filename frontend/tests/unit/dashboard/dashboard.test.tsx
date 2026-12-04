@@ -257,15 +257,16 @@ describe("jobs on the clock", () => {
     expect(laneOf("Solo check").querySelectorAll(".fd-cell-next")).toHaveLength(0);
   });
 
-  it("shows 'schedule paused' instead of the next runs while automation is paused", async () => {
+  it("shows 'schedule paused' for the summary only while the LLM is paused; checks keep their next runs", async () => {
     serve();
-    server.use(http.get("/api/automation", () => HttpResponse.json({ paused: true, since: nowSeconds() - 60, by: "ui", queued_actions: 0, emergency: { active: false, since: null, by: null } })));
+    server.use(http.get("/api/automation", () => HttpResponse.json({ paused: true, since: nowSeconds() - 60, by: "ui", benchmark: { active: false, run_id: null, since: null } })));
     renderDashboard();
     const section = await card();
     await waitFor(() => expect(section).toHaveTextContent("schedule paused"));
     expect(section).not.toHaveTextContent("next in");
-    expect(laneOf("Disk usage")).toHaveTextContent("ran 20m ago · schedule paused");
-    expect(laneOf("Disk usage").querySelectorAll(".fd-cell-next")).toHaveLength(0);
+    expect(laneOf("Example daily")).toHaveTextContent("schedule paused");
+    expect(laneOf("Disk usage")).not.toHaveTextContent("schedule paused");
+    expect(laneOf("Disk usage").querySelectorAll(".fd-cell-next")).toHaveLength(6);
     // a job that is turned off has no schedule to pause
     expect(laneOf("Solo check")).not.toHaveTextContent("schedule paused");
   });
@@ -459,7 +460,7 @@ describe("live updates", () => {
     await waitFor(() => expect(laneOf("Services")).not.toHaveTextContent("running now"));
   });
 
-  it("reads again when automation is paused or resumed", async () => {
+  it("reads again when the LLM is paused or resumed", async () => {
     serve();
     const jobsAsked = watch("get", "/api/jobs", () => HttpResponse.json(dashboardJobs()));
     renderDashboard();

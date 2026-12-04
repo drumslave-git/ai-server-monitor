@@ -13,7 +13,7 @@ const shot = async (page: Page, name: string, project: string) => {
 async function open(page: Page, width: number, height: number) {
   await page.setViewportSize({ width, height });
   await page.goto("/");
-  await expect(page.locator("aside.fd-rail").getByRole("button", { name: /pause automation/i })).toBeVisible();
+  await expect(page.locator("aside.fd-rail").getByRole("button", { name: /pause LLM/i })).toBeVisible();
   await expect(page.locator(".fd-gauge").first()).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
 }
@@ -48,7 +48,7 @@ test("at 1400x900 every page, the gauges and the automation controls are in view
   const m = await measure(page);
   expect(m.items).toHaveLength(10);
   expect(m.gauges.length).toBeGreaterThanOrEqual(4);
-  expect(m.buttons.length).toBeGreaterThanOrEqual(2);
+  expect(m.buttons.length).toBeGreaterThanOrEqual(1);
   for (const part of [...m.items, ...m.gauges, ...m.buttons, m.auto]) {
     expect(part.top, "a part of the sidebar starts above the window").toBeGreaterThanOrEqual(0);
     expect(part.bottom, "a part of the sidebar ends below the window").toBeLessThanOrEqual(m.window);
@@ -94,8 +94,8 @@ async function edges(page: Page) {
 }
 
 for (const [hash, name] of [["#/logs/llm", "logs"], ["#/settings", "settings"]] as const) {
-  test(`at 1280x800 the active page (${name}) is in view inside the list, and the rail and the page stay where they are`, async ({ page }, info) => {
-    await page.setViewportSize({ width: 1280, height: 800 });
+  test(`at 1280x700 the active page (${name}) is in view inside the list, and the rail and the page stay where they are`, async ({ page }, info) => {
+    await page.setViewportSize({ width: 1280, height: 700 });
     await page.goto(`/${hash}`);
     await expect(page.locator("aside.fd-rail nav.fd-nav a[aria-current='page']")).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
@@ -110,12 +110,12 @@ for (const [hash, name] of [["#/logs/llm", "logs"], ["#/settings", "settings"]] 
     expect(m.bottom, "the active page ends below the list").toBeGreaterThanOrEqual(-1);
     expect(m.rail, "the rail moved").toBe(0);
     expect(m.page, "the page moved").toBe(0);
-    await shot(page, `1280x800-${name}`, info.project.name);
+    await shot(page, `1280x700-${name}`, info.project.name);
   });
 }
 
-test("at 1280x800 a soft edge shows at the side of the list that has more, and not at its ends", async ({ page }, info) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
+test("at 1280x700 a soft edge shows at the side of the list that has more, and not at its ends", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 700 });
   await page.goto("/#/chat");
   await expect(page.locator("aside.fd-rail nav.fd-nav a[aria-current='page']")).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
@@ -131,7 +131,7 @@ test("at 1280x800 a soft edge shows at the side of the list that has more, and n
   const start = await edges(page);
   await to("mid");
   const mid = await edges(page);
-  await shot(page, "1280x800-nav-middle", info.project.name);
+  await shot(page, "1280x700-nav-middle", info.project.name);
   await to("end");
   const end = await edges(page);
   expect(mid.top, "no edge at the top once the list is scrolled").not.toBe(start.top);
@@ -149,8 +149,8 @@ const foot = (page: Page) => page.evaluate(() => {
 });
 
 for (const hover of [false, true]) {
-  test(`at 1280x800 the foot's edge lies on the next page, not on the active one (logs)${hover ? ", with the mouse over that page's peek" : ""}`, async ({ page }, info) => {
-    await page.setViewportSize({ width: 1280, height: 800 });
+  test(`at 1280x700 the foot's edge lies on the next page, not on the active one (logs)${hover ? ", with the mouse over that page's peek" : ""}`, async ({ page }, info) => {
+    await page.setViewportSize({ width: 1280, height: 700 });
     await page.goto("/#/logs/llm");
     await expect(page.locator("aside.fd-rail nav.fd-nav a[aria-current='page']")).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
@@ -167,7 +167,7 @@ for (const hover of [false, true]) {
     const under = await page.evaluate((p) => document.elementFromPoint(p.x, p.y)?.closest("a")?.getAttribute("href"), at);
     expect(under, "the point in the strip belongs to the next page: clicks pass through").toBe("#/settings");
     const rail = page.locator("aside.fd-rail");
-    if (process.env.SHOT_DIR) await rail.screenshot({ path: `${process.env.SHOT_DIR}/sidebar-1280x800-logs-foot${hover ? "-hover" : ""}-${info.project.name}.png` });
+    if (process.env.SHOT_DIR) await rail.screenshot({ path: `${process.env.SHOT_DIR}/sidebar-1280x700-logs-foot${hover ? "-hover" : ""}-${info.project.name}.png` });
     if (!hover) {
       await page.mouse.click(at.x, at.y);
       await expect(page).toHaveURL(/#\/settings/);
@@ -175,8 +175,8 @@ for (const hover of [false, true]) {
   });
 }
 
-test("at 1280x800 moving to a page above the fold leaves room over it, so the top's edge lies on the page before it", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
+test("at 1280x700 moving to a page above the fold leaves room over it, so the top's edge lies on the page before it", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 700 });
   await page.goto("/#/logs/llm");
   await expect(page.locator("aside.fd-rail nav.fd-nav a[aria-current='page']")).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
@@ -188,8 +188,8 @@ test("at 1280x800 moving to a page above the fold leaves room over it, so the to
   expect(m.before, "the top's edge is on").toBe("1");
 });
 
-test("at 1280x800 on the first page the list starts at its top: no edge there, one at the foot", async ({ page }, info) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
+test("at 1280x700 on the first page the list starts at its top: no edge there, one at the foot", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 700 });
   await page.goto("/#/");
   await expect(page.locator("aside.fd-rail nav.fd-nav a[aria-current='page']")).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
@@ -197,5 +197,5 @@ test("at 1280x800 on the first page the list starts at its top: no edge there, o
   const opacity = (w: string) => nav.evaluate((el, x) => getComputedStyle(el, x).opacity, w);
   expect(await opacity("::before"), "no edge at the top").toBe("0");
   expect(await opacity("::after"), "an edge at the foot").toBe("1");
-  await shot(page, "1280x800-dashboard", info.project.name);
+  await shot(page, "1280x700-dashboard", info.project.name);
 });

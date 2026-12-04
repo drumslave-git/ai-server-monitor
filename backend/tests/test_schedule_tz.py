@@ -61,7 +61,7 @@ def test_cron_runs_in_the_given_time_zone() -> None:
 
 
 async def test_housekeeping_is_jittered_and_skips_missed_runs() -> None:
-    schedule = Schedule(paused=True)
+    schedule = Schedule()
 
     async def noop() -> None:
         return None

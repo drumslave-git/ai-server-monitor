@@ -114,7 +114,6 @@ class ActionService:
         clock: Callable[[], float] = time.time,
         mcp: Any = None,
         change_shell: Any = None,
-        gate: Callable[[], None] | None = None,
     ):
         self.db = db
         self.settings = settings
@@ -125,8 +124,6 @@ class ActionService:
         """The MCP manager (None when unused); `ActionDef.run` hooks reach it from here."""
         self.change_shell = change_shell
         """The root shell on the host for `host_command` (agent/change_shell.py)."""
-        self.gate = gate
-        """Called before every decision; what it raises (the emergency stop) refuses it."""
         self._lock = asyncio.Lock()
         self._batch_lock = asyncio.Lock()
         self._background: set[asyncio.Task[None]] = set()
@@ -286,9 +283,7 @@ class ActionService:
         items this call decided) and `skipped` (selected items that were no longer pending).
         `rest` (approve only): later requests of the same kinds from the same run are approved
         by this decision too; they run when they are made and join this batch.
-        Raises NotFound / Conflict / ActionError, and what `gate` raises."""
-        if self.gate is not None:
-            self.gate()
+        Raises NotFound / Conflict / ActionError."""
         if decision not in ("approve", "reject"):
             raise ActionError("decision must be 'approve' or 'reject'")
         if items is not None and not items:

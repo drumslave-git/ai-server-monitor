@@ -1,9 +1,10 @@
-"""Everything that runs by itself, on APScheduler (3.x, in memory): the LLM jobs from the `jobs`
-table (the source of truth: `sync_jobs` after every change) and the housekeeping jobs
+"""Everything that runs by itself, on APScheduler (3.x, in memory): the checks and summaries from
+the `jobs` table (the source of truth: `sync_jobs` after every change) and the housekeeping jobs
 (pruning, approval sweeps).
 
-Each job runs at most once at a time; runs missed while paused or busy are coalesced into one.
-The pause switch pauses the whole scheduler (`automation.py`).
+Each job runs at most once at a time; runs missed while busy are coalesced into one. The "pause
+LLM" switch does not stop the scheduler: a summary that comes due while it is on is skipped
+(`AppContext._scheduled_run`).
 """
 
 from __future__ import annotations
@@ -52,39 +53,22 @@ def job_trigger(job: dict[str, Any], tz: tzinfo | None = None) -> BaseTrigger:
 
 
 class Schedule:
-    def __init__(self, *, paused: bool = False, timezone: tzinfo | None = None):
+    def __init__(self, *, timezone: tzinfo | None = None):
         self.timezone = timezone or UTC
         self._sched = AsyncIOScheduler(
             job_defaults={"coalesce": True, "max_instances": 1, "misfire_grace_time": None},
             timezone=self.timezone,
         )
-        self._start_paused = paused
         self._stats: dict[str, _Stats] = {}
 
     # ------------------------------------------------------------------ lifecycle
 
     def start(self) -> None:
-        self._sched.start(paused=self._start_paused)
+        self._sched.start()
 
     def stop(self) -> None:
         if self._sched.running:
             self._sched.shutdown(wait=False)
-
-    @property
-    def paused(self) -> bool:
-        from apscheduler.schedulers.base import STATE_PAUSED
-
-        return self._sched.state == STATE_PAUSED or (not self._sched.running and self._start_paused)
-
-    def pause(self) -> None:
-        self._start_paused = True
-        if self._sched.running:
-            self._sched.pause()
-
-    def resume(self) -> None:
-        self._start_paused = False
-        if self._sched.running:
-            self._sched.resume()
 
     # ------------------------------------------------------------------ jobs
 
@@ -122,8 +106,7 @@ class Schedule:
             id=name,
             name=name,
             replace_existing=True,
-            # A run missed by more than this (the schedule was paused) is skipped, not
-            # caught up: after a pause they come back on their own jittered times, not at once.
+            # A run missed by more than this (the loop was busy) is skipped, not caught up.
             misfire_grace_time=HOUSEKEEPING_GRACE_S,
         )
 
@@ -159,7 +142,7 @@ class Schedule:
     def run_soon(self, slugs: list[str], first: timedelta, spacing: timedelta) -> list[str]:
         """Move the next run of these (scheduled) jobs forward to `first`, `first + spacing`, …
         in this order; their trigger takes over after that run. Disabled jobs are left out.
-        A paused schedule runs them when it is resumed. Returns the slugs moved."""
+        Returns the slugs moved."""
         moved = []
         when = datetime.now(UTC) + first
         for slug in slugs:
@@ -173,7 +156,7 @@ class Schedule:
 
     def next_run(self, slug: str) -> float | None:
         job = self._sched.get_job(JOB_PREFIX + slug)
-        if job is None or self.paused:
+        if job is None:
             return None
         when = getattr(job, "next_run_time", None)
         return when.timestamp() if when else None
@@ -187,8 +170,7 @@ class Schedule:
                 {
                     "name": job.id,
                     "kind": stats.kind,
-                    "paused": self.paused,
-                    "next_run": when.timestamp() if when and not self.paused else None,
+                    "next_run": when.timestamp() if when else None,
                     "runs": stats.runs,
                     "running": stats.running,
                     "last_run": stats.last_run,

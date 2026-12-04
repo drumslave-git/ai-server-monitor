@@ -147,7 +147,6 @@ async def chat(body: ChatRequest, request: Request) -> StreamingResponse:
     `title` {session_id, title}, the LLM-written session title (the stream closes right after;
     without it the session keeps the title cut from the first message)."""
     ctx = _ctx(request)
-    ctx.guard()
     if not ctx.models.configured("main"):
         raise HTTPException(status_code=409, detail=attachments.NOT_CONFIGURED)
     if body.session_id and not await ctx.chat.store.session_exists(body.session_id):
@@ -182,7 +181,6 @@ async def chat_upload(
     reply is the same SSE stream as `/api/chat`, and the files are kept with the conversation
     (`meta.attachments` of the question, `GET /api/chat/sessions/{id}/attachments/{id}`)."""
     ctx = _ctx(request)
-    ctx.guard()
     if not ctx.models.configured("main"):
         raise HTTPException(status_code=409, detail=attachments.NOT_CONFIGURED)
     session_id = session_id or None
@@ -251,7 +249,6 @@ async def explain(body: ExplainRequest, request: Request) -> StreamingResponse:
     stored first message carries `meta.explain` {label, run_id, job, finding} and the session is
     titled with the label."""
     ctx = _ctx(request)
-    ctx.guard()
     try:
         prepared = await explaining.build(ctx, body.run_id, body.finding)
     except explaining.ExplainNotFound as exc:
@@ -338,7 +335,6 @@ async def run_command(session_id: str, body: RunRequest, request: Request) -> St
     `output` says why), truncated, output}, then the model's answer to it with the events of
     `/api/chat` (session, tool_call, token, done | error)."""
     ctx = _ctx(request)
-    ctx.guard()
     if not await ctx.chat.store.session_exists(session_id):
         raise HTTPException(status_code=404, detail=f"no session {session_id}")
     if not body.command.strip():

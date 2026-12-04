@@ -1,6 +1,5 @@
 // What the pages of the Jobs section share: the names of the summaries, one job's state in a row, the schedule fields, a run fetched by id.
 import { useEffect, useState } from "react";
-import { STOPPED_REASON, useStopped } from "../../automation";
 import { JobRef, jobEditHref, jobsHref, runHref } from "../../components/EntityRefs";
 import { api } from "../../api";
 import type { components } from "../../api-types";
@@ -70,7 +69,7 @@ export function NextRun({ job, paused, now, via = [] }: { job: Job; paused: bool
         off
       </Text>
     );
-  if (paused)
+  if (paused && job.kind === "summary")
     return (
       <Text kind="data" dim>
         paused
@@ -101,7 +100,6 @@ export function NextRun({ job, paused, now, via = [] }: { job: Job; paused: bool
 /** "run now" for a job on its own; "run alone" for a job in a summary, which runs it without the summary.
  *  In a row an icon with its hint; main: the page's main action, icon and word. */
 export function RunButton({ job, names, disabled, onRun, main }: { job: Job; names: Record<string, string>; disabled: boolean; onRun: () => void; main?: boolean }) {
-  const stopped = useStopped();
   const where = job.summaries.map((s) => names[s] ?? s).join(", ");
   const { word, label, hint } =
     job.kind === "summary"
@@ -109,9 +107,9 @@ export function RunButton({ job, names, disabled, onRun, main }: { job: Job; nam
       : job.summaries.length === 0
         ? { word: "run now", label: `Run ${job.name} now`, hint: undefined }
         : { word: "run alone", label: `Run ${job.name} alone, without ${where}`, hint: "Run only this check" };
-  if (!main) return <IconButton small icon="run" label={label} hint={stopped ? STOPPED_REASON : hint} disabled={disabled || stopped} onClick={onRun} />;
+  if (!main) return <IconButton small icon="run" label={label} hint={hint} disabled={disabled} onClick={onRun} />;
   return (
-    <Button variant="primary" icon="run" onClick={onRun} disabled={disabled || stopped} title={stopped ? STOPPED_REASON : hint} aria-label={label}>
+    <Button variant="primary" icon="run" onClick={onRun} disabled={disabled} title={hint} aria-label={label}>
       {word}
     </Button>
   );

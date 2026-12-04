@@ -9,8 +9,8 @@ import { FakeEventSource, installFakeEventSource } from "./fake-event-source";
 
 installFakeEventSource();
 
-const running: AutomationState = { paused: false, since: null, by: null, queued_actions: 0, benchmark: { active: false, run_id: null, since: null }, emergency: { active: false, since: null, by: null } };
-const paused = (over: Partial<AutomationState> = {}): AutomationState => ({ paused: true, since: Date.now() / 1000 - 600, by: "ui", queued_actions: 0, benchmark: running.benchmark, emergency: running.emergency, ...over });
+const running: AutomationState = { paused: false, since: null, by: null, benchmark: { active: false, run_id: null, since: null } };
+const paused = (over: Partial<AutomationState> = {}): AutomationState => ({ paused: true, since: Date.now() / 1000 - 600, by: "ui", benchmark: running.benchmark, ...over });
 
 /** The real wait: the timers of a test may be fake, the answers of the mock server are not. */
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
@@ -30,15 +30,15 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("while automation runs", () => {
+describe("while the LLM is automatic", () => {
   it("shows that it runs, with the button that pauses it, and no notice", async () => {
     serve(running);
     renderAutomation();
-    expect(await screen.findByText("automation running")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "pause automation" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "resume automation" })).not.toBeInTheDocument();
+    expect(await screen.findByText("LLM automatic")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "pause LLM" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "resume LLM" })).not.toBeInTheDocument();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
-    expect(screen.queryByText(/Automation paused/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/LLM paused/)).not.toBeInTheDocument();
   });
 
   it("pauses with a POST to /api/automation/pause and shows the paused state from the answer", async () => {
@@ -47,16 +47,16 @@ describe("while automation runs", () => {
     server.use(
       http.post("/api/automation/:what", async ({ request, params }) => {
         posts.push({ path: String(params.what), body: await request.json() });
-        return HttpResponse.json(paused({ queued_actions: 0 }));
+        return HttpResponse.json(paused());
       }),
     );
     const user = userEvent.setup();
     renderAutomation();
-    await user.click(await screen.findByRole("button", { name: "pause automation" }));
-    expect(await screen.findByText("automation paused")).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "pause LLM" }));
+    expect(await screen.findByText("LLM paused")).toBeInTheDocument();
     expect(posts).toEqual([{ path: "pause", body: {} }]);
-    expect(screen.getByRole("status")).toHaveTextContent("Automation paused since");
-    expect(screen.getByRole("button", { name: "resume automation" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("LLM paused since");
+    expect(screen.getByRole("button", { name: "resume LLM" })).toBeInTheDocument();
   });
 
   it("disables the button while the request is on its way", async () => {
@@ -71,11 +71,11 @@ describe("while automation runs", () => {
     );
     const user = userEvent.setup();
     renderAutomation();
-    await user.click(await screen.findByRole("button", { name: "pause automation" }));
-    expect(screen.getByRole("button", { name: "pause automation" })).toBeDisabled();
+    await user.click(await screen.findByRole("button", { name: "pause LLM" }));
+    expect(screen.getByRole("button", { name: "pause LLM" })).toBeDisabled();
     release();
-    expect(await screen.findByText("automation paused")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "resume automation" })).toBeEnabled();
+    expect(await screen.findByText("LLM paused")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "resume LLM" })).toBeEnabled();
   });
 
   it("says why the pause failed, and stays running", async () => {
@@ -83,10 +83,10 @@ describe("while automation runs", () => {
     server.use(http.post("/api/automation/pause", () => HttpResponse.json({ detail: "Cannot pause now" }, { status: 409 })));
     const user = userEvent.setup();
     renderAutomation();
-    await user.click(await screen.findByRole("button", { name: "pause automation" }));
+    await user.click(await screen.findByRole("button", { name: "pause LLM" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Cannot pause now");
-    expect(screen.getByText("automation running")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "pause automation" })).toBeEnabled();
+    expect(screen.getByText("LLM automatic")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "pause LLM" })).toBeEnabled();
   });
 
   it("drops the error when the next try works", async () => {
@@ -97,11 +97,11 @@ describe("while automation runs", () => {
     );
     const user = userEvent.setup();
     renderAutomation();
-    await user.click(await screen.findByRole("button", { name: "pause automation" }));
+    await user.click(await screen.findByRole("button", { name: "pause LLM" }));
     await screen.findByRole("alert");
     fail = false;
-    await user.click(screen.getByRole("button", { name: "pause automation" }));
-    expect(await screen.findByText("automation paused")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "pause LLM" }));
+    expect(await screen.findByText("LLM paused")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
@@ -113,29 +113,38 @@ describe("while a benchmark runs", () => {
     ...over,
   });
 
-  it("says so with a link to the run, and switches the pause button off", async () => {
+  it("says so with a link to the run", async () => {
     serve(benchmarking());
     renderAutomation();
     expect(await screen.findByRole("status")).toHaveTextContent("A benchmark is running since");
     expect(screen.getByRole("link", { name: "open the run" })).toHaveAttribute("href", "#/benchmarks/7");
-    expect(screen.getByRole("button", { name: "pause automation" })).toBeDisabled();
   });
 
-  it("switches the resume button off too when automation is paused as well", async () => {
+  it("switches the resume button off when the LLM is paused", async () => {
     serve(benchmarking({ paused: true, since: Date.now() / 1000 - 600, by: "ui" }));
     renderAutomation();
     await screen.findByRole("status");
-    expect(screen.getByRole("button", { name: "resume automation" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "resume LLM" })).toBeDisabled();
   });
 
-  it("shows the emergency stop on and its release button off, with the reason", async () => {
-    serve(benchmarking({ emergency: { active: true, since: Date.now() / 1000 - 300, by: "benchmark" } }));
+  it("says the LLM is paused until the run ends, and not a word about the emergency stop", async () => {
+    serve(benchmarking({ paused: true, by: "benchmark" }));
     renderAutomation();
-    await screen.findByRole("status");
-    expect(screen.getByText("emergency stop on")).toBeInTheDocument();
-    const release = screen.getByRole("button", { name: "release stop" });
-    expect(release).toBeDisabled();
-    expect(release).toHaveAttribute("title", expect.stringContaining("On while a benchmark runs"));
+    const notice = await screen.findByRole("status");
+    expect(notice).toHaveTextContent("The LLM is paused until the run ends");
+    expect(notice).not.toHaveTextContent(/emergency/i);
+    expect(screen.getByRole("button", { name: "resume LLM" })).toHaveAttribute("title", expect.stringContaining("benchmark is running"));
+  });
+
+  it("shows the 409 of a resume the server refused because a benchmark started as an error, and stays paused", async () => {
+    // the screen still has the state from before the run, so the button was on when it was clicked
+    serve(paused());
+    server.use(http.post("/api/automation/resume", () => HttpResponse.json({ detail: "A benchmark is running: the LLM stays paused until it ends" }, { status: 409 })));
+    const user = userEvent.setup();
+    renderAutomation();
+    await user.click(await screen.findByRole("button", { name: "resume LLM" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("A benchmark is running");
+    expect(screen.getByText("LLM paused")).toBeInTheDocument();
   });
 
   it("has no link when the run is unknown", async () => {
@@ -146,48 +155,38 @@ describe("while a benchmark runs", () => {
   });
 });
 
-describe("while automation is paused", () => {
-  it("shows that it is paused, the notice with the time, and both ways to resume", async () => {
+describe("while the LLM is paused", () => {
+  it("shows that it is paused, the notice with the time, and both ways to resume, no confirmation", async () => {
     serve(paused());
     renderAutomation();
-    expect(await screen.findByText("automation paused")).toBeInTheDocument();
+    expect(await screen.findByText("LLM paused")).toBeInTheDocument();
     const notice = screen.getByRole("status");
-    expect(notice).toHaveTextContent(/Automation paused since \S/);
-    expect(notice).toHaveTextContent("Scheduled jobs and automations are stopped");
-    expect(notice).toHaveTextContent("Chat, approvals and the Telegram bot keep working.");
+    expect(notice).toHaveTextContent(/LLM paused since \S/);
     expect(within(notice).getByRole("button", { name: "resume" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "resume automation" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "pause automation" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "resume LLM" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "pause LLM" })).not.toBeInTheDocument();
   });
 
   it("leaves the time out when the server does not know since when", async () => {
     serve(paused({ since: null }));
     renderAutomation();
     const notice = await screen.findByRole("status");
-    expect(notice).toHaveTextContent("Automation paused");
+    expect(notice).toHaveTextContent("LLM paused");
     expect(notice).not.toHaveTextContent("since");
   });
 
-  it("says nothing about queued actions when there are none", async () => {
-    serve(paused({ queued_actions: 0 }));
+  it("says that summaries do not run and run again at their next time, while the rest works", async () => {
+    serve(paused());
     renderAutomation();
-    expect(await screen.findByRole("status")).not.toHaveTextContent("will run after the resume");
-  });
-
-  it("says one queued action waits", async () => {
-    serve(paused({ queued_actions: 1 }));
-    renderAutomation();
-    expect(await screen.findByRole("status")).toHaveTextContent("1 approved action waits and will run after the resume.");
-  });
-
-  it("says several queued actions wait", async () => {
-    serve(paused({ queued_actions: 3 }));
-    renderAutomation();
-    expect(await screen.findByRole("status")).toHaveTextContent("3 approved actions wait and will run after the resume.");
+    const notice = await screen.findByRole("status");
+    expect(notice).toHaveTextContent("Scheduled summaries do not run");
+    expect(notice).toHaveTextContent("each runs again at its next scheduled time");
+    expect(notice).toHaveTextContent("Checks keep running, and chat, Explain and manual runs work as usual.");
+    expect(notice).not.toHaveTextContent(/emergency|queued|approved action/i);
   });
 
   it.each([
-    ["resume automation", "the rail"],
+    ["resume LLM", "the rail"],
     ["resume", "the notice"],
   ])("resumes with a POST to /api/automation/resume from %s (%s)", async (name) => {
     serve(paused());
@@ -201,10 +200,10 @@ describe("while automation is paused", () => {
     const user = userEvent.setup();
     renderAutomation();
     await user.click(await screen.findByRole("button", { name }));
-    expect(await screen.findByText("automation running")).toBeInTheDocument();
+    expect(await screen.findByText("LLM automatic")).toBeInTheDocument();
     expect(posts).toEqual([{ path: "resume", body: {} }]);
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "pause automation" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "pause LLM" })).toBeInTheDocument();
   });
 
   it("disables both resume buttons while the request is on its way", async () => {
@@ -219,11 +218,11 @@ describe("while automation is paused", () => {
     );
     const user = userEvent.setup();
     renderAutomation();
-    await user.click(await screen.findByRole("button", { name: "resume automation" }));
-    expect(screen.getByRole("button", { name: "resume automation" })).toBeDisabled();
+    await user.click(await screen.findByRole("button", { name: "resume LLM" }));
+    expect(screen.getByRole("button", { name: "resume LLM" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "resume" })).toBeDisabled();
     release();
-    expect(await screen.findByText("automation running")).toBeInTheDocument();
+    expect(await screen.findByText("LLM automatic")).toBeInTheDocument();
   });
 
   it("shows the reason inside the notice when the resume failed, and stays paused", async () => {
@@ -235,7 +234,7 @@ describe("while automation is paused", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Cannot resume now");
     expect(screen.getByRole("status")).toContainElement(alert);
-    expect(screen.getByText("automation paused")).toBeInTheDocument();
+    expect(screen.getByText("LLM paused")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "resume" })).toBeEnabled();
   });
 });
@@ -263,11 +262,11 @@ describe("loading", () => {
     let fail = false;
     server.use(http.get("/api/automation", () => (fail ? HttpResponse.json({ detail: "down" }, { status: 500 }) : HttpResponse.json(paused()))));
     renderAutomation();
-    await screen.findByText("automation paused");
+    await screen.findByText("LLM paused");
     fail = true;
     act(() => FakeEventSource.current().emit("automation.changed", {}));
     await settle();
-    expect(screen.getByText("automation paused")).toBeInTheDocument();
+    expect(screen.getByText("LLM paused")).toBeInTheDocument();
   });
 });
 
@@ -285,7 +284,7 @@ describe("staying current", () => {
     const { unmount } = renderAutomation();
     await settle();
     expect(asked).toBe(1);
-    expect(screen.getByText("automation running")).toBeInTheDocument();
+    expect(screen.getByText("LLM automatic")).toBeInTheDocument();
 
     act(() => vi.advanceTimersByTime(29_999));
     await settle();
@@ -295,7 +294,7 @@ describe("staying current", () => {
     act(() => vi.advanceTimersByTime(1));
     await settle();
     expect(asked).toBe(2);
-    expect(screen.getByText("automation paused")).toBeInTheDocument();
+    expect(screen.getByText("LLM paused")).toBeInTheDocument();
 
     unmount();
     act(() => vi.advanceTimersByTime(120_000));
@@ -313,11 +312,11 @@ describe("staying current", () => {
       }),
     );
     renderAutomation();
-    await screen.findByText("automation running");
+    await screen.findByText("LLM automatic");
     const before = asked;
     state = paused();
     act(() => FakeEventSource.current().emit(type, {}));
-    expect(await screen.findByText("automation paused")).toBeInTheDocument();
+    expect(await screen.findByText("LLM paused")).toBeInTheDocument();
     expect(asked).toBeGreaterThan(before);
   });
 
@@ -330,7 +329,7 @@ describe("staying current", () => {
       }),
     );
     renderAutomation();
-    await screen.findByText("automation running");
+    await screen.findByText("LLM automatic");
     const before = asked;
     act(() => FakeEventSource.current().emit(type, {}));
     await settle();

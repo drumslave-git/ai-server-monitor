@@ -20,6 +20,7 @@ from ai_server_monitor.config import Bootstrap, Settings
 from ai_server_monitor.main import create_app
 
 from .conftest import CTX
+from .jobfakes import ScriptedModels, ScriptShell
 from .test_benchmark_runner import _scenarios
 from .test_chat import FakeLLM, call, say
 
@@ -130,11 +131,10 @@ def test_a_run_plays_each_model_then_judges_and_asks_the_server_nothing_native(
         assert [m["status"] for m in run["models"]] == ["queued", "queued"]
         # the lock is held while it runs
         assert client.get("/api/automation").json()["benchmark"]["run_id"] == run["id"]
-        assert client.post("/api/chat", json={"message": "hi"}).status_code == 409
-        # the emergency stop is on for the whole run, held by the benchmark, and does not hold the
-        # run itself back (it plays in its own scratch apps)
-        stop = client.get("/api/emergency").json()
-        assert stop["active"] is True and stop["by"] == "benchmark"
+        # the LLM is paused for the whole run, by the benchmark; the run itself plays in its own
+        # scratch apps, so the pause does not hold it back
+        held = client.get("/api/automation").json()
+        assert held["paused"] is True and held["by"] == "benchmark"
         run = _finished(client, run["id"])
         assert run["status"] == "done" and run["finished_at"]
         a, b = run["models"]
@@ -164,7 +164,7 @@ def test_a_run_plays_each_model_then_judges_and_asks_the_server_nothing_native(
         # the switch is back and everything works again
         after = client.get("/api/automation").json()
         assert after["paused"] is False and after["benchmark"]["active"] is False
-        assert after["emergency"] == {"active": False, "since": None, "by": None}
+        assert after["by"] is None
         assert client.get("/api/benchmarks/setup").json()["running_run_id"] is None
         # the page lists past runs and can delete one
         assert [r["id"] for r in client.get("/api/benchmarks/runs").json()["items"]] == [run["id"]]
@@ -188,13 +188,14 @@ def test_a_second_run_cannot_start_while_one_runs_and_stop_ends_it(bootstrap: Bo
         _until(client, run["id"], lambda r: "scenario 1/2" in r["models"][0]["phase"])
         again = client.post("/api/benchmarks/runs", json=_pick("bench-a"))
         assert again.status_code == 409 and again.json()["detail"] == MESSAGE
-        # the stop is on and stays on: pressing it changes nothing, releasing it is refused
-        held = client.get("/api/emergency").json()
-        assert held["active"] is True and held["by"] == "benchmark"
-        assert client.post("/api/emergency/stop").json()["emergency"] == held
-        released = client.post("/api/emergency/release")
-        assert released.status_code == 409 and released.json()["detail"] == MESSAGE
-        assert client.get("/api/emergency").json() == held
+        # the pause is on and stays on: pausing again changes nothing, resuming is refused
+        held = client.get("/api/automation").json()
+        assert held["paused"] is True and held["by"] == "benchmark"
+        pressed = client.post("/api/automation/pause").json()
+        assert (pressed["since"], pressed["by"]) == (held["since"], held["by"])
+        resumed = client.post("/api/automation/resume")
+        assert resumed.status_code == 409 and resumed.json()["detail"] == MESSAGE
+        assert client.get("/api/automation").json()["paused"] is True
         assert client.delete(f"/api/benchmarks/runs/{run['id']}").status_code == 409
         assert client.post(f"/api/benchmarks/runs/{run['id'] + 1}/stop").status_code == 409
         stopped = client.post(f"/api/benchmarks/runs/{run['id']}/stop")
@@ -203,7 +204,7 @@ def test_a_second_run_cannot_start_while_one_runs_and_stop_ends_it(bootstrap: Bo
         assert run["status"] == "stopped" and run["error"] == "stopped by the owner"
         assert [m["status"] for m in run["models"]] == ["stopped", "stopped"]
         assert client.get("/api/automation").json()["benchmark"]["active"] is False
-        assert client.get("/api/emergency").json()["active"] is False  # the run's own Stop ends it
+        assert client.get("/api/automation").json()["paused"] is False  # the run's Stop ends it
         assert client.post(f"/api/benchmarks/runs/{run['id']}/stop").status_code == 409
 
 
@@ -362,3 +363,39 @@ def test_the_typed_size_of_a_pick_is_stored_shown_and_played_with(bootstrap: Boo
         assert (a["status"], b["status"]) == ("done", "done")
         assert (a["context_size"], b["context_size"]) == (12288, 4096)
         assert backends.native == []
+
+
+def test_a_run_waits_for_a_chat_answer_or_a_summary_but_not_for_a_check(
+    bootstrap: Bootstrap, models: ScriptedModels, script_shell: ScriptShell
+) -> None:
+    release = asyncio.Event()
+    backends = Backends(**{"bench-a": _answers(), "judge": FakeLLM()})
+
+    async def hold(model: str) -> None:
+        await release.wait()
+
+    backends.hold = hold
+    with _client(bootstrap, backends) as client:
+        _app(client).benchmarks._scenarios = _scenarios()
+        jobs = _app(client).ctx.jobs
+        script_shell.delay = 30
+        models.script = ["<sleep>"]
+        # a check is a script: it does not use the models, so the benchmark starts
+        client.portal.call(jobs.start, "docker:status", "manual")  # type: ignore[union-attr]
+        wait = time.monotonic() + 5
+        while not script_shell.calls and time.monotonic() < wait:
+            time.sleep(0.02)
+        assert script_shell.calls
+        run = client.post("/api/benchmarks/runs", json=_pick("bench-a"))
+        assert run.status_code == 202, run.text
+        client.post(f"/api/benchmarks/runs/{run.json()['id']}/stop")
+        _finished(client, run.json()["id"])
+        release.set()
+        # a summary run in flight does
+        client.portal.call(jobs.start, "summary:daily", "manual")  # type: ignore[union-attr]
+        wait = time.monotonic() + 5
+        while not models.requests and time.monotonic() < wait:
+            time.sleep(0.02)
+        busy = client.post("/api/benchmarks/runs", json=_pick("bench-a"))
+        assert busy.status_code == 409 and busy.json()["detail"] == BUSY
+        assert client.get("/api/automation").json()["benchmark"]["active"] is False

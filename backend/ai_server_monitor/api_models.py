@@ -71,7 +71,7 @@ class StatusResponse(BaseModel):
     pending_proposals: int
     """Proposals of the LLM waiting for the owner (GET /api/proposals?status=pending)."""
     automation: dict[str, Any]
-    """The global pause switch (GET /api/automation)."""
+    """The "pause LLM" switch (GET /api/automation)."""
     overall: OverallStatus | None = None
     """The enabled summaries; None until one of them has run."""
     jobs: list[JobStatus] = []

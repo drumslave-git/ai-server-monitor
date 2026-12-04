@@ -1,7 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useDropzone } from "react-dropzone";
 import { api, type Schemas } from "../api";
-import { STOPPED_REASON, useStopped } from "../automation";
 import { ApprovalCards } from "../components/ApprovalCards";
 import { ProposalRef, ToolName, callsOfHref, llmCallsHref, mcpToolsHref } from "../components/EntityRefs";
 import { HostCommand } from "../components/HostCommand";
@@ -264,7 +263,6 @@ export function ChatPage() {
   const showThread = params[0] !== undefined;
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false);
-  const stopped = useStopped();
   const [draft, setDraft] = useState("");
   const [loadError, setLoadError] = useState<string | null>(null);
   const attach = useAttachments();
@@ -521,7 +519,7 @@ export function ChatPage() {
   };
 
   // Files dropped anywhere on the conversation are attached; the button opens the file dialog.
-  const dz = useDropzone({ onDrop: (files) => attach.add(files), noClick: true, noKeyboard: true, disabled: stopped });
+  const dz = useDropzone({ onDrop: (files) => attach.add(files), noClick: true, noKeyboard: true });
 
   const items = sessions.data?.items ?? [];
   return (
@@ -578,7 +576,7 @@ export function ChatPage() {
                 }}
                 leading={
                   <>
-                    <IconButton small icon="attach" label="attach files" disabled={stopped} hint={stopped ? STOPPED_REASON : "attach files (or drop them on the conversation, or paste them)"} onClick={dz.open} />
+                    <IconButton small icon="attach" label="attach files" hint="attach files (or drop them on the conversation, or paste them)" onClick={dz.open} />
                     <input {...dz.getInputProps()} />
                   </>
                 }
@@ -615,14 +613,13 @@ export function ChatPage() {
                       variant="primary"
                       icon="send"
                       label="send"
-                      disabled={(!draft.trim() && attach.items.length === 0) || stopped || !!attach.refused}
-                      hint={stopped ? STOPPED_REASON : attach.refused ?? undefined}
+                      disabled={(!draft.trim() && attach.items.length === 0) || !!attach.refused}
+                      hint={attach.refused ?? undefined}
                     />
                   )
                 }
                 value={draft}
-                placeholder={stopped ? STOPPED_REASON : "Ask about the server"}
-                disabled={stopped}
+                placeholder="Ask about the server"
                 onChange={(e) => setDraft(e.target.value)}
                 onPaste={(e) => {
                   // a file on the clipboard (a screenshot) is attached; text pastes as it always did
@@ -653,7 +650,7 @@ export function ChatPage() {
                   ) : t.role === "run" ? (
                     <RunCard key={i} run={t.run} />
                   ) : (
-                    <AssistantMessage key={i} turn={t} onRun={busy || stopped ? undefined : runCommand} onCardAnswered={() => sessionId.current && void load(sessionId.current)} />
+                    <AssistantMessage key={i} turn={t} onRun={busy ? undefined : runCommand} onCardAnswered={() => sessionId.current && void load(sessionId.current)} />
                   ),
                 )}
               </Pad>

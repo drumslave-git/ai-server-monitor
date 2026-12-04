@@ -324,7 +324,6 @@ async def _finish(app: AppContext, draft: DraftResult, tested: TestedScripts) ->
 
 
 def _ready(app: AppContext, *profiles: str) -> None:
-    app.guard()
     for profile in profiles:
         if not app.models.configured(profile):  # type: ignore[arg-type]
             raise AuthoringError(f"the {profile} model is not configured (Settings)")

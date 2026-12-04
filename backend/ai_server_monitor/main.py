@@ -36,7 +36,6 @@ from .config import (
 from .conntest import KINDS as TEST_KINDS
 from .conntest import run_test
 from .context import AppContext
-from .emergency import EmergencyStopped
 from .hardware import hardware as read_hardware
 from .jobs.api import router as jobs_router
 from .jobs.proposals_api import router as proposals_router
@@ -169,10 +168,6 @@ def create_app(
     async def benchmark_running(request: Request, exc: BenchmarkRunning) -> JSONResponse:
         return JSONResponse(status_code=409, content={"detail": str(exc)})
 
-    @app.exception_handler(EmergencyStopped)
-    async def emergency_stopped(request: Request, exc: EmergencyStopped) -> JSONResponse:
-        return JSONResponse(status_code=409, content={"detail": str(exc), "emergency": True})
-
     app.include_router(actions_router)
     app.include_router(benchmarks_router)
     app.include_router(chat_router)
@@ -205,52 +200,30 @@ def create_app(
                 "model": llm.model,
                 "worker_model": ctx.models.name("worker"),
             },
-            "automation": await ctx.automation_status(),
+            "automation": ctx.automation_status(),
             "jobs": ctx.schedule.status(),
         }
 
     @app.get("/api/automation")
     async def automation(request: Request) -> dict[str, Any]:
-        """The global pause switch: paused, since when, by whom, and what waits because of it."""
-        return await get_ctx(request).automation_status()
+        """The "pause LLM" switch: paused, since when, by whom, and the benchmark that holds it."""
+        return get_ctx(request).automation_status()
 
     @app.post("/api/automation/pause")
-    async def pause_automation(request: Request) -> dict[str, Any]:
-        """Stop every scheduled job and cancel the runs in flight. Survives a restart."""
+    async def pause_llm(request: Request) -> dict[str, Any]:
+        """Pause the LLM: scheduled summaries do not start and the ones in flight are cancelled.
+        Checks, chat and manual runs go on. Survives a restart."""
         ctx = get_ctx(request)
-        ctx.benchmark_lock.guard()
-        cancelled = await ctx.pause_automation("ui")
-        return {**await ctx.automation_status(), "cancelled": cancelled}
+        cancelled = await ctx.pause_llm("ui")
+        return {**ctx.automation_status(), "cancelled": cancelled}
 
     @app.post("/api/automation/resume")
-    async def resume_automation(request: Request) -> dict[str, Any]:
-        """Let the jobs run again, on their normal schedule (the overdue ones staggered)."""
+    async def resume_llm(request: Request) -> dict[str, Any]:
+        """Resume the LLM: each summary runs at its next scheduled time (no catch-up). 409 while
+        a benchmark runs (it keeps the LLM paused until it ends)."""
         ctx = get_ctx(request)
-        ctx.benchmark_lock.guard()
-        await ctx.resume_automation("ui")
-        return await ctx.automation_status()
-
-    @app.get("/api/emergency")
-    async def emergency(request: Request) -> dict[str, Any]:
-        """The emergency stop: active, since when, by whom."""
-        return get_ctx(request).emergency.to_dict()
-
-    @app.post("/api/emergency/stop")
-    async def emergency_stop(request: Request) -> dict[str, Any]:
-        """Emergency stop: cancel every run and chat turn in progress and refuse everything
-        until it is released. A running benchmark has the stop on already (and holds it: it
-        cannot be released meanwhile; the run has its own Stop button). Survives a restart."""
-        ctx = get_ctx(request)
-        await ctx.engage_emergency("ui")
-        return await ctx.automation_status()
-
-    @app.post("/api/emergency/release")
-    async def emergency_release(request: Request) -> dict[str, Any]:
-        """Release the emergency stop; the scheduler follows the pause switch again. 409 while a
-        benchmark runs (it holds the stop on)."""
-        ctx = get_ctx(request)
-        await ctx.release_emergency("ui")
-        return await ctx.automation_status()
+        await ctx.resume_llm("ui")
+        return ctx.automation_status()
 
     @app.get("/api/status")
     async def status(request: Request) -> api_models.StatusResponse:
@@ -266,7 +239,7 @@ def create_app(
             worker_model=ctx.models.name("worker"),
             pending_approvals=await ctx.pending_approvals_count(),
             pending_proposals=await ctx.pending_proposals_count(),
-            automation=await ctx.automation_status(),
+            automation=ctx.automation_status(),
             **await job_status(ctx),
             change_shell=api_models.ChangeShellStatus(
                 policy=ctx.settings.approvals.shell_changes,

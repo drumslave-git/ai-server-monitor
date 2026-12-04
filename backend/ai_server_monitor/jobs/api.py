@@ -73,7 +73,7 @@ async def _out(
             and example.content_hash != job.get("example_hash"),
         },
         latest.get(slug),
-        ctx.job_next_run(slug),
+        ctx.job_next_run(job),
         running.get(slug),
     )
     out.notice = job.get("notice")
@@ -312,7 +312,7 @@ async def delete_job(request: Request, slug: str) -> Response:
 
 @router.post("/api/jobs/{slug}/run", status_code=202)
 async def run_job(request: Request, slug: str) -> RunStarted:
-    """Start a run now (also when the job is disabled or automation is paused). Returns the
+    """Start a run now (also when the job is disabled or the LLM is paused). Returns the
     run id at once; `job.started` / `job.finished` events follow on /api/stream."""
     ctx = _ctx(request)
     await _exists(ctx, slug)

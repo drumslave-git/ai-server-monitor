@@ -62,7 +62,6 @@ from ..chat import explain as explaining
 from ..chat.cards import Answer, answer_line
 from ..chat.engine import WAITING_FOR_CARD, CardClosed
 from ..config import TelegramSettings
-from ..emergency import REFUSED, TELEGRAM_LINE, EmergencyStopped
 from ..jobs.prompts import schedule_text
 from ..jobs.proposals import ProposalError, ProposalNotFound
 from ..jobs.status import headline, job_status
@@ -103,6 +102,8 @@ HELP = (
     "/run &lt;job&gt; — run one job now and show its result\n"
     "/summary — pick a summary to run now; /summary &lt;name&gt; runs that one\n"
     "/approvals — actions waiting for your decision\n"
+    "/pause — pause the LLM: scheduled summaries do not run (checks and chat go on)\n"
+    "/resume — resume the LLM: each summary runs at its next scheduled time\n"
     "/new — start a fresh chat (the old one stays in the web Chat list)\n"
     "/id — this chat's id (works in any chat)\n"
     "/help — this text"
@@ -114,8 +115,8 @@ COMMANDS = [
     BotCommand("summary", "Run a summary now: /summary [name]"),
     BotCommand("approvals", "Actions waiting for approval"),
     BotCommand("new", "Start a fresh chat"),
-    BotCommand("stop", "Emergency stop: cancel everything, nothing runs"),
-    BotCommand("release", "Release the emergency stop"),
+    BotCommand("pause", "Pause the LLM: scheduled summaries wait"),
+    BotCommand("resume", "Resume the LLM: summaries run on schedule again"),
     BotCommand("id", "Show this chat's id"),
     BotCommand("help", "What I can do"),
 ]
@@ -465,8 +466,8 @@ class TelegramBot:
         for names, callback in (
             (("start", "help"), self._help),
             (("new",), self._new),
-            (("stop",), self._stop),
-            (("release",), self._release),
+            (("pause",), self._pause),
+            (("resume",), self._resume),
             (("approvals",), self._approvals),
             (("status",), self._status),
             (("jobs",), self._jobs),
@@ -586,7 +587,6 @@ class TelegramBot:
         """Only allowed chats get past this point (the /id answer comes before it)."""
         chat = update.effective_chat
         if chat is not None and chat.id in self.allowed:
-            await self._stopped_line(update, chat.id)
             return
         command = (
             _command(update.effective_message.text or "") if update.effective_message else None
@@ -598,23 +598,6 @@ class TelegramBot:
         ):
             self._ignored.add(chat.id)
             log.warning("telegram: ignoring chat %s (not in the allowlist)", chat.id)
-        raise ApplicationHandlerStop
-
-    async def _stopped_line(self, update: Update, chat_id: int) -> None:
-        """While the emergency stop is on, everything but /stop and /release gets one line and
-        goes no further (a button press is answered with it). A stop a benchmark holds is not
-        the owner's: the benchmark's own message answers there (the handlers' gate)."""
-        if not self.app.emergency.active or self.app.benchmark_lock.active:
-            return
-        query = update.callback_query
-        if query is not None:
-            await self._answer(query, TELEGRAM_LINE)
-            raise ApplicationHandlerStop
-        text = update.effective_message.text if update.effective_message else None
-        command = _command(text or "")
-        if command is not None and command[0] in ("stop", "release"):
-            return
-        await self.send(chat_id, TELEGRAM_LINE, markdown=False)
         raise ApplicationHandlerStop
 
     async def _id_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -669,35 +652,34 @@ class TelegramBot:
             markdown=False,
         )
 
-    async def _benchmark_holds_the_stop(self, chat_id: int) -> bool:
-        """A running benchmark has the emergency stop on until it ends: /stop and /release change
-        nothing then and say so."""
-        try:
-            self.app.benchmark_lock.guard()
-        except BenchmarkRunning as exc:
-            text = f"{exc} The emergency stop is on until it ends."
-            await self.send(chat_id, text, markdown=False)
-            return True
-        return False
-
-    async def _stop(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    async def _pause(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         chat_id = update.effective_chat.id  # type: ignore[union-attr]
-        if await self._benchmark_holds_the_stop(chat_id):
-            return
-        await self.app.engage_emergency("telegram")
-        await self.send(
-            chat_id,
-            "Emergency stop is on: everything running was cancelled and nothing runs until "
-            "/release.",
-            markdown=False,
+        was = self.app.automation.paused
+        cancelled = await self.app.pause_llm("telegram")
+        text = (
+            "The LLM was paused already."
+            if was
+            else "LLM paused: scheduled summaries do not run until /resume. Checks, chat and "
+            "manual runs go on."
         )
+        if cancelled:
+            text += f" Cancelled: {', '.join(c.removeprefix('job:') for c in cancelled)}."
+        await self.send(chat_id, text, markdown=False)
 
-    async def _release(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    async def _resume(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         chat_id = update.effective_chat.id  # type: ignore[union-attr]
-        if await self._benchmark_holds_the_stop(chat_id):
+        was = self.app.automation.paused
+        try:
+            await self.app.resume_llm("telegram")
+        except BenchmarkRunning as exc:
+            await self.send(chat_id, str(exc), markdown=False)
             return
-        await self.app.release_emergency("telegram")
-        await self.send(chat_id, "Emergency stop released.", markdown=False)
+        text = (
+            "LLM resumed: each summary runs at its next scheduled time."
+            if was
+            else "The LLM was not paused."
+        )
+        await self.send(chat_id, text, markdown=False)
 
     async def _approvals(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         chat_id = update.effective_chat.id  # type: ignore[union-attr]
@@ -741,13 +723,13 @@ class TelegramBot:
         now = time.time()
         lines = []
         for job in await self.app.jobs.store.list():
-            nxt = self.app.job_next_run(job["slug"])
+            nxt = self.app.job_next_run(job)
             if not job["enabled"]:
                 when = "off"
             elif not (job["interval_s"] or job["cron"]):
                 when = "on, no schedule"
             elif nxt is None:
-                when = "on, not scheduled (paused)"
+                when = "on, waits (LLM paused)"
             else:
                 when = f"on, next run {_in(nxt, now)}"
             origin = ORIGINS.get(job.get("created_by"), "")
@@ -845,11 +827,7 @@ class TelegramBot:
         runner = self.app.jobs
         sub = self.app.events.subscribe("job.finished")
         try:
-            try:
-                run_id = await runner.start(job["slug"], "manual")
-            except REFUSED as exc:
-                await self.send(chat_id, str(exc), markdown=False)
-                return
+            run_id = await runner.start(job["slug"], "manual")
             self._own_runs[run_id] = chat_id
             async for event in sub:  # (a run ends itself: no progress, or cancelled)
                 if event.data.get("run_id") == run_id:
@@ -1284,7 +1262,7 @@ class TelegramBot:
                 None if only_item is None else [only_item],
                 decided_by=f"telegram:{who}",
             )
-        except (NotFound, Conflict, ActionError, EmergencyStopped) as exc:
+        except (NotFound, Conflict, ActionError) as exc:
             note = await self._closed_note(batch_id, exc)
             await self._answer(query, note)
             original = getattr(message, "text", None)
@@ -1622,7 +1600,7 @@ class TelegramBot:
         raw = [answers.get(n, Answer()).model_dump() for n in range(len(card["questions"]))]
         try:
             await self.app.chat.answer_card(int(card["id"]), raw, via="telegram")
-        except (ValueError, *REFUSED) as exc:  # e.g. "question 2 is not answered"
+        except ValueError as exc:  # e.g. "question 2 is not answered"
             return str(exc)
         except (CardClosed, KeyError):
             return "This question was answered already."

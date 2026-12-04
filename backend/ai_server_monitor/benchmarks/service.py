@@ -50,7 +50,9 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-BUSY = "A chat answer or a job run is in progress: wait until it ends, then start the benchmark."
+BUSY = (
+    "A chat answer or a summary run is in progress: wait until it ends, then start the benchmark."
+)
 NO_JUDGE = "Pick a judge model first (Settings → Benchmarks)."
 
 
@@ -162,6 +164,15 @@ class BenchmarkService:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
+    async def _summary_running(self) -> bool:
+        """Whether a summary runs now (checks are scripts: they do not use the models)."""
+        store = self.app.jobs.store
+        running = await store.running_runs()
+        if not running:
+            return False
+        kinds = {j["slug"]: j["kind"] for j in await store.list()}
+        return any(kinds.get(slug) == "summary" for slug in running)
+
     async def begin(
         self,
         picks: Sequence[tuple[str, ...]],
@@ -172,7 +183,7 @@ class BenchmarkService:
         left out) at the thinking `levels` ticked (each model plays every scenario at each, in the
         order of `LEVELS`), `attempts` times over; returns its id at once."""
         app = self.app
-        app.guard()  # a run is going (BenchmarkRunning) or the emergency stop is on: 409
+        app.benchmark_lock.guard()  # a run is going (BenchmarkRunning): 409
         if not picks:
             raise CannotStart("Pick at least one model.")
         if not levels:
@@ -190,7 +201,7 @@ class BenchmarkService:
         unknown = sorted({p.base_url for p in chosen if p.base_url.rstrip("/") not in known})
         if unknown:
             raise CannotStart(f"Not a backend of the main or the worker model: {unknown[0]}")
-        if app.chat.busy() or await app.jobs.store.running_runs():
+        if app.chat.busy() or await self._summary_running():
             raise CannotStart(BUSY)
         chosen = [p._replace(base_url=p.base_url.rstrip("/")) for p in chosen]
         run_id = await self.store.create_run(

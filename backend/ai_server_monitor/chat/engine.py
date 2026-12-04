@@ -48,8 +48,6 @@ from ..agent.tools import (
     file_for_approval,
     mcp_approval_tool,
 )
-from ..emergency import MESSAGE as EMERGENCY_MESSAGE
-from ..emergency import REFUSED
 from ..jobs.tools import job_tools
 from ..llm.text import strip_reasoning
 from ..llm.window import result_chars
@@ -100,7 +98,6 @@ class ChatEngine:
         self.cards = Cards(app.db)
         self._locks: dict[str, asyncio.Lock] = {}
         self._background: set[asyncio.Task[Any]] = set()
-        self._turns: set[asyncio.Task[Any]] = set()
 
     def busy(self) -> bool:
         """A conversation is being answered right now."""
@@ -130,14 +127,8 @@ class ChatEngine:
         `require_look`: the answer must follow a look at the host (see `LookFirst`).
         `uploads`: the files attached to the message, already checked (`attachments.check`); they
         are stored with the session and shown to the model (`attachments.model_content`)."""
-        try:
-            self.app.guard()
-        except REFUSED as exc:
-            yield {"type": "error", "message": str(exc)}
-            return
-        # The turn runs in a task of its own (`_turns`): the emergency stop cancels it without
-        # touching the caller's task (the HTTP stream, the Telegram handler); a client that
-        # goes away cancels it here.
+        # The turn runs in a task of its own, apart from the caller's task (the HTTP stream, the
+        # Telegram handler); a client that goes away cancels it here.
         queue: asyncio.Queue[Event | None] = asyncio.Queue()
 
         async def put(event: Event) -> None:
@@ -161,16 +152,11 @@ class ChatEngine:
                 await queue.put(None)
 
         task = asyncio.create_task(turn(), name="chat-turn")
-        self._turns.add(task)
-        task.add_done_callback(self._turns.discard)
         try:
             while (event := await queue.get()) is not None:
                 yield event
             await asyncio.wait({task})
-            if task.cancelled():  # the emergency stop (a client that left is not here)
-                yield {"type": "error", "message": EMERGENCY_MESSAGE}
-            else:
-                task.result()  # what the turn raised goes to the caller, as before
+            task.result()  # what the turn raised goes to the caller
         finally:
             if not task.done():
                 task.cancel()
@@ -226,32 +212,12 @@ class ChatEngine:
                     session_id, "assistant", None, meta={"error": message_text}
                 )
                 await put({"type": "error", "message": message_text})
-            except asyncio.CancelledError:
-                if self.app.emergency.active:
-                    await self.store.add_message(
-                        session_id, "assistant", None, meta={"error": EMERGENCY_MESSAGE}
-                    )
-                raise
         if title_task is not None:
             # Outside the session lock and after `done`. The stream stays open for the title,
             # at most TITLE_TIMEOUT_S; if the client left, the task still stores it.
             title = await title_task
             if title:
                 await put({"type": "title", "session_id": session_id, "title": title})
-
-    async def cancel_all(self) -> None:
-        """The emergency stop: cancel every turn in progress and every background run (a run
-        resumed after an approval or an answer, a title)."""
-        tasks = [t for t in (*self._turns, *self._background) if not t.done()]
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-
-    async def resume_waiting(self) -> None:
-        """After the emergency stop: runs waiting for an approval or an answer that was
-        decided meanwhile go on."""
-        for row in await self.app.db.fetchall("SELECT id FROM chat_pending_runs"):
-            await self._continue(int(row["id"]))
 
     async def explain(
         self, request: Explain, *, channel: str = "web", source: str | None = None
@@ -277,7 +243,6 @@ class ChatEngine:
         `host_command` action, approved by this click). The result is the first event
         (`run`), is stored as a message of the session (`meta.run`; the content is what the
         model reads, as untrusted data), and the model answers it at once like any question."""
-        self.app.guard()
         if not self.app.models.configured("main"):
             yield {"type": "error", "message": attachments.NOT_CONFIGURED}
             return
@@ -799,10 +764,7 @@ class ChatEngine:
 
     async def _continue(self, run_id: int) -> None:
         """Resumes a stopped run once every action it waits for is decided and every card it
-        asks is answered. While the emergency stop is on it waits (`resume_waiting` after the
-        release)."""
-        if self.app.emergency.active:
-            return
+        asks is answered."""
         db = self.app.db
         items = await db.fetchall(
             "SELECT p.action_id, p.call_id, a.status FROM chat_pending_actions p "
@@ -827,8 +789,7 @@ class ChatEngine:
     ) -> dict[str, Any]:
         """The owner answers a card (`via`: web | telegram): it closes everywhere and the run
         goes on when nothing else holds it. KeyError: no such card; ValueError: the answers do
-        not fit; CardClosed: answered already; BenchmarkRunning: the models are in use."""
-        self.app.guard()
+        not fit; CardClosed: answered already."""
         card = await self.cards.get(card_id)
         if card is None:
             raise KeyError(card_id)
@@ -944,15 +905,6 @@ class ChatEngine:
                     ):
                         if event["type"] == "done":
                             final, message_id = event["text"], event["message_id"]
-            except asyncio.CancelledError:
-                if self.app.emergency.active:  # the run is gone (its pending row was deleted)
-                    await self.store.add_message(
-                        session_id,
-                        "assistant",
-                        None,
-                        meta={"continued": True, "error": EMERGENCY_MESSAGE},
-                    )
-                raise
             except Exception as exc:
                 what = "approval" if records else "answer"
                 log.warning("chat: could not continue after the %s: %s", what, exc)

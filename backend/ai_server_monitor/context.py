@@ -19,16 +19,16 @@ from .actions import ActionService, Notifier
 from .agent.change_shell import ChangeShell
 from .agent.models import ModelHub
 from .agent.safety import Scrubber
-from .automation import EMERGENCY_KEY, AutomationState, EmergencyState
+from .automation import CANCELLED as PAUSE_CANCELLED
+from .automation import EMERGENCY_KEY, AutomationState
 from .automation import KV_KEY as AUTOMATION_KEY
+from .benchmarks.lock import BY as BENCHMARK_BY
 from .benchmarks.lock import BenchmarkLock
 from .chat import ChatEngine
 from .chat.attachments import remove_orphans
 from .chat.audit import audit_hook
 from .config import Bootstrap, Settings
 from .db import Database
-from .emergency import CANCELLED as EMERGENCY_CANCELLED
-from .emergency import EmergencyStopped
 from .events import EventBus
 from .hostenv import HostEnv, resolve_timezone
 from .jobs import JobRunner
@@ -84,19 +84,16 @@ class AppContext:
         )
         """The LLM trace and the app log; survives settings changes like the event bus."""
         self.automation = AutomationState()
-        """The global pause switch (persisted); a new schedule is built to match it."""
-        self.emergency = EmergencyState()
-        """The emergency stop (persisted): nothing runs while it is on (emergency.py)."""
+        """The "pause LLM" switch (persisted): scheduled summaries wait while it is on."""
         self.benchmark_lock = BenchmarkLock(self)
-        """Held while a benchmark runs: nothing else uses the models (benchmarks/lock.py)."""
+        """Held while a benchmark runs: the LLM stays paused until it ends (benchmarks/lock.py)."""
         self.interrupted_benchmark: int | None = None
         """The benchmark run the last stop interrupted (its lock was found at start)."""
         self.shell_override: Any = None
         """A shell used instead of the host's (the benchmark's fake server); None in the app."""
         self.schedule = Schedule()
-        """APScheduler: the LLM jobs and the housekeeping jobs (pruning, approval sweeps)."""
-        self._cancelled: list[str] = []
-        """The scheduled runs the last pause cancelled."""
+        """APScheduler: the checks, the summaries and the housekeeping jobs (pruning, approval
+        sweeps)."""
         self.models = ModelHub(self.settings, tracing=self.tracing, transport=llm_transport)
         """The agents' models (main, worker, decision), rebuilt with every settings change."""
         self.change_shell = ChangeShell()
@@ -110,7 +107,6 @@ class AppContext:
             notifiers=self.action_notifiers,
             mcp=self.mcp,
             change_shell=self.change_shell,
-            gate=self.guard_emergency,
         )
         self.memory = MemoryStore(self.db)
         """The notes the main model keeps across conversations."""
@@ -134,14 +130,11 @@ class AppContext:
             await self.store.save(self._seed)
         self.settings = await self.store.load()
         self.automation = AutomationState.from_stored(await self.db.kv_get(AUTOMATION_KEY))
-        self.emergency = EmergencyState.from_stored(await self.db.kv_get(EMERGENCY_KEY))
-        # Before the scheduler is built: a lock the last stop left puts the switch back (the
-        # emergency stop is a separate key: it stays as it was).
+        # A lock the last stop left puts the switch back as it was before that run.
         self.interrupted_benchmark = await self.benchmark_lock.recover()
+        await self._fold_emergency_stop()
         if self.automation.paused:
-            log.warning("automation is paused: nothing runs by itself until it is resumed")
-        if self.emergency.active:
-            log.warning("emergency stop is on: nothing runs until it is released")
+            log.warning("the LLM is paused: scheduled summaries do not run until it is resumed")
         status = await self.change_shell.probe()
         if not status.available:
             log.info("changing shell commands are off: %s", status.reason)
@@ -205,10 +198,7 @@ class AppContext:
     async def _start_services(self) -> None:
         s = self.settings
         logging.getLogger().setLevel(s.general.log_level.upper())
-        self.schedule = Schedule(
-            paused=self._held(),
-            timezone=resolve_timezone(s.general.timezone, self.host_env),
-        )
+        self.schedule = Schedule(timezone=resolve_timezone(s.general.timezone, self.host_env))
         self.tracing.apply_settings(s.logs)
         self.models = ModelHub(s, tracing=self.tracing, transport=self._llm_transport)
         self.jobs.apply_settings(s)
@@ -231,7 +221,6 @@ class AppContext:
             notifiers=self.action_notifiers,
             mcp=self.mcp,
             change_shell=self.change_shell,
-            gate=self.guard_emergency,
         )
         self.schedule.add_housekeeping(
             "approvals:sweep", self.actions.sweep_expired, APPROVAL_SWEEP
@@ -263,7 +252,7 @@ class AppContext:
 
     async def _rerun_interrupted(self) -> None:
         """Jobs whose last run the stop interrupted run again shortly after the start (through
-        the schedule: the pause switch and the concurrency limit apply), summaries last. Only
+        the schedule: the "pause LLM" switch and the concurrency limit apply), summaries last. Only
         scheduled jobs: an interrupted summary reruns its whole queue; a job in a summary or
         without a schedule waits for its next run."""
         slugs = await self.jobs.store.interrupted_slugs()
@@ -276,11 +265,21 @@ class AppContext:
             log.info("rerunning interrupted job(s) soon: %s", ", ".join(moved))
 
     async def _scheduled_run(self, slug: str) -> None:
+        """A job came due. While the LLM is paused a summary is skipped: it runs at its next
+        time, and its period covers the gap."""
+        if self.automation.paused:
+            job = await self.jobs.store.get(slug)
+            if job is not None and job["kind"] == "summary":
+                log.info("summary %s skipped: the LLM is paused", slug)
+                return
         await self.jobs.run(slug, "schedule")
 
-    def job_next_run(self, slug: str) -> float | None:
-        """When the scheduler runs `slug` next (None: disabled or paused)."""
-        return self.schedule.next_run(slug)
+    def job_next_run(self, job: dict[str, Any]) -> float | None:
+        """When the scheduler runs `job` next (None: disabled, no schedule, or a summary while
+        the LLM is paused)."""
+        if job["kind"] == "summary" and self.automation.paused:
+            return None
+        return self.schedule.next_run(job["slug"])
 
     async def pending_proposals_count(self) -> int:
         return await self.proposals.pending_count()
@@ -296,104 +295,47 @@ class AppContext:
         self.schedule.stop()
         await self.models.aclose()
 
-    # ------------------------------------------------------------------ automation switch
+    # ------------------------------------------------------------------ the "pause LLM" switch
 
-    async def automation_status(self) -> dict[str, Any]:
-        """The switch for the UI and /api/info, with what is waiting because of it."""
-        row = await self.db.fetchone("SELECT COUNT(*) AS n FROM actions WHERE status = 'queued'")
-        return {
-            **self.automation.to_dict(),
-            "queued_actions": int(row["n"]) if row else 0,
-            "jobs": len(self.schedule.status()),
-            "jobs_cancelled": self._cancelled,
-            "benchmark": self.benchmark_lock.to_dict(),
-            "emergency": self.emergency.to_dict(),
-        }
+    def automation_status(self) -> dict[str, Any]:
+        """The switch for the UI, /api/info and the `automation.changed` event."""
+        return {**self.automation.to_dict(), "benchmark": self.benchmark_lock.to_dict()}
 
-    def guard(self) -> None:
-        """The one gate: whatever starts a model run or a command calls it first. Raises
-        `BenchmarkRunning` while a benchmark holds the models (it has turned the emergency stop
-        on too, and the message that tells why comes first), `EmergencyStopped` while the
-        emergency stop is on."""
-        self.benchmark_lock.guard()
-        self.guard_emergency()
-
-    def guard_emergency(self) -> None:
-        """Only the emergency stop: for the places a benchmark's own runs pass too (a command
-        run by a model)."""
-        if self.emergency.active:
-            raise EmergencyStopped
-
-    def _held(self) -> bool:
-        """Whether the scheduler is held: the pause switch or the emergency stop is on."""
-        return self.automation.paused or self.emergency.active
-
-    def _sync_schedule(self) -> None:
-        if self._held():
-            self.schedule.pause()
-        else:
-            self.schedule.resume()
-
-    async def pause_automation(self, by: str = "ui") -> list[str]:
-        """Turn the switch on: persist it, cancel what is running, hold every job. Idempotent.
-        Returns the jobs that were cancelled mid-run."""
+    async def pause_llm(self, by: str = "ui") -> list[str]:
+        """Turn the switch on: persist it and cancel the scheduled summaries in flight (stored as
+        error). Idempotent. Returns the summaries it cancelled."""
         async with self._lock:
-            if self.automation.paused and self.schedule.paused:
+            if self.automation.paused:
                 return []
             self.automation = AutomationState(paused=True, since=time.time(), by=by)
             await self.db.kv_set(AUTOMATION_KEY, self.automation.to_dict())
-            self.schedule.pause()
-            cancelled = await self.jobs.cancel_all("automation paused")
-            self._cancelled = cancelled
-            log.warning("automation paused by %s (cancelled: %s)", by, ", ".join(cancelled) or "-")
-        self.events.publish("automation.changed", await self.automation_status())
+            cancelled = await self.jobs.cancel_scheduled(PAUSE_CANCELLED, kind="summary")
+            log.warning("LLM paused by %s (cancelled: %s)", by, ", ".join(cancelled) or "-")
+        self.events.publish("automation.changed", self.automation_status())
         return cancelled
 
-    async def resume_automation(self, by: str = "ui") -> None:
-        """Turn the switch off: jobs come due on their normal schedule; each one missed meanwhile
-        runs once (one model run at a time, Settings → Jobs). Idempotent."""
+    async def resume_llm(self, by: str = "ui") -> None:
+        """Turn the switch off: each summary runs at its next scheduled time (the ones missed
+        meanwhile are not caught up). Idempotent. Refused (`BenchmarkRunning`) while a benchmark
+        runs: it keeps the LLM paused until it ends."""
+        self.benchmark_lock.guard()
         async with self._lock:
-            # (the scheduler stays held while the emergency stop is on)
-            if not self.automation.paused and self.schedule.paused == self.emergency.active:
+            if not self.automation.paused:
                 return
             self.automation = AutomationState()
             await self.db.kv_set(AUTOMATION_KEY, self.automation.to_dict())
-            self._cancelled = []
-            self._sync_schedule()
-            log.info("automation resumed by %s", by)
-        self.events.publish("automation.changed", await self.automation_status())
+            log.info("LLM resumed by %s", by)
+        self.events.publish("automation.changed", self.automation_status())
 
-    # ------------------------------------------------------------------ emergency stop
-
-    async def engage_emergency(self, by: str = "ui") -> None:
-        """Turn the emergency stop on: persist it, hold the scheduler, cancel every job run and
-        chat turn in progress. Idempotent. A benchmark turns it on when it starts and holds it
-        on (`release_emergency` is refused meanwhile); the run itself has its own Stop button,
-        it is in scratch apps this stop does not reach."""
-        async with self._lock:
-            if self.emergency.active:
-                return
-            self.emergency = EmergencyState(active=True, since=time.time(), by=by)
-            await self.db.kv_set(EMERGENCY_KEY, self.emergency.to_dict())
-            self._sync_schedule()
-            cancelled = await self.jobs.cancel_every(EMERGENCY_CANCELLED)
-            await self.chat.cancel_all()
-            log.warning(
-                "emergency stop engaged by %s (cancelled runs: %s)", by, ", ".join(cancelled) or "-"
-            )
-        self.events.publish("automation.changed", await self.automation_status())
-
-    async def release_emergency(self, by: str = "ui") -> None:
-        """Turn the emergency stop off: the scheduler follows the pause switch again. Jobs
-        missed meanwhile run once when it is not paused. Idempotent. Refused (`BenchmarkRunning`)
-        while a benchmark holds the lock: the stop is on until the run ends."""
-        self.benchmark_lock.guard()
-        async with self._lock:
-            if not self.emergency.active:
-                return
-            self.emergency = EmergencyState()
-            await self.db.kv_set(EMERGENCY_KEY, self.emergency.to_dict())
-            self._sync_schedule()
-            log.info("emergency stop released by %s", by)
-        await self.chat.resume_waiting()
-        self.events.publish("automation.changed", await self.automation_status())
+    async def _fold_emergency_stop(self) -> None:
+        """The emergency stop of 0.17 and before is gone: one the owner left on pauses the LLM
+        (one a benchmark turned on went with that run). The old key is cleared."""
+        raw = await self.db.kv_get(EMERGENCY_KEY)
+        if raw is None:
+            return
+        stop = AutomationState.from_stored(raw, "active")
+        if stop.paused and stop.by != BENCHMARK_BY and not self.automation.paused:
+            self.automation = stop
+            await self.db.kv_set(AUTOMATION_KEY, stop.to_dict())
+            log.warning("the emergency stop was on: the LLM is paused instead")
+        await self.db.kv_set(EMERGENCY_KEY, None)

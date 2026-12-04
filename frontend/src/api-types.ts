@@ -102,7 +102,7 @@ export interface paths {
         };
         /**
          * Automation
-         * @description The global pause switch: paused, since when, by whom, and what waits because of it.
+         * @description The "pause LLM" switch: paused, since when, by whom, and the benchmark that holds it.
          */
         get: operations["automation_api_automation_get"];
         put?: never;
@@ -123,10 +123,11 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Pause Automation
-         * @description Stop every scheduled job and cancel the runs in flight. Survives a restart.
+         * Pause Llm
+         * @description Pause the LLM: scheduled summaries do not start and the ones in flight are cancelled.
+         *     Checks, chat and manual runs go on. Survives a restart.
          */
-        post: operations["pause_automation_api_automation_pause_post"];
+        post: operations["pause_llm_api_automation_pause_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -143,10 +144,11 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Resume Automation
-         * @description Let the jobs run again, on their normal schedule (the overdue ones staggered).
+         * Resume Llm
+         * @description Resume the LLM: each summary runs at its next scheduled time (no catch-up). 409 while
+         *     a benchmark runs (it keeps the LLM paused until it ends).
          */
-        post: operations["resume_automation_api_automation_resume_post"];
+        post: operations["resume_llm_api_automation_resume_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -664,69 +666,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/emergency": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Emergency
-         * @description The emergency stop: active, since when, by whom.
-         */
-        get: operations["emergency_api_emergency_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/emergency/release": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Emergency Release
-         * @description Release the emergency stop; the scheduler follows the pause switch again. 409 while a
-         *     benchmark runs (it holds the stop on).
-         */
-        post: operations["emergency_release_api_emergency_release_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/emergency/stop": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Emergency Stop
-         * @description Emergency stop: cancel every run and chat turn in progress and refuse everything
-         *     until it is released. A running benchmark has the stop on already (and holds it: it
-         *     cannot be released meanwhile; the run has its own Stop button). Survives a restart.
-         */
-        post: operations["emergency_stop_api_emergency_stop_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/examples": {
         parameters: {
             query?: never;
@@ -930,7 +869,7 @@ export interface paths {
         put?: never;
         /**
          * Run Job
-         * @description Start a run now (also when the job is disabled or automation is paused). Returns the
+         * @description Start a run now (also when the job is disabled or the LLM is paused). Returns the
          *     run id at once; `job.started` / `job.finished` events follow on /api/stream.
          */
         post: operations["run_job_api_jobs__slug__run_post"];
@@ -5085,7 +5024,7 @@ export interface operations {
             };
         };
     };
-    pause_automation_api_automation_pause_post: {
+    pause_llm_api_automation_pause_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -5107,7 +5046,7 @@ export interface operations {
             };
         };
     };
-    resume_automation_api_automation_resume_post: {
+    resume_llm_api_automation_resume_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -6013,72 +5952,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Tile"][];
-                };
-            };
-        };
-    };
-    emergency_api_emergency_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-        };
-    };
-    emergency_release_api_emergency_release_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-        };
-    };
-    emergency_stop_api_emergency_stop_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
                 };
             };
         };

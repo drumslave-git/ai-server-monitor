@@ -30,7 +30,7 @@
 .fd-nav-item:hover { color: var(--text); background: var(--raised); }
 .fd-nav-item[aria-current="page"] { color: var(--on-fill); background: var(--ok); }
 .fd-auto { margin-top: auto; display: flex; flex-direction: column; gap: var(--space-3); padding: 14px var(--space-2); border: 1px solid var(--line); }
-/* the buttons of the box are the small size: the rail is 212 px, "resume automation" needs the room */
+/* the buttons of the box are the small size: the rail is 212 px, "resume LLM" needs the room */
 .fd-auto .fd-btn { padding: 0 var(--space-2); font-size: 0.8571rem; }
 /* Gauges: readings now, at the foot of the rail above the automation box */
 .fd-gauges { margin-top: auto; display: flex; flex-direction: column; gap: var(--space-3); padding: 0 var(--space-3); }
@@ -383,7 +383,7 @@ a.fd-seg-item { display: inline-flex; align-items: center; justify-content: cent
 .fd-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .fd h1, .fd h2, .fd h3, .fd h4 { margin: 0; }
 
-/* Notice: one line that needs reading (no model configured, automation paused) */
+/* Notice: one line that needs reading (no model configured, LLM paused) */
 .fd-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3) var(--space-5); padding: var(--space-3) var(--space-5); border: 1px solid var(--line-strong); background: var(--panel); }
 .fd-notice-text { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 

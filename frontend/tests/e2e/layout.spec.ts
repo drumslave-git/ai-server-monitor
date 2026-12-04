@@ -194,7 +194,9 @@ for (const { name, hash, head: hasHead, use } of PAGES) {
       const cut = await cutTexts(page);
       test.info().annotations.push({ type: "cut texts", description: String(cut.length) });
       for (const el of cut.slice(0, 4)) {
-        await el.scrollIntoViewIfNeeded();
+        // to the middle of the window, clear of the phone's fixed bottom bar: a text under the bar would make the hover
+        // scroll the page first, and a scroll hides the tooltip (by design)
+        await el.evaluate((e) => e.scrollIntoView({ block: "center", behavior: "instant" }));
         const full = ((await el.textContent()) ?? "").trim();
         await el.hover();
         const tip = page.locator(".fd-trim-tip:popover-open");

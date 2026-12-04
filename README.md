@@ -290,21 +290,17 @@ run). Check runs are scripts and are not limited by them. A summary run has no t
 model makes no progress for its `no_progress_minutes` (Settings → Main model → Requests), or on Stop. Settings →
 Scripts holds the secrets and the retention of check runs.
 
-**Pause automation** (button on every page) stops the whole schedule (jobs, pruning, approval
-sweeps) and cancels scheduled runs in flight. *Run now*, the chat, approvals and Telegram keep
-working. It survives a restart. `GET /api/automation`, `POST /api/automation/pause|resume`.
-
-**Emergency stop** (second button under it, in the foot of the rail; one confirmation to engage,
-none to release; `/stop` and `/release` in Telegram) is the harder stop: nothing runs on its own or
-on request until it is released. Every job run in progress (whatever started it), every chat turn
-in progress and a running benchmark are cancelled; scheduled runs, *Run now*, the model's own job
-runs, new chat turns (web and Telegram), approvals and the commands the agents run are refused
-with a 409. While it is on, every page shows an **Emergency stop on** notice with a **release**
-button, the chat box and the run buttons are off, and the bot answers any message with one line
-saying how to release. It is a flag of its own (not the pause switch), survives a restart and
-works during a benchmark; releasing puts the schedule back as the pause switch says.
-`GET /api/emergency`, `POST /api/emergency/stop|release`; both are also in `/api/status` and
-`/api/automation`, and the stream sends `automation.changed`.
+**Pause LLM** (the switch in the foot of the rail, or the phone bar; `/pause` and `/resume` in
+Telegram) keeps the models from being used by themselves. While it is on, scheduled summaries do
+not start and the scheduled summaries in flight are cancelled (stored as error "LLM paused");
+every page shows an **LLM paused** notice with a **resume** button. Checks are scripts, so they keep
+running on their schedule, and so do pruning, approval sweeps and approved commands waiting in the
+queue. What you start keeps working: the chat, Explain, *Run now*, asking the model to write a
+script and the Telegram bot. After **resume** a summary whose time passed meanwhile is not caught
+up: it runs at its next scheduled time, and its period covers the gap. The switch survives a
+restart. A benchmark run turns it on and keeps it on until the run ends (see Benchmarks).
+`GET /api/automation`, `POST /api/automation/pause|resume` (resume answers 409 during a benchmark);
+the switch is also in `/api/status`, and the stream sends `automation.changed`.
 
 ## MCP servers
 
@@ -450,13 +446,13 @@ before the timeout).
   (migration `0032`). **Compare runs**: tick two or more runs (*Compare runs* in the list) to see
   their setup, verdicts, scores per category, speed, levels and every scenario side by side; a
   model is matched across runs by its name, its role and its level (`GET /api/benchmarks/compare?ids=1&ids=2`).
-  A model opens to every scenario (under its level) with its checks, the judge's reason and the transcript. While a run goes, scheduled and manual runs, detached jobs, the web chat and
-  Telegram are held back and pause/resume are off; the kill switch is restored when the run
-  ends, also after a crash or restart. **Stop** ends a run at once, **Delete** removes it.
+  A model opens to every scenario (under its level) with its checks, the judge's reason and the transcript. While a run goes, the LLM is paused (**Pause LLM** is on, scheduled summaries
+  wait) and resume is off; when the run ends the switch goes back to what it was, also after a
+  crash or restart. Nothing else is held back. **Stop** ends a run at once, **Delete** removes it.
   The scenarios are YAML files in the repo (`backend/ai_server_monitor/benchmarks/`), not
   editable in the app. `GET /api/benchmarks/setup`, `/backends`, `/runs`, `/runs/{id}`,
-  `/models/{id}`, `POST /api/benchmarks/runs` (answers 202; 409 while a run, a chat or a job is
-  in flight), `POST /runs/{id}/stop`, `DELETE /runs/{id}` (migration `0027`).
+  `/models/{id}`, `POST /api/benchmarks/runs` (answers 202; 409 while a run, a chat answer or a
+  summary run is in flight), `POST /runs/{id}/stop`, `DELETE /runs/{id}` (migration `0027`).
 - **Approvals** — what waits for your decision, and the permanent audit log of every action
   (`GET /api/approvals`, `GET /api/actions`, one action at `GET /api/actions/{id}`).
 - **Logs** — every request to a model exactly as sent and received (messages, tool definitions,
@@ -468,7 +464,7 @@ before the timeout).
   job: on or off, next run), `/run <job>` (runs it and answers when it is done), `/summary`
   (buttons to pick an enabled summary to run now; `/summary health` or `/summary summary:health`
   runs that one and answers when it is done), `/approvals`
-  (open requests with buttons), `/new` (fresh conversation), `/id` (this chat's id; works in any
+  (open requests with buttons), `/pause` and `/resume` (the **Pause LLM** switch), `/new` (fresh conversation), `/id` (this chat's id; works in any
   chat, also before it is allowed), `/help`. The result of a summary or of a check
   (status, headline, warnings) goes to every allowed chat as that job's **notify** says:
   `always`, `changed` (when the status or the warnings differ from its last run; for a check, the
@@ -1379,6 +1375,26 @@ Script checks. The model no longer runs the monitoring jobs; scripts do, and the
 - **Web app.** Each page loads when it is first opened, and the script editor and the charts with the pages that
   use them, so the first screen loads less. On a phone a page head with a description keeps the title and its
   main buttons on one line and the description under them.
+
+### 0.18.0
+
+One switch for the LLM. Checks are scripts now, so nothing needs to be stopped to keep the models idle except the
+summaries.
+
+- **Pause LLM replaces Pause automation and the emergency stop.** While it is on, scheduled summaries do not start
+  and the ones in flight are cancelled; checks, pruning, approval sweeps and queued approved commands keep running,
+  and the chat, Explain, *Run now* and Telegram keep working. After resume a missed summary is not caught up: it
+  runs at its next scheduled time. See [Limits and switches](#limits-and-switches).
+- **What the upgrade does.** An emergency stop you left on becomes Pause LLM (on); pause automation that was on
+  stays on as Pause LLM.
+- **Benchmarks** turn Pause LLM on while they run and refuse resume until the run ends; the chat, manual runs and
+  Telegram are no longer held back meanwhile. A benchmark can start while checks run (only a chat answer or a
+  summary run in flight blocks it).
+- **Telegram:** `/pause` and `/resume`; `/stop` and `/release` are gone.
+- **API.** `GET /api/emergency` and `POST /api/emergency/stop|release` are gone, and no request is refused with
+  `{"emergency": true}` any more. `/api/automation` has `paused`, `since`, `by` and `benchmark` (no `emergency`,
+  `queued_actions` or job lists); a summary's `next_run` is `null` while the LLM is paused. `/api/info` jobs have
+  no `paused` field.
 
 ## Troubleshooting
 

@@ -308,17 +308,17 @@ describe("what stands around the page", () => {
   it("draws the hardware meters and the automation switch in the rail on every page", async () => {
     renderAt("#/settings");
     expect(await screen.findByRole("meter", { name: "CPU" })).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: "pause automation" })).toBeInTheDocument();
-    expect(screen.getByText("automation running")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "pause LLM" })).toBeInTheDocument();
+    expect(screen.getByText("LLM automatic")).toBeInTheDocument();
     expect(hardware.gpus).toHaveLength(1);
   });
 
   it("shows the paused notice above the page, whichever page it is", async () => {
     server.use(http.get("/api/automation", () => HttpResponse.json({ ...automationRunning, paused: true, since: 1_800_000_000 })));
     renderAt("#/chat");
-    expect(await screen.findByRole("status")).toHaveTextContent("Automation paused since");
+    expect(await screen.findByRole("status")).toHaveTextContent("LLM paused since");
     expect(await screen.findByText("chat page")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "resume automation" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "resume LLM" })).toBeInTheDocument();
   });
 
   it("scrolls the main part back to the top when another page opens", () => {

@@ -29,6 +29,7 @@ from ..agent.prompts import host_line
 from ..agent.runtime import NOT_FINISHED, AgentConfig, AgentTool, run_agent
 from ..agent.safety import Scrubber
 from ..agent.tools import app_bash, app_delegate, app_shell, request_mcp_write
+from ..automation import CANCELLED
 from ..chat.explain import host_zone
 from ..config import Settings
 from ..llm.text import strip_reasoning
@@ -231,11 +232,10 @@ class JobRunner:
         self._locks: dict[str, asyncio.Lock] = {}
         self._limit = app.settings.jobs.max_concurrent_runs
         self._slots = asyncio.Semaphore(self._limit)
-        self._running: set[asyncio.Task[Any]] = set()
+        self._running: dict[asyncio.Task[Any], str] = {}
+        """The scheduled runs in flight and their kind: the "pause LLM" switch cancels the
+        summaries among them."""
         self._background: set[asyncio.Task[Any]] = set()
-        self._every: set[asyncio.Task[Any]] = set()
-        """Every run's task (run and start), whatever the trigger: what the emergency stop
-        cancels. `_running` (the scheduled ones) is what the pause switch cancels."""
 
     def apply_settings(self, settings: Settings) -> None:
         """New settings: a new limit of concurrent runs (runs holding the old one finish)."""
@@ -246,58 +246,30 @@ class JobRunner:
     # ------------------------------------------------------------------ entry points
 
     async def run(self, slug: str, trigger: Trigger) -> dict[str, Any]:
-        """Run `slug` now and wait for it; returns the finished run. BenchmarkRunning: a
-        benchmark holds the models."""
-        self.app.guard()
+        """Run `slug` now and wait for it; returns the finished run."""
         job = await self.store.require(slug)
         run_id = await self._open(job, trigger)
         task = asyncio.create_task(self._execute(job, run_id, trigger), name=f"job:{slug}")
-        self._track(task, self._every)
         try:
             await asyncio.shield(task)
         except asyncio.CancelledError:
-            me = asyncio.current_task()
-            if trigger != "schedule" and task.done() and (me is None or not me.cancelling()):
-                # The run itself was cancelled (the emergency stop), not the requester: the
-                # run is stored as error, which is what the caller gets. (The scheduler
-                # keeps the CancelledError: it marks its job "cancelled".)
-                return await self.store.get_run(run_id) or {"id": run_id}
             task.cancel("the requester went away")
             raise
         return await self.store.get_run(run_id) or {"id": run_id}
 
     async def start(self, slug: str, trigger: Trigger) -> int:
-        """Run `slug` in the background; returns the run id at once. BenchmarkRunning: a
-        benchmark holds the models."""
-        self.app.guard()
+        """Run `slug` in the background; returns the run id at once."""
         job = await self.store.require(slug)
         run_id = await self._open(job, trigger)
         task = asyncio.create_task(self._execute(job, run_id, trigger), name=f"job:{slug}")
-        self._track(task, self._background, self._every)
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
         return run_id
 
-    @staticmethod
-    def _track(task: asyncio.Task[Any], *sets: set[asyncio.Task[Any]]) -> None:
-        for tasks in sets:
-            tasks.add(task)
-            task.add_done_callback(tasks.discard)
-
-    async def cancel_every(self, reason: str) -> list[str]:
-        """Cancel every run in flight, whoever started it (scheduled, run now, the model's
-        `run_job`, Telegram); they are stored as error with `reason`. The emergency stop."""
-        tasks = [t for t in self._every if not t.done()]
-        names = [t.get_name() for t in tasks]
-        for task in tasks:
-            task.cancel(reason)
-        for task in tasks:
-            with contextlib.suppress(BaseException):
-                await task
-        return names
-
-    async def cancel_all(self, reason: str) -> list[str]:
-        """Cancel the scheduled runs in flight (the pause switch); they are stored as error.
-        Runs a person or the chat started keep going."""
-        tasks = [t for t in self._running if not t.done()]
+    async def cancel_scheduled(self, reason: str, *, kind: str | None = None) -> list[str]:
+        """Cancel the scheduled runs in flight (of `kind`, or all); they are stored as error with
+        `reason`. Runs a person or the chat started keep going."""
+        tasks = [t for t, k in self._running.items() if not t.done() and kind in (None, k)]
         names = [t.get_name() for t in tasks]
         for task in tasks:
             task.cancel(reason)
@@ -307,7 +279,7 @@ class JobRunner:
         return names
 
     async def close(self) -> None:
-        await self.cancel_all(STOPPING)
+        await self.cancel_scheduled(STOPPING)
         for task in list(self._background):
             task.cancel(STOPPING)
         await asyncio.gather(*self._background, return_exceptions=True)
@@ -334,7 +306,10 @@ class JobRunner:
         tracked = task if task is not None and trigger == "schedule" else None
         try:
             if tracked is not None:
-                self._running.add(tracked)
+                self._running[tracked] = job["kind"]
+                if job["kind"] == "summary" and self.app.automation.paused:
+                    # paused while this run was being opened (`pause_llm` did not see it yet)
+                    raise asyncio.CancelledError(CANCELLED)
             async with lock:
                 if job["kind"] == "check":
                     fields.update(await self._check(job, run_id))
@@ -352,7 +327,7 @@ class JobRunner:
             fields.update(status="error", error=f"{type(exc).__name__}: {exc}"[:2000])
         finally:
             if tracked is not None:
-                self._running.discard(tracked)
+                self._running.pop(tracked, None)
         await self._close(slug, run_id, fields)
 
     async def _close(self, slug: str, run_id: int, fields: dict[str, Any]) -> None:

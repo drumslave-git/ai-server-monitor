@@ -1,4 +1,3 @@
-import { STOPPED_REASON, useStopped } from "../automation";
 import { IconButton } from "../kit";
 
 /** A job run (or one of its findings) to explain in a new chat conversation. */
@@ -17,14 +16,12 @@ export function takeExplain(): ExplainRequest | null {
  *  small: beside each finding. */
 export function ExplainButton({ runId, finding = null, small }: { runId: number; finding?: number | null; small?: boolean }) {
   const what = finding === null ? "this run" : "this finding";
-  const stopped = useStopped();
   return (
     <IconButton
       icon="explain"
       small={small}
       label="explain"
-      hint={stopped ? STOPPED_REASON : `Explain ${what} in a new chat`}
-      disabled={stopped}
+      hint={`Explain ${what} in a new chat`}
       onClick={(e) => {
         e.preventDefault();
         e.stopPropagation();

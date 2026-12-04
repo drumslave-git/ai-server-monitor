@@ -198,7 +198,8 @@ class Job(BaseModel):
     created: float
     updated: float
     next_run: float | None = None
-    """When the scheduler runs it next (None: disabled or automation paused)."""
+    """When the scheduler runs it next (None: disabled, no schedule, or a summary while the LLM is
+    paused)."""
     last_run: JobRun | None = None
     """The newest finished run (without its output)."""
     running_run_id: int | None = None

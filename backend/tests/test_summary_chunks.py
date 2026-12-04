@@ -364,7 +364,7 @@ def test_the_checks_note_goes_into_the_chunk_call(
     assert call["kind"] == "chunk" and "OK - all fine" in call["text"]
 
 
-def test_a_stopped_summary_keeps_the_chunks_it_finished_and_stores_the_stop(
+def test_a_cancelled_summary_keeps_the_chunks_it_finished_and_stores_the_stop(
     bootstrap: Bootstrap, models: ScriptedModels, script_shell: ScriptShell
 ) -> None:
     models.chunk_delay = 30.0
@@ -374,16 +374,16 @@ def test_a_stopped_summary_keeps_the_chunks_it_finished_and_stores_the_stop(
         jobs = client.app.state.ctx.jobs  # type: ignore[union-attr]
 
         async def stop() -> dict[str, Any]:
-            run_id = await jobs.start("night", "manual")
+            run_id = await jobs.start("night", "schedule")
             for _ in range(200):
                 if models.chunks:
                     break
                 await asyncio.sleep(0.05)
             assert models.chunks, "the chunk call never started"
-            await jobs.cancel_every("emergency stop")
+            await jobs.cancel_scheduled("LLM paused", kind="summary")
             return await jobs.store.get_run(run_id)
 
         stopped = client.portal.call(stop)
-        assert stopped["status"] == "error" and "emergency stop" in stopped["error"]
+        assert stopped["status"] == "error" and "LLM paused" in stopped["error"]
         db = client.app.state.ctx.db  # type: ignore[union-attr]
         assert client.portal.call(db.fetchall, "SELECT * FROM chunk_summaries") == []

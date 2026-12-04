@@ -2,7 +2,7 @@
 
 Event types published today (exposed to browsers by GET /api/stream):
 
-    automation.changed   the pause switch was flipped
+    automation.changed   the "pause LLM" switch was flipped
     benchmark.lock       a benchmark took or released the lock (active, run_id, since)
     benchmark.run        a benchmark run started or ended (run_id, status)
     benchmark.progress   a model of a run changed state (run_id, model_id, status, phase)
