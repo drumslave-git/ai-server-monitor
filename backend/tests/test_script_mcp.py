@@ -258,7 +258,7 @@ def test_the_function_end_to_end_with_a_real_bash_and_a_live_server() -> None:
     assert lines[0] == '{"items": [{"title": "Ünï", "n": 1}]}', done
     assert lines[1] == "rc=0"
     assert "changes things; scripts may only call read tools" in lines[2]
-    assert lines[3] == "rc=22"  # curl --fail-with-body
+    assert lines[3] == "rc=22"  # an HTTP error: 22, as curl's own --fail
     assert "the server said no" in lines[4] and lines[5] == "rc=22"
     assert lines[6] == "rc=2" and "usage: mcp <server> <tool>" in done.stderr
     assert fake.calls[0] == ("arr", "list_queue", {"page": 3}, "script")
@@ -280,6 +280,26 @@ def test_without_curl_the_function_says_so_and_returns_3(tmp_path: Path) -> None
         timeout=30,
     )
     assert done.stdout == "rc=3\n" and done.stderr == "mcp: the host has no curl\n"
+
+
+def test_the_function_needs_no_option_of_a_recent_curl() -> None:
+    # --fail-with-body is curl 7.76 (2021): Ubuntu 20.04 and Debian 11 hosts have older ones
+    assert "--fail-with-body" not in BASH_FUNCTION and "-w '\\n%{http_code}'" in BASH_FUNCTION
+
+
+@linux_only
+@pytest.mark.skipif(shutil.which("curl") is None, reason="needs curl")
+def test_when_the_monitor_cannot_be_reached_the_function_returns_curls_code() -> None:
+    access = McpAccess("http://127.0.0.1:1/api/script-mcp", "tok-123456")
+    done = subprocess.run(
+        ["bash", "-c", 'mcp arr list_queue; echo "rc=$?"'],
+        env=bash_env(access),
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert done.stdout == "rc=7\n", done  # curl: could not connect; nothing on stdout
+    assert "tok-123456" not in done.stdout + done.stderr
 
 
 @linux_only

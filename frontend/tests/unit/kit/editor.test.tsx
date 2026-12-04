@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { CodeEditor, DiffView, scriptLanguage } from "../../../src/kit";
+import { CodeEditor, DiffView, scriptLanguage } from "../../../src/kit/editor";
 
 describe("scriptLanguage", () => {
   it("reads the language from the shebang", () => {

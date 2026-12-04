@@ -20,6 +20,17 @@ export const test = base.extend<{ handlers: AnyHandler[]; network: NetworkFixtur
 
 export { expect } from "@playwright/test";
 
+/** Shows `target`, one of a page head's tools: on a phone and a tablet the tools fold behind the head's "filters" button,
+ *  which is opened when `target` is hidden. It first waits for one of the two to show: pages load as chunks of their own,
+ *  and a look taken before the page is there would open a fold that a wide window does not have. */
+export async function showInHead(target: Locator) {
+  const fold = target.page().getByRole("button", { name: /^filters/ });
+  await expect(target.or(fold).filter({ visible: true }).first()).toBeVisible();
+  if (!(await target.isVisible())) await fold.click();
+  await expect(target).toBeVisible();
+  return target;
+}
+
 /** Scrolls `target` to the middle of its pane for a picture, again until it is wholly in view: an editor above it may still
  *  be laying itself out and push it down after the first scroll. */
 export async function centre(target: Locator) {

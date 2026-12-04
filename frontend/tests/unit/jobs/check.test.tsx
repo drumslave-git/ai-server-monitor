@@ -45,7 +45,7 @@ describe("an existing check", () => {
     expect(screen.getByLabelText(/^timeout/)).toHaveValue(20);
     expect(await screen.findByText("used (%)", { selector: "figcaption" })).toBeInTheDocument();
     const runs = (await screen.findByRole("heading", { name: "Runs" })).closest("section")!;
-    await within(runs).findByText("script failed");
+    await within(runs).findByText("df: command not found");
     expect(within(runs).getAllByRole("row")).toHaveLength(4);
     expect(within(runs).getByText("127")).toBeInTheDocument();
     expect(within(runs).getAllByRole("link").some((a) => /runs\/53$/.test(a.getAttribute("href") ?? ""))).toBe(true);
@@ -56,7 +56,7 @@ describe("an existing check", () => {
     await open();
     const runs = (await screen.findByRole("heading", { name: "Runs" })).closest("section")!;
     await within(runs).findByText("DISK OK - 40% used");
-    expect(within(runs).queryByText("script failed")).not.toBeInTheDocument();
+    expect(within(runs).queryByText("df: command not found")).not.toBeInTheDocument();
   });
 
   it("test run sends the editor's script and the filled params, shows the result and takes the declared params from it", async () => {

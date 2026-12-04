@@ -4,7 +4,7 @@
 import { http, HttpResponse } from "msw";
 import type { Page } from "@playwright/test";
 import { makeProposal } from "../mocks/fixtures/proposals";
-import { expect, test } from "./fixtures";
+import { expect, showInHead, test } from "./fixtures";
 import { expectNoSidewaysScroll } from "./polish-support";
 
 const LONG_NAME = `Example check with a very long name that cannot fit one line at any width of this suite ${"and on and on ".repeat(6)}end`;
@@ -31,12 +31,7 @@ async function stray(page: Page): Promise<string[]> {
 }
 
 /** The status select: on a phone and a tablet the head's filters fold behind one button, which is opened first. */
-async function statusSelect(page: Page) {
-  const select = page.getByRole("combobox", { name: "Status" });
-  if (!(await select.isVisible())) await page.getByRole("button", { name: /filters/ }).click();
-  await expect(select).toBeVisible();
-  return select;
-}
+const statusSelect = (page: Page) => showInHead(page.getByRole("combobox", { name: "Status" }));
 
 const settle = async (page: Page) => {
   await page.evaluate(() => document.fonts.ready);
@@ -115,6 +110,31 @@ test.describe("Proposals", () => {
   test("an unknown proposal says so", async ({ page }) => {
     await page.goto("/#/proposals/999");
     await expect(page.getByText(/not found/i)).toBeVisible();
+    await settle(page);
+  });
+});
+
+test.describe("Proposal card head", () => {
+  test("in a narrow card the buttons share the title's line and the status and the time share the line under it", async ({ page }) => {
+    await page.goto("/#/proposals");
+    await expect(page.getByRole("button", { name: /better script: Disk space/ })).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const heads = await page.locator(".fd-card").evaluateAll((cards) =>
+      cards
+        .filter((card) => card.getBoundingClientRect().width < 480 && card.querySelector(":scope > .fd-card-head > .fd-card-aside"))
+        .map((card) => {
+          const box = (sel: string) => card.querySelector(`:scope > .fd-card-head ${sel}`)!.getBoundingClientRect();
+          const [title, aside, sub, status, meta] = [".fd-card-toggle", ".fd-card-aside", ".fd-card-sub", ".fd-card-sub .fd-status", ".fd-card-meta"].map(box);
+          return { title, aside, sub, status, meta };
+        }),
+    );
+    test.skip(heads.length === 0, "no card with buttons is narrower than 480 px at this width");
+    for (const { title, aside, sub, status, meta } of heads) {
+      expect(aside.top, "the buttons start on the title's line").toBeLessThan(title.bottom);
+      expect(aside.bottom, "the buttons end on the title's line").toBeGreaterThan(title.top);
+      expect(sub.top, "the status and the time are under the title").toBeGreaterThanOrEqual(Math.max(title.bottom, aside.bottom) - 1);
+      expect(Math.abs((status.top + status.bottom) / 2 - (meta.top + meta.bottom) / 2), "the status and the time on one line").toBeLessThan(4);
+    }
     await settle(page);
   });
 });

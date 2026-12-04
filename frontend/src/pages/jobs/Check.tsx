@@ -32,7 +32,6 @@ import {
 import {
   Button,
   Cards,
-  CodeEditor,
   Column,
   Confirm,
   Empty,
@@ -43,7 +42,6 @@ import {
   Inline,
   Input,
   Link,
-  MetricChart,
   Meta,
   Notice,
   PageHeader,
@@ -59,6 +57,8 @@ import {
   Tr,
   useFieldId,
 } from "../../kit";
+import { CodeEditor } from "../../kit/editor";
+import { MetricChart } from "../../kit/metrics";
 import { useStream } from "../../live";
 import { useUrlFilters } from "../../route";
 import { useNow, usePoll } from "../../ui";

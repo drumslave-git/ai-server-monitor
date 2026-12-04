@@ -1,5 +1,6 @@
 // The difference between two versions of a script (the editor's and an AI draft, the check's and a proposal, the check's and the gallery's).
-import { CodeEditor, Column, DiffView, Meta } from "../kit";
+import { Column, Meta } from "../kit";
+import { CodeEditor, DiffView } from "../kit/editor";
 
 /** Old against new, read-only. An empty `before` is a new script: it is shown as it is. */
 export function ScriptDiff({ before, after }: { before: string; after: string }) {

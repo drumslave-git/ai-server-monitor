@@ -1,8 +1,9 @@
-// Card controlled by its owner (open + onOpenChange), and the flush body for a Table that runs edge to edge.
+// Card controlled by its owner (open + onOpenChange), the flush body for a Table that runs edge to edge, and the line
+// of its head that holds the status and the meta (a narrow card puts it under the title: kit.css).
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { Card, Cards } from "../../../src/kit";
+import { Card, Cards, IconButton, Status } from "../../../src/kit";
 
 describe("Card, controlled", () => {
   it("shows what the owner says and reports the click without changing itself", async () => {
@@ -82,5 +83,35 @@ describe("Card, controlled", () => {
     );
     expect(screen.getByText("x").parentElement).toHaveClass("fd-card-body", "fd-card-body-flush");
     expect(screen.getByText("y").parentElement).not.toHaveClass("fd-card-body-flush");
+  });
+});
+
+describe("Card head", () => {
+  it("the status and the meta share one part of the head, after the title and before the buttons", () => {
+    render(
+      <Cards>
+        <Card title="server-a" status={<Status tone="ok">on</Status>} meta="http://a.test" aside={<IconButton small icon="remove" label="remove" />}>
+          <p>x</p>
+        </Card>
+      </Cards>,
+    );
+    const head = screen.getByRole("button", { name: "server-a" }).closest(".fd-card-head")!;
+    const parts = [...head.children].map((el) => el.className);
+    expect(parts).toEqual(["fd-card-title", "fd-card-sub", "fd-card-aside"]);
+    const sub = head.querySelector(".fd-card-sub")!;
+    expect(sub).toHaveTextContent("onhttp://a.test");
+    expect(sub.querySelector(".fd-card-meta")).toHaveTextContent("http://a.test");
+  });
+
+  it("has no such part when there is neither a status nor a meta", () => {
+    render(
+      <Cards>
+        <Card title="plain" status={false} meta={false}>
+          <p>x</p>
+        </Card>
+      </Cards>,
+    );
+    const head = screen.getByRole("button", { name: "plain" }).closest(".fd-card-head")!;
+    expect(head.querySelector(".fd-card-sub")).toBeNull();
   });
 });

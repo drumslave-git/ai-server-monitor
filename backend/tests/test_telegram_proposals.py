@@ -64,6 +64,7 @@ def test_a_proposal_is_sent_with_buttons_and_approve_applies_it(bootstrap: Boots
         assert sent["chat_id"] == CHAT
         assert "Proposal: a new script" in sent["text"] and "Pump" in sent["text"]
         assert "The pump is noisy." in sent["text"] and "Script: 2 lines" in sent["text"]
+        assert len(sent["reply_markup"]["inline_keyboard"]) == 1  # no web_url: no Review
         buttons = sent["reply_markup"]["inline_keyboard"][0]
         assert [b["text"] for b in buttons] == ["✅ Approve", "❌ Reject"]
         assert all(len(b["callback_data"]) <= 64 for b in buttons)
@@ -101,6 +102,20 @@ def test_reject_leaves_the_check_alone(bootstrap: Bootstrap) -> None:
         assert "Rejected (from telegram)" in edit["text"]
         assert client.get(f"/api/proposals/{proposal['id']}").json()["status"] == "rejected"
         assert client.get("/api/jobs/pump:rpm").json()["cron"] is None
+
+
+def test_with_the_web_address_set_a_review_button_opens_the_proposal(
+    bootstrap: Bootstrap,
+) -> None:
+    tg = FakeTelegram()
+    app = make_app(bootstrap, tg, telegram={"web_url": "https://asm.example.test/"})
+    with running(app, tg) as client:
+        proposal = file_proposal(client, app)
+        rows = wait_for(lambda: tg.of("sendMessage"))[0]["reply_markup"]["inline_keyboard"]
+        assert [b["text"] for b in rows[0]] == ["✅ Approve", "❌ Reject"]
+        assert rows[1] == [
+            {"text": "🔍 Review", "url": f"https://asm.example.test/#/proposals/{proposal['id']}"}
+        ]
 
 
 def test_a_decision_on_the_web_edits_the_message(bootstrap: Bootstrap) -> None:

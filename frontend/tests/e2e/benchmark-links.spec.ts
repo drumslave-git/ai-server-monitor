@@ -6,7 +6,7 @@ import type { Locator, Page } from "@playwright/test";
 import { http, HttpResponse } from "msw";
 import { makeBackends, makeComparison, makeLevelsDetail, makeLevelsRun, makeRun, makeSetup } from "../mocks/fixtures/benchmarks";
 import { makeSettingsDoc } from "../mocks/fixtures/settings";
-import { expect, test } from "./fixtures";
+import { expect, showInHead, test } from "./fixtures";
 import { expectNoSidewaysScroll } from "./polish-support";
 
 const shot = async (page: Page, name: string, project: string) => {
@@ -38,12 +38,7 @@ const boxes = (page: Page) =>
   );
 
 /** The chip of a filter: on a phone and a tablet the head's filters fold behind one button, which is opened first. */
-async function filterChip(page: Page, name: string) {
-  const chip = page.getByRole("button", { name });
-  if (!(await chip.isVisible())) await page.getByRole("button", { name: /filters/ }).click();
-  await expect(chip).toBeVisible();
-  return chip;
-}
+const filterChip = (page: Page, name: string) => showInHead(page.getByRole("button", { name }));
 
 async function noShift(page: Page, link: Locator) {
   await link.scrollIntoViewIfNeeded();

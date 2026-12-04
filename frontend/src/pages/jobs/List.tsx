@@ -19,7 +19,7 @@ import {
   useRunning,
   type Job,
 } from "../../jobs";
-import { Count, Empty, ErrorText, IconLink, Link, LinkButton, Meta, PageHeader, Pane, Panel, Panes, Stack, Switch, Table, Tag, Td, Text, TitleLink, Toolbar, Tr, EntityList } from "../../kit";
+import { Count, Empty, ErrorText, Link, LinkButton, Meta, PageHeader, Pane, Panel, Panes, Stack, Switch, Table, Tag, Td, Text, TitleLink, Toolbar, Tr, EntityList } from "../../kit";
 import { useStream } from "../../live";
 import { useUrlFilters } from "../../route";
 import { useNow, usePoll } from "../../ui";
@@ -79,8 +79,12 @@ export function JobList() {
         active={active.length}
         note="Checks are scripts that print a status. Summaries sum them up with the main model."
       >
-        <IconLink icon="gallery" label="gallery" href={galleryHref()} />
-        <IconLink icon="newSummary" label="new summary" href={newSummaryHref} />
+        <LinkButton icon="gallery" href={galleryHref()}>
+          gallery
+        </LinkButton>
+        <LinkButton icon="newSummary" href={newSummaryHref}>
+          new summary
+        </LinkButton>
         <LinkButton variant="primary" icon="add" href={newCheckHref}>
           new check
         </LinkButton>

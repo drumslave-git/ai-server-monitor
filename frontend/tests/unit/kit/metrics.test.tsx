@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { metricText, MetricChart, Sparkline, Tile, TileMetric, Tiles } from "../../../src/kit";
+import { metricText } from "../../../src/kit";
+import { MetricChart, Sparkline, Tile, TileMetric, Tiles } from "../../../src/kit/metrics";
 
 // happy-dom has no layout: a ResizeObserver that reports one size stands in for the browser's
 beforeEach(() => {

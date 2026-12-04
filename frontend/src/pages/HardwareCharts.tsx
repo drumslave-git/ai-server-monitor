@@ -2,7 +2,8 @@ import { domToPng } from "modern-screenshot";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { Schemas } from "../api";
-import { Chart, type ChartLine, type ChartPoint, Column } from "../kit";
+import { Column } from "../kit";
+import { Chart, type ChartLine, type ChartPoint } from "../kit/metrics";
 
 type LevelSeries = Schemas["HardwareLevelSeries"];
 

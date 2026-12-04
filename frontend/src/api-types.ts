@@ -4567,8 +4567,8 @@ export interface components {
             token: string;
             /**
              * Web Url
-             * @description Address of this web UI as you open it, e.g. https://monitor.example.com. Approval
-             *     messages get a "Review" button that opens the approval there. Empty = no button.
+             * @description Address of this web UI as you open it, e.g. https://monitor.example.com. Approval and
+             *     proposal messages get a "Review" button that opens them there. Empty = no button.
              * @default
              */
             web_url: string;

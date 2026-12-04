@@ -43,14 +43,21 @@ BASH_FUNCTION = "\n".join(
         r"  if ! command -v curl >/dev/null 2>&1; then",
         r"    echo 'mcp: the host has no curl' >&2; return 3; fi",
         r"""  local body=${3-}; [ -n "$body" ] || body='{}'""",
-        r"  local opts=(-sS --fail-with-body -X POST -H @- -H 'Content-Type: application/json')",
-        r"""  printf 'Authorization: Bearer %s\n' "$ASM_MCP_TOKEN" |""",
-        r"""    curl "${opts[@]}" --data-binary "$body" "$ASM_MCP_URL/$1/$2" """.rstrip(),
+        r"  local opts=(-sS -X POST -H @- -H 'Content-Type: application/json' -w '\n%{http_code}')",
+        r"  local out code",
+        r"""  out=$(printf 'Authorization: Bearer %s\n' "$ASM_MCP_TOKEN" |""",
+        r"""    curl "${opts[@]}" --data-binary "$body" "$ASM_MCP_URL/$1/$2") || return""",
+        r"""  printf '%s\n' "${out%$'\n'*}"; code=${out##*$'\n'}""",
+        r"""  [ "$code" -lt 400 ] || return 22""",
         r"}",
     ]
 )
-"""`mcp <server> <tool> ['{json}']`. The token goes to curl on its stdin (`-H @-`: printf is a
-builtin), so it is in no command line and no file is written (the sandbox may not write)."""
+"""`mcp <server> <tool> ['{json}']`: prints the answer; returns 0, 22 (as curl does) when the
+monitor refused with an HTTP error, curl's own code when it could not ask (e.g. 7: no
+connection). The token goes to curl on its stdin (`-H @-`: printf is a builtin), so it is in no
+command line and no file is written (the sandbox may not write). The host's curl runs it:
+`-H @-` needs curl 7.55 (2017); the status is read with `-w`, not `--fail-with-body` (7.76,
+2021), so hosts with an older curl (Ubuntu 20.04, Debian 11) work too."""
 
 
 @dataclass(frozen=True)

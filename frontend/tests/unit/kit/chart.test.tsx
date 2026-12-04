@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Chart, type ChartLine, type ChartPoint } from "../../../src/kit";
+import { Chart, type ChartLine, type ChartPoint } from "../../../src/kit/metrics";
 
 const LINES: ChartLine[] = [
   { key: "gpu", label: "GPU busy", tone: "ok" },

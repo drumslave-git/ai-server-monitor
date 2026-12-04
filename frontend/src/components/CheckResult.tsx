@@ -51,14 +51,16 @@ function CopyOutput({ text }: { text: string }) {
 }
 
 /** The result of a check run: its status and first line, the exit code, duration and size of the output, the findings, the
- *  numbers as a table, the whole raw output (copyable) and the error. `compact` is the short form for a card: the status and
+ *  numbers as a table, the whole raw output (copyable) and the error (when it quotes the first line, it stands for it). `compact` is the short form for a card: the status and
  *  first line, the facts, the titles of the findings and the numbers in one line, with no raw output. */
 export function CheckResult({ result, compact }: { result: CheckOutcome; compact?: boolean }) {
   const facts = resultFacts(result);
+  // An error that quotes the first line ("exit code 127: df: command not found") says it already: the head does not repeat it.
+  const quoted = !!result.summary && !!result.error?.endsWith(result.summary);
   const head = (
     <Inline gap={3} align="baseline">
       <Status tone={STATUS_LEVEL[result.status]}>{STATUS_WORD[result.status]}</Status>
-      {result.summary && <Text kind="data">{result.summary}</Text>}
+      {result.summary && !quoted && <Text kind="data">{result.summary}</Text>}
     </Inline>
   );
   if (compact)

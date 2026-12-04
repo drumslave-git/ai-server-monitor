@@ -29,3 +29,35 @@ for (const { name, run } of STATES) {
     });
   });
 }
+
+test.describe("summary", () => {
+  test("where the run and the list of runs stand side by side, they end at one height", async ({ page }) => {
+    await STATES.find((s) => s.name === "summary")!.run(page);
+    const run = page.locator(".fd-panes > .fd-pane-bare");
+    const runs = page.locator(".fd-panes > .fd-pane-side");
+    await expect(runs).toBeVisible();
+    const a = (await run.boundingBox())!;
+    const b = (await runs.boundingBox())!;
+    test.skip(Math.abs(a.y - b.y) > 1, "the panes stand under each other at this width");
+    // the run's last panel reaches down to the end of its pane (when the run is longer than the window: at its end)
+    await run.locator("> .fd-pane-scroll").evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+    const last = (await run.locator("> .fd-pane-scroll > .fd-panel").last().boundingBox())!;
+    expect(Math.abs(last.y + last.height - (b.y + b.height)), "the bottoms of the run and of the runs").toBeLessThanOrEqual(1);
+  });
+
+  test("every run in the list has a bar of its duration, and the selected run's empty cells show on its row", async ({ page }) => {
+    await STATES.find((s) => s.name === "summary")!.run(page);
+    const rows = page.locator(".fd-pane-side .fd-item");
+    await expect(rows.first()).toBeVisible();
+    for (const row of await rows.all()) await expect(row.locator(".fd-cell[class*='fd-cell-']").first(), "a run without a filled cell").toBeVisible();
+    // the older run, shorter than the longest: its bar has empty cells
+    await rows.last().locator(".fd-item-main").click();
+    await expect(rows.last()).toHaveClass(/fd-item-on/);
+    const colours = await rows.last().evaluate((row) => {
+      const empty = row.querySelector(".fd-cell:not([class*='fd-cell-'])");
+      return { row: getComputedStyle(row).backgroundColor, empty: empty ? getComputedStyle(empty).backgroundColor : null };
+    });
+    expect(colours.empty, "the selected run has an empty cell").not.toBeNull();
+    expect(colours.empty, "an empty cell in the selected row's own colour").not.toBe(colours.row);
+  });
+});

@@ -45,9 +45,9 @@ afterEach(async () => {
 });
 
 describe("routing", () => {
-  it("shows the dashboard for an empty address, with its title, and marks it in both navigations", () => {
+  it("shows the dashboard for an empty address, with its title, and marks it in both navigations", async () => {
     renderAt("");
-    expect(screen.getByText("dashboard page")).toBeInTheDocument();
+    expect(await screen.findByText("dashboard page")).toBeInTheDocument();
     expect(document.title).toBe("Dashboard · AI Server Monitor");
     for (const link of screen.getAllByRole("link", { name: "dashboard" })) expect(link).toHaveAttribute("aria-current", "page");
     expect(screen.getAllByRole("link", { current: "page" })).toHaveLength(2);
@@ -63,9 +63,9 @@ describe("routing", () => {
     ["benchmarks", "Benchmarks", "benchmarks page []", "benchmarks"],
     ["logs", "Logs", "logs page []", "logs"],
     ["settings", "Settings", "settings page", "settings"],
-  ])("#/%s shows that page, titles the tab %s and marks %s in the navigation", (key, title, text, linkName) => {
+  ])("#/%s shows that page, titles the tab %s and marks %s in the navigation", async (key, title, text, linkName) => {
     renderAt(`#/${key}`);
-    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(await screen.findByText(text)).toBeInTheDocument();
     expect(screen.queryByText("dashboard page")).not.toBeInTheDocument();
     expect(document.title).toBe(`${title} · AI Server Monitor`);
     const current = screen.getAllByRole("link", { current: "page" });
@@ -73,53 +73,53 @@ describe("routing", () => {
     for (const link of current) expect(link).toHaveAccessibleName(linkName);
   });
 
-  it("passes the rest of the address to the page as params", () => {
+  it("passes the rest of the address to the page as params", async () => {
     renderAt("#/approvals/12");
-    expect(screen.getByText("approvals page [12]")).toBeInTheDocument();
+    expect(await screen.findByText("approvals page [12]")).toBeInTheDocument();
   });
 
-  it("passes every further segment, and ignores a trailing or doubled slash", () => {
+  it("passes every further segment, and ignores a trailing or doubled slash", async () => {
     renderAt("#/jobs/test:disk//runs/41/");
-    expect(screen.getByText("jobs page [test:disk|runs|41]")).toBeInTheDocument();
+    expect(await screen.findByText("jobs page [test:disk|runs|41]")).toBeInTheDocument();
   });
 
-  it("passes the params of the logs page", () => {
+  it("passes the params of the logs page", async () => {
     renderAt("#/logs/llm/for/job/x");
-    expect(screen.getByText("logs page [llm|for|job|x]")).toBeInTheDocument();
+    expect(await screen.findByText("logs page [llm|for|job|x]")).toBeInTheDocument();
   });
 
-  it("accepts an address without the slash after the hash", () => {
+  it("accepts an address without the slash after the hash", async () => {
     renderAt("#jobs");
-    expect(screen.getByText("jobs page []")).toBeInTheDocument();
+    expect(await screen.findByText("jobs page []")).toBeInTheDocument();
   });
 
-  it("falls back to the dashboard for an unknown page, and keeps its params to itself", () => {
+  it("falls back to the dashboard for an unknown page, and keeps its params to itself", async () => {
     renderAt("#/nowhere/1");
-    expect(screen.getByText("dashboard page")).toBeInTheDocument();
+    expect(await screen.findByText("dashboard page")).toBeInTheDocument();
     expect(document.title).toBe("Dashboard · AI Server Monitor");
     expect(screen.getAllByRole("link", { current: "page" })[0]).toHaveAccessibleName("dashboard");
   });
 
-  it("does not take a page name from the middle of the address", () => {
+  it("does not take a page name from the middle of the address", async () => {
     renderAt("#/x/jobs");
-    expect(screen.getByText("dashboard page")).toBeInTheDocument();
+    expect(await screen.findByText("dashboard page")).toBeInTheDocument();
   });
 
-  it("follows the address when it changes, and the title with it", () => {
+  it("follows the address when it changes, and the title with it", async () => {
     renderAt("#/jobs");
-    expect(screen.getByText("jobs page []")).toBeInTheDocument();
+    expect(await screen.findByText("jobs page []")).toBeInTheDocument();
     act(() => {
       location.hash = "#/approvals/7";
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     });
-    expect(screen.getByText("approvals page [7]")).toBeInTheDocument();
+    expect(await screen.findByText("approvals page [7]")).toBeInTheDocument();
     expect(screen.queryByText("jobs page []")).not.toBeInTheDocument();
     expect(document.title).toBe("Approvals · AI Server Monitor");
     act(() => {
       location.hash = "";
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     });
-    expect(screen.getByText("dashboard page")).toBeInTheDocument();
+    expect(await screen.findByText("dashboard page")).toBeInTheDocument();
     expect(document.title).toBe("Dashboard · AI Server Monitor");
   });
 
@@ -182,7 +182,7 @@ describe("pending approvals badge", () => {
     renderAt("");
     await settle();
     expect(screen.getAllByRole("link", { name: "approvals" })).toHaveLength(2);
-    expect(screen.getByText("dashboard page")).toBeInTheDocument();
+    expect(await screen.findByText("dashboard page")).toBeInTheDocument();
   });
 
   it("asks again when an approval or an action event arrives, and ignores the other events", async () => {
@@ -278,7 +278,7 @@ describe("version and live lamp", () => {
     await settle();
     expect(screen.getByText("reconnecting")).toBeInTheDocument();
     expect(screen.queryByText(/^v\d/)).not.toBeInTheDocument();
-    expect(screen.getByText("dashboard page")).toBeInTheDocument();
+    expect(await screen.findByText("dashboard page")).toBeInTheDocument();
   });
 });
 
@@ -317,7 +317,7 @@ describe("what stands around the page", () => {
     server.use(http.get("/api/automation", () => HttpResponse.json({ ...automationRunning, paused: true, since: 1_800_000_000 })));
     renderAt("#/chat");
     expect(await screen.findByRole("status")).toHaveTextContent("Automation paused since");
-    expect(screen.getByText("chat page")).toBeInTheDocument();
+    expect(await screen.findByText("chat page")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "resume automation" })).toBeInTheDocument();
   });
 

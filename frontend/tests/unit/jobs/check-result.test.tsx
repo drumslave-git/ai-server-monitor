@@ -44,6 +44,19 @@ describe("CheckResult", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("timed out");
   });
 
+  it.each([false, true])("does not show the first line twice when the error quotes it (compact: %s)", (compact) => {
+    const failed = result({ status: "error", summary: "df: command not found", error: "exit code 127: df: command not found", exit_code: 127, perf: [], output: "df: command not found\n" });
+    render(<CheckResult compact={compact} result={failed} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("exit code 127: df: command not found");
+    expect(screen.queryByText("df: command not found", { selector: ".fd-data" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the first line in the head when the error says something else", () => {
+    render(<CheckResult result={result({ status: "error", summary: "DISK OK - 40% used", error: "timed out after 20s" })} />);
+    expect(screen.getByText("DISK OK - 40% used", { selector: ".fd-data" })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("timed out after 20s");
+  });
+
   it("the copy button puts the output on the clipboard and says it did", async () => {
     const user = userEvent.setup();
     const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();

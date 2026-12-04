@@ -130,7 +130,7 @@ export const scriptJob = (now = nowSeconds()): JobItem =>
 /** Runs of the script check: an error one with output and exit code, a warning one, a good one. */
 export function scriptRuns(now = nowSeconds()): RunItem[] {
   return [
-    makeRun({ id: 53, job_slug: "script:disk", status: "error", summary: "script failed", error: "df: command not found", started: now - 100, finished: now - 99, trigger: "manual", exit_code: 127, output_bytes: 22, output: "df: command not found" }, now),
+    makeRun({ id: 53, job_slug: "script:disk", status: "error", summary: "df: command not found", error: "exit code 127: df: command not found", started: now - 100, finished: now - 99, trigger: "manual", exit_code: 127, output_bytes: 22, output: "df: command not found" }, now),
     makeRun({ id: 51, job_slug: "script:disk", status: "warn", summary: "DISK WARNING - 91% used", started: now - 500, finished: now - 499, exit_code: 1, output_bytes: 40, output: "DISK WARNING - 91% used | used=91%;80;95;0;100" }, now),
     makeRun({ id: 49, job_slug: "script:disk", status: "ok", summary: "DISK OK - 40% used", started: now - 4000, finished: now - 3999, exit_code: 0, output_bytes: 30, output: "DISK OK - 40% used" }, now),
   ];

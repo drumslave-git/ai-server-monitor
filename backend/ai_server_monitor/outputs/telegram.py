@@ -1768,8 +1768,9 @@ class TelegramBot:
 
     # ------------------------------------------------------------------ proposals
     # A change the model proposes (`propose`): one message per allowed chat with Approve /
-    # Reject buttons. The (chat, message) pairs are kept in kv (`telegram.proposal.<id>`) so
-    # the messages are edited with the outcome whoever decides, also after a restart.
+    # Reject buttons (and Review, the proposal in the web UI, when web_url is set). The
+    # (chat, message) pairs are kept in kv (`telegram.proposal.<id>`) so the messages are
+    # edited with the outcome whoever decides, also after a restart.
 
     @staticmethod
     def _proposal_key(proposal_id: int) -> str:
@@ -1780,9 +1781,13 @@ class TelegramBot:
             sig = self._sign_text(prefix, str(proposal_id))
             return InlineKeyboardButton(label, callback_data=f"{prefix}:{proposal_id}:{sig}")
 
-        return InlineKeyboardMarkup(
-            [[button("\u2705 Approve", "pa"), button("\u274c Reject", "pr")]]
-        )
+        rows = [[button("\u2705 Approve", "pa"), button("\u274c Reject", "pr")]]
+        web = self.cfg.web_url.strip().rstrip("/")
+        if web:
+            rows.append(
+                [InlineKeyboardButton("\U0001f50d Review", url=f"{web}/#/proposals/{proposal_id}")]
+            )
+        return InlineKeyboardMarkup(rows)
 
     @staticmethod
     def _proposal_text(view: Any) -> str:

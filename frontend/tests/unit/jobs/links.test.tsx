@@ -2,13 +2,19 @@
 // followed through the real shell: the address goes through App's hash routing into the Jobs page.
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { App } from "../../../src/App";
 import { jobsList } from "../../mocks/fixtures/jobs";
 import { server } from "../../mocks/server";
 import { installFakeEventSource } from "../shell/fake-event-source";
 
 installFakeEventSource();
+
+// App loads the Jobs page when it is first opened: load its code once here, so the first test waits for the page, not
+// for the transform of its modules.
+beforeAll(async () => {
+  await import("../../../src/pages/Jobs");
+});
 
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
 afterEach(async () => {

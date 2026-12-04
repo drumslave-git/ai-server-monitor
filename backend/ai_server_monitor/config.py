@@ -360,8 +360,8 @@ class TelegramSettings(_Model):
     api_url: OptionalHttpUrl = ""
     """Bot API server. Empty = https://api.telegram.org."""
     web_url: OptionalHttpUrl = ""
-    """Address of this web UI as you open it, e.g. https://monitor.example.com. Approval
-    messages get a "Review" button that opens the approval there. Empty = no button."""
+    """Address of this web UI as you open it, e.g. https://monitor.example.com. Approval and
+    proposal messages get a "Review" button that opens them there. Empty = no button."""
 
 
 class OutputsSettings(_Model):

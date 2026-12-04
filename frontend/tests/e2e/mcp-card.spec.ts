@@ -50,10 +50,15 @@ test.describe("MCP card", () => {
     await expect(meta).toBeVisible(); // the address is still shown
     const under = (await meta.boundingBox())!.y >= title.y + title.height;
     if (under) {
-      // on its own line it starts where the title's text starts, not at the card's edge
+      // the status and the address share one line under the title, which starts where the title's text starts
       const text = await head.locator(".fd-card-toggle > span").evaluate((el) => el.getBoundingClientRect().x);
-      const at = await meta.evaluate((el) => el.getBoundingClientRect().x + parseFloat(getComputedStyle(el).paddingLeft));
+      const sub = head.locator(".fd-card-sub");
+      const at = await sub.evaluate((el) => el.getBoundingClientRect().x + parseFloat(getComputedStyle(el).paddingLeft));
       expect(at).toBeCloseTo(text, 0);
+      const status = (await sub.locator(".fd-status").boundingBox())!;
+      const m = (await meta.boundingBox())!;
+      expect(Math.abs(status.y + status.height / 2 - (m.y + m.height / 2)), "the status and the address are on one line").toBeLessThan(4);
+      expect(status.x, "the status comes first").toBeLessThan(m.x);
     }
     await expectNoSidewaysScroll(page);
   });

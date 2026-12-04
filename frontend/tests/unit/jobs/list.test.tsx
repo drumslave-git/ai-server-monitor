@@ -31,6 +31,9 @@ describe("header", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Jobs" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "gallery" })).toHaveAttribute("href", "#/jobs?view=gallery");
     expect(screen.getByRole("link", { name: "new summary" })).toHaveAttribute("href", "#/jobs/new/summary");
+    // the two links say what they are in words, not only with an icon
+    expect(screen.getByRole("link", { name: "gallery" })).toHaveTextContent("gallery");
+    expect(screen.getByRole("link", { name: "new summary" })).toHaveTextContent("new summary");
     expect(screen.getByRole("link", { name: "new check" })).toHaveAttribute("href", "#/jobs/new");
   });
 });

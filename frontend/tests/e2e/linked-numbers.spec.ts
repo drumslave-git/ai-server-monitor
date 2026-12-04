@@ -4,7 +4,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { http, HttpResponse } from "msw";
 import { dashboardStatus } from "../mocks/fixtures/dashboard";
-import { expect, test } from "./fixtures";
+import { expect, showInHead, test } from "./fixtures";
 
 async function open(page: Page, hash: string) {
   await page.goto(`/${hash}`);
@@ -71,9 +71,7 @@ test.describe("linked counters and status words", () => {
   test("a page opened with a filter keeps its width and shows the filter", async ({ page }) => {
     await open(page, "#/logs/llm?status=error&model=test-worker");
     // on a narrow screen the page head keeps its filters behind the filter button
-    const fold = page.getByRole("button", { name: /^filters/ });
-    if (await fold.isVisible()) await fold.click();
-    await expect(page.getByRole("button", { name: "Clear the model filter" })).toBeVisible();
+    await showInHead(page.getByRole("button", { name: "Clear the model filter" }));
     expect(await overflow(page)).toBeLessThanOrEqual(0);
   });
 });

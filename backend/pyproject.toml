@@ -10,6 +10,9 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",
+    # FastAPI 0.165's telemetry calls the opentelemetry._logs.get_logger of 1.45 and before: on 1.46 every request fails
+    # with "get_logger() takes 1 positional argument". Lift the bound once FastAPI calls the 1.46 API.
+    "opentelemetry-api>=1.44,<1.46",
     "uvicorn[standard]>=0.32",
     "pydantic>=2.9",
     "pydantic-settings>=2.6",

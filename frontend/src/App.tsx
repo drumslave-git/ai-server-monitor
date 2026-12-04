@@ -1,20 +1,23 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { api, type StatusResponse } from "./api";
 import { AutomationNotice, AutomationProvider, AutomationSwitch } from "./automation";
 import { HardwareMeters } from "./hardware";
-import { Main, Rail, setRootFontSize, Shell, type IconName, type NavItem } from "./kit";
+import { Main, Meta, Rail, setRootFontSize, Shell, type IconName, type NavItem } from "./kit";
 import { useConnected, useStream } from "./live";
 import { parseHash } from "./route";
-import { ApprovalsPage } from "./pages/Approvals";
-import { ChatPage } from "./pages/Chat";
-import { DashboardPage } from "./pages/Dashboard";
-import { JobsPage } from "./pages/Jobs";
-import { LogsPage } from "./pages/Logs";
-import { McpToolsPage } from "./pages/McpTools";
-import { BenchmarksPage } from "./pages/Benchmarks";
-import { MemoryPage } from "./pages/Memory";
-import { ProposalsPage } from "./pages/Proposals";
-import { SettingsPage } from "./pages/Settings";
+
+// Each page is its own chunk, loaded when it is first opened: the script editor (CodeMirror) and the charts (recharts)
+// come only with the pages that show them, so the first load is the shell and the page that is open.
+const ApprovalsPage = lazy(() => import("./pages/Approvals").then((m) => ({ default: m.ApprovalsPage })));
+const ChatPage = lazy(() => import("./pages/Chat").then((m) => ({ default: m.ChatPage })));
+const DashboardPage = lazy(() => import("./pages/Dashboard").then((m) => ({ default: m.DashboardPage })));
+const JobsPage = lazy(() => import("./pages/Jobs").then((m) => ({ default: m.JobsPage })));
+const LogsPage = lazy(() => import("./pages/Logs").then((m) => ({ default: m.LogsPage })));
+const McpToolsPage = lazy(() => import("./pages/McpTools").then((m) => ({ default: m.McpToolsPage })));
+const BenchmarksPage = lazy(() => import("./pages/Benchmarks").then((m) => ({ default: m.BenchmarksPage })));
+const MemoryPage = lazy(() => import("./pages/Memory").then((m) => ({ default: m.MemoryPage })));
+const ProposalsPage = lazy(() => import("./pages/Proposals").then((m) => ({ default: m.ProposalsPage })));
+const SettingsPage = lazy(() => import("./pages/Settings").then((m) => ({ default: m.SettingsPage })));
 
 const PAGES: { key: string & IconName; title: string; label: string }[] = [
   { key: "dashboard", title: "Dashboard", label: "dashboard" },
@@ -109,27 +112,29 @@ export function App() {
         </Rail>
         <Main resetOn={route.join("/")}>
           <AutomationNotice />
-          {page === "jobs" ? (
-            <JobsPage params={params} />
-          ) : page === "approvals" ? (
-            <ApprovalsPage params={params} />
-          ) : page === "proposals" ? (
-            <ProposalsPage params={params} />
-          ) : page === "chat" ? (
-            <ChatPage />
-          ) : page === "mcp" ? (
-            <McpToolsPage />
-          ) : page === "memory" ? (
-            <MemoryPage params={params} />
-          ) : page === "benchmarks" ? (
-            <BenchmarksPage params={params} />
-          ) : page === "logs" ? (
-            <LogsPage params={params} />
-          ) : page === "settings" ? (
-            <SettingsPage />
-          ) : (
-            <DashboardPage />
-          )}
+          <Suspense fallback={<Meta>Loading…</Meta>}>
+            {page === "jobs" ? (
+              <JobsPage params={params} />
+            ) : page === "approvals" ? (
+              <ApprovalsPage params={params} />
+            ) : page === "proposals" ? (
+              <ProposalsPage params={params} />
+            ) : page === "chat" ? (
+              <ChatPage />
+            ) : page === "mcp" ? (
+              <McpToolsPage />
+            ) : page === "memory" ? (
+              <MemoryPage params={params} />
+            ) : page === "benchmarks" ? (
+              <BenchmarksPage params={params} />
+            ) : page === "logs" ? (
+              <LogsPage params={params} />
+            ) : page === "settings" ? (
+              <SettingsPage />
+            ) : (
+              <DashboardPage />
+            )}
+          </Suspense>
         </Main>
       </Shell>
     </AutomationProvider>

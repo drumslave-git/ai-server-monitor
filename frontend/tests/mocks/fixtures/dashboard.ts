@@ -110,7 +110,9 @@ export function dashboardRuns(slug: string, now = nowSeconds()): { items: RunIte
   const job = dashboardJobs(now).jobs.find((j) => j.slug === slug);
   if (!job?.last_run) return { items: [] };
   const older = makeRun({ id: job.last_run.id - 10, job_slug: slug, status: "ok", started: now - 5 * 3600, finished: now - 5 * 3600 + 20 }, now);
-  return { items: [job.last_run, older] };
+  // a finished run's duration is its finish less its start when the run left none, as the server's store gives it
+  const timed = (r: RunItem): RunItem => ({ ...r, duration_s: r.duration_s ?? (r.finished && r.started ? r.finished - r.started : null) });
+  return { items: [job.last_run, older].map(timed) };
 }
 
 /** The status the dashboard needs for its summary cards: `overall` with the state of "daily".

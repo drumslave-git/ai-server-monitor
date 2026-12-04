@@ -119,7 +119,9 @@ a.fd-link.fd-counter { padding-block: 6px; padding-left: 6px; margin-block: -6px
 
 /* Cells: schedule strips and meters */
 .fd-cells { display: flex; align-items: center; gap: 3px; min-width: 0; }
-.fd-cell { flex: 1; height: var(--cell); background: var(--raised); }
+.fd-cell { flex: 1; height: var(--cell); background: var(--cell-empty, var(--raised)); }
+/* a selected row is drawn in the empty cells' colour: there they take the line colour, or a strip in it would vanish */
+.fd-item-on, .fd-row[aria-current="true"], .fd-table tr[aria-selected="true"] { --cell-empty: var(--line); }
 .fd-cell-ok { background: var(--ok); box-shadow: inset 0 0 0 1px var(--fill-edge); }
 .fd-cell-warn { background: var(--warn); box-shadow: inset 0 0 0 1px var(--fill-edge); }
 .fd-cell-crit { background: var(--crit); box-shadow: inset 0 0 0 1px var(--fill-edge); }
@@ -736,6 +738,8 @@ dialog.fd-dialog-wide { width: min(560px, calc(100vw - 32px)); }
   .fd-panes { flex: 1 1 0; min-height: 0; }
   .fd-pane-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
   .fd-pane:not(.fd-pane-side) > .fd-pane-scroll { scroll-timeline: --fd-page block; }
+  /* a bare pane beside a framed one: its last panel reaches down to where the framed pane ends, so their bottoms line up */
+  .fd-panes > .fd-pane-bare:not(:only-child) > .fd-pane-scroll > .fd-panel:last-child { flex-grow: 1; }
 }
 
 /* Panes: a narrow side pane (a list) beside the lead one (what is open in it) */
@@ -836,12 +840,17 @@ dialog.fd-dialog-wide { width: min(560px, calc(100vw - 32px)); }
 .fd-card-toggle .fd-icon { rotate: -90deg; transition: rotate 0.15s; }
 .fd-card-open .fd-card-toggle .fd-icon { rotate: 0deg; }
 @media (prefers-reduced-motion: reduce) { .fd-card-toggle .fd-icon { transition: none; } }
+/* the status and the meta: in the head's line beside the title, or (a narrow card) on a line of their own */
+.fd-card-sub { display: contents; }
 .fd-card-meta { flex: 1 1 160px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fd-card-aside { margin-left: auto; display: flex; align-items: center; gap: var(--space-2); }
-/* a narrow card: its buttons stay on the title's line and the address goes under it */
+/* a narrow card: the title and its buttons share the first line (a long title wraps beside them), the status and the
+   address or time go on one line under it (the head is two lines, not three) */
 @container (width < 480px) {
+  .fd-card-title { flex: 1 1 0; }
   .fd-card-aside { order: 1; }
-  .fd-card-meta { order: 2; flex-basis: 100%; padding-left: calc(16px + var(--space-2)); } /* starts where the title's text does: after the chevron and its gap */
+  /* starts where the title's text does: after the chevron and its gap */
+  .fd-card-sub { order: 2; flex: 1 1 100%; min-width: 0; display: flex; align-items: center; gap: var(--space-1) var(--space-3); padding-left: calc(16px + var(--space-2)); }
 }
 .fd-card-body { min-width: 0; display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-4); }
 /* closed with hidden="until-found": the browser keeps the box (to search in it), so it must take no room */
@@ -907,15 +916,21 @@ dialog.fd-dialog-wide { width: min(560px, calc(100vw - 32px)); }
   .fd-head { column-gap: var(--space-3); }
   .fd-head-text { flex-basis: 140px; }
   /* a head with a note: the title and the buttons share one line, the note runs under both over the whole width
-     (beside the buttons it would be squeezed to a narrow column and the head would grow tall) */
-  .fd-head:has(> .fd-head-text > .fd-head-note) { display: grid; grid-template-columns: minmax(6rem, 1fr) auto; align-items: center; row-gap: var(--space-2); }
-  .fd-head:has(> .fd-head-text > .fd-head-note) > .fd-head-text { display: contents; }
-  .fd-head:has(> .fd-head-text > .fd-head-note) :is(.fd-head-over, .fd-head-note, .fd-head-tools) { grid-column: 1 / -1; }
+     (beside the buttons it would be squeezed to a narrow column and the head would grow tall). The buttons are the
+     head's own items: the primary one and the button that unfolds the tools stay on the title's line, the others
+     follow and, when they do not fit there, wrap to a row of their own at the right (in a column beside the title
+     they would stack one per line) */
+  .fd-head:has(> .fd-head-text > .fd-head-note) { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2) 8px; }
+  .fd-head:has(> .fd-head-text > .fd-head-note) :is(.fd-head-text, .fd-head-actions) { display: contents; }
+  .fd-head:has(> .fd-head-text > .fd-head-note) :is(.fd-head-over, .fd-head-note, .fd-head-tools) { flex: 1 0 100%; }
   .fd-head:has(> .fd-head-text > .fd-head-note) .fd-head-over { order: 0; }
-  .fd-head:has(> .fd-head-text > .fd-head-note) h1 { order: 1; }
-  .fd-head:has(> .fd-head-text > .fd-head-note) .fd-head-actions { order: 2; grid-column: 2; justify-self: end; justify-content: flex-end; }
-  .fd-head:has(> .fd-head-text > .fd-head-note) .fd-head-note { order: 3; }
-  .fd-head:has(> .fd-head-text > .fd-head-note) .fd-head-tools { order: 4; }
+  .fd-head:has(> .fd-head-text > .fd-head-note) h1 { order: 1; flex: 1 0 auto; }
+  .fd-head:has(> .fd-head-text > .fd-head-note) .fd-head-actions > .fd-btn-primary { order: 2; }
+  .fd-head:has(> .fd-head-text > .fd-head-note) .fd-head-actions > * { order: 3; }
+  .fd-head:has(> .fd-head-text > .fd-head-note) .fd-head-actions > .fd-head-fold { order: 2; }
+  .fd-head:has(> .fd-head-text > .fd-head-note) .fd-head-note { order: 5; }
+  .fd-head:has(> .fd-head-text > .fd-head-note) .fd-head-tools { order: 6; }
+  .fd-head .fd-head-actions > .fd-btn:not(.fd-btn-icon) { padding-inline: 12px; }
   /* the card a link points at comes to rest below the page head, which stays at the top of the page here:
      the head as it is once the page has scrolled (compact), one row of the title (2.5rem at line-height 0.88)
      or its buttons, whichever is taller, its padding and its line */

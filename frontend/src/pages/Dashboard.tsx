@@ -24,16 +24,13 @@ import {
   Notice,
   Panel,
   Schedule,
-  Sparkline,
   Split,
   Status,
-  Tile,
-  TileMetric,
-  Tiles,
   Text,
   type ScheduleRun,
   type Tone,
 } from "../kit";
+import { Sparkline, Tile, TileMetric, Tiles } from "../kit/metrics";
 import { useStream } from "../live";
 import { InlineMarkdown, useNow, usePoll } from "../ui";
 

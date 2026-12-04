@@ -3,7 +3,8 @@ import { useState, type ReactNode } from "react";
 import { api } from "../../api";
 import { JobRef } from "../../components/EntityRefs";
 import { errorText, exampleSummary, firstLine, NOTIFY_WORD, scheduleWord, scriptSettingsHref, type Example, type Job } from "../../jobs";
-import { Card, Cards, CodeEditor, Column, Empty, ErrorText, IconButton, KeyValue, Link, Meta, PageHeader, Status, Table, Td, Text, Tr, EntityList } from "../../kit";
+import { Card, Cards, Column, Empty, ErrorText, IconButton, KeyValue, Link, Meta, PageHeader, Status, Table, Td, Text, Tr, EntityList } from "../../kit";
+import { CodeEditor } from "../../kit/editor";
 import { useUrlFilters } from "../../route";
 import { usePoll } from "../../ui";
 
