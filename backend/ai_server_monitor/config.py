@@ -550,7 +550,7 @@ def script_variable_problem(name: str) -> str | None:
 
 class ScriptSecret(_Model):
     name: str
-    """The name a script declares with `# secret NAME description`; it gets the value in the
+    """The name a script declares with "# secret NAME description"; it gets the value in the
     environment variable of that name. Upper case letters, digits and _, not starting with ASM_."""
     value: Secret
     """The secret. Kept secret: never shown again, never sent to the model, and removed from the
@@ -570,7 +570,7 @@ class ScriptsSettings(_Model):
 
     secrets: list[ScriptSecret] = Field(default_factory=list)
     """Secrets (API keys, tokens, passwords) that scripts can ask for by name. A script gets
-    only the ones it declares with `# secret NAME`, as environment variables, and never in a
+    only the ones it declares with "# secret NAME", as environment variables, and never in a
     command line. Script output is scrubbed of them."""
     run_retention: Duration = timedelta(days=7)
     """How long the runs of checks (their output and performance data) are kept; older ones are
