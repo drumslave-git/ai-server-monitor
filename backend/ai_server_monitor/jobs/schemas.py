@@ -216,6 +216,8 @@ class Job(BaseModel):
     secrets: list[JobSecret] = []
     summaries: list[str] = []
     """A check: the summaries that read it."""
+    pending_proposals: int = 0
+    """A check: the proposals about it that wait for the owner."""
     prompt: str = ""
     domains: list[str] = []
     members: list[str] = []
@@ -254,6 +256,67 @@ class CheckTestResult(BaseModel):
     params: list[JobParam] = []
     """What the draft declares, with the values this test used."""
     secrets: list[JobSecret] = []
+
+
+class CheckDraftRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    request: str = Field(min_length=1, max_length=PROMPT_MAX)
+    """What the check should find out, in the owner's words."""
+    script: str | None = Field(default=None, max_length=SCRIPT_MAX)
+    """The script in the editor, to be improved (empty: write one from scratch)."""
+    name: str | None = Field(default=None, max_length=200)
+
+
+class CheckDraft(BaseModel):
+    """What Write with AI and Fix with AI return; nothing is saved."""
+
+    script: str
+    note: str
+    explanation: str
+    """What the script does and what was changed, in words for the owner."""
+    test: CheckTestResult
+    """The Test run of exactly this script."""
+
+
+class ProposalCurrent(BaseModel):
+    """What the check is now, for a diff against the proposal."""
+
+    script: str | None = None
+    note: str = ""
+    interval_s: int | None = None
+    cron: str | None = None
+    enabled: bool = True
+
+
+class Proposal(BaseModel):
+    id: int
+    kind: Literal["improve_script", "new_check", "schedule", "disable"]
+    job_slug: str
+    """The check it is about (a new check: the slug proposed for it)."""
+    job_name: str | None = None
+    """The check's name (a new check: the proposed name; None when the check is deleted)."""
+    check_deleted: bool = False
+    """A pending proposal about a check that was deleted: it can only be rejected."""
+    payload: dict[str, Any]
+    """By kind: improve_script {script, note?}; new_check {slug, name, script, note,
+    interval_s?, cron?, notify?}; schedule {interval_s?, cron?}; disable {}."""
+    reason: str
+    source_kind: Literal["summary_run", "chat", "fix"]
+    source_id: str | None = None
+    status: Literal["pending", "approved", "rejected", "failed"]
+    error: str | None = None
+    created: float
+    decided: float | None = None
+    decided_by: Literal["web", "telegram"] | None = None
+    current: ProposalCurrent | None = None
+    """The check as it is now (None for a new check or a deleted one)."""
+    test: CheckTestResult | None = None
+    """The Test run the model made of the proposed script (script proposals)."""
+
+
+class ProposalList(BaseModel):
+    proposals: list[Proposal]
 
 
 class PerfSeries(BaseModel):

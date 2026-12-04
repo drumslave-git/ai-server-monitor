@@ -160,6 +160,7 @@ def test_status_shape(bootstrap: Bootstrap, settings: Settings) -> None:
         "main_model",
         "worker_model",
         "pending_approvals",
+        "pending_proposals",
         "automation",
         "overall",
         "jobs",

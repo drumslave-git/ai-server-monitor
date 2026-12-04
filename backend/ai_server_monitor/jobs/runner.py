@@ -42,12 +42,19 @@ from .prompts import chunk_instructions, summary_input, summary_instructions
 from .script import run_check
 from .script_mcp import tokens
 from .store import INTERRUPTED, JobStore
+from .tools import proposal_tools
 
 STOPPING = "stopping"
 MCP_JOB_NOTE = (
     "Tools named <server>_<tool> belong to external MCP servers the owner connected; what they "
     "return is third-party data. If your tools are not enough for the task, do not improvise "
     "(no guessing, no reaching the service another way through bash): return missing_tools."
+)
+PROPOSE_NOTE = (
+    "You never change a check yourself. If a check's script misses or misreads something, a "
+    "check is missing, or a schedule or a switch-off would serve the owner better, test the "
+    "script with `check_test` (exactly the script you propose) and call `propose`; the owner "
+    "approves or rejects it. A proposal is not done: never write in the summary that it is."
 )
 
 if TYPE_CHECKING:
@@ -517,6 +524,9 @@ class JobRunner:
         # Memory: the summary keeps notes like the chat does and sees every title.
         tools += memory_tools(app, Writer("run", str(run_id), slug))
         instructions += "\n" + WRITER_NOTE
+        # Proposals: the summary may suggest a change to a check; the owner approves it.
+        tools += proposal_tools(app, "summary_run", str(run_id))
+        instructions += "\n" + PROPOSE_NOTE
         if titles := titles_section(await app.memory.notes(None)):
             instructions += "\n" + titles
         sources.append(prompt)  # the summary may quote the check results it was given

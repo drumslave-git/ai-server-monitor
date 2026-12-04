@@ -1,4 +1,5 @@
-"""The chat's job tools: jobs_list, job_results, job_run. Creating or changing a job is the
+"""The chat's job tools: checks_list, check_read, job_results, job_run (and check_test / propose,
+tested in test_proposals.py). Creating or changing a job is the
 owner's (the Jobs page), or goes through a proposal, not a chat tool."""
 
 from __future__ import annotations
@@ -25,12 +26,20 @@ def test_the_chat_lists_runs_and_reads_results(
     script_shell.queue = [(1, WARN_OUTPUT)]
     with TestClient(make_app(bootstrap)) as client:
         # list
-        models.script = [tool("jobs_list"), "Fourteen checks and two summaries."]
+        models.script = [tool("checks_list"), "Fourteen checks and two summaries."]
         events = ask(client, "what do you check regularly?")
         [listed] = results(events)
         assert listed["ok"] and '"slug":"summary:daily"' in listed["preview"]
         offered = set(models.requests[0]["tools"])
-        assert {"bash", "delegate", "jobs_list", "job_results", "job_run"} <= offered
+        assert {
+            "bash",
+            "delegate",
+            "checks_list",
+            "check_read",
+            "job_results",
+            "job_run",
+        } <= offered
+        assert "jobs_list" not in offered
         # the chat cannot create, change or delete a job
         assert not {"job_save", "job_delete", "summary_member"} & offered
 
@@ -50,6 +59,20 @@ def test_the_chat_lists_runs_and_reads_results(
         assert '"status":"warn"' in storage["preview"]
         assert '"summary:health":"not run yet"' in summaries["preview"]
 
+        # one check in full: script, note, parameters, last runs and the latest output
+        models.script = [tool("check_read", slug="storage:usage", limit=3), "It reads df."]
+        [read] = results(ask(client, "show me the storage check"))
+        assert (
+            read["ok"] and "#!/bin/bash" in read["preview"]
+        )  # the preview is cut; the model gets it all
+        models.script = [
+            tool("check_read", slug="summary:health"),
+            tool("check_read", slug="no"),
+            "?",
+        ]
+        summary, missing = results(ask(client, "read the health summary as a check"))
+        assert not summary["ok"] and not missing["ok"] and "no check" in missing["preview"]
+
         # an unknown job is explained back
         models.script = [tool("job_run", slug="nope"), "Sorry."]
         [bad] = results(ask(client, "run nope"))
@@ -59,7 +82,7 @@ def test_the_chat_lists_runs_and_reads_results(
         assert [(a["tool"], a["slug"]) for a in reversed(audit)] == [("job_run", "storage:usage")]
 
 
-def test_jobs_list_names_kinds_members_and_notify_plainly(bootstrap: Bootstrap) -> None:
+def test_checks_list_names_kinds_members_and_notify_plainly(bootstrap: Bootstrap) -> None:
     with TestClient(make_app(bootstrap)) as client:
         store = client.app.state.ctx.jobs.store  # type: ignore[union-attr]
         check = _job_line(client.portal.call(store.get, "storage:usage"), None)  # type: ignore[union-attr]
@@ -67,3 +90,8 @@ def test_jobs_list_names_kinds_members_and_notify_plainly(bootstrap: Bootstrap) 
         health = _job_line(client.portal.call(store.get, "summary:health"), None)  # type: ignore[union-attr]
         assert health["kind"] == "summary" and "storage:usage" in health["members"]
         assert health["notify"] == "changed"
+        assert "pending_proposals" not in check
+        assert (
+            _job_line(client.portal.call(store.get, "storage:usage"), None, 2)["pending_proposals"]
+            == 2
+        )  # type: ignore[union-attr]

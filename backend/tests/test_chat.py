@@ -239,7 +239,10 @@ def test_bash_answers_the_question_and_everything_is_persisted(
         assert {t["function"]["name"] for t in first["tools"]} == {
             "bash",
             "delegate",
-            "jobs_list",
+            "checks_list",
+            "check_read",
+            "check_test",
+            "propose",
             "job_results",
             "job_run",
             "ask_owner",

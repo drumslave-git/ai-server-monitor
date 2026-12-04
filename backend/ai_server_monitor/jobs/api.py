@@ -8,14 +8,21 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
-from ..agent.safety import Scrubber
-from ..agent.tools import app_shell
 from ..context import AppContext
 from ..mcp_client.api import page
 from ..mcp_client.turn import classify
-from . import script as scripts
+from .authoring import (
+    AuthoringError,
+    declared_params,
+    declared_secrets,
+    fix_run,
+    run_test_script,
+    write_draft,
+)
 from .examples import BY_SLUG, EXAMPLES, Example
 from .schemas import (
+    CheckDraft,
+    CheckDraftRequest,
     CheckTestRequest,
     CheckTestResult,
     ExampleAdd,
@@ -23,10 +30,8 @@ from .schemas import (
     Job,
     JobCreate,
     JobList,
-    JobParam,
     JobRun,
     JobRunList,
-    JobSecret,
     JobUpdate,
     PerfResponse,
     PerfSeries,
@@ -34,7 +39,6 @@ from .schemas import (
     Tile,
     job_out,
 )
-from .script_mcp import tokens
 from .store import JobError, UnknownDomain
 
 router = APIRouter()
@@ -47,36 +51,13 @@ def _ctx(request: Request) -> AppContext:
     return request.app.state.ctx
 
 
-def _params(script: str, values: dict[str, str]) -> list[JobParam]:
-    try:
-        declared = scripts.declarations(script)[0]
-    except ValueError:
-        return []
-    return [
-        JobParam(name=p.name, default=p.default, description=p.description,
-                 value=str(values.get(p.name, p.default)))
-        for p in declared
-    ]  # fmt: skip
-
-
-def _secrets(ctx: AppContext, script: str) -> list[JobSecret]:
-    try:
-        declared = scripts.declarations(script)[1]
-    except ValueError:
-        return []
-    have = ctx.settings.scripts.secret_map()
-    return [
-        JobSecret(name=d.name, description=d.description, configured=bool(have.get(d.name)))
-        for d in declared
-    ]
-
-
 async def _out(
     ctx: AppContext,
     job: dict[str, Any],
     latest: dict[str, dict[str, Any]],
     running: dict[str, int],
     summaries: dict[str, list[str]],
+    pending: dict[str, int],
 ) -> Job:
     slug = job["slug"]
     script = job.get("script") or ""
@@ -84,9 +65,10 @@ async def _out(
     out = job_out(
         {
             **job,
-            "params": _params(script, job["params"]) if job["kind"] == "check" else [],
-            "secrets": _secrets(ctx, script) if job["kind"] == "check" else [],
+            "params": declared_params(script, job["params"]) if job["kind"] == "check" else [],
+            "secrets": declared_secrets(ctx, script) if job["kind"] == "check" else [],
             "summaries": summaries.get(slug, []),
+            "pending_proposals": pending.get(slug, 0),
             "example_update": example is not None
             and example.content_hash != job.get("example_hash"),
         },
@@ -119,6 +101,7 @@ async def _job(ctx: AppContext, slug: str, notice: str | None = None) -> Job:
         await store.latest_runs(),
         await store.running_runs(),
         await _summaries_of(ctx, await store.list()),
+        await ctx.proposals.pending_by_check(),
     )
 
 
@@ -139,7 +122,8 @@ async def list_jobs(request: Request) -> JobList:
     latest = await store.latest_runs()
     running = await store.running_runs()
     summaries = await _summaries_of(ctx, jobs)
-    return JobList(jobs=[await _out(ctx, j, latest, running, summaries) for j in jobs])
+    pending = await ctx.proposals.pending_by_check()
+    return JobList(jobs=[await _out(ctx, j, latest, running, summaries, pending) for j in jobs])
 
 
 @router.post("/api/jobs", status_code=201)
@@ -192,37 +176,36 @@ async def test_check(request: Request, body: CheckTestRequest) -> CheckTestResul
     `secrets` (`configured: false`)."""
     ctx = _ctx(request)
     try:
-        scripts.validate(body.script)
+        return await run_test_script(ctx, body.script, body.params, body.timeout_s)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
-    settings = ctx.settings
-    timeout = body.timeout_s or settings.chat.command_timeout.total_seconds()
-    values = body.params or {}
-    with tokens.grant(ctx.bootstrap.port) as access:
-        ran, result = await scripts.run_check(
-            app_shell(ctx),
-            body.script,
-            values=values,
-            secrets=settings.scripts.secret_map(),
-            since=None,
-            slug=None,
-            timeout_s=timeout,
-            mcp=access,
-            scrub=Scrubber(settings).text,
-        )
-    return CheckTestResult(
-        status=result.status,
-        summary=result.summary,
-        findings=result.findings,
-        perf=result.perf,
-        exit_code=ran.exit_code,
-        output=ran.output,
-        output_bytes=ran.output_bytes,
-        duration_s=round(ran.duration_s, 2),
-        error=result.error,
-        params=_params(body.script, values),
-        secrets=_secrets(ctx, body.script),
-    )
+
+
+@router.post("/api/checks/draft")
+async def draft_check(request: Request, body: CheckDraftRequest) -> CheckDraft:
+    """Write with AI: the worker model drafts a script for `request` (improving `script` when
+    given) and tests it, the main model reviews and improves it. One request, one answer (it
+    may take minutes). Nothing is saved: the owner reads the draft and saves it."""
+    try:
+        return await write_draft(_ctx(request), body.request, body.script, body.name)
+    except AuthoringError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+
+
+@router.post("/api/jobs/{slug}/runs/{run_id}/fix")
+async def fix_check(request: Request, slug: str, run_id: int) -> CheckDraft:
+    """Fix with AI: the main model reads the check's script and what run `run_id` printed, tests
+    a better script and returns it like Write with AI. Nothing is saved."""
+    ctx = _ctx(request)
+    job = await _exists(ctx, slug)
+    if job["kind"] != "check":
+        raise HTTPException(status_code=409, detail=f"{slug!r} is a summary: it has no script")
+    try:
+        return await fix_run(ctx, slug, run_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except AuthoringError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
 
 
 def _series(points: list[dict[str, Any]]) -> list[PerfSeries]:
@@ -369,8 +352,8 @@ def _example_out(ctx: AppContext, example: Example, jobs: list[dict[str, Any]]) 
         cron=example.cron,
         notify=example.notify,
         members=list(example.members),
-        params=_params(example.text, {}) if is_check else [],
-        secrets=_secrets(ctx, example.text) if is_check else [],
+        params=declared_params(example.text, {}) if is_check else [],
+        secrets=declared_secrets(ctx, example.text) if is_check else [],
         hash=example.content_hash,
         copies=[j["slug"] for j in jobs if j.get("example") == example.slug],
     )

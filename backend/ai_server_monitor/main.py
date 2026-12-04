@@ -39,6 +39,7 @@ from .context import AppContext
 from .emergency import EmergencyStopped
 from .hardware import hardware as read_hardware
 from .jobs.api import router as jobs_router
+from .jobs.proposals_api import router as proposals_router
 from .jobs.script_mcp import router as script_mcp_router
 from .jobs.status import job_status
 from .llm.check import check_model
@@ -180,6 +181,7 @@ def create_app(
     app.include_router(mcp_router)
     app.include_router(mcp_oauth_router)
     app.include_router(memory_router)
+    app.include_router(proposals_router)
     app.include_router(script_mcp_router)
 
     @app.get("/healthz", include_in_schema=False)
@@ -263,6 +265,7 @@ def create_app(
             main_model=ctx.models.name("main"),
             worker_model=ctx.models.name("worker"),
             pending_approvals=await ctx.pending_approvals_count(),
+            pending_proposals=await ctx.pending_proposals_count(),
             automation=await ctx.automation_status(),
             **await job_status(ctx),
             change_shell=api_models.ChangeShellStatus(

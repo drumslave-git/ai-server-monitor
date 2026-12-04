@@ -32,6 +32,7 @@ from .emergency import EmergencyStopped
 from .events import EventBus
 from .hostenv import HostEnv, resolve_timezone
 from .jobs import JobRunner
+from .jobs.proposals import Proposals
 from .jobs.seed import seed_gallery
 from .mcp_client import McpServers
 from .mcp_client.domains import DomainStore
@@ -116,6 +117,8 @@ class AppContext:
         self.chat = ChatEngine(self)
         self.action_notifiers.append(self.chat.on_action)
         self.jobs = JobRunner(self)
+        self.proposals = Proposals(self)
+        """What the LLM suggests and the owner approves (checks, schedules)."""
         self.domains = DomainStore(self.db, oauth=self.oauth)
         """MCP tools as last listed and their domains (survives settings changes)."""
         self._listing: set[asyncio.Task[Any]] = set()
@@ -278,6 +281,9 @@ class AppContext:
     def job_next_run(self, slug: str) -> float | None:
         """When the scheduler runs `slug` next (None: disabled or paused)."""
         return self.schedule.next_run(slug)
+
+    async def pending_proposals_count(self) -> int:
+        return await self.proposals.pending_count()
 
     async def pending_approvals_count(self) -> int:
         row = await self.db.fetchone("SELECT COUNT(*) AS n FROM actions WHERE status = 'pending'")

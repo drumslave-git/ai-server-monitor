@@ -68,6 +68,8 @@ class StatusResponse(BaseModel):
     """The worker model's name (the main model's when no own worker model is set)."""
     pending_approvals: int
     """Actions waiting for a human decision (GET /api/approvals lists them)."""
+    pending_proposals: int
+    """Proposals of the LLM waiting for the owner (GET /api/proposals?status=pending)."""
     automation: dict[str, Any]
     """The global pause switch (GET /api/automation)."""
     overall: OverallStatus | None = None

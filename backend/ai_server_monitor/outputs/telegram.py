@@ -64,6 +64,7 @@ from ..chat.engine import WAITING_FOR_CARD, CardClosed
 from ..config import TelegramSettings
 from ..emergency import REFUSED, TELEGRAM_LINE, EmergencyStopped
 from ..jobs.prompts import schedule_text
+from ..jobs.proposals import ProposalError, ProposalNotFound
 from ..jobs.status import headline, job_status
 
 if TYPE_CHECKING:
@@ -481,6 +482,7 @@ class TelegramBot:
         application.add_handler(CallbackQueryHandler(self._on_explain, pattern=r"^x:"))
         application.add_handler(CallbackQueryHandler(self._on_summary_button, pattern=r"^s:"))
         application.add_handler(CallbackQueryHandler(self._on_card_button, pattern=r"^c[ows]:"))
+        application.add_handler(CallbackQueryHandler(self._on_proposal_button, pattern=r"^p[ar]:"))
         application.add_handler(CallbackQueryHandler(self._on_callback))
         application.add_error_handler(self._on_error)
         return application
@@ -522,6 +524,7 @@ class TelegramBot:
             self._events = asyncio.create_task(self._event_loop(), name="telegram-events")
             self._spawn(self._catch_up())
             self._spawn(self._catch_up_cards())
+            self._spawn(self._catch_up_proposals())
             with contextlib.suppress(TelegramError):
                 await self.bot.set_my_commands(COMMANDS)
         except asyncio.CancelledError:
@@ -1028,6 +1031,8 @@ class TelegramBot:
             "job.finished",
             "chat.message",
             "chat.card",
+            "proposal.created",
+            "proposal.decided",
         )
         async for event in sub:
             self._spawn(self.on_event(event.type, event.data))
@@ -1049,6 +1054,10 @@ class TelegramBot:
             await self._announce_card(data)
         elif kind == "chat.card.answered":
             await self._reflect_card(data)
+        elif kind == "proposal.created":
+            await self._announce_proposal(int(data["id"]))
+        elif kind == "proposal.decided":
+            await self._reflect_proposal(int(data["id"]))
 
     async def _on_chat_message(self, data: dict[str, Any]) -> None:
         """A chat that waited for an approval continued by itself: the answer goes to the
@@ -1756,3 +1765,142 @@ class TelegramBot:
                     await self._announce_card(card)
         except Exception:
             log.exception("telegram: could not catch up on cards")
+
+    # ------------------------------------------------------------------ proposals
+    # A change the model proposes (`propose`): one message per allowed chat with Approve /
+    # Reject buttons. The (chat, message) pairs are kept in kv (`telegram.proposal.<id>`) so
+    # the messages are edited with the outcome whoever decides, also after a restart.
+
+    @staticmethod
+    def _proposal_key(proposal_id: int) -> str:
+        return f"telegram.proposal.{proposal_id}"
+
+    def _proposal_keyboard(self, proposal_id: int) -> InlineKeyboardMarkup:
+        def button(label: str, prefix: str) -> InlineKeyboardButton:
+            sig = self._sign_text(prefix, str(proposal_id))
+            return InlineKeyboardButton(label, callback_data=f"{prefix}:{proposal_id}:{sig}")
+
+        return InlineKeyboardMarkup(
+            [[button("\u2705 Approve", "pa"), button("\u274c Reject", "pr")]]
+        )
+
+    @staticmethod
+    def _proposal_text(view: Any) -> str:
+        """The message: what is proposed, why, and (decided) the outcome."""
+        payload = view.payload
+        what = {
+            "improve_script": "a new script",
+            "new_check": "a new check",
+            "schedule": "another schedule",
+            "disable": "to switch it off",
+        }[view.kind]
+        name = view.job_name or view.job_slug
+        title = f"**Proposal: {md_escape(what)}** for {md_escape(name)}"
+        lines = [f"{title} ({md_code(view.job_slug)})"]
+        lines.append(md_escape(view.reason))
+        if view.kind == "schedule":
+            every = payload.get("cron") or (
+                f"every {payload['interval_s']} s" if payload.get("interval_s") else "by hand only"
+            )
+            lines.append(f"Schedule: {md_escape(str(every))}")
+        elif view.kind in ("improve_script", "new_check"):
+            lines.append(f"Script: {len(str(payload.get('script', '')).splitlines())} lines")
+            if view.test is not None:
+                lines.append(
+                    f"Test run: {md_escape(view.test.status)}, {md_escape(view.test.summary)}"
+                )
+        if view.status != "pending":
+            outcome = {
+                "approved": "Approved",
+                "rejected": "Rejected",
+                "failed": f"Approved, but it did not apply: {view.error or 'failed'}",
+            }[view.status]
+            by = f" (from {view.decided_by})" if view.decided_by else ""
+            lines.append(f"**{md_escape(outcome + by)}**")
+        return "\n\n".join(lines)
+
+    async def _announce_proposal(self, proposal_id: int) -> None:
+        try:
+            view = await self.app.proposals.view(await self.app.proposals.get(proposal_id))
+            if view.status != "pending":
+                return
+            sent: list[list[int]] = []
+            for chat_id in sorted(self.allowed):
+                try:
+                    message = await self.send(
+                        chat_id,
+                        self._proposal_text(view),
+                        reply_markup=self._proposal_keyboard(proposal_id),
+                    )
+                except TelegramError as exc:
+                    log.warning("telegram: could not send proposal to chat %s: %s", chat_id, exc)
+                    continue
+                sent.append([chat_id, message[-1].message_id])
+            if sent:
+                await self.app.db.kv_set(self._proposal_key(proposal_id), sent)
+        except Exception:
+            log.exception("telegram: could not announce proposal %s", proposal_id)
+
+    async def _reflect_proposal(
+        self, proposal_id: int, only: tuple[int, int | None] | None = None
+    ) -> None:
+        """Edit the messages of a proposal with its outcome (buttons gone) and forget them."""
+        key = self._proposal_key(proposal_id)
+        known = [(int(c), int(m)) for c, m in await self.app.db.kv_get(key, [])]
+        try:
+            view = await self.app.proposals.view(await self.app.proposals.get(proposal_id))
+        except Exception:
+            return
+        if view.status == "pending":
+            return
+        text = self._proposal_text(view)
+        for chat_id, message_id in known:
+            await self._edit(chat_id, message_id, text)
+        if only and only[1] and (only[0], only[1]) not in known:
+            await self._edit(only[0], only[1], text)
+        if known:
+            await self.app.db.execute("DELETE FROM kv WHERE key = ?", (key,))
+
+    async def _on_proposal_button(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        query = update.callback_query
+        if query is None or update.effective_chat is None:
+            return
+        parts = (query.data or "").split(":")
+        if (
+            len(parts) != 3
+            or parts[0] not in ("pa", "pr")
+            or not parts[1].isdigit()
+            or not hmac.compare_digest(parts[2], self._sign_text(parts[0], parts[1]))
+        ):
+            log.warning("telegram: rejected a proposal button with a bad signature")
+            await self._answer(query, "Invalid button.")
+            return
+        proposal_id = int(parts[1])
+        message = query.message
+        message_id = message.message_id if message is not None else None
+        try:
+            decided = await self.app.proposals.decide(proposal_id, parts[0] == "pa", "telegram")
+        except ProposalNotFound:
+            await self._answer(query, "This proposal no longer exists.")
+            return
+        except ProposalError as exc:
+            await self._answer(query, str(exc)[:190])
+            await self._reflect_proposal(proposal_id, only=(update.effective_chat.id, message_id))
+            return
+        note = {"approved": "Approved.", "rejected": "Rejected."}.get(
+            decided["status"], f"It did not apply: {decided['error']}"
+        )
+        await self._answer(query, note[:190])
+        await self._reflect_proposal(proposal_id, only=(update.effective_chat.id, message_id))
+
+    async def _catch_up_proposals(self) -> None:
+        """After a start: edit the messages of proposals decided while the bot was down."""
+        try:
+            for row in await self.app.db.fetchall(
+                "SELECT key FROM kv WHERE key LIKE 'telegram.proposal.%'"
+            ):
+                tail = str(row["key"]).rsplit(".", 1)[-1]
+                if tail.isdigit():
+                    await self._reflect_proposal(int(tail))
+        except Exception:
+            log.exception("telegram: could not catch up on proposals")

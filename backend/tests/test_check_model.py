@@ -23,9 +23,12 @@ from .test_chat import FakeLLM, call, make_app, say
 CHAT_TOOLS = [
     "bash",
     "delegate",
-    "jobs_list",
+    "checks_list",
+    "check_read",
     "job_results",
     "job_run",
+    "check_test",
+    "propose",
 ]
 
 

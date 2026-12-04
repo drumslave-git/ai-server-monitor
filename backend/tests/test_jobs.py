@@ -473,8 +473,11 @@ def test_the_summary_reads_its_checks_runs_of_the_period(
             "memory_read",
             "memory_write",
             "memory_delete",
+            "check_test",
+            "propose",
         ]
         assert SUMMARY_PROMPT in request["instructions"]
+        assert "call `propose`" in request["instructions"]
         text = request["text"]
         load, disk = text.index("(resources:load)"), text.index("(storage:usage)")
         assert load < disk
@@ -507,6 +510,33 @@ def test_the_summary_reads_its_checks_runs_of_the_period(
         assert again["period_start"] == summary["started"]
         assert "Load is high." in models.requests[-1]["text"]
         assert "no runs in this period" in models.requests[-1]["text"]
+
+
+def test_a_summary_run_files_proposals_under_its_run_and_changes_nothing(
+    bootstrap: Bootstrap, models: ScriptedModels, script_shell: ScriptShell
+) -> None:
+    script = "#!/bin/sh\necho 'OK - quiet | load=0.1;2;4'\n"
+    script_shell.default = (0, "OK - quiet | load=0.1;2;4\n")
+    with TestClient(make_app(bootstrap)) as client:
+        make_summary(client, "overview", ["resources:load"])
+        run(client, "resources:load")
+        before = client.get("/api/jobs/resources:load").json()
+        better = {"kind": "improve_script", "slug": "resources:load", "reason": "r"}
+        models.script = [
+            tool("check_test", script=script),
+            tool("propose", **better, script=script),
+            tool("propose", kind="disable", slug="resources:load", reason="never warns"),
+            finish("ok", "Quiet."),
+        ]
+        summary = run(client, "overview")
+        assert summary["status"] == "ok"
+        filed = client.get("/api/proposals").json()["proposals"]
+        assert sorted(p["kind"] for p in filed) == ["disable", "improve_script"]
+        assert {(p["source_kind"], p["source_id"]) for p in filed} == {
+            ("summary_run", str(summary["id"]))
+        }
+        after = client.get("/api/jobs/resources:load").json()
+        assert (after["script"], after["enabled"]) == (before["script"], True)  # not applied
 
 
 def test_a_summarys_first_period_is_one_schedule_interval(
