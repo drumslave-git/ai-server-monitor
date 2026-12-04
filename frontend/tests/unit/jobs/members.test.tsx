@@ -27,7 +27,7 @@ let getSpy: GetSpy; // calls through: only to see when the tools request has bee
 beforeEach(() => {
   dialogs = installDialogBehaviour();
   getSpy = watchGets();
-  serve(jobsList().items);
+  serve(jobsList().jobs);
   server.use(http.get("/api/mcp/tools", () => HttpResponse.json(mcpTools())));
 });
 afterEach(() => {
@@ -39,7 +39,7 @@ afterEach(() => {
 /** `GET /api/jobs` answers these jobs, and `GET /api/jobs/<slug>` the same ones by slug. */
 function serve(items: JobItem[]) {
   server.use(
-    http.get("/api/jobs", () => HttpResponse.json({ items, retired: [] })),
+    http.get("/api/jobs", () => HttpResponse.json({ jobs: items })),
     http.get("/api/jobs/:slug", ({ params }) => {
       const job = items.find((j) => j.slug === decodeURIComponent(String(params.slug)));
       return job ? HttpResponse.json(job) : HttpResponse.json({ detail: "Job not found" }, { status: 404 });
@@ -54,11 +54,11 @@ async function openForm(params: string[], title: string) {
     </AutomationProvider>,
   );
   await screen.findByRole("heading", { level: 1, name: title });
-  await toolsAnswered(getSpy);
+  if (/summary|Example daily/i.test(title)) await toolsAnswered(getSpy); // only a summary has the domains field
 }
 
-/** Records what Save sends (PUT of an edit, POST of a new summary) and answers with the summary. */
-function captureSave(method: "put" | "post", path: string) {
+/** Records what Save sends (PATCH of an edit, POST of a new summary) and answers with the summary. */
+function captureSave(method: "patch" | "post", path: string) {
   const bodies: Record<string, unknown>[] = [];
   server.use(
     http[method](path, async ({ request }) => {
@@ -103,7 +103,7 @@ describe("the list of jobs in a summary", () => {
   });
 
   it("moves a job down and up, and sends the new order", async () => {
-    const bodies = captureSave("put", "/api/jobs/:slug");
+    const bodies = captureSave("patch", "/api/jobs/:slug");
     await openForm(["daily", "edit"], "Edit Example daily");
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "move Disk usage down" }));
@@ -117,17 +117,17 @@ describe("the list of jobs in a summary", () => {
     expect(bodies[0]).toMatchObject({ members: ["test:services", "test:disk"] });
   });
 
-  it("the edit of a summary sends its schedule, notify and model but no summaries", async () => {
-    const bodies = captureSave("put", "/api/jobs/:slug");
+  it("the edit of a summary sends its schedule and notify but no summaries", async () => {
+    const bodies = captureSave("patch", "/api/jobs/:slug");
     await openForm(["daily", "edit"], "Edit Example daily");
     await userEvent.setup().click(screen.getByRole("button", { name: "save" }));
     await waitFor(() => expect(bodies).toHaveLength(1));
-    expect(bodies[0]).toMatchObject({ members: ["test:disk", "test:services"], model: "main", interval_s: null, cron: "0 6 * * *", notify: "changed" });
+    expect(bodies[0]).toMatchObject({ members: ["test:disk", "test:services"], interval_s: null, cron: "0 6 * * *", notify: "changed" });
     expect(bodies[0]).not.toHaveProperty("summaries");
   });
 
   it("removes a job from the list and counts the rest", async () => {
-    const bodies = captureSave("put", "/api/jobs/:slug");
+    const bodies = captureSave("patch", "/api/jobs/:slug");
     await openForm(["daily", "edit"], "Edit Example daily");
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "remove Services" }));
@@ -149,15 +149,15 @@ describe("the list of jobs in a summary", () => {
   });
 
   it("a member that is not among the jobs is shown by its slug", async () => {
-    serve(jobsList().items.map((j) => (j.slug === "daily" ? { ...j, members: ["test:disk", "ghost"] } : j)));
+    serve(jobsList().jobs.map((j) => (j.slug === "daily" ? { ...j, members: ["test:disk", "ghost"] } : j)));
     await openForm(["daily", "edit"], "Edit Example daily");
     expect(rowNames()).toEqual(["Disk usage", "ghost"]);
     expect(screen.getByRole("button", { name: "remove ghost" })).toBeInTheDocument();
   });
 
   it("names the other summaries a job is in", async () => {
-    const items = jobsList().items.map((j) => (j.slug === "test:disk" ? { ...j, summaries: ["daily", "weekly"] } : j));
-    serve([...items, makeJob({ slug: "weekly", name: "Weekly review", kind: "summary", model: "main", interval_s: null, members: ["test:disk"] })]);
+    const items = jobsList().jobs.map((j) => (j.slug === "test:disk" ? { ...j, summaries: ["daily", "weekly"] } : j));
+    serve([...items, makeJob({ slug: "weekly", name: "Weekly review", kind: "summary", interval_s: null, members: ["test:disk"] })]);
     await openForm(["daily", "edit"], "Edit Example daily");
     const first = within(list(DAILY_LIST)).getAllByRole("listitem")[0];
     expect(first).toHaveTextContent("test:disk · also in Weekly review");
@@ -178,9 +178,8 @@ describe("adding a job to a summary", () => {
       expect.stringContaining("Builtin check"),
       expect.stringContaining("Edited builtin"),
     ]);
-    expect(group("test").getByRole("button", { name: /Solo check/ })).toHaveTextContent("test:solo · every 2 hours (removed when it joins)");
+    expect(group("test").getByRole("button", { name: /Solo check/ })).toHaveTextContent("test:solo · every 2 hours");
     expect(group("no prefix").getByRole("button", { name: /Loose check/ })).toHaveTextContent("loose · no schedule (manual)");
-    expect(group("no prefix").getByRole("button", { name: /Loose check/ })).not.toHaveTextContent("removed when it joins");
     expect(within(dialog).queryByRole("button", { name: /Disk usage/ })).not.toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: /Services/ })).not.toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: /Example daily/ })).not.toBeInTheDocument();
@@ -201,7 +200,7 @@ describe("adding a job to a summary", () => {
   });
 
   it("a picked job is added at the end, closes the picker and is sent on save", async () => {
-    const bodies = captureSave("put", "/api/jobs/:slug");
+    const bodies = captureSave("patch", "/api/jobs/:slug");
     await openForm(["daily", "edit"], "Edit Example daily");
     const user = userEvent.setup();
     await addJob(user, "Loose check");
@@ -232,7 +231,7 @@ describe("adding a job to a summary", () => {
   });
 
   it("says when every job is in the summary already", async () => {
-    const items = jobsList().items.filter((j) => j.slug === "daily" || j.slug.startsWith("test:d") || j.slug === "test:services");
+    const items = jobsList().jobs.filter((j) => j.slug === "daily" || j.slug.startsWith("test:d") || j.slug === "test:services");
     serve(items);
     await openForm(["daily", "edit"], "Edit Example daily");
     await userEvent.setup().click(screen.getByRole("button", { name: "add job" }));
@@ -249,48 +248,14 @@ describe("adding a job to a summary", () => {
   });
 
   it("shows where a job that is in another summary runs, without a schedule note", async () => {
-    const items = jobsList().items.map((j) => (j.slug === "test:solo" ? { ...j, interval_s: null, summaries: ["weekly"] } : j));
-    serve([...items, makeJob({ slug: "weekly", name: "Weekly review", kind: "summary", model: "main", interval_s: null, members: ["test:solo"] })]);
+    const items = jobsList().jobs.map((j) => (j.slug === "test:solo" ? { ...j, interval_s: null, summaries: ["weekly"] } : j));
+    serve([...items, makeJob({ slug: "weekly", name: "Weekly review", kind: "summary", interval_s: null, members: ["test:solo"] })]);
     await openForm(["daily", "edit"], "Edit Example daily");
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "add job" }));
     expect(within(screen.getByRole("dialog")).getByRole("button", { name: /Solo check/ })).toHaveTextContent("test:solo · in Weekly review");
-    expect(within(screen.getByRole("dialog")).getByRole("button", { name: /Solo check/ })).not.toHaveTextContent("removed when it joins");
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Solo check/ }));
     expect(within(list(DAILY_LIST)).getAllByRole("listitem")[2]).toHaveTextContent("test:solo · also in Weekly review · added, not saved yet");
-  });
-});
-
-describe("a job that gives up its own schedule by joining", () => {
-  it("is announced with its schedule, in the singular", async () => {
-    await openForm(["daily", "edit"], "Edit Example daily");
-    const user = userEvent.setup();
-    await addJob(user, "Solo check");
-    expect(screen.getByText("Its own schedule will be removed")).toBeInTheDocument();
-    expect(screen.getByText("Saving adds Solo check (every 2 hours) to Example daily. It then runs here, and its own schedule is removed.")).toBeInTheDocument();
-    expect(within(list(DAILY_LIST)).getAllByRole("listitem")[2]).toHaveTextContent("test:solo · its schedule (every 2 hours) is removed on save");
-  });
-
-  it("is announced for every such job, in the plural", async () => {
-    await openForm(["daily", "edit"], "Edit Example daily");
-    const user = userEvent.setup();
-    await addJob(user, "Solo check", "Fresh check");
-    expect(screen.getByText("Their own schedules will be removed")).toBeInTheDocument();
-    expect(screen.getByText("Saving adds Solo check (every 2 hours), Fresh check (every 15 minutes) to Example daily. They then run here, and their own schedule is removed.")).toBeInTheDocument();
-  });
-
-  it("is withdrawn when the job is taken out again", async () => {
-    await openForm(["daily", "edit"], "Edit Example daily");
-    const user = userEvent.setup();
-    await addJob(user, "Solo check");
-    await user.click(screen.getByRole("button", { name: "remove Solo check" }));
-    expect(screen.queryByText("Its own schedule will be removed")).not.toBeInTheDocument();
-  });
-
-  it("does not concern the jobs that are members already", async () => {
-    await openForm(["daily", "edit"], "Edit Example daily");
-    await userEvent.setup().click(screen.getByRole("button", { name: "move Disk usage down" }));
-    expect(screen.queryByText("Its own schedule will be removed")).not.toBeInTheDocument();
   });
 });
 
@@ -309,11 +274,9 @@ describe("a new summary", () => {
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "close" }));
     await addJob(user, "Solo check");
     expect(screen.getByRole("list", { name: "Jobs of this summary, in the order they run" })).toBeInTheDocument();
-    expect(screen.getByText(/^Saving adds Solo check \(every 2 hours\) to this summary\./)).toBeInTheDocument();
 
     await user.type(screen.getByRole("textbox", { name: /^name/ }), "Weekly");
     expect(screen.getByRole("list", { name: "Jobs of Weekly, in the order they run" })).toBeInTheDocument();
-    expect(screen.getByText(/^Saving adds Solo check \(every 2 hours\) to Weekly\./)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "add job" }));
     expect(screen.getByRole("dialog", { name: "Add a job to Weekly" })).toBeInTheDocument();
   });

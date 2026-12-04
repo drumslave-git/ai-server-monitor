@@ -1,6 +1,6 @@
 // The Jobs page's forms (`#/jobs/new`, `#/jobs/new/summary`, `#/jobs/<slug>/edit`): defaults, the slug that follows the
-// name, the schedule (interval / cron / none, with its words and preview), what Save sends, errors, the notes of builtin
-// jobs, reset and delete with their confirmations, and the notice a save leaves on the detail.
+// name, the schedule (interval / cron / none, with its words and preview), what Save sends, errors, delete with its
+// confirmation, and the notice a save leaves on the detail.
 // The members of a summary are in members.test.tsx, the domains field in domains.test.tsx.
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -43,13 +43,13 @@ const tree = (...params: string[]) => (
 async function openForm(params: string[], title: string) {
   const view = render(tree(...params));
   await screen.findByRole("heading", { level: 1, name: title });
-  await toolsAnswered(getSpy);
+  if (/summary/i.test(title)) await toolsAnswered(getSpy); // only a summary has the domains field
   return view;
 }
 
 type Seen = { url: URL; body: unknown };
 /** Answers a write to `path` and records what the page sent. */
-function capture(method: "post" | "put" | "delete", path: string, answer: (body: Record<string, unknown>) => Response | Promise<Response>) {
+function capture(method: "post" | "patch" | "delete", path: string, answer: (body: Record<string, unknown>) => Response | Promise<Response>) {
   const seen: Seen[] = [];
   server.use(
     http[method](path, async ({ request }) => {
@@ -62,7 +62,7 @@ function capture(method: "post" | "put" | "delete", path: string, answer: (body:
   return seen;
 }
 
-const jobOf = (slug: string): JobItem => jobsList().items.find((j) => j.slug === slug)!;
+const jobOf = (slug: string): JobItem => jobsList().jobs.find((j) => j.slug === slug)!;
 const savedAs = (slug: string) => () => HttpResponse.json(jobOf(slug));
 const created = (body: Record<string, unknown>) => HttpResponse.json(makeJob({ slug: String(body.slug), name: String(body.name) }), { status: 201 });
 
@@ -78,7 +78,7 @@ const optionTexts = (select: HTMLElement) => within(select).getAllByRole("option
 
 async function fillNew(user: ReturnType<typeof userEvent.setup>, name = "Disk check", prompt = "Check the free disk space.") {
   await user.type(field(/^name/), name);
-  await user.type(field(/^prompt/), prompt);
+  await user.type(field(/^(prompt|script)/), prompt);
 }
 
 describe("loading and errors", () => {
@@ -116,49 +116,28 @@ describe("loading and errors", () => {
 });
 
 describe("a new job", () => {
-  it("starts with the defaults of a topic job", async () => {
+  it("starts with the defaults of a check", async () => {
     await openForm(["new"], "New job");
     expect(screen.getByRole("link", { name: "← jobs" })).toHaveAttribute("href", "#/jobs");
     expect(field(/^name/)).toHaveValue("");
     expect(field(/^slug/)).toHaveValue("");
-    expect(field(/^prompt/)).toHaveValue("");
+    expect(field(/^(prompt|script)/)).toHaveValue("");
     expect(radio("interval")).toBeChecked();
     expect(intervalInput()).toHaveValue(1);
     expect(unitSelect()).toHaveDisplayValue("hour");
     expect(screen.getByRole("combobox", { name: /^notify/ })).toHaveDisplayValue("on warning, critical or error");
-    expect(screen.getByRole("combobox", { name: /^model/ })).toHaveDisplayValue("Worker");
     expect(screen.getByRole("switch", { name: "Enabled" })).toBeChecked();
     // no time or step limit of its own (the no-progress rule and Settings → Jobs govern a run)
     expect(screen.queryByRole("spinbutton", { name: /limit/ })).not.toBeInTheDocument();
-    expect(screen.getByText("This job uses only the shell.")).toBeInTheDocument();
     expect(submitButton("create job")).toBeEnabled();
     expect(screen.getByRole("link", { name: "cancel" })).toHaveAttribute("href", "#/jobs");
     expect(screen.queryByRole("button", { name: "delete" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "reset to default" })).not.toBeInTheDocument();
     expect(screen.queryByText(/^Made by/)).not.toBeInTheDocument();
   });
 
-  it("offers every summary to put the job into, with its schedule", async () => {
-    await openForm(["new"], "New job");
-    const group = screen.getByRole("group", { name: /^summaries/ });
-    const boxes = within(group).getAllByRole("checkbox");
-    expect(boxes).toHaveLength(1);
-    expect(within(group).getByRole("checkbox", { name: /Example daily/ })).not.toBeChecked();
-    expect(group).toHaveTextContent("Example daily · at 06:00");
-  });
-
-  it("says so when there is no summary yet", async () => {
-    server.use(http.get("/api/jobs", () => HttpResponse.json({ items: jobsList().items.filter((j) => j.kind !== "summary"), retired: [] })));
-    await openForm(["new"], "New job");
-    expect(screen.getByText("There is no summary yet.")).toBeInTheDocument();
-    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
-  });
-
-  it("a new summary starts with the main model, notify on change, and no summaries to join", async () => {
+  it("a new summary starts with notify on change", async () => {
     await openForm(["new", "summary"], "New summary");
-    expect(screen.getByRole("combobox", { name: /^model/ })).toHaveDisplayValue("Main");
     expect(screen.getByRole("combobox", { name: /^notify/ })).toHaveDisplayValue("when the result changes");
-    expect(screen.queryByRole("group", { name: /^summaries/ })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "Jobs in this summary" })).toBeInTheDocument();
     expect(submitButton("create summary")).toBeInTheDocument();
     expect(screen.getByText(/How to sum up the results of its jobs/)).toBeInTheDocument();
@@ -291,16 +270,13 @@ describe("saving a new job", () => {
     expect(seen[0].url.pathname).toBe("/api/jobs");
     expect(seen[0].body).toEqual({
       name: "Disk check",
-      prompt: "Check the free disk space.",
-      model: "worker",
+      script: "Check the free disk space.",
       enabled: true,
-      domains: [],
       interval_s: 3600,
       cron: null,
       notify: "warn_crit",
-      summaries: [],
       slug: "disk-check",
-      kind: "topic",
+      kind: "check",
     });
   });
 
@@ -312,7 +288,7 @@ describe("saving a new job", () => {
     await waitFor(() => expect(location.hash).toBe("#/jobs/plain-job"));
   });
 
-  it("sends the name trimmed and the chosen options: minutes, notify, model, enabled", async () => {
+  it("sends the name trimmed and the chosen options: minutes, notify, enabled", async () => {
     const seen = capture("post", "/api/jobs", created);
     await openForm(["new"], "New job");
     const user = userEvent.setup();
@@ -321,13 +297,11 @@ describe("saving a new job", () => {
     await user.clear(intervalInput());
     await user.type(intervalInput(), "15");
     await user.selectOptions(screen.getByRole("combobox", { name: /^notify/ }), "never");
-    await user.selectOptions(screen.getByRole("combobox", { name: /^model/ }), "main");
     await user.click(screen.getByRole("switch", { name: "Enabled" }));
     await user.click(submitButton("create job"));
     await waitFor(() => expect(seen).toHaveLength(1));
     expect(seen[0].body).toMatchObject({
       name: "Net check",
-      model: "main",
       enabled: false,
       interval_s: 900,
       cron: null,
@@ -360,30 +334,6 @@ describe("saving a new job", () => {
     expect(seen[0].body).toMatchObject({ cron: null, interval_s: null });
   });
 
-  it("a job put into a summary is sent without a schedule of its own and shows where it runs", async () => {
-    const seen = capture("post", "/api/jobs", created);
-    await openForm(["new"], "New job");
-    const user = userEvent.setup();
-    await fillNew(user);
-    await user.click(screen.getByRole("checkbox", { name: /Example daily/ }));
-    expect(screen.getByText("runs in Example daily")).toBeInTheDocument();
-    expect(screen.getByText("nothing itself: its summary reports")).toBeInTheDocument();
-    expect(screen.queryByRole("radiogroup", { name: "Schedule type" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: /^notify/ })).not.toBeInTheDocument();
-    await user.click(submitButton("create job"));
-    await waitFor(() => expect(seen).toHaveLength(1));
-    expect(seen[0].body).toMatchObject({ summaries: ["daily"], slug: "disk-check" });
-    expect(seen[0].body).not.toHaveProperty("interval_s");
-    expect(seen[0].body).not.toHaveProperty("cron");
-    expect(seen[0].body).not.toHaveProperty("notify");
-  });
-
-  it("a new job has no warning about losing a schedule: it has none yet", async () => {
-    await openForm(["new"], "New job");
-    await userEvent.setup().click(screen.getByRole("checkbox", { name: /Example daily/ }));
-    expect(screen.queryByText("Its own schedule will be removed")).not.toBeInTheDocument();
-  });
-
   it("a new summary is sent with its (empty) list of jobs, its kind and no summaries", async () => {
     const seen = capture("post", "/api/jobs", created);
     await openForm(["new", "summary"], "New summary");
@@ -391,7 +341,7 @@ describe("saving a new job", () => {
     await fillNew(user, "Weekly", "Sum up the week for me.");
     await user.click(submitButton("create summary"));
     await waitFor(() => expect(seen).toHaveLength(1));
-    expect(seen[0].body).toMatchObject({ kind: "summary", slug: "weekly", members: [], model: "main", notify: "changed", interval_s: 3600 });
+    expect(seen[0].body).toMatchObject({ kind: "summary", slug: "weekly", members: [], notify: "changed", interval_s: 3600 });
     expect(seen[0].body).not.toHaveProperty("summaries");
     await waitFor(() => expect(location.hash).toBe("#/jobs/weekly"));
   });
@@ -400,7 +350,7 @@ describe("saving a new job", () => {
     const seen = capture("post", "/api/jobs", created);
     await openForm(["new"], "New job");
     const user = userEvent.setup();
-    await user.type(field(/^prompt/), "Check the free disk space.");
+    await user.type(field(/^(prompt|script)/), "Check the free disk space.");
     await user.click(submitButton("create job"));
     await new Promise((r) => setTimeout(r, 50));
     expect(seen).toHaveLength(0);
@@ -459,24 +409,16 @@ describe("editing a job", () => {
     expect(screen.getByRole("link", { name: "← Disk usage" })).toHaveAttribute("href", "#/jobs/test:disk");
     expect(screen.getByRole("link", { name: "cancel" })).toHaveAttribute("href", "#/jobs/test:disk");
     expect(field(/^name/)).toHaveValue("Disk usage");
-    expect(field(/^prompt/)).toHaveValue("Check the thing.");
+    expect(field(/^(prompt|script)/)).toHaveValue("Check the thing.");
     expect(screen.getByRole("group", { name: /^slug/ })).toHaveTextContent("test:disk");
     expect(screen.queryByRole("textbox", { name: /^slug/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("checkbox", { name: /Example daily/ })).toBeChecked();
     expect(screen.getByRole("switch", { name: "Enabled" })).toBeChecked();
     expect(submitButton("save")).toBeInTheDocument();
     expect(screen.getByText(/^Made by a user/)).toBeInTheDocument();
   });
 
-  it("a job in a summary shows where it runs instead of a schedule and notify", async () => {
-    await openForm(["test:disk", "edit"], "Edit Disk usage");
-    expect(screen.getByRole("group", { name: /^schedule/ })).toHaveTextContent("runs in Example daily");
-    expect(screen.getByRole("group", { name: /^schedule/ })).toHaveTextContent("Take it out of every summary to give it a schedule of its own.");
-    expect(screen.getByRole("group", { name: /^notify/ })).toHaveTextContent("nothing itself: its summary reports");
-  });
-
-  it("sends the stored job back as it is, without schedule and notify, to its own address", async () => {
-    const seen = capture("put", "/api/jobs/:slug", savedAs("test:disk"));
+  it("sends the stored job back as it is, to its own address", async () => {
+    const seen = capture("patch", "/api/jobs/:slug", savedAs("test:disk"));
     await openForm(["test:disk", "edit"], "Edit Disk usage");
     await userEvent.setup().click(submitButton("save"));
     await waitFor(() => expect(location.hash).toBe("#/jobs/test:disk"));
@@ -484,44 +426,30 @@ describe("editing a job", () => {
     expect(seen[0].url.pathname).toBe("/api/jobs/test%3Adisk");
     expect(seen[0].body).toEqual({
       name: "Disk usage",
-      prompt: "Check the thing.",
-      model: "worker",
+      script: "Check the thing.",
       enabled: true,
-      domains: [],
-      summaries: ["daily"],
+      interval_s: 1800,
+      cron: null,
+      notify: "changed",
     });
   });
 
-  it("taking the job out of its summaries brings its schedule back, as it was stored", async () => {
-    const seen = capture("put", "/api/jobs/:slug", savedAs("test:disk"));
-    await openForm(["test:disk", "edit"], "Edit Disk usage");
-    const user = userEvent.setup();
-    await user.click(screen.getByRole("checkbox", { name: /Example daily/ }));
-    expect(radio("interval")).toBeChecked();
-    expect(intervalInput()).toHaveValue(30);
-    expect(unitSelect()).toHaveDisplayValue("minutes");
-    expect(screen.getByRole("combobox", { name: /^notify/ })).toHaveDisplayValue("when the result changes");
-    await user.click(submitButton("save"));
-    await waitFor(() => expect(seen).toHaveLength(1));
-    expect(seen[0].body).toMatchObject({ interval_s: 1800, cron: null, notify: "changed", summaries: [] });
-  });
-
   it("changes are sent: name, prompt, the new schedule", async () => {
-    const seen = capture("put", "/api/jobs/:slug", savedAs("test:fresh"));
+    const seen = capture("patch", "/api/jobs/:slug", savedAs("test:fresh"));
     await openForm(["test:fresh", "edit"], "Edit Fresh check");
     const user = userEvent.setup();
     expect(unitSelect()).toHaveDisplayValue("minutes");
     expect(intervalInput()).toHaveValue(15);
     await user.clear(field(/^name/));
     await user.type(field(/^name/), "Fresher check");
-    await user.clear(field(/^prompt/));
-    await user.type(field(/^prompt/), "Look at it again.");
+    await user.clear(field(/^(prompt|script)/));
+    await user.type(field(/^(prompt|script)/), "Look at it again.");
     await user.selectOptions(unitSelect(), "hours");
     await user.clear(intervalInput());
     await user.type(intervalInput(), "6");
     await user.click(submitButton("save"));
     await waitFor(() => expect(seen).toHaveLength(1));
-    expect(seen[0].body).toMatchObject({ name: "Fresher check", prompt: "Look at it again.", interval_s: 21600, cron: null });
+    expect(seen[0].body).toMatchObject({ name: "Fresher check", script: "Look at it again.", interval_s: 21600, cron: null });
     expect(seen[0].body).not.toHaveProperty("slug");
     expect(seen[0].body).not.toHaveProperty("kind");
   });
@@ -555,7 +483,7 @@ describe("editing a job", () => {
   });
 
   it("a job without a schedule opens with none and sends no schedule", async () => {
-    const seen = capture("put", "/api/jobs/:slug", savedAs("loose"));
+    const seen = capture("patch", "/api/jobs/:slug", savedAs("loose"));
     await openForm(["loose", "edit"], "Edit Loose check");
     expect(radio("none")).toBeChecked();
     expect(screen.getByText("No schedule: manual.")).toBeInTheDocument();
@@ -567,7 +495,7 @@ describe("editing a job", () => {
   it("has no time or step limit of its own to edit, and sends none", async () => {
     const job = makeJob({ slug: "limited", name: "Limited", interval_s: 3600 });
     serveJob(job);
-    const seen = capture("put", "/api/jobs/:slug", () => HttpResponse.json(job));
+    const seen = capture("patch", "/api/jobs/:slug", () => HttpResponse.json(job));
     await openForm(["limited", "edit"], "Edit Limited");
     expect(screen.queryByRole("spinbutton", { name: /limit/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/Settings → Jobs/)).not.toBeInTheDocument();
@@ -578,7 +506,7 @@ describe("editing a job", () => {
   });
 
   it("the switch turns the job on", async () => {
-    const seen = capture("put", "/api/jobs/:slug", savedAs("test:solo"));
+    const seen = capture("patch", "/api/jobs/:slug", savedAs("test:solo"));
     await openForm(["test:solo", "edit"], "Edit Solo check");
     const user = userEvent.setup();
     await user.click(screen.getByRole("switch", { name: "Enabled" }));
@@ -589,7 +517,7 @@ describe("editing a job", () => {
   });
 
   it("shows the server's error and stays on the form", async () => {
-    capture("put", "/api/jobs/:slug", () => HttpResponse.json({ detail: "Prompt must not be empty" }, { status: 422 }));
+    capture("patch", "/api/jobs/:slug", () => HttpResponse.json({ detail: "Prompt must not be empty" }, { status: 422 }));
     await openForm(["test:fresh", "edit"], "Edit Fresh check");
     await userEvent.setup().click(submitButton("save"));
     expect(await screen.findByRole("alert")).toHaveTextContent("Prompt must not be empty");
@@ -598,47 +526,11 @@ describe("editing a job", () => {
   });
 });
 
-describe("a job that joins a summary", () => {
-  it("warns that its own schedule is removed, and the warning goes with the tick", async () => {
-    await openForm(["test:solo", "edit"], "Edit Solo check");
-    const user = userEvent.setup();
-    expect(screen.queryByText("Its own schedule will be removed")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("checkbox", { name: /Example daily/ }));
-    expect(screen.getByText("Its own schedule will be removed")).toBeInTheDocument();
-    expect(screen.getByText("Saving puts Solo check into Example daily. It then runs there, and its own schedule (every 2 hours) is removed.")).toBeInTheDocument();
-    await user.click(screen.getByRole("checkbox", { name: /Example daily/ }));
-    expect(screen.queryByText("Its own schedule will be removed")).not.toBeInTheDocument();
-  });
-
-  it("does not warn when the job had no schedule", async () => {
-    await openForm(["loose", "edit"], "Edit Loose check");
-    await userEvent.setup().click(screen.getByRole("checkbox", { name: /Example daily/ }));
-    expect(screen.queryByText("Its own schedule will be removed")).not.toBeInTheDocument();
-  });
-
-  it("does not warn about a job that is in the summary already", async () => {
-    await openForm(["test:disk", "edit"], "Edit Disk usage");
-    expect(screen.queryByText("Its own schedule will be removed")).not.toBeInTheDocument();
-  });
-
-  it("sends the summary it joins", async () => {
-    const seen = capture("put", "/api/jobs/:slug", savedAs("test:solo"));
-    await openForm(["test:solo", "edit"], "Edit Solo check");
-    const user = userEvent.setup();
-    await user.click(screen.getByRole("checkbox", { name: /Example daily/ }));
-    await user.click(submitButton("save"));
-    await waitFor(() => expect(seen).toHaveLength(1));
-    expect(seen[0].body).toMatchObject({ summaries: ["daily"] });
-    expect(seen[0].body).not.toHaveProperty("interval_s");
-  });
-});
-
 describe("the notice a save leaves", () => {
   it("is shown once on the detail the save leads to, and can be dismissed", async () => {
-    capture("put", "/api/jobs/:slug", () => HttpResponse.json({ ...jobOf("test:solo"), notice: "Its own schedule was removed." }));
+    capture("patch", "/api/jobs/:slug", () => HttpResponse.json({ ...jobOf("test:solo"), notice: "Its own schedule was removed." }));
     const view = await openForm(["test:solo", "edit"], "Edit Solo check");
     const user = userEvent.setup();
-    await user.click(screen.getByRole("checkbox", { name: /Example daily/ }));
     await user.click(submitButton("save"));
     await waitFor(() => expect(location.hash).toBe("#/jobs/test:solo"));
 
@@ -651,7 +543,7 @@ describe("the notice a save leaves", () => {
   });
 
   it("does not show up on the detail of another job", async () => {
-    capture("put", "/api/jobs/:slug", () => HttpResponse.json({ ...jobOf("test:solo"), notice: "Its own schedule was removed." }));
+    capture("patch", "/api/jobs/:slug", () => HttpResponse.json({ ...jobOf("test:solo"), notice: "Its own schedule was removed." }));
     const view = await openForm(["test:solo", "edit"], "Edit Solo check");
     await userEvent.setup().click(submitButton("save"));
     await waitFor(() => expect(location.hash).toBe("#/jobs/test:solo"));
@@ -661,88 +553,13 @@ describe("the notice a save leaves", () => {
   });
 
   it("a save without a notice shows none", async () => {
-    capture("put", "/api/jobs/:slug", savedAs("test:solo"));
+    capture("patch", "/api/jobs/:slug", savedAs("test:solo"));
     const view = await openForm(["test:solo", "edit"], "Edit Solo check");
     await userEvent.setup().click(submitButton("save"));
     await waitFor(() => expect(location.hash).toBe("#/jobs/test:solo"));
     view.rerender(tree("test:solo"));
     expect(await screen.findByRole("heading", { level: 1, name: "Solo check" })).toBeInTheDocument();
     expect(screen.queryByText("Saved")).not.toBeInTheDocument();
-  });
-});
-
-describe("builtin jobs", () => {
-  it("an unchanged builtin explains that it follows the releases, and cannot be reset or deleted", async () => {
-    await openForm(["test:builtin", "edit"], "Edit Builtin check");
-    expect(screen.getByText("A builtin job. As long as you do not change it, it follows the version of later releases. Turning it on or off does not count as a change.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "reset to default" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "delete" })).not.toBeInTheDocument();
-    expect(screen.getByText(/^Added with the app/)).toBeInTheDocument();
-  });
-
-  it("a changed builtin explains that it keeps the version, and can be reset but not deleted", async () => {
-    await openForm(["test:edited", "edit"], "Edit Edited builtin");
-    expect(screen.getByText("A builtin job you changed: it keeps your version and no longer follows later releases. Reset to default to follow them again.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "reset to default" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "delete" })).not.toBeInTheDocument();
-  });
-
-  it("a job of the user can be deleted but not reset, and has no builtin note", async () => {
-    await openForm(["test:fresh", "edit"], "Edit Fresh check");
-    expect(screen.getByRole("button", { name: "delete" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "reset to default" })).not.toBeInTheDocument();
-    expect(screen.queryByText(/^A builtin/)).not.toBeInTheDocument();
-  });
-
-  it("reset asks first; cancel changes nothing", async () => {
-    const seen = capture("post", "/api/jobs/:slug/reset", savedAs("test:edited"));
-    await openForm(["test:edited", "edit"], "Edit Edited builtin");
-    const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "reset to default" }));
-    const dialog = screen.getByRole("dialog", { name: "Reset Edited builtin to the version of this release?" });
-    expect(dialog).toHaveTextContent("Your changes to it are lost. Whether it is on, and when it notifies, stay as they are.");
-    await user.click(within(dialog).getByRole("button", { name: "cancel" }));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(seen).toHaveLength(0);
-    expect(screen.getByRole("button", { name: "reset to default" })).toBeInTheDocument();
-  });
-
-  it("reset posts without a body, shows the notice and the note of an unchanged builtin", async () => {
-    const seen = capture("post", "/api/jobs/:slug/reset", () => HttpResponse.json({ ...jobOf("test:edited"), edited: false, notice: "Back to the version of this release." }));
-    await openForm(["test:edited", "edit"], "Edit Edited builtin");
-    const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "reset to default" }));
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "reset" }));
-    expect(await screen.findByText("Reset to default")).toBeInTheDocument();
-    expect(screen.getByText("Back to the version of this release.")).toBeInTheDocument();
-    expect(seen).toHaveLength(1);
-    expect(seen[0].url.pathname).toBe("/api/jobs/test%3Aedited/reset");
-    expect(seen[0].body).toBeUndefined();
-    expect(screen.getByText(/^A builtin job\. As long as you do not change it/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "reset to default" })).not.toBeInTheDocument();
-  });
-
-  it("reset loads the form with the job as the release has it", async () => {
-    const stored = jobOf("test:edited");
-    capture("post", "/api/jobs/:slug/reset", () => HttpResponse.json({ ...stored, name: "Edited builtin, release version", edited: false, updated: stored.updated + 60, notice: "Back." }));
-    await openForm(["test:edited", "edit"], "Edit Edited builtin");
-    const user = userEvent.setup();
-    await user.type(field(/^name/), " plus my change");
-    await user.click(screen.getByRole("button", { name: "reset to default" }));
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "reset" }));
-    await screen.findByText("Back.");
-    expect(field(/^name/)).toHaveValue("Edited builtin, release version");
-  });
-
-  it("a failed reset shows the error and keeps the form", async () => {
-    capture("post", "/api/jobs/:slug/reset", () => HttpResponse.json({ detail: "No release version of this job" }, { status: 409 }));
-    await openForm(["test:edited", "edit"], "Edit Edited builtin");
-    const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "reset to default" }));
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "reset" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("No release version of this job");
-    expect(screen.queryByText("Reset to default")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "reset to default" })).toBeEnabled();
   });
 });
 

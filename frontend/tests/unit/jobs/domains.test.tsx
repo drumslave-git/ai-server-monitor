@@ -64,7 +64,7 @@ function serveClassify(answer: () => Response | Promise<Response>) {
 
 describe("the domain select", () => {
   it("offers the domains that have tools, with how many of them are on", async () => {
-    await openForm(["new"], "New job");
+    await openForm(["new", "summary"], "New summary");
     expect(options()).toEqual(["Add domain…", "docker (2 of 3 on)", "storage (1 of 1 on)", "off (0 of 1 on)"]);
     expect(select()).toBeEnabled();
     expect(screen.getByText("This job uses only the shell.")).toBeInTheDocument();
@@ -72,7 +72,7 @@ describe("the domain select", () => {
   });
 
   it("adds a domain as a chip, takes it out of the options and counts the tools the job can use", async () => {
-    await openForm(["new"], "New job");
+    await openForm(["new", "summary"], "New summary");
     await userEvent.setup().selectOptions(select(), "docker");
     expect(chips()).toEqual(["docker"]);
     expect(options()).toEqual(["Add domain…", "storage (1 of 1 on)", "off (0 of 1 on)"]);
@@ -81,7 +81,7 @@ describe("the domain select", () => {
   });
 
   it("keeps the chips sorted by name, whatever the order they were added in", async () => {
-    await openForm(["new"], "New job");
+    await openForm(["new", "summary"], "New summary");
     const user = userEvent.setup();
     await user.selectOptions(select(), "storage");
     await user.selectOptions(select(), "docker");
@@ -90,7 +90,7 @@ describe("the domain select", () => {
   });
 
   it("counts one tool in the singular, and a domain with no tool on as none", async () => {
-    await openForm(["new"], "New job");
+    await openForm(["new", "summary"], "New summary");
     const user = userEvent.setup();
     await user.selectOptions(select(), "storage");
     expect(screen.getByText("This job can use 1 tool: 1 read, 0 write.")).toBeInTheDocument();
@@ -100,7 +100,7 @@ describe("the domain select", () => {
   });
 
   it("removes a chip and offers the domain again", async () => {
-    await openForm(["new"], "New job");
+    await openForm(["new", "summary"], "New summary");
     const user = userEvent.setup();
     await user.selectOptions(select(), "docker");
     await user.selectOptions(select(), "storage");
@@ -113,7 +113,7 @@ describe("the domain select", () => {
   });
 
   it("says All added and cannot be opened when every domain is chosen", async () => {
-    await openForm(["new"], "New job");
+    await openForm(["new", "summary"], "New summary");
     const user = userEvent.setup();
     for (const name of ["docker", "storage", "off"]) await user.selectOptions(select(), name);
     expect(options()).toEqual(["All added"]);
@@ -123,14 +123,14 @@ describe("the domain select", () => {
   it("says No domains yet when no domain has a tool", async () => {
     const page = mcpTools();
     serveTools({ ...page, domains: page.domains.map((d) => ({ ...d, tools: 0 })), tools: [] });
-    await openForm(["new"], "New job");
+    await openForm(["new", "summary"], "New summary");
     expect(options()).toEqual(["No domains yet"]);
     expect(select()).toBeDisabled();
   });
 
   it("says No domains yet, and does not break, when the tools cannot be loaded", async () => {
     server.use(http.get("/api/mcp/tools", () => HttpResponse.json({ detail: "MCP is down" }, { status: 500 })));
-    await openForm(["new"], "New job");
+    await openForm(["new", "summary"], "New summary");
     await waitFor(() => expect(options()).toEqual(["No domains yet"]));
     expect(select()).toBeDisabled();
     expect(classifyButton()).toBeDisabled();
@@ -146,13 +146,13 @@ describe("the domain select", () => {
         return HttpResponse.json(makeJob({ slug: String(body.slug), name: String(body.name) }), { status: 201 });
       }),
     );
-    await openForm(["new"], "New job");
+    await openForm(["new", "summary"], "New summary");
     const user = userEvent.setup();
     await user.type(screen.getByRole("textbox", { name: /^name/ }), "Docker check");
     await user.type(prompt(), "Look at the containers.");
     await user.selectOptions(select(), "storage");
     await user.selectOptions(select(), "docker");
-    await user.click(screen.getByRole("button", { name: "create job" }));
+    await user.click(screen.getByRole("button", { name: "create summary" }));
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({ domains: ["docker", "storage"] });
   });
@@ -160,7 +160,7 @@ describe("the domain select", () => {
 
 describe("the domains of a job that is edited", () => {
   it("shows the stored domains as chips and counts their tools", async () => {
-    server.use(http.get("/api/jobs/:slug", () => HttpResponse.json(makeJob({ slug: "docked", name: "Docked", domains: ["docker"] }))));
+    server.use(http.get("/api/jobs/:slug", () => HttpResponse.json(makeJob({ slug: "docked", name: "Docked", kind: "summary", domains: ["docker"] }))));
     await openForm(["docked", "edit"], "Edit Docked");
     await waitFor(() => expect(chips()).toEqual(["docker"]));
     expect(within(domainsGroup()).getByText("This job can use 2 tools: 1 read, 1 write.")).toBeInTheDocument();
@@ -168,7 +168,7 @@ describe("the domains of a job that is edited", () => {
   });
 
   it("keeps a domain that has no tools while it is chosen, and does not offer it afterwards", async () => {
-    server.use(http.get("/api/jobs/:slug", () => HttpResponse.json(makeJob({ slug: "docked", name: "Docked", domains: ["unused"] }))));
+    server.use(http.get("/api/jobs/:slug", () => HttpResponse.json(makeJob({ slug: "docked", name: "Docked", kind: "summary", domains: ["unused"] }))));
     await openForm(["docked", "edit"], "Edit Docked");
     await waitFor(() => expect(chips()).toEqual(["unused"]));
     expect(options()).not.toContain("unused (0 of 0 on)");
@@ -177,7 +177,7 @@ describe("the domains of a job that is edited", () => {
   });
 
   it("keeps a domain that no longer exists as a chip, and counts no tool for it", async () => {
-    server.use(http.get("/api/jobs/:slug", () => HttpResponse.json(makeJob({ slug: "docked", name: "Docked", domains: ["legacy"] }))));
+    server.use(http.get("/api/jobs/:slug", () => HttpResponse.json(makeJob({ slug: "docked", name: "Docked", kind: "summary", domains: ["legacy"] }))));
     await openForm(["docked", "edit"], "Edit Docked");
     await waitFor(() => expect(chips()).toEqual(["legacy"]));
     expect(screen.getByText("This job can use 0 tools: 0 read, 0 write.")).toBeInTheDocument();
@@ -186,7 +186,7 @@ describe("the domains of a job that is edited", () => {
 
 describe("classify", () => {
   it("cannot be pressed before the prompt has ten characters", async () => {
-    await openForm(["new"], "New job");
+    await openForm(["new", "summary"], "New summary");
     const user = userEvent.setup();
     expect(classifyButton()).toBeDisabled();
     await user.type(prompt(), "123456789");
@@ -201,7 +201,7 @@ describe("classify", () => {
   it("cannot be pressed when no domain has a tool switched on, and says why", async () => {
     const page = mcpTools();
     serveTools({ ...page, tools: page.tools.map((t) => ({ ...t, enabled: false })) });
-    await openForm(["new"], "New job");
+    await openForm(["new", "summary"], "New summary");
     await userEvent.setup().type(prompt(), "Check the containers on the host.");
     expect(classifyButton()).toBeDisabled();
     expect(classifyButton()).toHaveAttribute("title", "No domain has a tool switched on");
@@ -209,7 +209,7 @@ describe("classify", () => {
 
   it("asks the worker model with the prompt and takes its domains", async () => {
     const bodies = serveClassify(() => HttpResponse.json({ domains: ["docker", "storage"] }));
-    await openForm(["new"], "New job");
+    await openForm(["new", "summary"], "New summary");
     const user = userEvent.setup();
     await user.type(prompt(), "Check the containers and the disks.");
     expect(classifyButton()).toHaveAttribute("title", "The worker model picks the domains this prompt needs");
@@ -222,7 +222,7 @@ describe("classify", () => {
   });
 
   it("works with the default answer of the shared handlers", async () => {
-    await openForm(["new"], "New job");
+    await openForm(["new", "summary"], "New summary");
     const user = userEvent.setup();
     await user.type(prompt(), "Check the containers and the disks.");
     await user.click(classifyButton());
@@ -231,7 +231,7 @@ describe("classify", () => {
 
   it("replaces the domains that were chosen before", async () => {
     serveClassify(() => HttpResponse.json({ domains: ["storage"] }));
-    await openForm(["new"], "New job");
+    await openForm(["new", "summary"], "New summary");
     const user = userEvent.setup();
     await user.selectOptions(select(), "docker");
     await user.type(prompt(), "Check the disks of the host.");
@@ -241,7 +241,7 @@ describe("classify", () => {
 
   it("says so when the model picks no domain, and clears the chosen ones", async () => {
     serveClassify(() => HttpResponse.json({ domains: [] }));
-    await openForm(["new"], "New job");
+    await openForm(["new", "summary"], "New summary");
     const user = userEvent.setup();
     await user.selectOptions(select(), "docker");
     await user.type(prompt(), "Say hello to the people.");
@@ -252,7 +252,7 @@ describe("classify", () => {
 
   it("shows the error of the server and keeps the chosen domains", async () => {
     serveClassify(() => HttpResponse.json({ detail: "The worker model is not reachable" }, { status: 502 }));
-    await openForm(["new"], "New job");
+    await openForm(["new", "summary"], "New summary");
     const user = userEvent.setup();
     await user.selectOptions(select(), "docker");
     await user.type(prompt(), "Check the containers on the host.");
@@ -269,7 +269,7 @@ describe("classify", () => {
       await gate;
       return HttpResponse.json({ domains: ["docker"] });
     });
-    await openForm(["new"], "New job");
+    await openForm(["new", "summary"], "New summary");
     const user = userEvent.setup();
     await user.type(prompt(), "Check the containers on the host.");
     await user.click(classifyButton());
@@ -283,7 +283,7 @@ describe("classify", () => {
   it("forgets the note of the last answer when it is asked again", async () => {
     let domains: string[] = [];
     serveClassify(() => HttpResponse.json({ domains }));
-    await openForm(["new"], "New job");
+    await openForm(["new", "summary"], "New summary");
     const user = userEvent.setup();
     await user.type(prompt(), "Say hello to the people.");
     await user.click(classifyButton());

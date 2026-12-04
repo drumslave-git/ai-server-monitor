@@ -8,18 +8,18 @@ export type { JobItem, RunItem };
 export type McpToolsAnswer = ApiResponse<"/api/mcp/tools">;
 export type ClassifyAnswer = ApiResponse<"/api/jobs/classify-domains", "post">;
 export type JobCreateBody = ApiRequest<"/api/jobs", "post">;
-export type JobUpdateBody = ApiRequest<"/api/jobs/{slug}", "put">;
+export type JobUpdateBody = ApiRequest<"/api/jobs/{slug}", "patch">;
 
-/** The dashboard's jobs plus a builtin, an edited builtin, one made by the LLM, one with a cron schedule and one
+/** The dashboard's jobs plus two added with the app, one made by the LLM, one with a cron schedule and one
  *  without a colon in its slug: what the list shows when it has something of every kind. */
 export function jobsList(now = nowSeconds()): ApiResponse<"/api/jobs"> {
   const base = dashboardJobs(now);
   return {
     ...base,
-    items: [
-      ...base.items,
-      makeJob({ slug: "test:builtin", name: "Builtin check", builtin: true, created_by: "builtin", interval_s: 3600, next_run: now + 900 }),
-      makeJob({ slug: "test:edited", name: "Edited builtin", builtin: true, edited: true, created_by: "builtin", interval_s: 86400, next_run: now + 7200 }),
+    jobs: [
+      ...base.jobs,
+      makeJob({ slug: "test:builtin", name: "Builtin check", created_by: "builtin", interval_s: 3600, next_run: now + 900 }),
+      makeJob({ slug: "test:edited", name: "Edited builtin", created_by: "builtin", interval_s: 86400, next_run: now + 7200 }),
       makeJob({ slug: "other:llm", name: "Made by the model", created_by: "llm", cron: "30 7 * * 1", interval_s: null, next_run: now + 86400 }),
       makeJob({ slug: "loose", name: "Loose check", interval_s: null, cron: null }),
     ],
@@ -27,7 +27,7 @@ export function jobsList(now = nowSeconds()): ApiResponse<"/api/jobs"> {
 }
 
 /** One job (or summary) of the dashboard's list by slug, or undefined. */
-export const jobBySlug = (slug: string, now = nowSeconds()): JobItem | undefined => dashboardJobs(now).items.find((j) => j.slug === slug);
+export const jobBySlug = (slug: string, now = nowSeconds()): JobItem | undefined => dashboardJobs(now).jobs.find((j) => j.slug === slug);
 
 /** A run of a job with the fields the run view shows: model, steps, tokens, the MCP domains. */
 export function detailedRun(over: Partial<RunItem> & Pick<RunItem, "id" | "job_slug">, now = nowSeconds()): RunItem {
@@ -45,15 +45,12 @@ export function detailedRun(over: Partial<RunItem> & Pick<RunItem, "id" | "job_s
   );
 }
 
-/** One run by id as `GET /api/jobs/runs/<id>` answers: a summary run carries its queue in the order the jobs ran.
- *  Known ids are the last runs of the dashboard's jobs; the queue of 41 is the runs 31 (test:disk) and 32 (test:services). */
+/** One run by id as `GET /api/jobs/runs/<id>` answers. Known ids are the last runs of the dashboard's jobs. */
 export function runWithQueue(id: number, now = nowSeconds()): RunItem | undefined {
-  const last = dashboardJobs(now).items.flatMap((j) => (j.last_run ? [j.last_run] : []));
+  const last = dashboardJobs(now).jobs.flatMap((j) => (j.last_run ? [j.last_run] : []));
   const run = last.find((r) => r.id === id);
   if (!run) return undefined;
-  if (id !== 41) return detailedRun(run, now);
-  const queue = last.filter((r) => r.id === 31 || r.id === 32).map((r) => ({ ...r, queue_run_id: 41 }));
-  return detailedRun({ ...run, queue }, now);
+  return detailedRun(run, now);
 }
 
 /** The MCP tools the domains field offers: "docker" (2 of 3 tools on, one of them writes), "storage" (1 of 1 on),

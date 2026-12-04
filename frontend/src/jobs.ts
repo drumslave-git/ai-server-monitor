@@ -19,11 +19,11 @@ export const SEVERITY_TEXT: Record<Finding["severity"], string> = { info: "Info"
 // Texts inside a line of lowercase words (a table cell, a meta line). Names keep their capitals.
 export const STATUS_WORD: Record<RunStatus, string> = { ok: "OK", warn: "warning", crit: "critical", error: "error", running: "running" };
 export const TRIGGER_WORD: Record<JobRun["trigger"], string> = { schedule: "scheduled", manual: "manual", llm: "by the LLM" };
-export const MODEL_WORD: Record<Job["model"], string> = { worker: "worker", main: "main" };
-/** "builtin", "builtin, edited", "custom, made by the LLM". */
-export function originWord(job: Pick<Job, "builtin" | "edited" | "created_by">): string {
-  if (job.builtin) return job.edited ? "builtin, edited" : "builtin";
-  return job.created_by === "llm" ? "custom, made by the LLM" : "custom, made by a user";
+export const MODEL_WORD: Record<"worker" | "main", string> = { worker: "worker", main: "main" };
+/** "added with the app", "made by the LLM", "made by a user". */
+export function originWord(job: Pick<Job, "created_by">): string {
+  if (job.created_by === "builtin") return "added with the app";
+  return job.created_by === "llm" ? "made by the LLM" : "made by a user";
 }
 
 export const UNITS = [
@@ -77,7 +77,7 @@ export const NOTIFY_WORD = Object.fromEntries(NOTIFY_CHOICES.map((c) => [c.value
 /** Where a job runs, inside a line of lowercase words: "in Health, Daily", its own schedule, or
  *  "no schedule (manual)". `names`: summary slug → name. */
 export function whereWord(job: Pick<Job, "kind" | "summaries" | "interval_s" | "cron">, names: Record<string, string>): string {
-  if (job.kind === "topic" && job.summaries.length) return `in ${job.summaries.map((s) => names[s] ?? s).join(", ")}`;
+  if (job.kind === "check" && job.summaries.length) return `in ${job.summaries.map((s) => names[s] ?? s).join(", ")}`;
   if (job.interval_s || job.cron) return scheduleWord(job);
   return "no schedule (manual)";
 }

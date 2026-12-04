@@ -1,5 +1,5 @@
 // The Jobs page's detail (`#/jobs/<slug>` and `#/jobs/<slug>/runs/<id>`): the header, run now, the run view with its facts,
-// findings and queue, the list of runs, empty and error states, and what the live stream changes.
+// findings, the list of runs, empty and error states, and what the live stream changes.
 // `/api/stream` is a fake EventSource (fake-event-source.ts). The summary text is shown through <Markdown>; whether it is
 // sanitised is not asserted here (DOMPurify does not sanitise under happy-dom).
 import { act, render, screen, waitFor, within } from "@testing-library/react";
@@ -38,8 +38,15 @@ function watch(method: "get" | "post", path: string, answer: () => Response = ()
   return seen;
 }
 
-/** The runs of every job (`GET /api/jobs/:slug/runs`). */
-const serveRuns = (items: RunItem[]) => server.use(http.get("/api/jobs/:slug/runs", () => HttpResponse.json({ items })));
+/** The runs of every job (`GET /api/jobs/:slug/runs`), and each one by id (`GET /api/jobs/runs/:id`, which has the output). */
+const serveRuns = (items: RunItem[]) =>
+  server.use(
+    http.get("/api/jobs/:slug/runs", () => HttpResponse.json({ items })),
+    http.get("/api/jobs/runs/:id", ({ params }) => {
+      const run = items.find((r) => r.id === Number(params.id));
+      return run ? HttpResponse.json(run) : HttpResponse.json({ detail: "Run not found" }, { status: 404 });
+    }),
+  );
 
 const runRegion = () => screen.getByRole("region", { name: "Run" });
 const runsPane = () => screen.getByRole("heading", { name: "Runs" }).closest("section")!;
@@ -87,7 +94,7 @@ describe("loading and errors", () => {
   });
 
   it("asks for a slug with a colon as it is: one encoding, so the job is found", async () => {
-    const seen = watch("get", "/api/jobs/:slug", () => HttpResponse.json(jobsList().items.find((j) => j.slug === "test:disk")));
+    const seen = watch("get", "/api/jobs/:slug", () => HttpResponse.json(jobsList().jobs.find((j) => j.slug === "test:disk")));
     renderDetail("test:disk");
     await named("Disk usage");
     expect(seen[0].url.pathname).toBe("/api/jobs/test%3Adisk");
@@ -111,22 +118,8 @@ describe("header", () => {
     expect(meta).toHaveTextContent("at 06:00");
     expect(within(meta).getByRole("link", { name: "main model" })).toHaveAttribute("href", "#/settings/llm");
     expect(meta).toHaveTextContent("notify when the result changes");
-    expect(meta).toHaveTextContent("custom, made by a user");
+    expect(meta).toHaveTextContent("made by a user");
     expect(meta).toHaveTextContent("next in 3h");
-  });
-
-  it("a job in a summary says its summary reports, names the summary as a link and offers to run alone", async () => {
-    renderDetail("test:disk");
-    await named("Disk usage");
-    const meta = screen.getByRole("heading", { level: 1 }).parentElement!;
-    expect(meta).toHaveTextContent("its summary reports");
-    expect(meta).not.toHaveTextContent("notify when");
-    expect(within(meta).getByRole("link", { name: "Example daily" })).toHaveAttribute("href", "#/jobs/daily");
-    expect(meta).toHaveTextContent("in Example daily");
-    expect(meta).not.toHaveTextContent("every 30 minutes");
-    expect(meta).toHaveTextContent("next in 10m");
-    const run = screen.getByRole("button", { name: "Run Disk usage alone, without Example daily" });
-    expect(run).toHaveTextContent("run alone");
   });
 
   it("a job that is off says off, and no next run", async () => {
@@ -142,7 +135,7 @@ describe("header", () => {
     renderDetail("test:builtin");
     await named("Builtin check");
     const meta = screen.getByRole("heading", { level: 1 }).parentElement!;
-    expect(meta).toHaveTextContent("builtin");
+    expect(meta).toHaveTextContent("added with the app");
     expect(meta).toHaveTextContent("notify when the result changes");
   });
 });
@@ -203,14 +196,9 @@ describe("empty states", () => {
     expect(screen.queryByRole("heading", { name: "Runs" })).not.toBeInTheDocument();
   });
 
-  it("a job in a summary says it runs with its summary or alone", async () => {
-    renderDetail("test:disk");
-    expect(await screen.findByText("No runs yet. It runs with its summary, or alone with run alone.")).toBeInTheDocument();
-  });
-
-  it("a summary says its jobs run one after another, then the summary", async () => {
+  it("a summary says the same", async () => {
     renderDetail("daily");
-    expect(await screen.findByText("No runs yet. The first comes on schedule, or start one with run now: its jobs run one after another, then the summary.")).toBeInTheDocument();
+    expect(await screen.findByText("No runs yet. The first comes on schedule, or start one with run now.")).toBeInTheDocument();
   });
 });
 
@@ -268,15 +256,6 @@ describe("runs", () => {
     renderDetail("daily", "runs", "abc");
     await waitFor(() => expect(runRegion()).toHaveTextContent("Disk almost full"));
     expect(screen.queryByText("This run is not among the last 50.")).not.toBeInTheDocument();
-  });
-
-  it("says a run in a queue is in a queue instead of how it was started", async () => {
-    serveRuns([detailedRun({ id: 31, job_slug: "test:disk", status: "warn", queue_run_id: 41, summary: "Disk at 91 %." })]);
-    renderDetail("test:disk");
-    await named("Disk usage");
-    const pane = await waitFor(() => runsPane());
-    expect(within(pane).getByRole("link")).toHaveTextContent("in a queue");
-    expect(within(pane).getByRole("link")).not.toHaveTextContent("scheduled");
   });
 
   it("asks for the last 50 runs of the job by its slug", async () => {
@@ -396,18 +375,17 @@ describe("the run", () => {
     serveRuns([detailedRun({ id: 31, job_slug: "test:disk", status: "running", finished: null, duration_s: null })]);
     renderDetail("test:disk");
     await named("Disk usage");
-    expect(await screen.findByText("The model is working on it. This view updates when it ends.")).toBeInTheDocument();
+    expect(await screen.findByText("The script is running. This view updates when it ends.")).toBeInTheDocument();
     expect(within(runRegion()).queryByRole("button", { name: "explain" })).not.toBeInTheDocument();
     expect(runRegion()).toHaveTextContent("duration still running".replace(" ", ""));
     expect(runRegion()).not.toHaveTextContent("The run left no summary.");
   });
 
-  it("a summary that is running says its jobs run one after another", async () => {
+  it("a summary that is running says the model is working on it", async () => {
     serveRuns([detailedRun({ id: 41, job_slug: "daily", status: "running", finished: null, duration_s: null })]);
     renderDetail("daily");
     await named("Example daily");
-    expect(await screen.findByText("Its jobs run one after another, then the summary. This view updates as each ends.")).toBeInTheDocument();
-    expect(screen.queryByText("The model is working on it. This view updates when it ends.")).not.toBeInTheDocument();
+    expect(await screen.findByText("The model is working on it. This view updates when it ends.")).toBeInTheDocument();
   });
 
   it("the explain buttons of a finished run lead to a new chat", async () => {
@@ -438,129 +416,8 @@ describe("the run", () => {
     const link = await within(await waitFor(() => runRegion())).findByRole("link", { name: "LLM and tool calls" });
     expect(link).toHaveAttribute("href", "#/logs/llm/for/job/test%3Adisk");
   });
-
-  it("a run that ran in a queue names the queue run it belongs to, as a link", async () => {
-    serveRuns([detailedRun({ id: 31, job_slug: "test:disk", queue_run_id: 41, summary: "Disk at 91 %." })]);
-    renderDetail("test:disk");
-    await named("Disk usage");
-    const link = await within(await waitFor(() => runRegion())).findByRole("link", { name: "a queue run of Example daily" });
-    expect(link).toHaveAttribute("href", "#/jobs/daily/runs/41");
-    expect(runRegion()).toHaveTextContent("part of");
-  });
-
-  it("says only 'a queue run' while the queue run is not known", async () => {
-    serveRuns([detailedRun({ id: 31, job_slug: "test:disk", queue_run_id: 777, summary: "Disk at 91 %." })]);
-    renderDetail("test:disk");
-    await named("Disk usage");
-    await waitFor(() => expect(runRegion()).toHaveTextContent("part ofa queue run"));
-    expect(within(runRegion()).queryByRole("link", { name: /a queue run/ })).not.toBeInTheDocument();
-  });
 });
 
-describe("the queue of a summary run", () => {
-  it("lists the job runs of the run in the order they ran, each as a link with its name, result and how long ago", async () => {
-    serveRuns(dailyRuns());
-    renderDetail("daily");
-    await named("Example daily");
-    const list = await screen.findByRole("navigation", { name: "Job runs of this summary run" });
-    expect(hrefs(list)).toEqual(["#/jobs/test:disk/runs/31", "#/jobs/test:services/runs/32"]);
-    const [first, second] = within(list).getAllByRole("link");
-    expect(first).toHaveTextContent("01");
-    expect(first).toHaveTextContent("Disk usage");
-    expect(first).toHaveTextContent("warning");
-    expect(first).toHaveTextContent("22m ago");
-    expect(second).toHaveTextContent("02");
-    expect(second).toHaveTextContent("Services");
-    expect(second).toHaveTextContent("OK");
-  });
-
-  it("counts the jobs in the title and in the run facts, and fetches the run by id", async () => {
-    serveRuns(dailyRuns());
-    const seen = watch("get", "/api/jobs/runs/:id", () =>
-      HttpResponse.json({
-        ...detailedRun({ id: 41, job_slug: "daily" }),
-        queue: [
-          detailedRun({ id: 31, job_slug: "test:disk", queue_run_id: 41 }),
-          detailedRun({ id: 32, job_slug: "test:services", queue_run_id: 41, status: "error", error: "Timed out\nsecond line" }),
-        ],
-      }),
-    );
-    renderDetail("daily");
-    await named("Example daily");
-    await screen.findByRole("navigation", { name: "Job runs of this summary run" });
-    expect(seen[0].url.pathname).toBe("/api/jobs/runs/41");
-    expect(screen.getByText(/2 jobs in the order they ran/)).toHaveTextContent("2 jobs in the order they ran · 1 failed");
-    expect(screen.getAllByRole("link", { name: "1 failed" })[0]).toHaveAttribute("href", "#/jobs/daily?status=error");
-    expect(runRegion()).toHaveTextContent("queue2 jobs · 1 failed");
-    // only the first line of an error
-    const list = screen.getByRole("navigation", { name: "Job runs of this summary run" });
-    expect(list).toHaveTextContent("error · 1m 35s · Timed out".replace("1m 35s", "1m 35s"));
-    expect(list).not.toHaveTextContent("second line");
-  });
-
-  it("says the queue is loading until it is there", async () => {
-    serveRuns(dailyRuns());
-    let release: () => void = () => undefined;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    server.use(
-      http.get("/api/jobs/runs/:id", async () => {
-        await gate;
-        return HttpResponse.json({ ...detailedRun({ id: 41, job_slug: "daily" }), queue: [detailedRun({ id: 31, job_slug: "test:disk", queue_run_id: 41 })] });
-      }),
-    );
-    renderDetail("daily");
-    await named("Example daily");
-    expect(await screen.findByText("loading…")).toBeInTheDocument();
-    expect(screen.queryByRole("navigation", { name: "Job runs of this summary run" })).not.toBeInTheDocument();
-    release();
-    expect(await screen.findByRole("navigation", { name: "Job runs of this summary run" })).toBeInTheDocument();
-    expect(screen.queryByText("loading…")).not.toBeInTheDocument();
-    expect(screen.getByText("1 job in the order they ran")).toBeInTheDocument();
-  });
-
-  it("says a finished run without job runs ran before the queue existed or had no jobs", async () => {
-    serveRuns(dailyRuns());
-    server.use(http.get("/api/jobs/runs/:id", () => HttpResponse.json({ ...detailedRun({ id: 41, job_slug: "daily" }), queue: [] })));
-    renderDetail("daily");
-    await named("Example daily");
-    expect(await screen.findByText("This run has no job runs (it ran before 0.10, or its summary had no jobs).")).toBeInTheDocument();
-    expect(screen.getByText("0 jobs in the order they ran")).toBeInTheDocument();
-  });
-
-  it("says no job of a running run has ended yet", async () => {
-    serveRuns([detailedRun({ id: 41, job_slug: "daily", status: "running", finished: null, duration_s: null })]);
-    server.use(http.get("/api/jobs/runs/:id", () => HttpResponse.json({ ...detailedRun({ id: 41, job_slug: "daily", status: "running", finished: null }), queue: [] })));
-    renderDetail("daily");
-    await named("Example daily");
-    expect(await screen.findByText("No job of this run has ended yet.")).toBeInTheDocument();
-  });
-
-  it("shows the message when the queue cannot be loaded, and not the list", async () => {
-    serveRuns(dailyRuns());
-    server.use(http.get("/api/jobs/runs/:id", () => HttpResponse.json({ detail: "Database is locked" }, { status: 500 })));
-    renderDetail("daily");
-    await named("Example daily");
-    expect(await screen.findByText("The queue of this run could not be loaded: Database is locked")).toBeInTheDocument();
-    expect(screen.queryByRole("navigation", { name: "Job runs of this summary run" })).not.toBeInTheDocument();
-  });
-
-  it("a job has no queue panel", async () => {
-    serveRuns(dailyRuns().map((r) => ({ ...r, job_slug: "test:disk" })));
-    renderDetail("test:disk");
-    await named("Disk usage");
-    await waitFor(() => expect(runRegion()).toHaveTextContent("Disk almost full"));
-    expect(screen.queryByRole("heading", { name: "Queue" })).not.toBeInTheDocument();
-  });
-
-  it("the queue shown for a run of another id is the queue of that run", async () => {
-    serveRuns(dailyRuns());
-    const seen = watch("get", "/api/jobs/runs/:id", () => HttpResponse.json({ ...detailedRun({ id: 31, job_slug: "daily" }), queue: [] }));
-    renderDetail("daily", "runs", "31");
-    await named("Example daily");
-    await waitFor(() => expect(seen.length).toBeGreaterThan(0));
-    expect(seen[0].url.pathname).toBe("/api/jobs/runs/31");
-  });
-});
 
 describe("live events", () => {
   it("reads the runs and the job again when a run of this job finishes", async () => {
@@ -608,9 +465,9 @@ describe("live events", () => {
     expect(screen.queryByText(/No runs yet/)).not.toBeInTheDocument();
   });
 
-  it("reads the queue of a summary run again when a job of it finishes", async () => {
+  it("reads the open run again when a job finishes", async () => {
     serveRuns(dailyRuns());
-    const seen = watch("get", "/api/jobs/runs/:id", () => HttpResponse.json({ ...detailedRun({ id: 41, job_slug: "daily" }), queue: [] }));
+    const seen = watch("get", "/api/jobs/runs/:id", () => HttpResponse.json({ ...detailedRun({ id: 41, job_slug: "daily" }) }));
     renderDetail("daily");
     await named("Example daily");
     await waitFor(() => expect(seen).toHaveLength(1));

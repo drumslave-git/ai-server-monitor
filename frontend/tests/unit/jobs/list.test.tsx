@@ -30,7 +30,7 @@ function serve(mutate: (list: JobsAnswer) => JobsAnswer = (l) => l) {
 }
 
 /** The requests of a path the page made. */
-function watch(method: "get" | "post" | "put", path: string, answer: () => Response = () => HttpResponse.json({})) {
+function watch(method: "get" | "post" | "patch", path: string, answer: () => Response = () => HttpResponse.json({})) {
   const seen: { url: URL; body: unknown }[] = [];
   server.use(
     http[method](path, async ({ request }) => {
@@ -84,7 +84,7 @@ describe("loading and errors", () => {
 
 describe("empty states", () => {
   it("offers to create the first summary and the first job", async () => {
-    serve(() => ({ items: [], retired: [] }));
+    serve(() => ({ jobs: [] }));
     renderList();
     expect(await screen.findByText(/No summaries\./)).toBeInTheDocument();
     const links = screen.getAllByRole("link", { name: "Create one" });
@@ -94,7 +94,7 @@ describe("empty states", () => {
   });
 
   it("shows only the summaries table when there is no job", async () => {
-    serve((l) => ({ ...l, items: l.items.filter((j) => j.kind === "summary") }));
+    serve((l) => ({ ...l, jobs: l.jobs.filter((j) => j.kind === "summary") }));
     renderList();
     await loaded();
     expect(screen.getAllByRole("table")).toHaveLength(1);
@@ -112,7 +112,7 @@ describe("summaries", () => {
     expect(heads).toEqual(["on", "summary", "schedule", "jobs", "notify", "last result", "next run", ""]);
     const row = rowOf(summariesTable(), /Example daily/);
     expect(within(row).getByRole("link", { name: "Example daily" })).toHaveAttribute("href", "#/jobs/daily");
-    expect(row).toHaveTextContent("custom, made by a user");
+    expect(row).toHaveTextContent("made by a user");
     expect(row).toHaveTextContent("at 06:00");
     expect(within(row).getByRole("link", { name: "main model" })).toHaveAttribute("href", "#/settings/llm");
     expect(row).toHaveTextContent("2 jobs");
@@ -125,7 +125,7 @@ describe("summaries", () => {
   it("previews its first two jobs as links, and says how many more there are", async () => {
     serve((l) => ({
       ...l,
-      items: l.items.map((j) => (j.slug === "daily" ? { ...j, members: ["test:disk", "test:services", "test:solo", "test:fresh"] } : j)),
+      jobs: l.jobs.map((j) => (j.slug === "daily" ? { ...j, members: ["test:disk", "test:services", "test:solo", "test:fresh"] } : j)),
     }));
     renderList();
     await loaded();
@@ -140,8 +140,8 @@ describe("summaries", () => {
   it("says 'none yet' for a summary without jobs, and counts one job in the singular", async () => {
     serve((l) => ({
       ...l,
-      items: [
-        ...l.items,
+      jobs: [
+        ...l.jobs,
         makeJob({ slug: "empty", name: "Empty summary", kind: "summary", members: [] }),
         makeJob({ slug: "single", name: "Single summary", kind: "summary", members: ["test:solo"] }),
       ],
@@ -156,14 +156,14 @@ describe("summaries", () => {
   });
 
   it("falls back to the slug of a member the list does not know", async () => {
-    serve((l) => ({ ...l, items: l.items.map((j) => (j.slug === "daily" ? { ...j, members: ["gone:job"] } : j)) }));
+    serve((l) => ({ ...l, jobs: l.jobs.map((j) => (j.slug === "daily" ? { ...j, members: ["gone:job"] } : j)) }));
     renderList();
     await loaded();
     expect(within(rowOf(summariesTable(), /Example daily/)).getByRole("link", { name: "gone:job" })).toBeInTheDocument();
   });
 
   it("shows a summary that is off as off, with its switch off", async () => {
-    serve((l) => ({ ...l, items: l.items.map((j) => (j.slug === "daily" ? { ...j, enabled: false } : j)) }));
+    serve((l) => ({ ...l, jobs: l.jobs.map((j) => (j.slug === "daily" ? { ...j, enabled: false } : j)) }));
     renderList();
     await loaded();
     const row = rowOf(summariesTable(), /Example daily/);
@@ -203,27 +203,25 @@ describe("jobs", () => {
     expect(at("Loose check")).toBeGreaterThan(at("no prefix · 1"));
   });
 
-  it("shows a job on its own schedule with its notify, model, origin and next run", async () => {
+  it("shows a job on its own schedule with its notify, origin and next run", async () => {
     serve();
     renderList();
     await loaded();
     const row = rowOf(jobsTable(), /Fresh check/);
     expect(within(row).getByRole("link", { name: "Fresh check" })).toHaveAttribute("href", "#/jobs/test:fresh");
-    expect(row).toHaveTextContent("custom, made by a user");
+    expect(row).toHaveTextContent("made by a user");
     expect(row).toHaveTextContent("every 15 minutes");
-    expect(within(row).getByRole("link", { name: "worker model" })).toHaveAttribute("href", "#/settings/worker");
     expect(row).toHaveTextContent("when the result changes");
     expect(row).toHaveTextContent("in 10m");
   });
 
-  it("names builtin, edited and LLM-made jobs by their origin", async () => {
+  it("names added, edited and LLM-made jobs by their origin", async () => {
     serve();
     renderList();
     await loaded();
-    expect(rowOf(jobsTable(), /Builtin check/)).toHaveTextContent("builtin");
-    expect(rowOf(jobsTable(), /Builtin check/)).not.toHaveTextContent("edited");
-    expect(rowOf(jobsTable(), /Edited builtin/)).toHaveTextContent("builtin, edited");
-    expect(rowOf(jobsTable(), /Made by the model/)).toHaveTextContent("custom, made by the LLM");
+    expect(rowOf(jobsTable(), /Builtin check/)).toHaveTextContent("added with the app");
+    expect(rowOf(jobsTable(), /Edited builtin/)).toHaveTextContent("added with the app");
+    expect(rowOf(jobsTable(), /Made by the model/)).toHaveTextContent("made by the LLM");
   });
 
   it("reads a cron schedule in words, and a job with no schedule as manual", async () => {
@@ -248,7 +246,7 @@ describe("jobs", () => {
   });
 
   it("shows when a job in a summary runs next: its own next run, or else the summary's, named", async () => {
-    serve((l) => ({ ...l, items: l.items.map((j) => (j.slug === "test:disk" ? { ...j, next_run: null } : j)) }));
+    serve((l) => ({ ...l, jobs: l.jobs.map((j) => (j.slug === "test:disk" ? { ...j, next_run: null } : j)) }));
     renderList();
     await loaded();
     const row = rowOf(jobsTable(), /Disk usage/);
@@ -264,8 +262,8 @@ describe("jobs", () => {
     const now = nowSeconds();
     serve((l) => ({
       ...l,
-      items: [
-        ...l.items.map((j) => (j.slug === "test:disk" ? { ...j, next_run: null, summaries: ["daily", "early", "off"] } : j)),
+      jobs: [
+        ...l.jobs.map((j) => (j.slug === "test:disk" ? { ...j, next_run: null, summaries: ["daily", "early", "off"] } : j)),
         makeJob({ slug: "early", name: "Early summary", kind: "summary", next_run: now + 2 * 3600, interval_s: 7200 }),
         makeJob({ slug: "off", name: "Off summary", kind: "summary", enabled: false, next_run: now + 600, interval_s: 600 }),
       ],
@@ -314,9 +312,9 @@ describe("jobs", () => {
 });
 
 describe("switching on and off", () => {
-  it("turns a job off with a PUT of enabled: false and reads the list again", async () => {
+  it("turns a job off with a PATCH of enabled: false and reads the list again", async () => {
     serve();
-    const puts = watch("put", "/api/jobs/:slug", () => HttpResponse.json(makeJob({ slug: "test:fresh", name: "Fresh check", enabled: false })));
+    const puts = watch("patch", "/api/jobs/:slug", () => HttpResponse.json(makeJob({ slug: "test:fresh", name: "Fresh check", enabled: false })));
     const lists = watch("get", "/api/jobs", () => HttpResponse.json(jobsList()));
     const user = userEvent.setup();
     renderList();
@@ -333,7 +331,7 @@ describe("switching on and off", () => {
 
   it("turns a job that is off on with enabled: true", async () => {
     serve();
-    const puts = watch("put", "/api/jobs/:slug");
+    const puts = watch("patch", "/api/jobs/:slug");
     const user = userEvent.setup();
     renderList();
     await loaded();
@@ -344,7 +342,7 @@ describe("switching on and off", () => {
 
   it("switches a summary through the same call", async () => {
     serve();
-    const puts = watch("put", "/api/jobs/:slug");
+    const puts = watch("patch", "/api/jobs/:slug");
     const user = userEvent.setup();
     renderList();
     await loaded();
@@ -356,7 +354,7 @@ describe("switching on and off", () => {
 
   it("shows the message of a failed switch and does not read the list again", async () => {
     serve();
-    server.use(http.put("/api/jobs/:slug", () => HttpResponse.json({ detail: "A summary needs a prompt" }, { status: 422 })));
+    server.use(http.patch("/api/jobs/:slug", () => HttpResponse.json({ detail: "A summary needs a prompt" }, { status: 422 })));
     const lists = watch("get", "/api/jobs", () => HttpResponse.json(jobsList()));
     const user = userEvent.setup();
     renderList();
@@ -409,7 +407,7 @@ describe("run now", () => {
   });
 
   it("the button of a job that is running is off, and the job reads 'running'", async () => {
-    serve((l) => ({ ...l, items: l.items.map((j) => (j.slug === "test:fresh" ? { ...j, running_run_id: 12 } : j)) }));
+    serve((l) => ({ ...l, jobs: l.jobs.map((j) => (j.slug === "test:fresh" ? { ...j, running_run_id: 12 } : j)) }));
     renderList();
     await loaded();
     const row = rowOf(jobsTable(), /Fresh check/);
@@ -420,7 +418,7 @@ describe("run now", () => {
   });
 
   it("does not start a run when the button of a running job is pressed", async () => {
-    serve((l) => ({ ...l, items: l.items.map((j) => (j.slug === "test:fresh" ? { ...j, running_run_id: 12 } : j)) }));
+    serve((l) => ({ ...l, jobs: l.jobs.map((j) => (j.slug === "test:fresh" ? { ...j, running_run_id: 12 } : j)) }));
     const posts = watch("post", "/api/jobs/:slug/run");
     const user = userEvent.setup();
     renderList();
@@ -461,7 +459,7 @@ describe("live events", () => {
     expect(rowOf(jobsTable(), /Services/)).toHaveTextContent("OK");
     serve((l) => ({
       ...l,
-      items: l.items.map((j) => (j.slug === "test:services" ? { ...j, last_run: makeJob({ slug: "x", name: "x" }) && { ...j.last_run!, id: 50, status: "crit" as const } } : j)),
+      jobs: l.jobs.map((j) => (j.slug === "test:services" ? { ...j, last_run: makeJob({ slug: "x", name: "x" }) && { ...j.last_run!, id: 50, status: "crit" as const } } : j)),
     }));
     act(() => FakeEventSource.current().emit("job.finished", { slug: "test:services", run_id: 50 }));
     await waitFor(() => expect(rowOf(jobsTable(), /Services/)).toHaveTextContent("critical"));

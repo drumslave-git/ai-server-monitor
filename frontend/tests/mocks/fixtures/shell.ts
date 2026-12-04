@@ -21,6 +21,7 @@ export const status: ApiResponse<"/api/status"> = {
   worker_model: "test-worker",
   now: 1_800_000_000,
   pending_approvals: 0,
+  pending_proposals: 0,
   uptime_s: 7200,
   version: "9.9.9",
 };

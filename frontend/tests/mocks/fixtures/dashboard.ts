@@ -4,7 +4,7 @@
 import type { ApiResponse } from "../types";
 
 export type JobsAnswer = ApiResponse<"/api/jobs">;
-export type JobItem = JobsAnswer["items"][number];
+export type JobItem = JobsAnswer["jobs"][number];
 export type RunItem = ApiResponse<"/api/jobs/{slug}/runs">["items"][number];
 export type StatusAnswer = ApiResponse<"/api/status">;
 
@@ -14,7 +14,7 @@ export const nowSeconds = () => Math.floor(Date.now() / 1000);
 export function makeRun(over: Partial<RunItem> & Pick<RunItem, "id" | "job_slug">, now = nowSeconds()): RunItem {
   return {
     findings: [],
-    queue: [],
+    perf: [],
     started: now - 600,
     finished: now - 590,
     status: "ok",
@@ -28,23 +28,25 @@ export function makeRun(over: Partial<RunItem> & Pick<RunItem, "id" | "job_slug"
 /** A job with every field filled; `over` changes what a test cares about. */
 export function makeJob(over: Partial<JobItem> & Pick<JobItem, "slug" | "name">): JobItem {
   return {
-    builtin: false,
     created: 1_700_000_000,
     created_by: "user",
     cron: null,
     domains: [],
-    edited: false,
     enabled: true,
+    example_update: false,
     interval_s: 1800,
-    kind: "topic",
+    kind: "check",
     last_run: null,
     members: [],
-    model: "worker",
     next_run: null,
+    note: "",
     notify: "changed",
+    params: [],
+    pending_proposals: 0,
     prompt: "Check the thing.",
-    retired: false,
     running_run_id: null,
+    script: "Check the thing.",
+    secrets: [],
     summaries: [],
     updated: 1_700_000_000,
     ...over,
@@ -57,7 +59,6 @@ export function dashboardJobs(now = nowSeconds()): JobsAnswer {
     slug: "daily",
     name: "Example daily",
     kind: "summary",
-    model: "main",
     interval_s: null,
     cron: "0 6 * * *",
     members: ["test:disk", "test:services"],
@@ -101,12 +102,12 @@ export function dashboardJobs(now = nowSeconds()): JobsAnswer {
   });
   const solo = makeJob({ slug: "test:solo", name: "Solo check", enabled: false, interval_s: 7200, last_run: makeRun({ id: 33, job_slug: "test:solo", status: "ok", summary: "Fine." }, now) });
   const fresh = makeJob({ slug: "test:fresh", name: "Fresh check", interval_s: 900, next_run: now + 600 });
-  return { items: [daily, disk, services, solo, fresh], retired: [] };
+  return { jobs: [daily, disk, services, solo, fresh] };
 }
 
 /** The runs of a job as the dashboard strips want them: its last run, and an older one of another status. */
 export function dashboardRuns(slug: string, now = nowSeconds()): { items: RunItem[] } {
-  const job = dashboardJobs(now).items.find((j) => j.slug === slug);
+  const job = dashboardJobs(now).jobs.find((j) => j.slug === slug);
   if (!job?.last_run) return { items: [] };
   const older = makeRun({ id: job.last_run.id - 10, job_slug: slug, status: "ok", started: now - 5 * 3600, finished: now - 5 * 3600 + 20 }, now);
   return { items: [job.last_run, older] };
@@ -123,6 +124,7 @@ export function dashboardStatus(now = nowSeconds()): StatusAnswer {
     worker_model: "test-worker",
     now,
     pending_approvals: 0,
+    pending_proposals: 0,
     uptime_s: 7200,
     version: "9.9.9",
     overall: {

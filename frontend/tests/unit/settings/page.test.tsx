@@ -365,7 +365,7 @@ describe("edit, discard, save", () => {
     expect(await screen.findByText("Saved and applied.")).toBeInTheDocument();
     expect(api.puts).toHaveLength(1);
     const body = api.puts[0] as JsonObject;
-    expect(Object.keys(body).sort()).toEqual(["approvals", "benchmark", "chat", "decision", "general", "jobs", "llm", "logs", "mcp", "outputs", "storage", "worker"]);
+    expect(Object.keys(body).sort()).toEqual(["approvals", "benchmark", "chat", "decision", "general", "jobs", "llm", "logs", "mcp", "outputs", "scripts", "storage", "worker"]);
     expect((body.llm as JsonObject).model).toBe("test-main-v2");
     expect((body.chat as JsonObject).command_timeout).toBe("30m");
     expect((body.worker as JsonObject).model).toBe("test-worker");

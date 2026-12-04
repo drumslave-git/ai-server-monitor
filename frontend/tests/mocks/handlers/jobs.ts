@@ -14,24 +14,21 @@ export const jobsHandlers: RequestHandler[] = [
     return run ? HttpResponse.json(run) : HttpResponse.json({ detail: "Run not found" }, { status: 404 });
   }),
   http.get("/api/jobs/:slug", ({ request }) => {
-    const job = jobsList().items.find((j) => j.slug === slugOf(request));
+    const job = jobsList().jobs.find((j) => j.slug === slugOf(request));
     return job ? HttpResponse.json(job) : HttpResponse.json({ detail: "Job not found" }, { status: 404 });
   }),
   http.post("/api/jobs/classify-domains", () => HttpResponse.json({ domains: ["docker"] })),
   http.post("/api/jobs", async ({ request }) => {
     const body = (await request.json()) as JobCreateBody;
-    return HttpResponse.json(makeJob({ ...body, notify: body.notify ?? "changed", model: body.model ?? "worker", domains: body.domains ?? [], members: body.members ?? [], summaries: body.summaries ?? [] }), { status: 201 });
+    const { params: _params, note, prompt, timeout_s: _timeout, ...rest } = body;
+    return HttpResponse.json(makeJob({ ...rest, note: note ?? "", prompt: prompt ?? "", notify: body.notify ?? "changed", domains: body.domains ?? [], members: body.members ?? [] }), { status: 201 });
   }),
-  http.put("/api/jobs/:slug", async ({ request }) => {
-    const job = jobsList().items.find((j) => j.slug === slugOf(request));
+  http.patch("/api/jobs/:slug", async ({ request }) => {
+    const job = jobsList().jobs.find((j) => j.slug === slugOf(request));
     if (!job) return HttpResponse.json({ detail: "Job not found" }, { status: 404 });
     const body = (await request.json()) as JobUpdateBody;
     const changed = Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined && v !== null));
     return HttpResponse.json({ ...job, ...changed, updated: nowSeconds() });
   }),
   http.delete("/api/jobs/:slug", () => new HttpResponse(null, { status: 204 })),
-  http.post("/api/jobs/:slug/reset", ({ request }) => {
-    const job = jobsList().items.find((j) => j.slug === slugOf(request));
-    return job ? HttpResponse.json({ ...job, edited: false, updated: nowSeconds(), notice: "Back to the version of this release." }) : HttpResponse.json({ detail: "Job not found" }, { status: 404 });
-  }),
 ];

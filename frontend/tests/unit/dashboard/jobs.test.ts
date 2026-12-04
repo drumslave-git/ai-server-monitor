@@ -51,21 +51,20 @@ describe("cronText and scheduleWord", () => {
 describe("whereWord", () => {
   const names = { daily: "Example daily" };
   it("names the summaries of a topic, by name when known and by slug otherwise", () => {
-    expect(whereWord({ kind: "topic", summaries: ["daily", "other"], interval_s: null, cron: null }, names)).toBe("in Example daily, other");
+    expect(whereWord({ kind: "check", summaries: ["daily", "other"], interval_s: null, cron: null }, names)).toBe("in Example daily, other");
   });
   it("shows its own schedule when it is in no summary, or says it is manual", () => {
-    expect(whereWord({ kind: "topic", summaries: [], interval_s: 3600, cron: null }, names)).toBe("every hour");
-    expect(whereWord({ kind: "topic", summaries: [], interval_s: null, cron: null }, names)).toBe("no schedule (manual)");
+    expect(whereWord({ kind: "check", summaries: [], interval_s: 3600, cron: null }, names)).toBe("every hour");
+    expect(whereWord({ kind: "check", summaries: [], interval_s: null, cron: null }, names)).toBe("no schedule (manual)");
     expect(whereWord({ kind: "summary", summaries: [], interval_s: null, cron: "0 6 * * *" }, names)).toBe("at 06:00");
   });
 });
 
 describe("originWord", () => {
   it.each([
-    [{ builtin: true, edited: false, created_by: "builtin" }, "builtin"],
-    [{ builtin: true, edited: true, created_by: "builtin" }, "builtin, edited"],
-    [{ builtin: false, edited: false, created_by: "llm" }, "custom, made by the LLM"],
-    [{ builtin: false, edited: false, created_by: "user" }, "custom, made by a user"],
+    [{ created_by: "builtin" }, "added with the app"],
+    [{ created_by: "llm" }, "made by the LLM"],
+    [{ created_by: "user" }, "made by a user"],
   ] as const)("%j → %s", (job, text) => expect(originWord(job)).toBe(text));
 });
 

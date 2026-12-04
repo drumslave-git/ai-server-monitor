@@ -599,6 +599,71 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/checks/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Draft Check
+         * @description Write with AI: the worker model drafts a script for `request` (improving `script` when
+         *     given) and tests it, the main model reviews and improves it. One request, one answer (it
+         *     may take minutes). Nothing is saved: the owner reads the draft and saves it.
+         */
+        post: operations["draft_check_api_checks_draft_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/checks/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Check
+         * @description Run an unsaved script once, like a scheduled run but with `ASM_SINCE` and `ASM_CHECK`
+         *     empty. Nothing is stored. A declared secret that Settings lacks is left unset and named in
+         *     `secrets` (`configured: false`).
+         */
+        post: operations["test_check_api_checks_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/checks/tiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Tiles
+         * @description Every enabled check with performance data in the last day: its status, last run and
+         *     one series per metric.
+         */
+        get: operations["tiles_api_checks_tiles_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/emergency": {
         parameters: {
             query?: never;
@@ -662,6 +727,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/examples": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Examples
+         * @description The gallery: the example checks and summaries, with the owner's copies of each.
+         */
+        get: operations["list_examples_api_examples_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/examples/{slug}/add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Example
+         * @description Copy an example to the owner's jobs (its schedule and notify, a summary's members that
+         *     exist). `slug` in the body: another slug for the copy, needed when the example's own is
+         *     taken (409).
+         */
+        post: operations["add_example_api_examples__slug__add_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/hardware": {
         parameters: {
             query?: never;
@@ -708,17 +815,15 @@ export interface paths {
         };
         /**
          * List Jobs
-         * @description Every summary and job (summaries first, then builtins) with its newest finished run (a
-         *     summary's with the runs of its queue) and next scheduled time; `retired`: the old builtins
-         *     a release replaced, whose runs stay readable.
+         * @description Every summary, then every check, with its newest finished run (without output) and
+         *     next scheduled time.
          */
         get: operations["list_jobs_api_jobs_get"];
         put?: never;
         /**
          * Create Job
-         * @description A new job (`kind` topic: a check) or summary (`kind` summary: runs its `members` one
-         *     after another, then sums up). `notice` says what else changed (a member's own schedule
-         *     removed).
+         * @description A new check (`kind` check: a script on its own schedule) or summary (`kind` summary: the
+         *     model's write-up over its `members`' runs). The script is validated like a save.
          */
         post: operations["create_job_api_jobs_post"];
         delete?: never;
@@ -738,8 +843,8 @@ export interface paths {
         put?: never;
         /**
          * Classify Domains
-         * @description The job form's "Classify" button: the decision model picks, among the domains with at
-         *     least one enabled tool, the MCP domains a job's prompt needs (nothing is saved).
+         * @description The form's "Classify" button: the decision model picks, among the domains with at
+         *     least one enabled tool, the MCP domains a summary's prompt needs (nothing is saved).
          */
         post: operations["classify_domains_api_jobs_classify_domains_post"];
         delete?: never;
@@ -757,7 +862,7 @@ export interface paths {
         };
         /**
          * Get Run
-         * @description One run; a summary run with the runs of its queue, in the order they ran.
+         * @description One run, with the check's whole output.
          */
         get: operations["get_run_api_jobs_runs__run_id__get"];
         put?: never;
@@ -777,42 +882,37 @@ export interface paths {
         };
         /** Get Job */
         get: operations["get_job_api_jobs__slug__get"];
-        /**
-         * Update Job
-         * @description Change the given fields. Editing a builtin's prompt, schedule, model, limits, domains or
-         *     (a summary) members marks it edited; `POST /api/jobs/{slug}/reset` restores the release's
-         *     version. A job in a summary cannot get a schedule; one that joins a summary loses its own,
-         *     and `notice` says so.
-         */
-        put: operations["update_job_api_jobs__slug__put"];
+        put?: never;
         post?: never;
         /**
          * Delete Job
-         * @description Own jobs and summaries only (and their runs); builtins can be disabled instead.
-         *     Deleting a summary keeps its jobs (in no other summary they are detached, without a
-         *     schedule).
+         * @description A check or summary and its runs. Deleting a check removes it from the summaries.
          */
         delete: operations["delete_job_api_jobs__slug__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update Job
+         * @description Change the given fields. A changed script is validated; the values of parameters it no
+         *     longer declares are dropped, and `notice` says so.
+         */
+        patch: operations["update_job_api_jobs__slug__patch"];
         trace?: never;
     };
-    "/api/jobs/{slug}/reset": {
+    "/api/jobs/{slug}/perf": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
-        put?: never;
         /**
-         * Reset Job
-         * @description A builtin back to the release's name, prompt, schedule, model and limits (a summary:
-         *     its members too); domains cleared, notify and enabled kept.
+         * Job Perf
+         * @description The performance data of the check's runs in the last `hours`, one series per label.
          */
-        post: operations["reset_job_api_jobs__slug__reset_post"];
+        get: operations["job_perf_api_jobs__slug__perf_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -830,9 +930,8 @@ export interface paths {
         put?: never;
         /**
          * Run Job
-         * @description Start a run now (also when the job is disabled or automation is paused): a summary runs
-         *     its whole queue, a job in a summary runs alone (no summary). Returns the run id at once;
-         *     `job.started` / `job.finished` events follow on /api/stream.
+         * @description Start a run now (also when the job is disabled or automation is paused). Returns the
+         *     run id at once; `job.started` / `job.finished` events follow on /api/stream.
          */
         post: operations["run_job_api_jobs__slug__run_post"];
         delete?: never;
@@ -850,12 +949,55 @@ export interface paths {
         };
         /**
          * List Runs
-         * @description The job's runs, newest first (a running one included); a retired job's too. `status` and
-         *     `trigger` keep only the runs with that status / that trigger (the newest `limit` of them).
+         * @description The job's runs, newest first (a running one included), without a check's output (the run
+         *     detail has it). `status` and `trigger` keep only the runs with that status / that trigger
+         *     (the newest `limit` of them).
          */
         get: operations["list_runs_api_jobs__slug__runs_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/{slug}/runs/{run_id}/fix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fix Check
+         * @description Fix with AI: the main model reads the check's script and what run `run_id` printed, tests
+         *     a better script and returns it like Write with AI. Nothing is saved.
+         */
+        post: operations["fix_check_api_jobs__slug__runs__run_id__fix_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/{slug}/update-from-example": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Update From Example
+         * @description Replace the copy's script and note (a summary's prompt) with the example's current text.
+         *     Schedule, parameter values, notify, enabled and members stay.
+         */
+        post: operations["update_from_example_api_jobs__slug__update_from_example_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1251,6 +1393,81 @@ export interface paths {
         post?: never;
         /** Delete Note */
         delete: operations["delete_note_api_memory__note_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Proposals
+         * @description Newest first; `?status=` keeps one status.
+         */
+        get: operations["list_proposals_api_proposals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/proposals/{proposal_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Proposal */
+        get: operations["get_proposal_api_proposals__proposal_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/proposals/{proposal_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve Proposal
+         * @description Apply the change. A change that does not apply leaves the proposal `failed` with the
+         *     error (the answer is still 200). 409: decided already, or its check was deleted.
+         */
+        post: operations["approve_proposal_api_proposals__proposal_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/proposals/{proposal_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject Proposal */
+        post: operations["reject_proposal_api_proposals__proposal_id__reject_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1749,6 +1966,28 @@ export interface components {
              */
             command_timeout: string;
         };
+        /**
+         * CheckDraft
+         * @description What Write with AI and Fix with AI return; nothing is saved.
+         */
+        CheckDraft: {
+            /** Explanation */
+            explanation: string;
+            /** Note */
+            note: string;
+            /** Script */
+            script: string;
+            test: components["schemas"]["CheckTestResult"];
+        };
+        /** CheckDraftRequest */
+        CheckDraftRequest: {
+            /** Name */
+            name?: string | null;
+            /** Request */
+            request: string;
+            /** Script */
+            script?: string | null;
+        };
         /** CheckResult */
         CheckResult: {
             /** Detail */
@@ -1757,6 +1996,70 @@ export interface components {
             label: string;
             /** Passed */
             passed: boolean;
+        };
+        /** CheckTestRequest */
+        CheckTestRequest: {
+            /** Params */
+            params?: {
+                [key: string]: string;
+            } | null;
+            /** Script */
+            script: string;
+            /** Timeout S */
+            timeout_s?: number | null;
+        };
+        /** CheckTestResult */
+        CheckTestResult: {
+            /** Duration S */
+            duration_s: number;
+            /** Error */
+            error?: string | null;
+            /** Exit Code */
+            exit_code?: number | null;
+            /**
+             * Findings
+             * @default []
+             */
+            findings: components["schemas"]["Finding"][];
+            /** Output */
+            output: string;
+            /** Output Bytes */
+            output_bytes: number;
+            /**
+             * Params
+             * @default []
+             */
+            params: components["schemas"]["JobParam"][];
+            /**
+             * Perf
+             * @default []
+             */
+            perf: components["schemas"]["PerfItem"][];
+            /**
+             * Secrets
+             * @default []
+             */
+            secrets: components["schemas"]["JobSecret"][];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "warn" | "crit" | "error";
+            /** Summary */
+            summary: string;
+        };
+        /** Chunks */
+        Chunks: {
+            /**
+             * Reused
+             * @default 0
+             */
+            reused: number;
+            /**
+             * Written
+             * @default 0
+             */
+            written: number;
         };
         /** ClassifyRequest */
         ClassifyRequest: {
@@ -1949,6 +2252,46 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** ExampleAdd */
+        ExampleAdd: {
+            /** Slug */
+            slug?: string | null;
+        };
+        /** ExampleOut */
+        ExampleOut: {
+            /** Copies */
+            copies: string[];
+            /** Cron */
+            cron?: string | null;
+            /** Hash */
+            hash: string;
+            /** Interval S */
+            interval_s?: number | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "check" | "summary";
+            /** Members */
+            members: string[];
+            /** Name */
+            name: string;
+            /** Note */
+            note: string;
+            /**
+             * Notify
+             * @enum {string}
+             */
+            notify: "always" | "changed" | "warn_crit" | "never";
+            /** Params */
+            params: components["schemas"]["JobParam"][];
+            /** Secrets */
+            secrets: components["schemas"]["JobSecret"][];
+            /** Slug */
+            slug: string;
+            /** Text */
+            text: string;
+        };
         /** ExplainRequest */
         ExplainRequest: {
             /** Finding */
@@ -1991,24 +2334,6 @@ export interface components {
         /** GeneralSettings */
         GeneralSettings: {
             /**
-             * Docker Hub Token
-             * Format: password
-             * @description Docker Hub access token of that user (Docker Hub → Account settings → Personal access
-             *     tokens; read-only is enough). Kept secret: never shown again, never sent to the model.
-             *     Both fields must be set for the login to be used.
-             * @default
-             */
-            docker_hub_token: string;
-            /**
-             * Docker Hub User
-             * @description Docker Hub user name for the image check (the `docker:updates` job). With the access
-             *     token below, its lookups of Docker Hub images are logged in, which raises Docker Hub's
-             *     rate limit for anonymous requests (the cause of "Not checked, registry rate limit"). Empty
-             *     = anonymous. Other registries are never sent this login.
-             * @default
-             */
-            docker_hub_user: string;
-            /**
              * Docker Url
              * @description Docker API the shell's `docker` commands use, e.g. tcp://docker-proxy:2375 or
              *     unix:///var/run/docker.sock. Empty = $DOCKER_HOST (set by the compose file), else the local
@@ -2021,7 +2346,7 @@ export interface components {
              * Format: multiline
              * @description Your standing instructions for the model, in your own words: how this server is run, what
              *     matters to you, how answers should look. Added after the built-in instructions of the chat,
-             *     its worker, topic jobs and summaries. Empty = nothing is added.
+             *     its worker and summaries. Empty = nothing is added.
              * @default
              */
             instructions: string;
@@ -2127,8 +2452,6 @@ export interface components {
         };
         /** Job */
         Job: {
-            /** Builtin */
-            builtin: boolean;
             /** Created */
             created: number;
             /**
@@ -2143,32 +2466,37 @@ export interface components {
              * @default []
              */
             domains: string[];
-            /** Edited */
-            edited: boolean;
             /** Enabled */
             enabled: boolean;
+            /** Example */
+            example?: string | null;
+            /**
+             * Example Update
+             * @default false
+             */
+            example_update: boolean;
             /** Interval S */
             interval_s?: number | null;
             /**
              * Kind
              * @enum {string}
              */
-            kind: "topic" | "summary";
+            kind: "check" | "summary";
             last_run?: components["schemas"]["JobRun"] | null;
             /**
              * Members
              * @default []
              */
             members: string[];
-            /**
-             * Model
-             * @enum {string}
-             */
-            model: "worker" | "main";
             /** Name */
             name: string;
             /** Next Run */
             next_run?: number | null;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
             /** Notice */
             notice?: string | null;
             /**
@@ -2176,15 +2504,30 @@ export interface components {
              * @enum {string}
              */
             notify: "always" | "changed" | "warn_crit" | "never";
-            /** Prompt */
-            prompt: string;
             /**
-             * Retired
-             * @default false
+             * Params
+             * @default []
              */
-            retired: boolean;
+            params: components["schemas"]["JobParam"][];
+            /**
+             * Pending Proposals
+             * @default 0
+             */
+            pending_proposals: number;
+            /**
+             * Prompt
+             * @default
+             */
+            prompt: string;
             /** Running Run Id */
             running_run_id?: number | null;
+            /** Script */
+            script?: string | null;
+            /**
+             * Secrets
+             * @default []
+             */
+            secrets: components["schemas"]["JobSecret"][];
             /** Slug */
             slug: string;
             /**
@@ -2192,6 +2535,8 @@ export interface components {
              * @default []
              */
             summaries: string[];
+            /** Timeout S */
+            timeout_s?: number | null;
             /** Updated */
             updated: number;
         };
@@ -2210,43 +2555,58 @@ export interface components {
             interval_s?: number | null;
             /**
              * Kind
-             * @default topic
+             * @default check
              * @enum {string}
              */
-            kind: "topic" | "summary";
+            kind: "check" | "summary";
             /** Members */
             members?: string[] | null;
-            /** Model */
-            model?: ("worker" | "main") | null;
             /** Name */
             name: string;
+            /** Note */
+            note?: string | null;
             /** Notify */
             notify?: ("always" | "changed" | "warn_crit" | "never") | null;
+            /** Params */
+            params?: {
+                [key: string]: string;
+            } | null;
             /** Prompt */
-            prompt: string;
+            prompt?: string | null;
+            /** Script */
+            script?: string | null;
             /** Slug */
             slug: string;
-            /** Summaries */
-            summaries?: string[] | null;
+            /** Timeout S */
+            timeout_s?: number | null;
         };
         /** JobList */
         JobList: {
-            /** Items */
-            items: components["schemas"]["Job"][];
-            /**
-             * Retired
-             * @default []
-             */
-            retired: components["schemas"]["Job"][];
+            /** Jobs */
+            jobs: components["schemas"]["Job"][];
+        };
+        /** JobParam */
+        JobParam: {
+            /** Default */
+            default: string;
+            /** Description */
+            description: string;
+            /** Name */
+            name: string;
+            /** Value */
+            value: string;
         };
         /** JobRun */
         JobRun: {
+            chunks?: components["schemas"]["Chunks"] | null;
             /** Completion Tokens */
             completion_tokens?: number | null;
             /** Duration S */
             duration_s?: number | null;
             /** Error */
             error?: string | null;
+            /** Exit Code */
+            exit_code?: number | null;
             /**
              * Findings
              * @default []
@@ -2261,15 +2621,21 @@ export interface components {
             mcp?: components["schemas"]["JobRunMcp"] | null;
             /** Model */
             model?: string | null;
-            /** Prompt Tokens */
-            prompt_tokens?: number | null;
+            /** Output */
+            output?: string | null;
+            /** Output Bytes */
+            output_bytes?: number | null;
             /**
-             * Queue
+             * Perf
              * @default []
              */
-            queue: components["schemas"]["JobRun"][];
-            /** Queue Run Id */
-            queue_run_id?: number | null;
+            perf: components["schemas"]["PerfItem"][];
+            /** Period End */
+            period_end?: number | null;
+            /** Period Start */
+            period_start?: number | null;
+            /** Prompt Tokens */
+            prompt_tokens?: number | null;
             /** Started */
             started: number;
             /**
@@ -2316,6 +2682,15 @@ export interface components {
              */
             unsorted: string[];
         };
+        /** JobSecret */
+        JobSecret: {
+            /** Configured */
+            configured: boolean;
+            /** Description */
+            description: string;
+            /** Name */
+            name: string;
+        };
         /** JobStatus */
         JobStatus: {
             /** Enabled */
@@ -2326,7 +2701,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "topic" | "summary";
+            kind: "check" | "summary";
             /** Name */
             name: string;
             /** Run Id */
@@ -2353,36 +2728,42 @@ export interface components {
             interval_s?: number | null;
             /** Members */
             members?: string[] | null;
-            /** Model */
-            model?: ("worker" | "main") | null;
             /** Name */
             name?: string | null;
+            /** Note */
+            note?: string | null;
             /** Notify */
             notify?: ("always" | "changed" | "warn_crit" | "never") | null;
+            /** Params */
+            params?: {
+                [key: string]: string;
+            } | null;
             /** Prompt */
             prompt?: string | null;
-            /** Summaries */
-            summaries?: string[] | null;
+            /** Script */
+            script?: string | null;
+            /** Timeout S */
+            timeout_s?: number | null;
         };
         /**
          * JobsSettings
-         * @description Scheduled checks by the language model: jobs (storage:usage, docker:status, ...) on the
-         *     worker model, and summaries (Health, Daily) on the main model that run their jobs in order
-         *     and sum them up. The jobs themselves are on the Jobs page.
+         * @description Summaries: the language model's write-ups over the runs of the checks (Health, Daily).
+         *     The checks themselves are scripts, run without the model; they are on the Jobs page.
          */
         JobsSettings: {
             /**
              * Max Concurrent Runs
-             * @description How many job runs may use the models at the same time. 1 suits one local GPU: runs that
-             *     come due together wait for each other.
+             * @description How many summary runs may use the models at the same time. 1 suits one local GPU: runs
+             *     that come due together wait for each other. Check runs are scripts and are not limited by
+             *     this.
              * @default 1
              */
             max_concurrent_runs: number;
             /**
              * Max Steps
-             * @description Most tool-use rounds of one job run: the only thing that ends a job that keeps working
-             *     without ever finishing (a run that goes silent is stopped by the model's no-progress limit).
-             *     Past it the model gets no more tools and must answer with what it has.
+             * @description Most tool-use rounds of one summary run: the only thing that ends a run that keeps
+             *     working without ever finishing (a run that goes silent is stopped by the model's
+             *     no-progress limit). Past it the model gets no more tools and must answer with what it has.
              * @default 12
              */
             max_steps: number;
@@ -3395,6 +3776,67 @@ export interface components {
             /** Summaries */
             summaries: components["schemas"]["SummaryState"][];
         };
+        /**
+         * PerfItem
+         * @description One performance datum of a check run (Nagios `label=value[uom];warn;crit;min;max`).
+         */
+        PerfItem: {
+            /** Crit */
+            crit?: string | null;
+            /** Crit Value */
+            crit_value?: number | null;
+            /** Label */
+            label: string;
+            /** Max */
+            max?: number | null;
+            /** Min */
+            min?: number | null;
+            /**
+             * Uom
+             * @default
+             */
+            uom: string;
+            /** Value */
+            value?: number | null;
+            /** Warn */
+            warn?: string | null;
+            /** Warn Value */
+            warn_value?: number | null;
+        };
+        /** PerfResponse */
+        PerfResponse: {
+            /** Series */
+            series: components["schemas"]["PerfSeries"][];
+        };
+        /** PerfSeries */
+        PerfSeries: {
+            /** Crit */
+            crit?: string | null;
+            /** Crit Value */
+            crit_value?: number | null;
+            /** Label */
+            label: string;
+            /** Max */
+            max?: number | null;
+            /** Min */
+            min?: number | null;
+            /** Points */
+            points: [
+                number,
+                number
+            ][];
+            /**
+             * Uom
+             * @default
+             */
+            uom: string;
+            /** Value */
+            value?: number | null;
+            /** Warn */
+            warn?: string | null;
+            /** Warn Value */
+            warn_value?: number | null;
+        };
         /** Pick */
         Pick: {
             /** Base Url */
@@ -3413,6 +3855,80 @@ export interface components {
              * @enum {string}
              */
             role: "chat" | "decision";
+        };
+        /** Proposal */
+        Proposal: {
+            /**
+             * Check Deleted
+             * @default false
+             */
+            check_deleted: boolean;
+            /** Created */
+            created: number;
+            current?: components["schemas"]["ProposalCurrent"] | null;
+            /** Decided */
+            decided?: number | null;
+            /** Decided By */
+            decided_by?: ("web" | "telegram") | null;
+            /** Error */
+            error?: string | null;
+            /** Id */
+            id: number;
+            /** Job Name */
+            job_name?: string | null;
+            /** Job Slug */
+            job_slug: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "improve_script" | "new_check" | "schedule" | "disable";
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Reason */
+            reason: string;
+            /** Source Id */
+            source_id?: string | null;
+            /**
+             * Source Kind
+             * @enum {string}
+             */
+            source_kind: "summary_run" | "chat" | "fix";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "approved" | "rejected" | "failed";
+            test?: components["schemas"]["CheckTestResult"] | null;
+        };
+        /**
+         * ProposalCurrent
+         * @description What the check is now, for a diff against the proposal.
+         */
+        ProposalCurrent: {
+            /** Cron */
+            cron?: string | null;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Interval S */
+            interval_s?: number | null;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /** Script */
+            script?: string | null;
+        };
+        /** ProposalList */
+        ProposalList: {
+            /** Proposals */
+            proposals: components["schemas"]["Proposal"][];
         };
         /** PurposeCount */
         PurposeCount: {
@@ -3624,6 +4140,47 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** ScriptSecret */
+        ScriptSecret: {
+            /**
+             * Name
+             * @description The name a script declares with `# secret NAME description`; it gets the value in the
+             *     environment variable of that name. Upper case letters, digits and _, not starting with ASM_.
+             */
+            name: string;
+            /**
+             * Value
+             * Format: password
+             * @description The secret. Kept secret: never shown again, never sent to the model, and removed from the
+             *     output of every script run.
+             */
+            value: string;
+        };
+        /**
+         * ScriptsSettings
+         * @description The scripts of checks: the secrets they may ask for and how long their runs are kept.
+         */
+        ScriptsSettings: {
+            /**
+             * Run Retention
+             * Format: duration
+             * @description How long the runs of checks (their output and performance data) are kept; older ones are
+             *     deleted. Summary runs and their chunk summaries are kept as long as Data retention says.
+             * @default 7d
+             * @example 30s
+             * @example 5m
+             * @example 6h
+             * @example 30d
+             */
+            run_retention: string;
+            /**
+             * Secrets
+             * @description Secrets (API keys, tokens, passwords) that scripts can ask for by name. A script gets
+             *     only the ones it declares with `# secret NAME`, as environment variables, and never in a
+             *     command line. Script output is scrubbed of them.
+             */
+            secrets?: components["schemas"]["ScriptSecret"][];
+        };
         /**
          * Settings
          * @description Everything configurable from the web UI.
@@ -3671,8 +4228,6 @@ export interface components {
             decision: components["schemas"]["DecisionLLMSettings"];
             /**
              * @default {
-             *       "docker_hub_token": "",
-             *       "docker_hub_user": "",
              *       "docker_url": "",
              *       "instructions": "",
              *       "language": "en",
@@ -3738,6 +4293,13 @@ export interface components {
              *     }
              */
             outputs: components["schemas"]["OutputsSettings"];
+            /**
+             * @default {
+             *       "run_retention": "7d",
+             *       "secrets": []
+             *     }
+             */
+            scripts: components["schemas"]["ScriptsSettings"];
             /**
              * @default {
              *       "prune_interval": "1h",
@@ -3908,6 +4470,8 @@ export interface components {
             overall?: components["schemas"]["OverallStatus"] | null;
             /** Pending Approvals */
             pending_approvals: number;
+            /** Pending Proposals */
+            pending_proposals: number;
             /** Uptime S */
             uptime_s: number;
             /** Version */
@@ -4008,6 +4572,19 @@ export interface components {
              * @default
              */
             web_url: string;
+        };
+        /** Tile */
+        Tile: {
+            /** Last Run */
+            last_run?: number | null;
+            /** Metrics */
+            metrics: components["schemas"]["PerfSeries"][];
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /** Status */
+            status?: ("running" | "ok" | "warn" | "crit" | "error") | null;
         };
         /** Timeline */
         Timeline: {
@@ -5354,6 +5931,92 @@ export interface operations {
             };
         };
     };
+    draft_check_api_checks_draft_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckDraftRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckDraft"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_check_api_checks_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckTestRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckTestResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    tiles_api_checks_tiles_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tile"][];
+                };
+            };
+        };
+    };
     emergency_api_emergency_get: {
         parameters: {
             query?: never;
@@ -5416,6 +6079,61 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    list_examples_api_examples_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExampleOut"][];
+                };
+            };
+        };
+    };
+    add_example_api_examples__slug__add_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ExampleAdd"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -5610,7 +6328,36 @@ export interface operations {
             };
         };
     };
-    update_job_api_jobs__slug__put: {
+    delete_job_api_jobs__slug__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_job_api_jobs__slug__patch: {
         parameters: {
             query?: never;
             header?: never;
@@ -5645,38 +6392,11 @@ export interface operations {
             };
         };
     };
-    delete_job_api_jobs__slug__delete: {
+    job_perf_api_jobs__slug__perf_get: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                slug: string;
+            query?: {
+                hours?: number;
             };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    reset_job_api_jobs__slug__reset_post: {
-        parameters: {
-            query?: never;
             header?: never;
             path: {
                 slug: string;
@@ -5691,7 +6411,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Job"];
+                    "application/json": components["schemas"]["PerfResponse"];
                 };
             };
             /** @description Validation Error */
@@ -5758,6 +6478,69 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobRunList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fix_check_api_jobs__slug__runs__run_id__fix_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckDraft"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_from_example_api_jobs__slug__update_from_example_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
                 };
             };
             /** @description Validation Error */
@@ -6415,6 +7198,130 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_proposals_api_proposals_get: {
+        parameters: {
+            query?: {
+                status?: ("pending" | "approved" | "rejected" | "failed") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_proposal_api_proposals__proposal_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_proposal_api_proposals__proposal_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reject_proposal_api_proposals__proposal_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
             };
             /** @description Validation Error */
             422: {

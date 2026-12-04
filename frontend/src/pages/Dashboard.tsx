@@ -41,11 +41,11 @@ type SummaryState = NonNullable<StatusResponse["overall"]>["summaries"][number];
 
 export function DashboardPage() {
   const status = usePoll(() => api.get<StatusResponse>("/api/status"), 30_000);
-  const jobs = usePoll(() => api.get<{ items: Job[] }>("/api/jobs"), 30_000);
+  const jobs = usePoll(() => api.get<{ jobs: Job[] }>("/api/jobs"), 30_000);
   const { state: auto } = useAutomation();
   const now = useNow();
-  const items = jobs.data?.items ?? [];
-  const running = useRunning(jobs.data?.items);
+  const items = jobs.data?.jobs ?? [];
+  const running = useRunning(jobs.data?.jobs);
   const history = useRunHistory(items);
   useStream(["job.finished", "automation"], () => {
     status.reload();

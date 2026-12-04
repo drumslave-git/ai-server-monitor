@@ -10,7 +10,6 @@ import { ago, clock, until } from "../fmt";
 import {
   cronText,
   errorText,
-  firstLine,
   jobGroups,
   logsHref,
   NO_PREFIX_GROUP,
@@ -31,14 +30,12 @@ import {
 import {
   Axis,
   Button,
-  Checkbox,
   Chip,
   Code,
   Column,
   Confirm,
   Empty,
   EntityList,
-  EntityLink,
   ErrorText,
   Field,
   FieldValue,
@@ -98,7 +95,7 @@ type Kind = Job["kind"];
  */
 export function JobsPage({ params }: { params: string[] }) {
   const [slug, sub, id] = params;
-  if (slug === "new") return <JobNew kind={sub === "summary" ? "summary" : "topic"} />;
+  if (slug === "new") return <JobNew kind={sub === "summary" ? "summary" : "check"} />;
   if (slug && sub === "edit") return <JobEdit slug={slug} />;
   if (slug) return <JobDetail slug={slug} runId={sub === "runs" && /^\d+$/.test(id ?? "") ? Number(id) : null} />;
   return <JobList />;
@@ -122,27 +119,27 @@ const groupOf = (slug: string) => (slug.indexOf(":") > 0 ? slug.slice(0, slug.in
 function JobList() {
   const [filters, setFilters] = useUrlFilters(LIST_FILTERS);
   const jobs = usePoll(() => api.get<JobListResponse>("/api/jobs"), 30_000);
-  const items = jobs.data?.items ?? [];
-  const running = useRunning(jobs.data?.items);
+  const items = jobs.data?.jobs ?? [];
+  const running = useRunning(jobs.data?.jobs);
   const { state: auto } = useAutomation();
   const now = useNow();
   const [error, setError] = useState<string | null>(null);
   useStream(["job.finished"], () => jobs.reload());
 
   const toggle = (job: Job) =>
-    api.put<Job>(`/api/jobs/${encodeURIComponent(job.slug)}`, { enabled: !job.enabled }).then(
+    api.patch<Job>(`/api/jobs/${encodeURIComponent(job.slug)}`, { enabled: !job.enabled }).then(
       () => jobs.reload(),
       (e) => setError(errorText(e)),
     );
   const start = (job: Job) => runJob(job.slug).catch((e) => setError(errorText(e)));
 
   const summaries = items.filter((j) => j.kind === "summary");
-  const topics = items.filter((j) => j.kind === "topic");
+  const topics = items.filter((j) => j.kind === "check");
   const names = summaryNames(items);
   const bySlug = Object.fromEntries(items.map((j) => [j.slug, j]));
   const paused = Boolean(auto?.paused || auto?.emergency.active);
   const keep = (j: Job) =>
-    (!filters.kind || (j.kind === "summary" ? "summary" : "topic") === filters.kind) &&
+    (!filters.kind || j.kind === filters.kind) &&
     (!filters.summary || j.summaries.includes(filters.summary)) &&
     (!filters.notify || j.notify === filters.notify) &&
     (!filters.group || groupOf(j.slug) === filters.group) &&
@@ -221,7 +218,7 @@ function JobList() {
                             <Where job={s} names={names} />
                           </Text>
                           <Meta>
-                            <ModelRef model={s.model} />
+                            <ModelRef model="main" />
                           </Meta>
                         </Stack>
                       </Td>
@@ -298,9 +295,6 @@ function JobList() {
                               <Text kind="data">
                                 <Where job={job} names={names} />
                               </Text>
-                              <Meta>
-                                <ModelRef model={job.model} />
-                              </Meta>
                             </Stack>
                           </Td>
                           <Td>
@@ -358,7 +352,7 @@ function MemberPreview({ summary, members, bySlug }: { summary: string; members:
 
 /** What whereWord says, with the summaries a job is in as links. */
 function Where({ job, names }: { job: Pick<Job, "slug" | "kind" | "summaries" | "interval_s" | "cron">; names: Record<string, string> }) {
-  if (job.kind === "topic" && job.summaries.length)
+  if (job.kind === "check" && job.summaries.length)
     return (
       <>
         in{" "}
@@ -474,7 +468,7 @@ function useAllJobs() {
   const [tick, setTick] = useState(0);
   useEffect(() => {
     api.get<JobListResponse>("/api/jobs").then(
-      (r) => setAll(r.items),
+      (r) => setAll(r.jobs),
       (e) => setError(errorText(e)),
     );
   }, [tick]);
@@ -490,7 +484,6 @@ function JobNew({ kind }: { kind: Kind }) {
 
 function JobEdit({ slug }: { slug: string }) {
   const [job, setJob] = useState<Job | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const others = useAllJobs();
   useEffect(() => {
@@ -498,23 +491,10 @@ function JobEdit({ slug }: { slug: string }) {
   }, [slug]);
   if (error || others.error) return <ErrorText>{error ?? others.error}</ErrorText>;
   if (!job || !others.all) return <Meta>Loading…</Meta>;
-  return (
-    <JobForm
-      key={job.updated}
-      job={job}
-      kind={job.kind}
-      all={others.all}
-      notice={notice}
-      onReset={(fresh) => {
-        setJob(fresh);
-        setNotice(fresh.notice ?? null);
-        others.reload();
-      }}
-    />
-  );
+  return <JobForm key={job.updated} job={job} kind={job.kind} all={others.all} />;
 }
 
-function JobForm({ job, kind, all, notice, onReset }: { job: Job | null; kind: Kind; all: Job[]; notice?: string | null; onReset?: (job: Job) => void }) {
+function JobForm({ job, kind, all }: { job: Job | null; kind: Kind; all: Job[] }) {
   const creating = job === null;
   const isSummary = kind === "summary";
   const noun = isSummary ? "summary" : "job";
@@ -522,37 +502,26 @@ function JobForm({ job, kind, all, notice, onReset }: { job: Job | null; kind: K
   const [name, setName] = useState(job?.name ?? "");
   const [slug, setSlug] = useState(job?.slug ?? "");
   const [slugTouched, setSlugTouched] = useState(false);
-  const [prompt, setPrompt] = useState(job?.prompt ?? "");
+  const [prompt, setPrompt] = useState((kind === "summary" ? job?.prompt : job?.script) ?? "");
   const [mode, setMode] = useState<Mode>(job?.cron ? "cron" : job?.interval_s || creating ? "interval" : "none");
   const initial = splitInterval(job?.interval_s);
   const [n, setN] = useState(initial.n);
   const [unit, setUnit] = useState<Unit>(initial.unit);
   const [cron, setCron] = useState(job?.cron ?? "0 6 * * *");
-  const [model, setModel] = useState<Job["model"]>(job?.model ?? (isSummary ? "main" : "worker"));
   const [notify, setNotify] = useState<Job["notify"]>(job?.notify ?? (isSummary ? "changed" : "warn_crit"));
   const [enabled, setEnabled] = useState(job?.enabled ?? true);
   const [domains, setDomains] = useState<string[]>(job?.domains ?? []);
   const [members, setMembers] = useState<string[]>(job?.members ?? []);
-  const [summaries, setSummaries] = useState<string[]>(job?.summaries ?? []);
   const [picking, setPicking] = useState(false);
-  const [asking, setAsking] = useState<"reset" | "delete" | null>(null);
+  const [asking, setAsking] = useState<"delete" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const bySlug = Object.fromEntries(all.map((j) => [j.slug, j]));
   const names = summaryNames(all);
-  const allSummaries = all.filter((j) => j.kind === "summary");
-  const inSummary = !isSummary && summaries.length > 0;
   const cronWords = mode === "cron" ? cronText(cron) : null;
   const back = creating ? "#/jobs" : `#/jobs/${job.slug}`;
   const intervalS = Math.round(Number(n) * (UNITS.find((u) => u.key === unit)?.s ?? 60));
-  // the jobs whose own schedule this save removes: they join a summary
-  const losing: Job[] = isSummary
-    ? members.filter((m) => !job?.members.includes(m)).map((m) => bySlug[m]).filter((j): j is Job => hasSchedule(j))
-    : job && hasSchedule(job) && summaries.some((s) => !job.summaries.includes(s))
-      ? [job]
-      : [];
-
   const onName = (v: string) => {
     setName(v);
     if (creating && !slugTouched)
@@ -563,44 +532,27 @@ function JobForm({ job, kind, all, notice, onReset }: { job: Job | null; kind: K
     e.preventDefault();
     const body: Record<string, unknown> = {
       name: name.trim(),
-      prompt,
-      model,
       enabled,
-      domains,
     };
-    if (!inSummary) {
-      body.interval_s = mode === "interval" ? intervalS : null;
-      body.cron = mode === "cron" ? cron.trim() : null;
-      body.notify = notify;
-    }
-    if (isSummary) body.members = members;
-    else body.summaries = summaries;
+    if (isSummary) {
+      body.prompt = prompt;
+      body.domains = domains;
+      body.members = members;
+    } else body.script = prompt;
+    body.interval_s = mode === "interval" ? intervalS : null;
+    body.cron = mode === "cron" ? cron.trim() : null;
+    body.notify = notify;
     if (creating) {
       body.slug = slug;
       body.kind = kind;
     }
     setBusy(true);
     setError(null);
-    const req = creating ? api.post<Job>("/api/jobs", body) : api.put<Job>(`/api/jobs/${encodeURIComponent(job.slug)}`, body);
+    const req = creating ? api.post<Job>("/api/jobs", body) : api.patch<Job>(`/api/jobs/${encodeURIComponent(job.slug)}`, body);
     req.then(
       (saved) => {
         savedNotice = saved.notice ? { slug: saved.slug, text: saved.notice } : null;
         location.hash = `#/jobs/${saved.slug}`;
-      },
-      (err) => {
-        setBusy(false);
-        setError(errorText(err));
-      },
-    );
-  };
-
-  const reset = () => {
-    if (!job) return;
-    setBusy(true);
-    api.post<Job>(`/api/jobs/${encodeURIComponent(job.slug)}/reset`, undefined).then(
-      (fresh) => {
-        setBusy(false);
-        onReset?.(fresh);
       },
       (err) => {
         setBusy(false);
@@ -630,12 +582,12 @@ function JobForm({ job, kind, all, notice, onReset }: { job: Job | null; kind: K
     setMembers(next);
   };
 
-  const candidates: PickerGroup[] = jobGroups(all.filter((j) => j.kind === "topic" && !members.includes(j.slug))).map((g) => ({
+  const candidates: PickerGroup[] = jobGroups(all.filter((j) => j.kind === "check" && !members.includes(j.slug))).map((g) => ({
     label: g.label,
     items: g.jobs.map((j) => ({
       value: j.slug,
       title: j.name,
-      meta: `${j.slug} · ${whereWord(j, names)}${hasSchedule(j) ? " (removed when it joins)" : ""}`,
+      meta: `${j.slug} · ${whereWord(j, names)}`,
       text: `${j.name} ${j.slug}`,
     })),
   }));
@@ -645,18 +597,8 @@ function JobForm({ job, kind, all, notice, onReset }: { job: Job | null; kind: K
       <PageHeader
         title={creating ? (isSummary ? "New summary" : "New job") : `Edit ${job.name}`}
         back={{ label: creating ? "jobs" : job.name, href: back }}
-        note={
-          job?.builtin
-            ? job.edited
-              ? `A builtin ${noun} you changed: it keeps your version and no longer follows later releases. Reset to default to follow them again.`
-              : `A builtin ${noun}. As long as you do not change it, it follows the version of later releases. Turning it on or off does not count as a change.`
-            : undefined
-        }
       >
-        {job?.builtin && job.edited && (
-          <IconButton icon="reset" label="reset to default" onClick={() => setAsking("reset")} disabled={busy} />
-        )}
-        {job && !job.builtin && (
+        {job && (
           <IconButton icon="remove" variant="danger" label="delete" onClick={() => setAsking("delete")} disabled={busy} />
         )}
         <LinkButton href={back}>cancel</LinkButton>
@@ -665,8 +607,6 @@ function JobForm({ job, kind, all, notice, onReset }: { job: Job | null; kind: K
         </Button>
       </PageHeader>
       {error && <ErrorText>{error}</ErrorText>}
-      {notice && <Notice title="Reset to default">{notice}</Notice>}
-      {losing.length > 0 && <LosingNotice losing={losing} joins={isSummary ? [name || "this summary"] : summaries.filter((s) => !job?.summaries.includes(s)).map((s) => names[s] ?? s)} isSummary={isSummary} />}
       <Split stretch id={formId} onSubmit={submit}>
         <Panel pad flex="5 1 520px">
           <Inline align="start" gap={4}>
@@ -694,11 +634,11 @@ function JobForm({ job, kind, all, notice, onReset }: { job: Job | null; kind: K
             )}
           </Inline>
           <Field
-            label="prompt"
+            label={isSummary ? "prompt" : "script"}
             help={
               isSummary
                 ? "How to sum up the results of its jobs: what matters most, what the headline says."
-                : "What the model checks, with which commands, and when a result counts as warning or critical. Keep the topic narrow."
+                : "The script of the check: it prints its status and findings in the Nagios format."
             }
           >
             <Textarea id="job-prompt" value={prompt} onChange={(e) => setPrompt(e.target.value)} required rows={16} />
@@ -706,39 +646,7 @@ function JobForm({ job, kind, all, notice, onReset }: { job: Job | null; kind: K
         </Panel>
 
         <Panel pad flex="4 1 420px">
-          {!isSummary && (
-            <Field label="summaries" group help="A job in a summary runs there, in the summary's order, and has no schedule of its own. With none ticked it runs on its own schedule.">
-              {allSummaries.length === 0 ? (
-                <Meta>There is no summary yet.</Meta>
-              ) : (
-                <Stack gap={2}>
-                  {allSummaries.map((s) => (
-                    <Checkbox
-                      key={s.slug}
-                      checked={summaries.includes(s.slug)}
-                      onChange={(on) => setSummaries(on ? [...summaries, s.slug] : summaries.filter((x) => x !== s.slug))}
-                      label={
-                        <>
-                          {s.name} <Meta>· {s.enabled ? scheduleWord(s) : "off"}</Meta>
-                        </>
-                      }
-                    />
-                  ))}
-                </Stack>
-              )}
-            </Field>
-          )}
-
-          {inSummary ? (
-            <>
-              <Field label="schedule" group help="Take it out of every summary to give it a schedule of its own.">
-                <FieldValue>runs {whereWord({ kind, summaries, interval_s: null, cron: null }, names)}</FieldValue>
-              </Field>
-              <Field label="notify" group>
-                <FieldValue>nothing itself: its summary reports</FieldValue>
-              </Field>
-            </>
-          ) : (
+          {(
             <>
               <Field label="schedule" group help="Cron times use the time zone set in Settings → General (the host's by default). None: it runs only when started by hand or by the LLM.">
                 <Inline>
@@ -779,17 +687,7 @@ function JobForm({ job, kind, all, notice, onReset }: { job: Job | null; kind: K
             </>
           )}
 
-          <Field
-            label="model"
-            help={isSummary ? "The main model is the bigger one; a summary reads many results." : "The worker model suits one narrow topic; the main model is the bigger one."}
-          >
-            <Select id="job-model" value={model} onChange={(e) => setModel(e.target.value as Job["model"])}>
-              <option value="worker">Worker</option>
-              <option value="main">Main</option>
-            </Select>
-          </Field>
-
-          <DomainsField prompt={prompt} value={domains} onChange={setDomains} />
+          {isSummary && <DomainsField prompt={prompt} value={domains} onChange={setDomains} />}
 
           <Inline align="start" gap={4}>
             <Field label="enabled" group flex="0 0 76px">
@@ -857,13 +755,6 @@ function JobForm({ job, kind, all, notice, onReset }: { job: Job | null; kind: K
           empty="Every job is in this summary already."
         />
       )}
-      {asking === "reset" && job && (
-        <Confirm title={`Reset ${job.name} to the version of this release?`} confirm="reset" variant="warn" onConfirm={reset} onClose={() => setAsking(null)}>
-          <Text block>
-            Your changes to it are lost{isSummary ? ", its list of jobs included" : ""}. Whether it is on, and when it notifies, stay as they are.
-          </Text>
-        </Confirm>
-      )}
       {asking === "delete" && job && (
         <Confirm title={`Delete the ${noun} ${job.name}?`} confirm="delete" onConfirm={remove} onClose={() => setAsking(null)}>
           <Text block>
@@ -875,19 +766,6 @@ function JobForm({ job, kind, all, notice, onReset }: { job: Job | null; kind: K
         </Confirm>
       )}
     </>
-  );
-}
-
-/** Before a save that puts jobs with a schedule into a summary: what happens to their schedules. */
-function LosingNotice({ losing, joins, isSummary }: { losing: Job[]; joins: string[]; isSummary: boolean }) {
-  const one = losing.length === 1;
-  const list = losing.map((j) => `${j.name} (${scheduleWord(j)})`).join(", ");
-  return (
-    <Notice tone="warn" title={one ? "Its own schedule will be removed" : "Their own schedules will be removed"}>
-      {isSummary
-        ? `Saving adds ${list} to ${joins[0]}. ${one ? "It then runs" : "They then run"} here, and ${one ? "its" : "their"} own schedule is removed.`
-        : `Saving puts ${losing[0].name} into ${joins.join(", ")}. It then runs there, and its own schedule (${scheduleWord(losing[0])}) is removed.`}
-    </Notice>
   );
 }
 
@@ -1019,7 +897,7 @@ function JobDetail({ slug, runId }: { slug: string; runId: number | null }) {
     },
     [],
   );
-  // a summary's queue grows while it runs: count the job.finished events to fetch it again
+  // the open run is fetched again when a job finishes: the list leaves out the output
   const [finishedTick, setFinishedTick] = useState(0);
   useStream(["job"], (e) => {
     if (e.type === "job.finished") setFinishedTick((t) => t + 1);
@@ -1030,8 +908,7 @@ function JobDetail({ slug, runId }: { slug: string; runId: number | null }) {
 
   const items = runs.data?.items ?? [];
   const selected = runId !== null ? (items.find((r) => r.id === runId) ?? null) : (items[0] ?? null);
-  const full = useRunWithQueue(job.data?.kind === "summary" ? (selected?.id ?? null) : null, `${selected?.status}:${finishedTick}`);
-  const parent = useRunWithQueue(selected?.queue_run_id ?? null, "");
+  const full = useRunDetail(selected?.id ?? null, `${selected?.status}:${finishedTick}`);
 
   if (job.error && !job.data) return <ErrorText>{job.error}</ErrorText>;
   if (!job.data) return <Meta>Loading…</Meta>;
@@ -1052,7 +929,7 @@ function JobDetail({ slug, runId }: { slug: string; runId: number | null }) {
       (e) => setError(errorText(e)),
     );
 
-  const shown = selected && full.run?.id === selected.id ? { ...selected, queue: full.run.queue } : selected;
+  const shown = selected && full.run?.id === selected.id ? full.run : selected;
   const active: ActiveFilter[] = [
     filters.status && { label: "status", value: STATUS_WORD[filters.status as JobRun["status"]] ?? filters.status, onClear: () => setFilters({ status: "" }) },
     filters.trigger && { label: "trigger", value: TRIGGER_WORD[filters.trigger as JobRun["trigger"]] ?? filters.trigger, onClear: () => setFilters({ trigger: "" }) },
@@ -1069,14 +946,8 @@ function JobDetail({ slug, runId }: { slug: string; runId: number | null }) {
         active={active.length}
         meta={
           <>
-            {j.enabled ? <Where job={j} names={names} /> : "off"} · <ModelRef model={j.model} /> ·{" "}
-            {j.kind === "topic" && j.summaries.length ? (
-              "its summary reports"
-            ) : (
-              <>
-                notify <Link href={jobsHref({ notify: j.notify })}>{NOTIFY_WORD[j.notify]}</Link>
-              </>
-            )}{" "}
+            {j.enabled ? <Where job={j} names={names} /> : "off"} · {isSummary && <><ModelRef model="main" /> · </>}
+            notify <Link href={jobsHref({ notify: j.notify })}>{NOTIFY_WORD[j.notify]}</Link>{" "}
             · <Link href={jobsHref({ origin: originWord(j) })}>{originWord(j)}</Link>
             {j.enabled && j.next_run && (
               <>
@@ -1107,10 +978,8 @@ function JobDetail({ slug, runId }: { slug: string; runId: number | null }) {
             {filters.status || filters.trigger
               ? "No run matches these filters."
               : isSummary
-              ? "No runs yet. The first comes on schedule, or start one with run now: its jobs run one after another, then the summary."
-              : j.summaries.length
-                ? "No runs yet. It runs with its summary, or alone with run alone."
-                : "No runs yet. The first comes on schedule, or start one with run now."}
+              ? "No runs yet. The first comes on schedule, or start one with run now."
+              : "No runs yet. The first comes on schedule, or start one with run now."}
           </Empty>
         </Panel>
       ) : (
@@ -1121,12 +990,9 @@ function JobDetail({ slug, runId }: { slug: string; runId: number | null }) {
                 run={shown}
                 now={now}
                 isSummary={isSummary}
-                queueError={isSummary ? full.error : null}
-                parent={parent.run}
+                detailError={full.error}
                 severity={filters.severity}
-                names={Object.fromEntries(all.map((x) => [x.slug, x.name]))}
               />
-              {isSummary && <QueuePanel run={shown} loading={!full.run && !full.error} names={Object.fromEntries(all.map((x) => [x.slug, x.name]))} now={now} />}
             </Pane>
           ) : runId !== null && runs.data ? (
             <Pane bare label="Run">
@@ -1154,7 +1020,7 @@ function JobDetail({ slug, runId }: { slug: string; runId: number | null }) {
                         {tokenSum(r) > 0 && ` · ${tokenSum(r).toLocaleString()} tokens`}
                       </>
                     }
-                    trailing={r.queue_run_id ? "in a queue" : TRIGGER_WORD[r.trigger]}
+                    trailing={TRIGGER_WORD[r.trigger]}
                   >
                     <Meter value={r.duration_s ?? 0} max={longest} count={12} tone={cellTone(STATUS_LEVEL[r.status])} />
                   </ListItem>
@@ -1167,9 +1033,9 @@ function JobDetail({ slug, runId }: { slug: string; runId: number | null }) {
   );
 }
 
-/** One run fetched by id, with its queue (the list of runs leaves the queue out).
- *  `again` changes when it should be fetched again (a member finished). */
-function useRunWithQueue(id: number | null, again: string) {
+/** One run fetched by id, with its whole output (the list of runs may leave it out).
+ *  `again` changes when it should be fetched again. */
+function useRunDetail(id: number | null, again: string) {
   const [run, setRun] = useState<JobRun | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -1207,27 +1073,21 @@ function seconds(s: number): string {
   return `${m}m ${Math.round(s % 60)}s`;
 }
 
-const failed = (r: JobRun) => r.status === "error";
-
 const SEVERITY_WORD: Record<string, string> = { crit: "critical", warn: "warning", info: "info" };
 
 function RunView({
   run,
   now,
   isSummary,
-  queueError,
-  parent,
+  detailError,
   severity,
-  names,
 }: {
   run: JobRun;
   now: number;
   isSummary: boolean;
-  queueError: string | null;
-  parent: JobRun | null;
+  detailError: string | null;
   /** Only the findings of this severity, when the address says so. */
   severity: string;
-  names: Record<string, string>;
 }) {
   const running = run.status === "running";
   const facts: [ReactNode, ReactNode][] = [
@@ -1243,32 +1103,6 @@ function RunView({
     ],
     ["duration", run.duration_s != null ? <Link href={logsHref(run)}>{seconds(run.duration_s)}</Link> : running ? "still running" : "—"],
   ];
-  if (isSummary && run.queue.length > 0) {
-    const bad = run.queue.filter((r) => r.status === "error").length;
-    facts.push([
-      "queue",
-      <>
-        {run.queue.length} job{run.queue.length === 1 ? "" : "s"}
-        {bad > 0 && (
-          <Text tone="crit">
-            {" "}
-            · <Link href={jobRunsHref(run.job_slug, { status: "error" })}>{bad} failed</Link>
-          </Text>
-        )}
-      </>,
-    ]);
-  }
-  if (run.queue_run_id)
-    facts.push([
-      "part of",
-      parent ? (
-        <EntityLink kind="run" href={runHref(parent.job_slug, parent.id)}>
-          a queue run of {names[parent.job_slug] ?? parent.job_slug}
-        </EntityLink>
-      ) : (
-        "a queue run"
-      ),
-    ]);
   facts.push([
     "model",
     <>
@@ -1323,11 +1157,12 @@ function RunView({
     >
       <Row column gap={4}>
         <KeyValue items={facts} />
-        {queueError && <ErrorText>The queue of this run could not be loaded: {queueError}</ErrorText>}
+        {detailError && <ErrorText>This run could not be loaded: {detailError}</ErrorText>}
+        {run.output && <Code wrap>{run.output}</Code>}
         {run.error && <Code wrap>{run.error}</Code>}
         {running && (
           <Text block dim>
-            {isSummary ? "Its jobs run one after another, then the summary. This view updates as each ends." : "The model is working on it. This view updates when it ends."}
+            {isSummary ? "The model is working on it. This view updates when it ends." : "The script is running. This view updates when it ends."}
           </Text>
         )}
         {run.summary && <Markdown text={run.summary} />}
@@ -1339,58 +1174,6 @@ function RunView({
           <Findings findings={severity ? run.findings.filter((f) => f.severity === severity) : run.findings} runId={run.id} />
         ))}
       {!running && !run.summary && !run.error && run.findings.length === 0 && <Empty>The run left no summary.</Empty>}
-    </Panel>
-  );
-}
-
-/** The member runs of one summary run, in the order they ran, each linking to its own run. */
-function QueuePanel({ run, loading, names, now }: { run: JobRun; loading: boolean; names: Record<string, string>; now: number }) {
-  const bad = run.queue.filter(failed).length;
-  return (
-    <Panel
-      title="Queue"
-      meta={
-        loading ? (
-          "loading…"
-        ) : (
-          <>
-            {run.queue.length} job{run.queue.length === 1 ? "" : "s"} in the order they ran
-            {bad > 0 && (
-              <>
-                {" · "}
-                <Link href={jobRunsHref(run.job_slug, { status: "error" })}>{bad} failed</Link>
-              </>
-            )}
-          </>
-        )
-      }
-    >
-      {run.queue.length === 0 ? (
-        !loading && <Empty>{run.status === "running" ? "No job of this run has ended yet." : "This run has no job runs (it ran before 0.10, or its summary had no jobs)."}</Empty>
-      ) : (
-        <List label="Job runs of this summary run">
-          {run.queue.map((r, i) => (
-            <ListItem
-              key={r.id}
-              index={String(i + 1).padStart(2, "0")}
-              href={`#/jobs/${r.job_slug}/runs/${r.id}`}
-              title={
-                <Status tone={STATUS_LEVEL[r.status]} blink={r.status === "running"}>
-                  {names[r.job_slug] ?? r.job_slug}
-                </Status>
-              }
-              meta={
-                <>
-                  {STATUS_WORD[r.status]}
-                  {r.duration_s != null && ` · ${seconds(r.duration_s)}`}
-                  {r.error && ` · ${firstLine(r.error)}`}
-                </>
-              }
-              trailing={<span title={clock(r.started)}>{ago(r.started, now)}</span>}
-            />
-          ))}
-        </List>
-      )}
     </Panel>
   );
 }

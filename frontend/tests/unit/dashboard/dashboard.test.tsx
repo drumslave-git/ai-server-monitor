@@ -37,7 +37,7 @@ function serve(opts: { status?: (s: StatusAnswer) => StatusAnswer; jobs?: (j: Jo
 /** Changes one job of the list. */
 const changeJob = (slug: string, over: Partial<JobItem>) => (list: JobsAnswer): JobsAnswer => ({
   ...list,
-  items: list.items.map((j) => (j.slug === slug ? { ...j, ...over } : j)),
+  jobs: list.jobs.map((j) => (j.slug === slug ? { ...j, ...over } : j)),
 });
 
 /** The requests of a path the page made. */
@@ -122,8 +122,8 @@ describe("summary card", () => {
     serve({
       jobs: (list) => ({
         ...list,
-        items: [
-          ...list.items,
+        jobs: [
+          ...list.jobs,
           makeJob({ slug: "weekly", name: "Example weekly", kind: "summary", interval_s: 86400 * 7, members: ["test:services"] }),
           makeJob({ slug: "retired-sum", name: "Example off", kind: "summary", enabled: false }),
         ],
@@ -289,8 +289,8 @@ describe("findings", () => {
     serve({
       jobs: (list) => ({
         ...list,
-        items: [
-          ...list.items,
+        jobs: [
+          ...list.jobs,
           makeJob({
             slug: "weekly",
             name: "Example weekly",
@@ -359,7 +359,7 @@ describe("notices, empty and error states", () => {
   });
 
   it("asks to create a summary when there is none, with a link to the Jobs page", async () => {
-    serve({ jobs: (list) => ({ ...list, items: list.items.filter((j) => j.kind !== "summary") }) });
+    serve({ jobs: (list) => ({ ...list, jobs: list.jobs.filter((j) => j.kind !== "summary") }) });
     renderDashboard();
     expect(await screen.findByRole("heading", { level: 1, name: "Nothing sums up the jobs yet" })).toBeInTheDocument();
     expect(screen.getByText(/Create one on the Jobs page\./)).toBeInTheDocument();
@@ -376,7 +376,7 @@ describe("notices, empty and error states", () => {
   });
 
   it("shows no lanes but a link to create a job when there are no jobs", async () => {
-    serve({ jobs: () => ({ items: [], retired: [] }) });
+    serve({ jobs: () => ({ jobs: [] }) });
     renderDashboard();
     await screen.findByRole("heading", { level: 1, name: "Nothing sums up the jobs yet" });
     expect(screen.getByText(/No jobs yet\./)).toBeInTheDocument();

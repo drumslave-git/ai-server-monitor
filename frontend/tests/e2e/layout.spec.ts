@@ -48,13 +48,13 @@ async function open(page: Page, hash: string) {
 }
 
 /** A control the head shows right now. The compact head (after a scroll) folds its meta line away by design: opacity 0 and
- *  no height inside an overflow-hidden box. Links in it are not controls on the screen, and a user cannot press them. */
+ *  no height (under 1 px: the scroll may stop a hair short of the end of the fold) inside an overflow-hidden box. Links in it are not controls on the screen, and a user cannot press them. */
 const shownInHead = (control: Locator) =>
   control.evaluate((el) => {
     if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
     for (let e: Element | null = el; e; e = e.parentElement) {
       const s = getComputedStyle(e);
-      if (s.overflow !== "visible" && e.getBoundingClientRect().height === 0) return false;
+      if (s.overflow !== "visible" && e.getBoundingClientRect().height < 1) return false;
     }
     return true;
   });

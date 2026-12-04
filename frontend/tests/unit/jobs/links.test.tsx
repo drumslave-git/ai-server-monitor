@@ -39,7 +39,7 @@ describe("an address with an encoded slug", () => {
         const path = new URL(request.url).pathname;
         asked.push(path);
         // what the server does: the path segment is decoded once
-        const job = jobsList().items.find((j) => j.slug === decodeURIComponent(path.slice("/api/jobs/".length)));
+        const job = jobsList().jobs.find((j) => j.slug === decodeURIComponent(path.slice("/api/jobs/".length)));
         return job ? HttpResponse.json(job) : HttpResponse.json({ detail: "Job not found" }, { status: 404 });
       }),
     );
@@ -71,7 +71,7 @@ describe("an address with an encoded slug", () => {
       http.get("/api/jobs/:slug", ({ request }) => {
         asked.push(new URL(request.url).pathname);
         const slug = decodeURIComponent(new URL(request.url).pathname.slice("/api/jobs/".length));
-        const job = jobsList().items.find((j) => j.slug === slug);
+        const job = jobsList().jobs.find((j) => j.slug === slug);
         return job ? HttpResponse.json(job) : HttpResponse.json({ detail: "Job not found" }, { status: 404 });
       }),
     );
