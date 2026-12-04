@@ -1,34 +1,36 @@
 # AI Server Monitor
 
-A self-hosted monitor for one Linux server in which **a language model does all the
-monitoring**. Nothing is collected by code: scheduled LLM jobs look at the host with a read-only
-shell and write down what they found, summaries run a list of them and turn their results into
-one status, and you can ask the same agent anything in chat (web page, Telegram or `/api/chat`).
+A self-hosted monitor for one Linux server. **Checks** are scripts (Nagios plugin format) that look at the
+host in a read-only sandbox on their own schedules; **a language model reads what they printed**: summaries
+turn the runs of a list of checks into one status, and you can ask the same agent anything in chat (web page,
+Telegram or `/api/chat`). The model never changes a check; it proposes, and you approve.
 It works with any OpenAI-compatible endpoint (Ollama, llama.cpp, OpenRouter, OpenAI...).
 
 What it does:
 
-- **Topic jobs** on a small *worker* model check one small area each (Docker containers, disk
-  usage, journal errors, failed units, pending updates...) and store a status (`ok`, `warn`,
-  `crit`, or `error` when the run failed), a short summary and findings. You can edit them and
-  add your own.
-- **Summaries** on the big *main* model: a summary has a schedule and an ordered list of jobs;
-  it runs them one after another, then reads their results and the previous summary, looks
-  again where it needs to, and writes one status. Two come built in: *Health* every hour and
-  *Daily* at 06:00. The worst of them is the overall status of the Dashboard and `/api/status`.
+- **Checks** are scripts that run without any model: one small area each (Docker containers, disk usage,
+  journal errors, failed units, pending updates...). A run stores a status (`ok`, `warn`, `crit`, or `error`
+  when the script could not look), a status line, findings and numbers. Fourteen examples come in a gallery;
+  you can edit them, write your own, or have the model write one (**Write with AI**).
+- **Summaries** on the *main* model: a summary has a schedule and an ordered list of checks; it reads every run
+  of those checks since its previous run (in chunks that fit the model's context), looks again where it needs
+  to, and writes one status. Two come in the gallery: *Health* every hour and *Daily* at 06:00. The worst of
+  them is the overall status of the Dashboard and `/api/status`.
+- **Proposals**: the chat and the summaries can suggest a better script, a new check, another schedule or
+  switching a check off; you approve or reject on the Proposals page or with a Telegram button.
 - **Chat** on the main model with a read-only `bash` tool on the host, `delegate` (hands a
-  sub-task to the worker model), tools to list, run and edit jobs, and the tools of the MCP
-  servers you add.
+  sub-task to the worker model), tools to list and read checks, test a script and propose changes, and the
+  tools of the MCP servers you add.
 - **Changes only with your approval**: when you ask the chat for a change, it proposes a root
   command (`bash_write`) or an MCP write; you approve it on the Approvals page or with a
   Telegram button, it runs, and the chat continues with the result by itself.
-- **Telegram** bot (questions, `/status`, `/summary`, `/run`, approvals, results by each job's
-  and summary's notify setting), a **Logs** page with every model request as sent and received,
+- **Telegram** bot (questions, `/status`, `/summary`, `/run`, approvals, proposals, results by each job's
+  notify setting), a **Logs** page with every model request as sent and received,
   and CPU, RAM and NVIDIA GPU meters in the sidebar.
 
 **The models must support native tool calling** (OpenAI-style `tools`). Settings → Main model →
 **Test connection** checks the endpoint and the model, then runs the model the way a real run does (main:
-the chat's instructions and tools; worker: a topic job's) and asks it to run `echo` with `bash`.
+the chat's instructions and tools; worker: a `delegate` sub-task's) and asks it to run `echo` with `bash`.
 It passes only on a real tool call; a model that writes the call as text fails the test.
 
 - [Quick start](#quick-start) · [The compose file](#the-compose-file) · [Models](#models)
@@ -61,7 +63,7 @@ docker compose up -d
    there are no config files.
 2. **Main model** (`llm`): base URL ending in `/v1` (`http://ollama:11434/v1`,
    `https://openrouter.ai/api/v1`...), model name, API key if needed. Press **Test connection**.
-3. **Worker model** (`worker`): a smaller model for the topic jobs and `delegate`. Leave it
+3. **Worker model** (`worker`): a smaller model for `delegate` sub-tasks. Leave it
    empty to use the main model for everything; an empty base URL means the main model's
    endpoint and key.
 4. Optional: **Decision model** (`decision`): a small, fast model for the short yes/no and pick-one
@@ -70,7 +72,8 @@ docker compose up -d
 5. Optional: **Outputs** → Telegram (bot token, allowed chat ids);
    **MCP servers**; **Approvals** (whether changing commands are allowed).
 
-The jobs start on their schedules; **Jobs** → *Run now* runs one at once.
+The checks and summaries start on their schedules; **Jobs** → *Run now* runs one at once. **Jobs → Gallery**
+adds more example checks.
 
 Update: `docker compose pull && docker compose up -d`. To pin a version, change the image tag
 (`ghcr.io/drumslave-git/ai-server-monitor:X.Y.Z`; tags `X.Y.Z`, `X.Y` and `latest`, amd64).
@@ -103,7 +106,7 @@ six or more tabs open the page stalls.
 | `# gpus: all` | Uncomment to make an NVIDIA GPU visible to the shell (`nvidia-smi`; needs the NVIDIA container runtime). |
 | `docker-proxy` (`tecnativa/docker-socket-proxy`) | Lets only GET requests through to the Docker socket (mounted `:ro`): containers can be listed, inspected, their logs read; nothing can be started, stopped or deleted. |
 | proxy env `CONTAINERS`, `IMAGES`, `INFO`, `SYSTEM` | The API sections allowed: containers (state, stats, logs), images, engine info, disk usage (`docker system df`). |
-| proxy env `DISTRIBUTION: 1` | Lets the `docker:updates` job ask Docker for the registry's digest of an image tag (`GET /distribution/<image>/json`; Docker contacts the registry, nothing is pulled). Without it every image shows as unknown with `403 Forbidden`. |
+| proxy env `DISTRIBUTION: 1` | Lets the `docker:updates` check ask Docker for the registry's digest of an image tag (`GET /distribution/<image>/json`; Docker contacts the registry, nothing is pulled). Without it every image shows as unknown with `403 Forbidden`. |
 
 The container needs Docker's default capabilities `CHROOT`, `SETUID` and `SETGID` for the
 shell sandbox: do not add `cap_drop: ALL`. Startup parameters that are not settings (the image
@@ -117,7 +120,7 @@ Three model settings, all any OpenAI-compatible endpoint:
 | | Used for | Setting |
 |---|---|---|
 | **Main model** | chat, the summaries, chat titles | `llm` |
-| **Worker model** | the topic jobs, `delegate` sub-tasks from the chat and the summaries | `worker` (empty model = the main model) |
+| **Worker model** | `delegate` sub-tasks from the chat and the summaries | `worker` (empty model = the main model) |
 | **Decision model** | the short internal yes/no and pick-one calls: which MCP domains a request needs, read-only or write marks on the commands of an answer, sorting MCP tools into domains | `decision` (empty model = the worker model) |
 
 - **Native tool calling is required** for the main and the worker model. The decision model only
@@ -136,68 +139,156 @@ Three model settings, all any OpenAI-compatible endpoint:
 
 ## Jobs
 
-A **job** is a prompt for the model and a model. A run gets only `bash` and must finish with a
-structured result: status, a short markdown summary and findings (`info`, `warn`, `crit`). It
-must run at least one command: a result given before any is sent back once, and a run that
-still ran none is stored as `error` "ran no command". A run that fails (model unreachable, no
-progress for the model's no-progress minutes, no result) is stored as `error` with the reason.
-Runs are kept for `storage.retention`.
+A **check** is a script that looks at the host and prints what it found. A **summary** is the main model's
+write-up over the runs of a list of checks. The checks do the monitoring; no model runs for a check. The
+Jobs page lists both, and "job" is the word for either.
 
-A **summary** is a queue: one schedule (an interval or a cron line, in the host's time zone
-unless `general.timezone` says otherwise) and an ordered list of jobs. When it is due it runs its
-enabled jobs one after another, then the model reads their results and the previous summary,
-may check again with `bash` and `delegate`, and writes one status with a line per job.
+### Checks
 
-- A job in a summary has no schedule of its own: the summary runs it. Adding a scheduled job to
-  a summary removes its schedule, and the page or the chat says so.
-- A job can be in several summaries; it then runs in each of them.
-- A job outside every summary keeps its own schedule (or none: then it runs only when you
-  start it).
-- Each job and each summary has its own Telegram **notify** setting. A job's applies while it
-  is in no summary; in a summary, the summary reports (see [Telegram](#using-it)).
-- The overall status (Dashboard, `/api/status`, Telegram `/status`) is the worst of the
-  enabled summaries' latest runs.
+A check has a script, a schedule (an interval of 1 minute to 31 days, or a cron line, in the host's time zone
+unless `general.timezone` says otherwise; none = it runs only when you start it), a timeout, a note, parameter
+values, a Telegram **notify** setting and an on/off switch. Its runs are stored with the exit code, the whole
+output, the performance data and the time it took.
 
-Built-in summaries (main model, notify `changed`):
+**The script format.** The script is any program text that starts with a shebang line (`#!/bin/bash`,
+`#!/usr/bin/env python3`). It is the Nagios plugin format:
 
-| Summary | Schedule | Jobs |
+- The **exit code** is the status: 0 `ok`, 1 `warn`, 2 `crit`. 3 (UNKNOWN), any other code, a timeout, a
+  sandbox error, no output, or nothing but a status line (no findings and no numbers) is stored as `error`
+  with the reason; exit 3 is for a script that cannot look (a tool is missing, a daemon does not answer).
+- **Line 1** is the status text (it becomes the run's summary), optionally followed by `|` and performance
+  data. The lines after it are the long text.
+- **Findings** are long-text lines that start with `CRITICAL:`, `WARNING:` or `INFO:`; the lines under one,
+  up to the next tagged line, are its evidence. A `warn` or `crit` run without a tagged line gets one finding
+  made from its status text.
+- **Performance data** are `label=value[unit];warn;crit;min;max` tokens (units `s`, `ms`, `us`, `%`, `B`, `KB`,
+  `MB`, `GB`, `TB`, `c`; `U` for an unknown value; a label with spaces in single quotes), on line 1 after
+  `|` or from a `|` in a long-text line to the end. They are stored with each run and drawn as charts on the
+  check's page and as sparklines on the Dashboard.
+- A comment line `# param NAME=default description` declares a **parameter**: an environment variable that
+  has your value from the check's page, or the default. `# secret NAME description` declares a **secret**: an
+  environment variable with the value from Settings → Scripts, set only for a script that declares it. Names
+  are upper case letters, digits and `_`, do not start with `ASM_` and are not one of the shell's own
+  variables (`PATH`, `HOME`, `LANG`, `TERM`, `PAGER`, `SYSTEMD_PAGER`, `SYSTEMD_COLORS`, `DOCKER_HOST`). `//`
+  and `--` work as the comment leader too. The output of every run is scrubbed of the secrets in Settings.
+- The monitor sets `ASM_CHECK` (the check's slug; empty in a test run) and `ASM_SINCE` (when this check's
+  previous run started, in epoch seconds; empty on the first run and in a test run), so a script can read only
+  what is new since then.
+
+**The sandbox.** A script runs in the same read-only sandbox as the chat's `bash` (see
+[Security model](#security-model)): chrooted into the host mount as the unprivileged sandbox uid, with
+`no_new_privs`, no file writes, `nice`/`ionice`, and the host's own programs. It reads the host's files,
+journal and processes as the chat's shell does, and `docker` through the proxy. Its output is kept up to 32 MiB
+(more is an error). A script's **timeout** is the one on its check, or `chat.command_timeout` when it is empty;
+a run that goes over is stopped and stored as `error`.
+
+**MCP from a script.** `mcp <server> <tool> ['{json arguments}']` prints the result of an MCP tool as JSON. It
+needs `curl` on the host (7.55 or newer). The monitor offers the tools over HTTP on its own port
+(`POST /api/script-mcp/{server}/{tool}`, reached as `127.0.0.1`); each run gets a token of its own
+(`ASM_MCP_TOKEN`, with the address in `ASM_MCP_URL`) that is valid while the run runs and is removed from the
+output. Only tools you switched on that count as *read* are served; a write tool, a tool that is off or an
+unknown server is refused with a 403 and a short message, which the script prints. In scripts that are not
+bash, call `bash -c 'mcp ...'` or post to `$ASM_MCP_URL` yourself.
+
+**Gallery.** The app ships fourteen example checks and the instructions of two summaries. On a fresh install
+and on the upgrade to 0.17.0 they are copied once as your own jobs; after that you change or delete them
+and they never come back on their own. **Jobs → Gallery** shows every example with its script and adds a copy
+(with its schedule and notify). When an example changes in a later release, its copies show *newer version in the
+gallery* and **Update** replaces the script and the note (schedule, values, notify and the switch stay).
+
+| Check | Schedule | Looks at |
 |---|---|---|
-| `summary:health` *Health* | every hour | the eleven jobs below that are not only for Daily, in this order |
-| `summary:daily` *Daily* | daily at 06:00 | `docker:updates`, `updates:packages`, `updates:reboot`, `docker:status`, `docker:resources` (the last two are in Health too) |
+| `resources:load` | every minute | CPU load, memory, swap and temperatures, the processes that use the most |
+| `resources:gpu` | every minute | load, video memory and temperature of every NVIDIA GPU; a host without NVIDIA tools is fine |
+| `docker:status` | every 5 minutes | containers that are not running as they should: unhealthy, restarting, exited with an error, paused or dead |
+| `docker:resources` | every 5 minutes | CPU and memory of every running container, the disk space Docker uses |
+| `systemd:failed` | every 5 minutes | failed systemd units and the state of the system, with the reason each unit failed |
+| `docker:issues` | every 15 minutes | trouble inside the containers: error lines in their logs, restarts, out-of-memory kills |
+| `journal:errors` | every 15 minutes | errors services logged to the journal since the previous run |
+| `journal:kernel` | every 15 minutes | kernel warnings and errors since the previous run (out-of-memory kills, disk and hardware errors, crashed programs) |
+| `journal:auth` | every 15 minutes | logins and failed login attempts since the previous run (SSH, sudo, su) |
+| `storage:usage` | every 15 minutes | disk space and inodes of the host's filesystems, with the biggest directories of any that fill up |
+| `systemd:timers` | every hour | whether the systemd timers ran and the services they start succeeded |
+| `updates:packages` | daily at 05:00 | pending package updates on a Debian or Ubuntu host, and how old the package lists are |
+| `updates:reboot` | daily at 05:00 | whether the server needs a reboot after updates, since when, and which packages asked for it |
+| `docker:updates` | daily at 05:00 | newer images for the running containers; an image the registry could not be asked about is a warning |
 
-Built-in jobs (worker model, no schedule of their own, notify `warn_crit`):
+The copies have notify `never`. Each script's thresholds are `# param` lines on its check's page (for
+example `LOAD_WARN`, `SPACE_WARN`, `GPU_TEMP_WARN`). `docker:updates` declares the optional secrets
+`DOCKER_HUB_USER` and `DOCKER_HUB_TOKEN`, which raise Docker Hub's rate limit.
 
-| Job | Looks at |
-|---|---|
-| `docker:status` | containers that are not running as they should |
-| `docker:issues` | trouble inside the containers: errors in their logs, restarts, out-of-memory kills |
-| `docker:resources` | CPU and memory of each container, the disk space Docker uses |
-| `docker:updates` | newer images for the running containers; images that could not be checked (registry rate limit, registry error) and images built on the host are reported apart |
-| `resources:load` | CPU load, memory, swap and temperatures, the processes that use the most |
-| `resources:gpu` | GPU load, video memory and temperature |
-| `storage:usage` | disk space and inodes of the host's filesystems |
-| `journal:errors` | errors services logged to the journal in the last hour |
-| `journal:kernel` | kernel warnings and errors of the last hour (out-of-memory kills, disk and hardware errors) |
-| `journal:auth` | logins and failed login attempts of the last hour (SSH, sudo, su) |
-| `systemd:failed` | failed systemd units |
-| `systemd:timers` | whether the systemd timers ran and the services they start succeeded |
-| `updates:packages` | pending package updates |
-| `updates:reboot` | whether the server needs a reboot after updates |
+**Write with AI** (on a new check or a check's page) drafts a script from what you ask for; **Fix with AI** (on a
+failed run) repairs the script from what that run printed. Either way the model test-runs the script in the
+sandbox, and the page shows its explanation, the test run and the diff to the script now. Nothing is saved until
+you save it. **Test run** runs the script in the editor once without saving anything.
 
-On the **Jobs** page you create, change and delete jobs and summaries, order a summary's jobs,
-and run one now; the list is grouped by the part of the slug before `:`. Edit a builtin as you
-like: *Reset* brings back the release version (a summary: its jobs too), and unedited builtins
-follow later releases. A builtin can be disabled but not deleted. Deleting a summary keeps its
-jobs; one that is then in no summary has no schedule and runs only when started.
+### Summaries
 
-The chat can do the same with its job tools: `jobs_list`, `job_results`, `job_run`, `job_save`
-(create or change a job or summary), `job_delete`, and `summary_member` (add a job to a summary,
-move it, take it out).
+A summary has one schedule (an interval or a cron line), an ordered list of checks and instructions for the
+main model. It does not run its checks: they run on their own schedules. When it is due, it reads **every run of
+its enabled checks in its period**, from the start of its previous run to now (the first run: one schedule
+interval back, a day when it has no schedule). The runs of one check are rendered compactly and cut into
+chunks that fit half of the main model's *Context size*; each chunk is summarized with one model call and
+stored, stored chunk summaries that lie inside the period are reused, and several chunk summaries of one check
+are merged the same way until one text remains. The summary agent then reads one text per check, the status of
+each check's latest run, how many runs ended in each status and the previous summary. It may look again with
+`bash` and `delegate`, may keep notes (see Memory) and may propose changes (below), and writes one status
+(the worst status of the checks' latest runs), a headline, a line per check and the findings. A check that
+had no run in the period, or only failed runs, is reported as not checked.
 
-Settings → Jobs: `max_concurrent_runs` (1 = runs that come due together wait for each other,
-right for one GPU) and `max_steps` (Advanced: the step guard of an unattended job). A job has
-no time limit and no step limit of its own: a run ends when the model makes no progress for
-its `no_progress_minutes` (Settings → Main model / Worker model → Requests), or on Stop.
+- A check can be in several summaries, or in none (it then keeps running and showing on the Dashboard).
+- Each check and each summary has its own Telegram **notify** setting: `always`, `changed` (the status or the
+  set of finding titles differs from the last run), `warn_crit` (status warn, crit or error) or `never`.
+- The overall status (Dashboard, `/api/status`, Telegram `/status`) is the worst of the enabled summaries'
+  latest runs.
+- Chunk summaries and summary runs are kept as long as `storage.retention`; the runs of checks, with their
+  output, as long as `scripts.run_retention` (7 days).
+
+The two summaries of the gallery (main model, notify `changed`, the same instructions):
+
+| Summary | Schedule | Reads |
+|---|---|---|
+| `summary:health` *Health* | every hour | the eleven checks above that are not only for Daily |
+| `summary:daily` *Daily* | daily at 06:00 | `updates:packages`, `updates:reboot`, `docker:updates`, `docker:status`, `docker:resources` (the last two are in Health too) |
+
+### Proposals
+
+The model never changes a check. The chat and a summary run can **propose** a better script (`improve_script`),
+a new check, another schedule or switching a check off; a script is proposed only after the model test-ran
+exactly that script with `check_test`, and the test result is kept with the proposal. You decide on the
+**Proposals** page (pending ones first; filter by status or check; the sidebar badge counts the pending ones,
+a check's page shows a banner for its own), or in Telegram with **Approve** / **Reject** (and **Review**, which
+opens the proposal in the web UI, when `outputs.telegram.web_url` is set). Approving applies the change through
+the same checks as an edit of yours; a change that does not apply leaves the proposal `failed` with the
+error. `GET /api/proposals[?status=]`, `GET /api/proposals/{id}`, `POST /api/proposals/{id}/approve|reject`.
+
+### The pages
+
+**Jobs** lists the checks (grouped by the part of the slug before the colon) and the summaries with their
+last result, schedule, next run, notify and switch, and *Run now*; it filters from the address like the other
+lists. A **check's page** has the script editor with
+*Test run*, Write with AI, the parameters and secrets it declares (each secret shows *configured* or *not set*),
+timeout, note, schedule, notify, charts of its numbers over the last day, its runs and its proposals. A
+**run's page** shows the status, the findings, the numbers and the whole output, and **Fix with AI** when
+the script failed. A **summary's page** shows its runs (the period each covered, how many chunk summaries were
+reused and written), and its edit form has the list of checks, the instructions and the domains. The
+**gallery** is `Jobs → Gallery`. The **Dashboard** has a card per summary and a tile per enabled check with
+numbers, its status and a sparkline per number.
+
+### In the chat
+
+The chat has `checks_list` (every job with its schedule and latest status), `check_read` (a check's script, note,
+parameters, latest runs and the whole latest output), `job_results` (the latest results of a job, or of every
+enabled summary), `job_run` (run a check or a summary now and wait for it), `check_test` (run a draft script in
+the sandbox) and `propose`. It cannot create or change a check except through a proposal.
+
+### Limits and switches
+
+Settings → Jobs: `max_concurrent_runs` (how many **summary** runs may use the models at once; 1 = runs that come
+due together wait for each other, right for one GPU) and `max_steps` (Advanced: the step guard of a summary
+run). Check runs are scripts and are not limited by them. A summary run has no time limit: it ends when the
+model makes no progress for its `no_progress_minutes` (Settings → Main model → Requests), or on Stop. Settings →
+Scripts holds the secrets and the retention of check runs.
 
 **Pause automation** (button on every page) stops the whole schedule (jobs, pruning, approval
 sweeps) and cancels scheduled runs in flight. *Run now*, the chat, approvals and Telegram keep
@@ -253,9 +344,9 @@ before the timeout).
   the main model, which can load any other domain during the answer (`load_capability`);
   domains loaded earlier in the conversation stay. The line under the answer says which
   domains it had, and which servers could not be reached.
-- **Jobs**: Jobs → **Domains** (with a **Classify** button) sets the domains a job gets; a run
-  gets exactly their enabled tools. When those are not enough the run ends as `error` with
-  "missing tools: …". Builtin jobs have none.
+- **Summaries**: a summary's edit form has **Domains** (with a **Classify** button) that set the domains it
+  gets; a run gets exactly their enabled tools. When those are not enough the run ends as `error` with
+  "missing tools: …". Checks have no domains: a script calls MCP read tools itself with `mcp`.
 - **MCP tools page**: one card per domain with its tools (on/off, read/write, server, the whole
   description, *Move to…*), rename, describe or delete a domain, search and filters,
   **Select all** / **Deselect all** (under a search or filter: **Select shown** / **Deselect
@@ -268,15 +359,17 @@ before the timeout).
 ## Using it
 
 - **Dashboard** — one card per enabled summary (its status, headline, finding counts, last and
-  next run, *Run now*), every job's and summary's runs on a clock, and the findings of the
-  summaries' latest runs. **Jobs** — every job and summary with its runs (summary, findings,
-  error, model, tokens), the editor and *Run now*.
+  next run, *Run now*), a tile per enabled check (its status and a sparkline per number), every job's
+  and summary's runs on a clock, and the findings of the summaries' latest runs. **Jobs** — the
+  checks and summaries with their last results, a check's page (script, test run, numbers, runs),
+  a run's page (status, findings, numbers, the whole output), the gallery and *Run now*.
+  **Proposals** — what the model suggests, to approve or reject.
 - **Explain** — on the Dashboard's summary cards and the run view of the Jobs page, the run as a
   whole and every finding have an *Explain* button. It opens a new chat in which the main model
   gets the run's source data (the job and what it checks, the run, its findings with their
-  evidence, the commands it ran with their output, and for a summary the job results it was
-  given) and explains in detail what it means, why it matters, the likely causes, how to confirm
-  it and what you can do. It may look at the current state with read-only commands; keep asking
+  evidence, the commands it ran with their output, and for a check its script's output) and
+  explains in detail what it means, why it matters, the likely causes, how to confirm it and
+  what you can do. It may look at the current state with read-only commands; keep asking
   in the same chat. The result messages in Telegram have the same button.
 - **Chat** — ask about the server ("what is using the most disk?"). Answers stream in; each tool
   call is shown with its command and output. The model sees the whole conversation (see *Long
@@ -294,7 +387,7 @@ before the timeout).
   model's context window, the app compacts it instead of cutting it off. Old tool results are
   cleared first (no model call); if that is not enough, the older messages are replaced by a
   summary the worker model writes (the first message and the most recent ones stay as they are).
-  This applies to every agent run: the chat, the worker's sub-tasks and the jobs. The window is
+  This applies to every agent run: the chat, the worker's sub-tasks and the summaries. The window is
   the *Context size* you type for the model in Settings (the window as it is set on your server,
   e.g. Ollama's `OLLAMA_CONTEXT_LENGTH` or the model's `num_ctx`, llama-server's `-c`). The app never
   reads it from the server. It is required once a model is set: without it the model counts as not
@@ -324,10 +417,8 @@ before the timeout).
 - **Memory** — notes that outlive a conversation. The main model keeps them itself: in the chat
   and in a summary run that uses the main model it has `memory_list`, `memory_read`,
   `memory_write` (a new note, or an update of one it wrote) and `memory_delete` (its own notes
-  only). A worker run, a job run and a topic job on the main model only read: `memory_read`,
-  for the notes filed under the domains of the job (the MCP domains of **Jobs → domains**; a
-  job without domains gets no notes). The chat sees the titles of all notes in its instructions,
-  a job those of its area, and both open a note when they need it. The **Memory** page lists the
+  only). The chat and a summary run see the titles of all notes in their instructions and open a
+  note when they need it. The **Memory** page lists the
   notes (title, areas, when it changed) with a search and an area filter; a note shows its text,
   its areas, and the chat or run that wrote it as a link. You can edit a note (title, text, areas)
   or delete it. A note you edited is yours: the model can read it but not change or delete it.
@@ -378,10 +469,12 @@ before the timeout).
   (buttons to pick an enabled summary to run now; `/summary health` or `/summary summary:health`
   runs that one and answers when it is done), `/approvals`
   (open requests with buttons), `/new` (fresh conversation), `/id` (this chat's id; works in any
-  chat, also before it is allowed), `/help`. The result of a summary, or of a job in no summary
-  (status, headline, warnings), goes to every allowed chat as that job's **notify** says:
-  `always`, `changed` (when the status or the warnings differ from its last run; the default
-  for a summary), `warn_crit` (status warn, crit or error; the default for a job) or `never`.
+  chat, also before it is allowed), `/help`. The result of a summary or of a check
+  (status, headline, warnings) goes to every allowed chat as that job's **notify** says:
+  `always`, `changed` (when the status or the warnings differ from its last run; for a check, the
+  status or the titles of its findings; the default for a summary), `warn_crit` (status warn, crit
+  or error; the default of a new check in the form) or `never` (the gallery's copies). A proposal is
+  one message with **Approve** / **Reject** (and **Review** when `outputs.telegram.web_url` is set).
   Each approval is one message with **Approve all** / **Reject all** (and
   **Review** when `outputs.telegram.web_url` is set); it is edited to the outcome, also when you
   decide in the web UI. A conversation starts fresh after `outputs.telegram.new_session_after`
@@ -440,8 +533,9 @@ every 5 seconds while it is visible.
 
 ## Security model
 
-**The read-only shell** (`bash`, used by the jobs, the chat and `delegate`) runs the host's own
-bash and programs on the read-only host mount, as a dedicated uid (2147483000) that owns no host
+**The read-only shell** (`bash`, used by the chat, the summaries and `delegate`; every check
+script runs in the same sandbox) runs the host's own bash and programs on the read-only host
+mount, as a dedicated uid (2147483000) that owns no host
 process, with `no_new_privs` and at most the `DAC_READ_SEARCH` capability, under `prlimit` (CPU
 time, 4 GiB address space, no file writes, at most 512 processes), `nice`/`ionice` and a time
 limit (`chat.command_timeout`, the model may ask for up to its model's no-progress minutes).
@@ -464,18 +558,18 @@ tested):
   then closes the connection at `Hello` (measured; the uid has no passwd entry on the host),
   and systemctl's direct socket `/run/systemd/private` is root-only. Giving the sandbox a
   uid with a passwd entry (`nobody`) would let it signal `nobody`'s processes, so the systemd
-  job uses Varlink and the journal instead.
+  checks use Varlink and the journal instead.
 - The Varlink socket is open to every local user and also offers `Reload` and `Reexecute`.
   systemd guards those with polkit (`org.freedesktop.systemd1.reload-daemon`, which needs an
   administrator's authentication by default), which a sessionless sandbox cannot give; this
   was read in systemd's source, not tried on a live host. A host with a polkit rule granting
   that action to all users would let the read-only shell reload systemd (not change units).
 
-Every command a chat runs is in `GET /api/chat/audit` and in the Logs page; a job's commands are
-in its run's trace.
+Every command a chat runs is in `GET /api/chat/audit` and in the Logs page; a summary's commands are
+in its run's trace, and a check's whole output is in its run.
 
 **Approved changes** (`approvals.shell_changes`): only the main model in chat has `bash_write`,
-never the jobs or the worker model. With `approve` (default) every command waits for you on the
+never the summaries, the scripts or the worker model. With `approve` (default) every command waits for you on the
 Approvals page and in Telegram, and expires after `approvals.approval_ttl` (1 day); with `auto`
 it runs without asking; `off` removes the tool. An approved command runs **as root on the host**
 (nsenter into PID 1's namespaces) and can do anything root can, so read it before you approve.
@@ -486,9 +580,10 @@ code and output go into the permanent audit log, and the chat continues with the
 is *read* only if the server marks it `readOnlyHint` and you did not override it; reads run at
 once. Everything else is a *write* under the server's policy: `suggest` (recorded, never run),
 `approve` (default: waits for you) or `auto`, with per-tool overrides and the
-`mcp.dry_run` switch. In a job a write call is only filed under that policy; the job does not
-wait for it. The calls of one chat answer wait as one approval: one card in the chat
-with **Approve all** / **Deny all**, a checklist on the Approvals page. **Approve for this whole
+`mcp.dry_run` switch. In a summary run a write call is only filed under that policy; the run
+does not wait for it. A check's script can only call read tools (`mcp` refuses the others). The
+calls of one chat answer wait as one approval: one card in the chat with **Approve all** /
+**Deny all**, a checklist on the Approvals page. **Approve for this whole
 answer** also approves every later call of the same tool the model makes until that answer is
 finished (a model usually asks for a few at a time, so 180 removals are one click, not 180);
 each call is still listed in the card and the audit log, and the next question asks again. A
@@ -517,10 +612,8 @@ values a fresh install starts with.
 | `general.language` | string | `en` | Language of chat answers and Telegram messages. |
 | `general.root_font_size` | number | `16` | Text size of the web UI in pixels: the root font size every text of the page is sized from (the big headings too). Applies on every device that opens the UI. |
 | `general.docker_url` | string | empty | Docker API the shell's `docker` commands use, e.g. tcp://docker-proxy:2375 or unix:///var/run/docker.sock. Empty = $DOCKER_HOST (set by the compose file), else the local socket. |
-| `general.docker_hub_user` | string | empty | Docker Hub user name for the image check (the `docker:updates` job). With the access token below, its lookups of Docker Hub images are logged in, which raises Docker Hub's rate limit for anonymous requests (the cause of "Not checked, registry rate limit"). Empty = anonymous. Other registries are never sent this login. |
-| `general.docker_hub_token` | secret | empty | Docker Hub access token of that user (Docker Hub → Account settings → Personal access tokens; read-only is enough). Kept secret: never shown again, never sent to the model. Both fields must be set for the login to be used. |
 | `general.timezone` | string | empty | Time zone of cron schedules, e.g. Europe/Berlin. Empty = the host's own time zone (its /etc/timezone or /etc/localtime), UTC when that cannot be read. |
-| `general.instructions` | string | empty | Your standing instructions for the model, in your own words: how this server is run, what matters to you, how answers should look. Added after the built-in instructions of the chat, its worker, topic jobs and summaries. Empty = nothing is added. |
+| `general.instructions` | string | empty | Your standing instructions for the model, in your own words: how this server is run, what matters to you, how answers should look. Added after the built-in instructions of the chat, its worker and summaries. Empty = nothing is added. |
 
 ### Main model (`llm`)
 
@@ -590,8 +683,8 @@ values a fresh install starts with.
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
-| `jobs.max_concurrent_runs` | integer (min 1, max 8) | `1` | How many job runs may use the models at the same time. 1 suits one local GPU: runs that come due together wait for each other. |
-| `jobs.max_steps` | integer (min 1, max 60) | `12` | Most tool-use rounds of one job run: the only thing that ends a job that keeps working without ever finishing (a run that goes silent is stopped by the model's no-progress limit). Past it the model gets no more tools and must answer with what it has. |
+| `jobs.max_concurrent_runs` | integer (min 1, max 8) | `1` | How many summary runs may use the models at the same time. 1 suits one local GPU: runs that come due together wait for each other. Check runs are scripts and are not limited by this. |
+| `jobs.max_steps` | integer (min 1, max 60) | `12` | Most tool-use rounds of one summary run: the only thing that ends a run that keeps working without ever finishing (a run that goes silent is stopped by the model's no-progress limit). Past it the model gets no more tools and must answer with what it has. |
 
 ### Data retention (`storage`)
 
@@ -620,7 +713,7 @@ values a fresh install starts with.
 | `outputs.telegram.allowed_chat_ids` | list of integer | empty | Only these chats may talk to the bot. Don't know a chat id? Send /id to the bot: it answers in any chat. |
 | `outputs.telegram.new_session_after` | duration | `6h` | Start a fresh chat after this long without a message in a Telegram chat (the old one stays in the Chat list on the web page). 0 = never: one chat until you send /new. |
 | `outputs.telegram.api_url` | string | empty | Bot API server. Empty = https://api.telegram.org. |
-| `outputs.telegram.web_url` | string | empty | Address of this web UI as you open it, e.g. https://monitor.example.com. Approval messages get a "Review" button that opens the approval there. Empty = no button. |
+| `outputs.telegram.web_url` | string | empty | Address of this web UI as you open it, e.g. https://monitor.example.com. Approval and proposal messages get a "Review" button that opens them there. Empty = no button. |
 
 ### MCP servers (`mcp`)
 
@@ -660,6 +753,15 @@ values a fresh install starts with.
 | `benchmark.judge_api_key` | secret | empty | API key of the judge endpoint. Empty = the main model's key. |
 | `benchmark.judge_model` | string | empty | Model name of the judge as its endpoint knows it, e.g. qwen2.5:32b. Empty = no judge: a benchmark cannot be started. Pick a model at least as capable as the ones it rates. |
 | `benchmark.pass_score` | integer (min 1, max 100) | `80` | The score a category needs for a model to count as a fit for a role (0-100). A model fits as main, worker or change filing when every category the role needs reaches it. |
+
+### Scripts (`scripts`)
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| **scripts.secrets** | list of groups | empty | Secrets (API keys, tokens, passwords) that scripts can ask for by name. A script gets only the ones it declares with "# secret NAME", as environment variables, and never in a command line. Script output is scrubbed of them. |
+| `scripts.secrets[].name` | string | required | The name a script declares with "# secret NAME description"; it gets the value in the environment variable of that name. Upper case letters, digits and _, not starting with ASM_. |
+| `scripts.secrets[].value` | secret | required | The secret. Kept secret: never shown again, never sent to the model, and removed from the output of every script run. |
+| `scripts.run_retention` | duration | `7d` | How long the runs of checks (their output and performance data) are kept; older ones are deleted. Summary runs and their chunk summaries are kept as long as Data retention says. |
 
 <!-- settings-reference:end -->
 
@@ -1216,11 +1318,80 @@ Layout fixes.
 - **Tests:** the frontend coverage run no longer fails now and then on a busy machine. Unit tests stop the
   clock and run in at most 4 workers.
 
+### 0.17.0
+
+Script checks. The model no longer runs the monitoring jobs; scripts do, and the model reads what they printed.
+
+- **Checks replace topic jobs.** A check is a script in the Nagios plugin format (exit code 0, 1, 2 or 3, a
+  status line, `|` performance data, `CRITICAL:` / `WARNING:` / `INFO:` lines as findings). It runs in the
+  read-only sandbox on its own schedule, with a timeout of its own, and no model runs for it. See [Jobs](#jobs).
+- **What the upgrade does to your jobs.** Migration `0036` deletes every topic job with its runs, the ones you
+  wrote too; their prompts are not kept. Summaries stay: schedule, notify, domains, runs and the list of checks
+  they read (by slug, for the checks that exist after the next step). A summary you never edited gets the new
+  instructions; one you edited keeps its text. Then the gallery's example checks are copied into your jobs once
+  (below). A summary that listed a job that is now a check reads that check again.
+- **Gallery of example checks.** Fourteen checks and the instructions of the Health and Daily summaries ship with
+  the app. On a fresh install and on this upgrade they are copied once as your own jobs; after that you change or
+  delete them and they do not come back. A copy whose example changed in a later release shows *newer version in
+  the gallery* with an **Update** button that replaces the script and the note and keeps the schedule, values,
+  notify and enabled switch. **Jobs → Gallery** adds more copies.
+- **Summaries read every check run of their period.** The period runs from the start of the summary's previous
+  run to now. The runs of each check are cut into chunks that fit half the main model's context size and each chunk
+  is summarized with one model call; stored chunk summaries inside the period are reused, and several chunk
+  summaries of one check are merged the same way. The summary agent gets one text per check, each check's latest
+  status, how many runs ended in each status, and the previous summary.
+- **Proposals.** The model never changes a check. The chat and a summary run can propose a better script, a new
+  check, another schedule or switching a check off (`propose`); a script is proposed only after the model has
+  test-run exactly that script (`check_test`). You approve or reject on the **Proposals** page (sidebar badge,
+  a banner on the check's page) or in Telegram. Approving applies the change with the same checks as your own edit;
+  a change that does not apply leaves the proposal `failed` with the error.
+- **Write with AI and Fix with AI.** On a check, **Write with AI** drafts a script from your request; on a failed
+  run, **Fix with AI** repairs the script from what that run printed. Both test-run the result and show the model's
+  explanation, the test run and the diff to the script; nothing is saved until you save it.
+- **Pages.** Jobs is now a list of checks and summaries, a check's page (script editor with a test run, params,
+  secrets, schedule, notify, charts of its numbers, its runs and proposals), a run's page (status, findings,
+  numbers, the whole output), a summary's page and the gallery. The Dashboard has a tile per check with its
+  status and a sparkline per number. The editor is CodeMirror.
+- **Settings → Scripts.** The secrets scripts may ask for and `scripts.run_retention` (7 days). The Docker Hub
+  login moved here: `general.docker_hub_user` and `general.docker_hub_token` are gone, and values that were set
+  become the secrets `DOCKER_HUB_USER` and `DOCKER_HUB_TOKEN` that the example check `docker:updates` declares.
+  `jobs.max_concurrent_runs` and `jobs.max_steps` now count summary runs only.
+- **Telegram.** A proposal is one message with **Approve** and **Reject**, edited to the outcome whoever
+  decides; a check's result goes to Telegram as its notify says (`never` on the gallery's copies, `warn_crit`
+  for a new check in the form). Both the proposal and the approval messages get a **Review** button when
+  `outputs.telegram.web_url` is set; the proposal's opens `#/proposals/<id>`.
+- **Benchmarks.** A new **Summary** category of five scenarios: invented checks with their runs of the last
+  day, summarized the way the scheduler does it and scored on the status and the text. The main role now covers
+  summaries. The invented server runs no scripts; a test run the model asks for gets the sandbox's kind of
+  failure. Results of the old *Topic checks* category stay in old runs.
+- **Chat tools.** `checks_list`, `check_read`, `job_results`, `job_run`, `check_test` and `propose` replace
+  `jobs_list`, `job_save`, `job_delete` and `summary_member`; the chat changes a check only through a proposal.
+  Explain on a check's run gets the script and its output.
+- **API.** New: `POST /api/checks/test`, `POST /api/checks/draft`, `POST /api/jobs/{slug}/runs/{id}/fix`,
+  `GET /api/jobs/{slug}/perf`, `GET /api/checks/tiles`, `GET /api/examples`, `POST /api/examples/{slug}/add`,
+  `POST /api/jobs/{slug}/update-from-example`, `GET /api/proposals`, `GET /api/proposals/{id}` and
+  `POST /api/proposals/{id}/approve|reject`; `/api/status` has `pending_proposals`. Changed:
+  `PATCH /api/jobs/{slug}` replaces `PUT`; `POST /api/jobs/{slug}/reset` is gone, and jobs have no model, builtin or
+  queue fields.
+- **Migration `0036`**: `jobs.kind` is `check` or `summary`, checks have `script`, `note`, `timeout_s` and `params`;
+  runs have the exit code, the output, the performance data, the duration and a summary's period; new tables
+  `chunk_summaries` and `proposals`.
+- **Web app.** Each page loads when it is first opened, and the script editor and the charts with the pages that
+  use them, so the first screen loads less. On a phone a page head with a description keeps the title and its
+  main buttons on one line and the description under them.
+
 ## Troubleshooting
 
-- **A job or a summary shows `error`** — open the run on the Jobs page: its error says why
-  (model unreachable, timed out, no result). Settings → Main model / Worker model → **Test**.
-  Thinking models need *Max output tokens* of 4096 or more.
+- **A check shows `error`** — open the run on the Jobs page: its error says why (`timed out after Ns`,
+  `UNKNOWN: ...` when the script exited with 3, `exit code N`, `no output`, `no data: the script printed
+  only its status line`, or the sandbox's own error such as a missing host tool). The whole output is on
+  the run's page; **Fix with AI** proposes a repaired script. A check that needs a secret says so on its
+  page when Settings → Scripts lacks it.
+- **A summary shows `error`** — open the run on the Jobs page: its error says why (model unreachable,
+  timed out, no result). Settings → Main model → **Test**. Thinking models need *Max output tokens* of
+  4096 or more.
+- **`mcp` in a script prints `mcp: the host has no curl`** — the `mcp` command uses the host's `curl`
+  (7.55 or newer). Install it on the host.
 - **"the host lacks setpriv" / root-only paths unreadable** — the sandbox uses the host's own
   util-linux tools (`setpriv`, `prlimit`, `ionice`); install them on the host. For root-only
   paths add `cap_add: [DAC_READ_SEARCH]`.
