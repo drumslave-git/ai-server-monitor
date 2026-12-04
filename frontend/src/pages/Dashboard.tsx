@@ -5,7 +5,7 @@ import { callsOfHref, jobEditHref, jobHref, jobsHref, RunRef, runFindingsHref, r
 import { ExplainButton } from "../components/Explain";
 import { Findings } from "../components/Findings";
 import { ago, clock, until } from "../fmt";
-import { errorText, findingCounts, firstLine, runJob, scheduleWord, STATUS_LEVEL, STATUS_TEXT, useRunning, type Job, type JobRun } from "../jobs";
+import { errorText, findingCounts, firstLine, galleryHref, lastReading, newCheckHref, runJob, scheduleWord, STATUS_LEVEL, STATUS_TEXT, STATUS_WORD, useRunning, type CheckTile, type Job, type JobRun } from "../jobs";
 import {
   Actions,
   Button,
@@ -18,13 +18,18 @@ import {
   Lane,
   Legend,
   Link,
+  metricText,
   LinkButton,
   Meta,
   Notice,
   Panel,
   Schedule,
+  Sparkline,
   Split,
   Status,
+  Tile,
+  TileMetric,
+  Tiles,
   Text,
   type ScheduleRun,
   type Tone,
@@ -42,6 +47,7 @@ type SummaryState = NonNullable<StatusResponse["overall"]>["summaries"][number];
 export function DashboardPage() {
   const status = usePoll(() => api.get<StatusResponse>("/api/status"), 30_000);
   const jobs = usePoll(() => api.get<{ jobs: Job[] }>("/api/jobs"), 30_000);
+  const tiles = usePoll(() => api.get<CheckTile[]>("/api/checks/tiles"), 30_000);
   const { state: auto } = useAutomation();
   const now = useNow();
   const items = jobs.data?.jobs ?? [];
@@ -50,6 +56,7 @@ export function DashboardPage() {
   useStream(["job.finished", "automation"], () => {
     status.reload();
     jobs.reload();
+    tiles.reload();
     history.reload();
   });
 
@@ -77,9 +84,9 @@ export function DashboardPage() {
       )}
       {enabled.length === 0 ? (
         <Panel>
-          <Hero meta="no summary is on" headline="Nothing sums up the jobs yet">
+          <Hero meta="no summary is on" headline="Nothing sums up the checks yet">
             <Text dim block>
-              A summary runs its jobs one after another and sets the status shown here.{" "}
+              A summary reads the runs of its checks and sets the status shown here.{" "}
               {summaries.length > 0 ? "Turn one on, or create one, on the Jobs page." : "Create one on the Jobs page."}
             </Text>
             <Actions>
@@ -97,8 +104,10 @@ export function DashboardPage() {
         </Split>
       )}
 
+      <CheckTiles tiles={tiles.data ?? []} now={now} />
+
       <Panel
-        title="Jobs on the clock"
+        title="Checks and summaries on the clock"
         meta="one cell = 30 minutes · the last 12 h, then the next 3 h"
         aside={
           <Legend>
@@ -209,7 +218,7 @@ function SummaryCard({ job, state, running, paused, now }: { job: Job; state: Su
   const finished = state?.finished ?? run?.finished ?? null;
   const tone: Tone = result ? STATUS_LEVEL[result] : "off";
   const counts = findingCounts(run?.findings);
-  const jobsWord = `${job.members.length} job${job.members.length === 1 ? "" : "s"}`;
+  const jobsWord = `${job.members.length} check${job.members.length === 1 ? "" : "s"}`;
   const next = paused ? "schedule paused" : job.next_run ? `next ${until(job.next_run, now)}` : null;
 
   const start = () => {
@@ -254,7 +263,7 @@ function SummaryCard({ job, state, running, paused, now }: { job: Job; state: Su
         status={
           running ? (
             <Status tone="info" blink>
-              running: its {jobsWord}, then the summary
+              running: sums up its {jobsWord}
             </Status>
           ) : undefined
         }
@@ -291,14 +300,55 @@ function SummaryCard({ job, state, running, paused, now }: { job: Job; state: Su
             icon={running ? "running" : "run"}
             onClick={start}
             disabled={busy || running || stopped}
-            title={stopped ? STOPPED_REASON : `Runs its ${jobsWord} one after another, then the summary`}
-            aria-label={`Run ${job.name} now: its ${jobsWord}, then the summary`}
+            title={stopped ? STOPPED_REASON : `Sums up the runs of its ${jobsWord}`}
+            aria-label={`Run ${job.name} now: sums up its ${jobsWord}`}
           >
             {running ? "running…" : "run now"}
           </Button>
           {run && <ExplainButton runId={run.id} />}
         </Actions>
       </Hero>
+    </Panel>
+  );
+}
+
+/** One tile per check: its status, when it last ran, and each number it measures as a value with a sparkline. */
+function CheckTiles({ tiles, now }: { tiles: CheckTile[]; now: number }) {
+  return (
+    <Panel title="Checks" meta={<Link href={jobsHref({ kind: "check" })}>{tiles.length}</Link>} pad={tiles.length > 0}>
+      {tiles.length === 0 ? (
+        <Empty>
+          No checks yet. <a href={newCheckHref}>Write one</a> or <a href={galleryHref()}>add one from the gallery</a>
+        </Empty>
+      ) : (
+        <Tiles>
+          {tiles.map((t) => (
+            <Tile
+              key={t.slug}
+              name={t.name}
+              href={jobHref(t.slug)}
+              status={
+                t.status ? (
+                  <Status tone={STATUS_LEVEL[t.status]} blink={t.status === "running"} href={jobsHref({ status: t.status })}>
+                    {STATUS_WORD[t.status]}
+                  </Status>
+                ) : (
+                  <Status tone="off" hollow>
+                    never run
+                  </Status>
+                )
+              }
+              meta={t.last_run ? <span title={clock(t.last_run)}>ran {ago(t.last_run, now)}</span> : undefined}
+            >
+              {t.metrics.map((m) => (
+                <TileMetric key={m.label} label={m.label} value={metricText(lastReading(m), m.uom)}>
+                  <Sparkline label={m.label} points={m.points as [number, number][]} warn={m.warn_value} crit={m.crit_value} min={m.min} max={m.max} />
+                </TileMetric>
+              ))}
+            </Tile>
+          ))}
+        </Tiles>
+      )}
     </Panel>
   );
 }

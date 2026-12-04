@@ -11,6 +11,7 @@ import { FakeEventSource, installFakeEventSource } from "./fake-event-source";
 vi.mock("../../../src/pages/Dashboard", () => ({ DashboardPage: () => <div>dashboard page</div> }));
 vi.mock("../../../src/pages/Jobs", () => ({ JobsPage: ({ params }: { params: string[] }) => <div>jobs page [{params.join("|")}]</div> }));
 vi.mock("../../../src/pages/Approvals", () => ({ ApprovalsPage: ({ params }: { params: string[] }) => <div>approvals page [{params.join("|")}]</div> }));
+vi.mock("../../../src/pages/Proposals", () => ({ ProposalsPage: ({ params }: { params: string[] }) => <div>proposals page [{params.join("|")}]</div> }));
 vi.mock("../../../src/pages/Chat", () => ({ ChatPage: () => <div>chat page</div> }));
 vi.mock("../../../src/pages/McpTools", () => ({ McpToolsPage: () => <div>mcp page</div> }));
 vi.mock("../../../src/pages/Memory", () => ({ MemoryPage: ({ params }: { params: string[] }) => <div>memory page [{params.join("|")}]</div> }));
@@ -20,7 +21,7 @@ vi.mock("../../../src/pages/Settings", () => ({ SettingsPage: () => <div>setting
 
 installFakeEventSource();
 
-const PAGE_LINKS = ["dashboard", "jobs", "approvals", "chat", "mcp tools", "memory", "benchmarks", "logs", "settings"];
+const PAGE_LINKS = ["dashboard", "jobs", "approvals", "proposals", "chat", "mcp tools", "memory", "benchmarks", "logs", "settings"];
 
 function renderAt(hash: string) {
   location.hash = hash;
@@ -55,6 +56,7 @@ describe("routing", () => {
   it.each([
     ["jobs", "Jobs", "jobs page []", "jobs"],
     ["approvals", "Approvals", "approvals page []", "approvals"],
+    ["proposals", "Proposals", "proposals page []", "proposals"],
     ["chat", "Chat", "chat page", "chat"],
     ["mcp", "MCP tools", "mcp page", "mcp tools"],
     ["memory", "Memory", "memory page []", "memory"],
@@ -136,14 +138,14 @@ describe("routing", () => {
 });
 
 describe("navigation", () => {
-  it("has the same nine links, in order, in the rail and in the bottom bar", () => {
+  it("has the same ten links, in order, in the rail and in the bottom bar", () => {
     renderAt("");
     const navs = screen.getAllByRole("navigation", { name: "Main" });
     expect(navs).toHaveLength(2);
     for (const nav of navs) {
       const links = within(nav).getAllByRole("link");
       expect(links.map((a) => a.textContent)).toEqual(PAGE_LINKS);
-      expect(links.map((a) => a.getAttribute("href"))).toEqual(["#/dashboard", "#/jobs", "#/approvals", "#/chat", "#/mcp", "#/memory", "#/benchmarks", "#/logs", "#/settings"]);
+      expect(links.map((a) => a.getAttribute("href"))).toEqual(["#/dashboard", "#/jobs", "#/approvals", "#/proposals", "#/chat", "#/mcp", "#/memory", "#/benchmarks", "#/logs", "#/settings"]);
     }
   });
 
@@ -209,6 +211,28 @@ describe("pending approvals badge", () => {
     act(() => FakeEventSource.current().emit("action.result", { id: 5 }));
     await waitFor(() => expect(screen.getAllByRole("link", { name: "approvals" })).toHaveLength(2));
     expect(asked).toBeGreaterThan(before);
+  });
+});
+
+describe("pending proposals badge", () => {
+  it("shows the number of proposals that wait beside the proposals link, in both navigations, and nowhere else", async () => {
+    server.use(http.get("/api/status", () => HttpResponse.json({ ...status, pending_proposals: 2 })));
+    renderAt("");
+    await waitFor(() => expect(screen.getAllByRole("link", { name: "proposals 2" })).toHaveLength(2));
+    expect(screen.getAllByRole("link", { name: "approvals" })).toHaveLength(2);
+  });
+
+  it("asks again when a proposal is made or decided", async () => {
+    let waiting = 1;
+    server.use(http.get("/api/status", () => HttpResponse.json({ ...status, pending_proposals: waiting })));
+    renderAt("");
+    await waitFor(() => expect(screen.getAllByRole("link", { name: "proposals 1" })).toHaveLength(2));
+    waiting = 3;
+    act(() => FakeEventSource.current().emit("proposal.created", { id: 9 }));
+    await waitFor(() => expect(screen.getAllByRole("link", { name: "proposals 3" })).toHaveLength(2));
+    waiting = 0;
+    act(() => FakeEventSource.current().emit("proposal.decided", { id: 9 }));
+    await waitFor(() => expect(screen.getAllByRole("link", { name: "proposals" })).toHaveLength(2));
   });
 });
 

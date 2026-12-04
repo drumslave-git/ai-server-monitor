@@ -130,7 +130,7 @@ describe("sections", () => {
     await open();
     const nav = within(screen.getByRole("navigation", { name: "Settings sections" }));
     expect(nav.getAllByRole("link").map((a) => a.textContent)).toEqual([
-      "general", "main model", "worker model", "decision model", "chat", "jobs", "data retention", "logs", "approvals", "outputs", "mcp servers", "benchmarks",
+      "general", "main model", "worker model", "decision model", "chat", "jobs", "scripts", "data retention", "logs", "approvals", "outputs", "mcp servers", "benchmarks",
     ]);
     expect(nav.getByRole("link", { name: "main model" })).toHaveAttribute("href", "#/settings/llm");
     expect(nav.getByRole("link", { name: "mcp servers" })).toHaveAttribute("href", "#/settings/mcp");
@@ -744,6 +744,44 @@ describe("the jobs section", () => {
     await user.click(save());
     await screen.findByText("Saved and applied.");
     expect((api.puts[0] as { jobs: Record<string, unknown> }).jobs).toEqual({ max_concurrent_runs: 1, max_steps: 30 });
+  });
+});
+
+describe("the scripts section", () => {
+  it("has the run retention and the list of secrets, empty at first", async () => {
+    mockApi();
+    await open("#/settings/scripts", "Scripts");
+    expect(field("run retention")).toHaveValue("7d");
+    expect(screen.getByRole("button", { name: "add" })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/^name/, { selector: "input" })).not.toBeInTheDocument();
+  });
+
+  it("saves a new secret by its name and value, and the run retention", async () => {
+    const api = mockApi();
+    const { user } = await open("#/settings/scripts", "Scripts");
+    await user.click(screen.getByRole("button", { name: "add" }));
+    await user.type(screen.getByLabelText(/^name/, { selector: "input" }), "EXAMPLE_TOKEN");
+    const value = screen.getByLabelText(/^value/, { selector: "input" });
+    expect(value).toHaveAttribute("type", "password");
+    await user.type(value, "example-secret");
+    await user.clear(field("run retention"));
+    await user.type(field("run retention"), "3d");
+    await user.click(save());
+    await screen.findByText("Saved and applied.");
+    expect((api.puts[0] as { scripts: JsonObject }).scripts).toEqual({ run_retention: "3d", secrets: [{ name: "EXAMPLE_TOKEN", value: "example-secret" }] });
+  });
+
+  it("shows a saved secret by its name, its value as the mask, and takes it out", async () => {
+    const api = mockApi((doc) => {
+      (doc.values.scripts as JsonObject).secrets = [{ name: "EXAMPLE_TOKEN", value: "********" }];
+    });
+    const { user } = await open("#/settings/scripts", "Scripts");
+    expect(screen.getByLabelText(/^name/, { selector: "input" })).toHaveValue("EXAMPLE_TOKEN");
+    expect(screen.getByLabelText(/^value/, { selector: "input" })).toHaveAttribute("placeholder", "Saved — type to replace");
+    await user.click(screen.getByRole("button", { name: /remove/ }));
+    await user.click(save());
+    await screen.findByText("Saved and applied.");
+    expect((api.puts[0] as { scripts: JsonObject }).scripts).toEqual({ run_retention: "7d", secrets: [] });
   });
 });
 

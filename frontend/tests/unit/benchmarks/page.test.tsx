@@ -322,6 +322,16 @@ describe("a new run", () => {
     expect(within(filing).getByText("Change requests")).toBeInTheDocument();
     expect(screen.getAllByRole("cell", { name: "decision model" }).length).toBeGreaterThan(0);
   });
+
+  it("leaves a retired category without cases out of the categories table", async () => {
+    const setup = makeSetup();
+    setup.categories.push({ id: "topic", label: "Retired checks", scenarios: 0, judged: false, played_as: "chat" });
+    mockApi({ setup });
+    await renderPage();
+    await userEvent.setup().click(screen.getByText("How a model is rated"));
+    expect(screen.getByRole("cell", { name: "Short dialogs" })).toBeInTheDocument();
+    expect(screen.queryByRole("cell", { name: "Retired checks" })).not.toBeInTheDocument();
+  });
 });
 
 describe("a run", () => {

@@ -1,7 +1,7 @@
 // The Playwright `test` of the layout checks: every page starts with the shared MSW handlers answering
 // the API (the same ones the Vitest tests use), so no spec talks to a real server.
 import { defineNetworkFixture, type NetworkFixture } from "@msw/playwright";
-import { test as base } from "@playwright/test";
+import { expect, test as base, type Locator } from "@playwright/test";
 import type { AnyHandler } from "msw";
 import { handlers } from "../mocks/handlers";
 
@@ -19,3 +19,12 @@ export const test = base.extend<{ handlers: AnyHandler[]; network: NetworkFixtur
 });
 
 export { expect } from "@playwright/test";
+
+/** Scrolls `target` to the middle of its pane for a picture, again until it is wholly in view: an editor above it may still
+ *  be laying itself out and push it down after the first scroll. */
+export async function centre(target: Locator) {
+  await expect(async () => {
+    await target.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await expect(target).toBeInViewport({ ratio: 1, timeout: 500 });
+  }).toPass({ timeout: 5000 });
+}

@@ -3,7 +3,7 @@
 // the same way. A source that is no entity of its own (the scheduler, an action, a Telegram chat) stays text.
 import type { ReactNode } from "react";
 import { MODEL_WORD } from "../jobs";
-import { EntityLink, EntityTail, Link } from "../kit";
+import { EntityLink, EntityTail, Icon, Link } from "../kit";
 import { withQuery } from "../route";
 
 export const chatHref = (id: string) => `#/chat/${encodeURIComponent(id)}`;
@@ -19,6 +19,8 @@ export const jobRunsHref = (slug: string, filters: Filters) => withQuery(jobHref
 export const runFindingsHref = (slug: string, id: number | string, severity: string) => withQuery(runHref(slug, id), { severity });
 export const jobEditHref = (slug: string) => `#/jobs/${enc(slug)}/edit`;
 export const approvalsHref = (filters: Filters = {}) => withQuery("#/approvals", filters);
+export const proposalHref = (id: number | string) => `#/proposals/${id}`;
+export const proposalsHref = (filters: Filters = {}) => withQuery("#/proposals", filters);
 export const llmCallsHref = (filters: Filters = {}) => withQuery("#/logs/llm", filters);
 /** The calls of one job (or chat), as the Logs page opens them; a turn opens that turn. */
 export const callsOfHref = (kind: "job" | "chat", id: string, turn?: number | string) => `#/logs/llm/for/${kind}/${enc(id)}${turn === undefined ? "" : `/${turn}`}`;
@@ -59,6 +61,15 @@ export function ApprovalRef({ batch }: { batch: number }) {
     <EntityLink kind="approval" href={approvalHref(batch)}>
       approval #{batch}
     </EntityLink>
+  );
+}
+
+/** A proposal of the model, by its number. (The kit's EntityLink has no kind for it yet: a link with the proposals icon.) */
+export function ProposalRef({ id }: { id: number | string }) {
+  return (
+    <Link href={proposalHref(id)}>
+      <Icon name="proposals" /> proposal #{id}
+    </Link>
   );
 }
 

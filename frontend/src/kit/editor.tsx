@@ -1,0 +1,155 @@
+// The kit's code editor and diff view (CodeMirror 6). The look is the kit's tokens, so dark and light follow the system
+// scheme without a second theme; the language comes from the script's shebang line.
+import { python } from "@codemirror/lang-python";
+import { HighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
+import { shell } from "@codemirror/legacy-modes/mode/shell";
+import { tags } from "@lezer/highlight";
+import ReactCodeMirror, { EditorState, EditorView, type Extension } from "@uiw/react-codemirror";
+import { unifiedMergeView } from "@codemirror/merge";
+import CodeMirrorMerge from "react-codemirror-merge";
+import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
+
+/** What a script is written in, read from its first line: `#!/usr/bin/env python3` is python, `#!/bin/bash` (or sh, dash,
+ *  zsh, ksh) is shell, anything else (awk, perl, no shebang) is plain text. */
+export type ScriptLanguage = "python" | "shell" | "plain";
+export function scriptLanguage(script: string): ScriptLanguage {
+  const first = script.split("\n", 1)[0];
+  if (!first.startsWith("#!")) return "plain";
+  if (/\bpython[\d.]*\b/.test(first)) return "python";
+  if (/\b(ba|da|z|k|a)?sh\b/.test(first)) return "shell";
+  return "plain";
+}
+
+const language = (script: string): Extension[] => {
+  const kind = scriptLanguage(script);
+  return kind === "python" ? [python()] : kind === "shell" ? [StreamLanguage.define(shell)] : [];
+};
+
+const look = EditorView.theme({
+  "&": { color: "var(--text)", backgroundColor: "var(--bg)", fontSize: "0.9286rem", border: "1px solid var(--line)" },
+  "&.cm-focused": { outline: "2px solid var(--focus)", outlineOffset: "2px" },
+  ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "1.5" },
+  ".cm-content": { caretColor: "var(--text)" },
+  ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--text)" },
+  ".cm-gutters": { backgroundColor: "var(--panel)", color: "var(--dim)", border: "none", borderRight: "1px solid var(--line)" },
+  ".cm-activeLine": { backgroundColor: "color-mix(in srgb, var(--raised) 60%, transparent)" },
+  ".cm-activeLineGutter": { backgroundColor: "var(--raised)", color: "var(--text)" },
+  "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, ::selection": {
+    backgroundColor: "color-mix(in srgb, var(--info-text) 35%, transparent)",
+  },
+  ".cm-matchingBracket, .cm-nonmatchingBracket": { backgroundColor: "var(--raised)", outline: "1px solid var(--line-strong)" },
+  // the merge view: added and removed lines in the kit's tones
+  ".cm-changedLine": { backgroundColor: "color-mix(in srgb, var(--ok-text) 14%, transparent)" },
+  ".cm-deletedChunk, .cm-deletedLine": { backgroundColor: "color-mix(in srgb, var(--crit-text) 14%, transparent)" },
+  ".cm-insertedLine": { backgroundColor: "color-mix(in srgb, var(--ok-text) 14%, transparent)" },
+  ".cm-changedText, ins.cm-insertedLine, ins.cm-insertedLine .cm-changedText": { backgroundColor: "color-mix(in srgb, var(--ok-text) 30%, transparent)", textDecoration: "none" },
+  "del.cm-deletedLine .cm-changedText, .cm-deletedChunk .cm-changedText": { backgroundColor: "color-mix(in srgb, var(--crit-text) 30%, transparent)" },
+  ".cm-changeGutter": { width: "3px", paddingLeft: "0" },
+  "&.cm-merge-b .cm-changedLineGutter, .cm-insertedLineGutter": { background: "var(--ok-text)" },
+  "&.cm-merge-a .cm-changedLineGutter, .cm-deletedLineGutter": { background: "var(--crit-text)" },
+});
+
+const colours = HighlightStyle.define([
+  { tag: [tags.keyword, tags.controlKeyword, tags.operatorKeyword, tags.definitionKeyword, tags.moduleKeyword], color: "var(--info-text)" },
+  { tag: [tags.string, tags.special(tags.string), tags.regexp], color: "var(--ok-text)" },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: "var(--warn-text)" },
+  { tag: [tags.comment, tags.lineComment, tags.blockComment], color: "var(--dim)", fontStyle: "italic" },
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName), tags.definition(tags.variableName)], color: "var(--text)", fontWeight: "600" },
+  { tag: [tags.variableName, tags.propertyName, tags.attributeName], color: "var(--text)" },
+  { tag: [tags.operator, tags.punctuation, tags.separator], color: "var(--dim)" },
+  { tag: [tags.className, tags.typeName, tags.namespace], color: "var(--warn-text)" },
+  { tag: [tags.invalid], color: "var(--crit-text)" },
+]);
+
+const BASE: Extension[] = [look, syntaxHighlighting(colours)];
+const READ_ONLY: Extension[] = [EditorState.readOnly.of(true), EditorView.editable.of(false)];
+const named = (label: string): Extension => EditorView.contentAttributes.of({ "aria-label": label });
+const SETUP = { foldGutter: false, autocompletion: false, highlightActiveLine: false, highlightActiveLineGutter: false } as const;
+
+/** A script editor (CodeMirror 6): line numbers, the language of the shebang line, the kit's colours. `label` is its accessible
+ *  name. readOnly: shows a script that cannot be changed (the gallery, a stored run). maxHeight scrolls inside that height. */
+export function CodeEditor({
+  value,
+  onChange,
+  label,
+  readOnly,
+  minHeight = "12rem",
+  maxHeight,
+}: {
+  value: string;
+  onChange?: (value: string) => void;
+  label: string;
+  readOnly?: boolean;
+  /** CSS lengths. */
+  minHeight?: string;
+  maxHeight?: string;
+}) {
+  const kind = scriptLanguage(value);
+  const extensions = useMemo(() => [...BASE, ...language(value), named(label), ...(readOnly ? READ_ONLY : [])], [kind, label, readOnly]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div className="fd-editor" data-language={kind}>
+      <ReactCodeMirror
+        value={value}
+        onChange={onChange}
+        extensions={extensions}
+        theme="none"
+        basicSetup={SETUP}
+        minHeight={minHeight}
+        maxHeight={maxHeight}
+        readOnly={readOnly}
+        editable={!readOnly}
+      />
+    </div>
+  );
+}
+
+/** Under this width of its box (px) two columns are too narrow to read a line of a script: the diff is one column. */
+const SIDE_BY_SIDE_MIN = 640;
+
+/** The width of a box as it changes; 0 until it is measured. */
+function useBoxWidth(ref: RefObject<HTMLElement | null>): number {
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [ref]);
+  return width;
+}
+
+/** Two versions of a script, the changes marked, read-only. Side by side (the old one at the left) where the box is wide
+ *  enough; in a narrower box (a phone) one column: the new script, each removed part over the lines that replaced it,
+ *  long lines wrapped. */
+export function DiffView({ before, after, labels }: { before: string; after: string; labels: [string, string] }) {
+  const box = useRef<HTMLDivElement>(null);
+  const width = useBoxWidth(box);
+  const narrow = width > 0 && width < SIDE_BY_SIDE_MIN;
+  const kind = scriptLanguage(after || before);
+  const lang = useMemo(() => language(after || before), [kind]); // eslint-disable-line react-hooks/exhaustive-deps
+  const setup = { ...SETUP, lineNumbers: true };
+  const unified = useMemo(
+    () => [
+      ...BASE,
+      ...lang,
+      ...READ_ONLY,
+      EditorView.lineWrapping,
+      named(labels[1]),
+      unifiedMergeView({ original: before, mergeControls: false, gutter: true, highlightChanges: true, syntaxHighlightDeletions: true }),
+    ],
+    [before, lang, labels[1]], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  return (
+    <div ref={box} className="fd-diff" data-language={kind} data-layout={narrow ? "column" : "sides"}>
+      {narrow ? (
+        <ReactCodeMirror value={after} extensions={unified} theme="none" basicSetup={setup} readOnly editable={false} />
+      ) : (
+        <CodeMirrorMerge theme="none" orientation="a-b" highlightChanges gutter>
+          <CodeMirrorMerge.Original value={before} basicSetup={setup} extensions={[...BASE, ...lang, ...READ_ONLY, named(labels[0])]} />
+          <CodeMirrorMerge.Modified value={after} basicSetup={setup} extensions={[...BASE, ...lang, ...READ_ONLY, named(labels[1])]} />
+        </CodeMirrorMerge>
+      )}
+    </div>
+  );
+}

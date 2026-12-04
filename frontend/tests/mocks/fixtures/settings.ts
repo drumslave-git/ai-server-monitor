@@ -123,6 +123,7 @@ export const sectionTitles: Record<string, string> = {
   decision: "Decision model",
   chat: "Chat",
   jobs: "Jobs",
+  scripts: "Scripts",
   storage: "Data retention",
   logs: "Logs",
   approvals: "Approvals",
@@ -234,6 +235,26 @@ const defs: Record<string, JsonSchema> = {
       max_steps: int(12, "Most tool-use rounds of one job run: the only thing that ends a job that keeps working without finishing.", 1, 60),
     },
   },
+  ScriptSecret: {
+    type: "object",
+    properties: {
+      name: text("", "The name a script declares with \"# secret NAME description\"; it gets the value in the environment variable of that name. Upper case letters, digits and _, not starting with ASM_."),
+      value: secret("The secret. Kept secret: never shown again, never sent to the model, and removed from the output of every script run."),
+    },
+  },
+  ScriptsSettings: {
+    type: "object",
+    description: "The scripts of checks: the secrets they may ask for and how long their runs are kept.",
+    properties: {
+      secrets: {
+        type: "array",
+        items: { $ref: "#/$defs/ScriptSecret" },
+        default: [],
+        description: "Secrets (API keys, tokens, passwords) that scripts can ask for by name. A script gets only the ones it declares with \"# secret NAME\", as environment variables, and never in a command line. Script output is scrubbed of them.",
+      },
+      run_retention: duration("7d", "How long the runs of checks (their output and performance data) are kept; older ones are deleted."),
+    },
+  },
   ChatSettings: {
     type: "object",
     properties: {
@@ -326,6 +347,7 @@ export const settingsSchema: JsonSchema = {
       ["decision", "DecisionLLMSettings"],
       ["chat", "ChatSettings"],
       ["jobs", "JobsSettings"],
+      ["scripts", "ScriptsSettings"],
       ["storage", "StorageSettings"],
       ["logs", "LogsSettings"],
       ["outputs", "OutputsSettings"],

@@ -1,15 +1,115 @@
-// Lane F1 fills this in: the result of a test run of a check script.
+// The parsed result of one run of a check script: a stored run, a Test run in the editor, the test a proposal carries.
+import { useState } from "react";
+import { bytes, seconds } from "../fmt";
+import { SEVERITY_LEVEL, STATUS_LEVEL, STATUS_WORD, type Finding, type JobRun } from "../jobs";
+import { Column, Command, ErrorText, IconButton, Inline, Meta, metricText, Status, Table, Td, Text, Tr } from "../kit";
 import type { Schemas } from "../api";
-import { STATUS_WORD } from "../jobs";
-import { Code } from "../kit";
+import { Findings } from "./Findings";
 
 export type CheckTestResult = Schemas["CheckTestResult"];
+type PerfItem = Schemas["PerfItem"];
 
-export function CheckResult({ result }: { result: CheckTestResult }) {
+/** What a result needs: a Test run's answer and a stored run both have it. */
+export type CheckOutcome = {
+  status: JobRun["status"];
+  summary?: string | null;
+  findings: Finding[];
+  perf: PerfItem[];
+  output?: string | null;
+  output_bytes?: number | null;
+  duration_s?: number | null;
+  error?: string | null;
+  exit_code?: number | null;
+};
+
+/** A limit of a metric as the table shows it: the number with its unit, or the range text the script printed ("10:20"). */
+const limit = (raw: string | null | undefined, value: number | null | undefined, uom: string) => (value !== null && value !== undefined ? metricText(value, uom) : raw || "—");
+
+/** The facts of a run in one line: "exit code 1 · 0.2 s · 19 B". */
+export function resultFacts(result: Pick<CheckOutcome, "exit_code" | "duration_s" | "output_bytes">): string {
+  return [
+    result.exit_code !== null && result.exit_code !== undefined ? `exit code ${result.exit_code}` : null,
+    result.duration_s !== null && result.duration_s !== undefined ? seconds(result.duration_s) : null,
+    result.output_bytes !== null && result.output_bytes !== undefined ? bytes(result.output_bytes) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function CopyOutput({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* clipboard blocked: the text is still on the page to select */
+    }
+  };
+  return <IconButton small icon={copied ? "copied" : "copy"} label={copied ? "copied" : "copy output"} onClick={() => void copy()} />;
+}
+
+/** The result of a check run: its status and first line, the exit code, duration and size of the output, the findings, the
+ *  numbers as a table, the whole raw output (copyable) and the error. `compact` is the short form for a card: the status and
+ *  first line, the facts, the titles of the findings and the numbers in one line, with no raw output. */
+export function CheckResult({ result, compact }: { result: CheckOutcome; compact?: boolean }) {
+  const facts = resultFacts(result);
+  const head = (
+    <Inline gap={3} align="baseline">
+      <Status tone={STATUS_LEVEL[result.status]}>{STATUS_WORD[result.status]}</Status>
+      {result.summary && <Text kind="data">{result.summary}</Text>}
+    </Inline>
+  );
+  if (compact)
+    return (
+      <Column gap={1}>
+        {head}
+        {facts && <Meta>{facts}</Meta>}
+        {result.error && <ErrorText>{result.error}</ErrorText>}
+        {result.findings.map((f, i) => (
+          <Text key={i} tone={SEVERITY_LEVEL[f.severity]} block>
+            {f.title}
+          </Text>
+        ))}
+        {result.perf.length > 0 && <Meta>{result.perf.map((p) => `${p.label} ${metricText(p.value, p.uom)}`).join(" · ")}</Meta>}
+      </Column>
+    );
   return (
-    <>
-      <p>{STATUS_WORD[result.status]}</p>
-      <Code wrap>{result.output}</Code>
-    </>
+    <Column gap={3}>
+      {head}
+      {facts && <Meta>{facts}</Meta>}
+      {result.error && <ErrorText>{result.error}</ErrorText>}
+      {result.findings.length > 0 && (
+        <div>
+          <Findings findings={result.findings} />
+        </div>
+      )}
+      {result.perf.length > 0 && (
+        <Table dense head={["number", "value", "warn", "crit", "min", "max"]}>
+          <tbody>
+            {result.perf.map((p) => (
+              <Tr key={p.label}>
+                <Td wrap>{p.label}</Td>
+                <Td nowrap>{metricText(p.value, p.uom)}</Td>
+                <Td nowrap>{limit(p.warn, p.warn_value, p.uom)}</Td>
+                <Td nowrap>{limit(p.crit, p.crit_value, p.uom)}</Td>
+                <Td nowrap>{p.min !== null && p.min !== undefined ? metricText(p.min, p.uom) : "—"}</Td>
+                <Td nowrap>{p.max !== null && p.max !== undefined ? metricText(p.max, p.uom) : "—"}</Td>
+              </Tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
+      {result.output ? (
+        <Command wrap action={<CopyOutput text={result.output} />}>
+          {result.output}
+        </Command>
+      ) : (
+        <Text block dim>
+          The script printed nothing.
+        </Text>
+      )}
+    </Column>
   );
 }

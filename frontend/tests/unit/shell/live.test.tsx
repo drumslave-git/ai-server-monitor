@@ -115,6 +115,8 @@ describe("useStream", () => {
     "job.finished",
     "chat.message",
     "chat.message.updated",
+    "proposal.created",
+    "proposal.decided",
   ])("delivers the server's %s event", (type) => {
     const onEvent = vi.fn();
     render(<Listener types={[type]} onEvent={onEvent} />);

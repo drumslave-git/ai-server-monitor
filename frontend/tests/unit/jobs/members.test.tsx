@@ -96,8 +96,8 @@ describe("the list of jobs in a summary", () => {
     expect(screen.getByText(/^Drag a row by its number/)).toBeInTheDocument();
   });
 
-  it("is not on the form of a job", async () => {
-    await openForm(["test:fresh", "edit"], "Edit Fresh check");
+  it("is not on the page of a check", async () => {
+    await openForm(["test:fresh"], "Fresh check");
     expect(screen.queryByRole("heading", { level: 2, name: "Jobs in this summary" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "add job" })).not.toBeInTheDocument();
   });
@@ -171,7 +171,7 @@ describe("adding a job to a summary", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "add job" }));
     const dialog = screen.getByRole("dialog", { name: "Add a job to Example daily" });
     const group = (label: string) => within(within(dialog).getByRole("region", { name: label }));
-    expect(within(dialog).getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["other", "test", "no prefix"]);
+    expect(within(dialog).getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["other", "script", "test", "no prefix"]);
     expect(group("test").getAllByRole("button").map((b) => b.textContent)).toEqual([
       expect.stringContaining("Solo check"),
       expect.stringContaining("Fresh check"),

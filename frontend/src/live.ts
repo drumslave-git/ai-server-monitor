@@ -19,6 +19,8 @@ const EVENT_TYPES = [
   "approval.expired",
   "job.started",
   "job.finished",
+  "proposal.created",
+  "proposal.decided",
   "chat.message",
   "chat.message.updated",
   "chat.card",

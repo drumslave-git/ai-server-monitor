@@ -3,7 +3,7 @@ import { useDropzone } from "react-dropzone";
 import { api, type Schemas } from "../api";
 import { STOPPED_REASON, useStopped } from "../automation";
 import { ApprovalCards } from "../components/ApprovalCards";
-import { ToolName, callsOfHref, llmCallsHref, mcpToolsHref } from "../components/EntityRefs";
+import { ProposalRef, ToolName, callsOfHref, llmCallsHref, mcpToolsHref } from "../components/EntityRefs";
 import { HostCommand } from "../components/HostCommand";
 import { PromptCard, type ChatCard } from "../components/PromptCard";
 import { RunnableMarkdown } from "../components/RunnableMarkdown";
@@ -33,6 +33,8 @@ type ToolUse = {
   /** Seconds the tool has been running (progress events while it runs). */
   elapsed?: number;
   approval?: { id: number; status: string };
+  /** The proposal a `propose` call filed (its result says `"proposal": <id>`). */
+  proposal?: number;
 };
 /** The first message of an Explain conversation: shown as its label, the source data folded. */
 type ExplainNote = { label: string; source: string };
@@ -149,6 +151,13 @@ function approvalOf(text: string | undefined): ToolUse["approval"] {
   return id && status ? { id: Number(id), status } : undefined;
 }
 
+/** A `propose` result names the proposal it filed: {"proposal": 7, "status": "pending", ...}. */
+function proposalOf(name: string, text: string | undefined): number | undefined {
+  if (name !== "propose" || !text) return undefined;
+  const id = /"proposal"\s*:\s*(\d+)/.exec(text)?.[1];
+  return id ? Number(id) : undefined;
+}
+
 /** Rebuild the thread from stored messages: tool traffic folds into the answer it led to. */
 function toTurns(doc: SessionDoc): Turn[] {
   const cards = doc.cards ?? [];
@@ -213,6 +222,7 @@ function toTurns(doc: SessionDoc): Turn[] {
       use.ok = (m.meta as any)?.ok;
       use.preview = (m.content ?? "").slice(0, 400);
       use.approval = approvalOf(m.content ?? "");
+      use.proposal = proposalOf(use.name, m.content ?? "");
     }
   }
   if (current) turns.push(current);
@@ -430,6 +440,7 @@ export function ChatPage() {
                 use.ok = data.ok;
                 use.preview = data.preview;
                 if (use.kind === "write") use.approval = approvalOf(data.preview);
+                use.proposal = proposalOf(use.name, data.preview);
               }
             });
           } else if (type === "retry") {
@@ -783,6 +794,7 @@ function AssistantMessage({
               </Column>
             ))}
           </Fold>
+          {group.map((t) => t.proposal !== undefined && <ProposalRef key={`${t.id}-proposal`} id={t.proposal} />)}
         </Column>
       ))}
       {folded.length > 0 && <ThinkingFold steps={folded} />}

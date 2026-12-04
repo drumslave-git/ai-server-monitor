@@ -4144,7 +4144,7 @@ export interface components {
         ScriptSecret: {
             /**
              * Name
-             * @description The name a script declares with `# secret NAME description`; it gets the value in the
+             * @description The name a script declares with "# secret NAME description"; it gets the value in the
              *     environment variable of that name. Upper case letters, digits and _, not starting with ASM_.
              */
             name: string;
@@ -4176,7 +4176,7 @@ export interface components {
             /**
              * Secrets
              * @description Secrets (API keys, tokens, passwords) that scripts can ask for by name. A script gets
-             *     only the ones it declares with `# secret NAME`, as environment variables, and never in a
+             *     only the ones it declares with "# secret NAME", as environment variables, and never in a
              *     command line. Script output is scrubbed of them.
              */
             secrets?: components["schemas"]["ScriptSecret"][];

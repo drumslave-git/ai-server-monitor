@@ -13,12 +13,14 @@ import { LogsPage } from "./pages/Logs";
 import { McpToolsPage } from "./pages/McpTools";
 import { BenchmarksPage } from "./pages/Benchmarks";
 import { MemoryPage } from "./pages/Memory";
+import { ProposalsPage } from "./pages/Proposals";
 import { SettingsPage } from "./pages/Settings";
 
 const PAGES: { key: string & IconName; title: string; label: string }[] = [
   { key: "dashboard", title: "Dashboard", label: "dashboard" },
   { key: "jobs", title: "Jobs", label: "jobs" },
   { key: "approvals", title: "Approvals", label: "approvals" },
+  { key: "proposals", title: "Proposals", label: "proposals" },
   { key: "chat", title: "Chat", label: "chat" },
   { key: "mcp", title: "MCP tools", label: "mcp tools" },
   { key: "memory", title: "Memory", label: "memory" },
@@ -60,6 +62,7 @@ export function App() {
   const version = useVersion();
   useRootFontSize();
   const [pending, setPending] = useState(0);
+  const [proposals, setProposals] = useState(0);
 
   useEffect(() => {
     const onHash = () => {
@@ -71,13 +74,16 @@ export function App() {
 
   const loadPending = () =>
     api.get<StatusResponse>("/api/status").then(
-      (s) => setPending(s.pending_approvals),
+      (s) => {
+        setPending(s.pending_approvals);
+        setProposals(s.pending_proposals);
+      },
       () => undefined,
     );
   useEffect(() => {
     void loadPending();
   }, []);
-  useStream(["approval", "action"], () => void loadPending());
+  useStream(["approval", "action", "proposal"], () => void loadPending());
 
   const page = PAGES.some((p) => p.key === route[0]) ? route[0] : "dashboard";
   const params = route.slice(1);
@@ -92,7 +98,7 @@ export function App() {
     label: p.label,
     href: `#/${p.key}`,
     icon: p.key,
-    count: p.key === "approvals" ? pending : undefined,
+    count: p.key === "approvals" ? pending : p.key === "proposals" ? proposals : undefined,
   }));
 
   return (
@@ -107,6 +113,8 @@ export function App() {
             <JobsPage params={params} />
           ) : page === "approvals" ? (
             <ApprovalsPage params={params} />
+          ) : page === "proposals" ? (
+            <ProposalsPage params={params} />
           ) : page === "chat" ? (
             <ChatPage />
           ) : page === "mcp" ? (

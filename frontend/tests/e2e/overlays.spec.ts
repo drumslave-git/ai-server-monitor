@@ -6,13 +6,13 @@ import { expect, test } from "./fixtures";
 
 const OVERLAYS: { name: string; hash: string; open: (page: Page) => Promise<void> }[] = [
   {
-    // the edit form of a job made by the owner or the model offers "delete" (a changed builtin job "reset to default"): both ask in a Confirm
-    name: "Confirm: delete a job",
-    hash: "#/jobs/test:disk/edit",
+    // the page of a check offers "delete", which asks in a Confirm
+    name: "Confirm: delete a check",
+    hash: "#/jobs/script:disk",
     open: (page) => page.getByRole("button", { name: "delete" }).click(),
   },
   {
-    name: "Picker: add a job to a summary",
+    name: "Picker: add a check to a summary",
     hash: "#/jobs/daily/edit",
     open: (page) => page.getByRole("button", { name: "add job" }).click(),
   },

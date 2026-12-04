@@ -20,7 +20,15 @@ const PAGES: { name: string; hash: string; head: boolean; use?: () => AnyHandler
   { name: "Approvals", hash: "#/approvals", head: true },
   { name: "Chat", hash: "#/chat", head: true },
   { name: "Jobs", hash: "#/jobs", head: true },
-  { name: "Job detail", hash: "#/jobs/test:disk", head: true },
+  { name: "Jobs, the gallery", hash: "#/jobs?view=gallery", head: true },
+  { name: "Check, with its script, numbers and runs", hash: "#/jobs/script:disk", head: true },
+  { name: "Check, a check without a script of its own", hash: "#/jobs/test:disk", head: true },
+  { name: "Check, a new one", hash: "#/jobs/new", head: true },
+  { name: "Check, one run", hash: "#/jobs/script:disk/runs/53", head: true },
+  { name: "Summary, its runs", hash: "#/jobs/daily", head: true },
+  { name: "Summary, one run", hash: "#/jobs/daily/runs/41", head: true },
+  { name: "Summary, its form", hash: "#/jobs/daily/edit", head: true },
+  { name: "Summary, a new one", hash: "#/jobs/new/summary", head: true },
   { name: "MCP tools", hash: "#/mcp", head: true },
   { name: "Memory", hash: "#/memory", head: true },
   { name: "Memory, one note", hash: "#/memory/1", head: true },
@@ -38,7 +46,7 @@ const PAGES: { name: string; hash: string; head: boolean; use?: () => AnyHandler
   { name: "Logs, app log", hash: "#/logs/app", head: true },
 ];
 const PHONE_MAX = 760;
-const NAV = ["dashboard", "jobs", "approvals", "chat", "mcp tools", "memory", "benchmarks", "logs", "settings"];
+const NAV = ["dashboard", "jobs", "approvals", "proposals", "chat", "mcp tools", "memory", "benchmarks", "logs", "settings"];
 
 async function open(page: Page, hash: string) {
   await page.goto(`/${hash}`);

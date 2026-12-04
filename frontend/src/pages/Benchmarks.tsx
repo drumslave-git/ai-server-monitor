@@ -408,7 +408,8 @@ function NewRun({ setup }: { setup: Setup }) {
             </Table>
             <Table stack head={["category", "cases", "played by", "rated by"]}>
               <tbody>
-                {setup.categories.map((c) => (
+                {/* A retired category has no cases; it stays in the setup only to label stored results. */}
+                {setup.categories.filter((c) => c.scenarios > 0).map((c) => (
                   <Tr key={c.id}>
                     <Td nowrap>{c.label}</Td>
                     <Td nowrap>{c.scenarios}</Td>

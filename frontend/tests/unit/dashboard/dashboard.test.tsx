@@ -152,7 +152,7 @@ describe("run now", () => {
     const user = userEvent.setup();
     renderDashboard();
     const section = await card();
-    const button = within(section).getByRole("button", { name: "Run Example daily now: its 2 jobs, then the summary" });
+    const button = within(section).getByRole("button", { name: "Run Example daily now: sums up its 2 checks" });
     expect(button).toHaveTextContent("run now");
     await user.click(button);
 
@@ -180,7 +180,7 @@ describe("run now", () => {
     serve({ jobs: changeJob("daily", { running_run_id: 50 }) });
     renderDashboard();
     const section = await card();
-    expect(within(section).getByText("running: its 2 jobs, then the summary")).toBeInTheDocument();
+    expect(within(section).getByText("running: sums up its 2 checks")).toBeInTheDocument();
     const button = within(section).getByRole("button", { name: /Run Example daily now/ });
     expect(button).toBeDisabled();
     expect(button).toHaveTextContent("running…");
@@ -361,7 +361,7 @@ describe("notices, empty and error states", () => {
   it("asks to create a summary when there is none, with a link to the Jobs page", async () => {
     serve({ jobs: (list) => ({ ...list, jobs: list.jobs.filter((j) => j.kind !== "summary") }) });
     renderDashboard();
-    expect(await screen.findByRole("heading", { level: 1, name: "Nothing sums up the jobs yet" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Nothing sums up the checks yet" })).toBeInTheDocument();
     expect(screen.getByText(/Create one on the Jobs page\./)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "open jobs" })).toHaveAttribute("href", "#/jobs");
     // the lanes of the topics are still there
@@ -371,14 +371,14 @@ describe("notices, empty and error states", () => {
   it("asks to turn a summary on when all of them are off", async () => {
     serve({ jobs: changeJob("daily", { enabled: false }) });
     renderDashboard();
-    expect(await screen.findByRole("heading", { level: 1, name: "Nothing sums up the jobs yet" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Nothing sums up the checks yet" })).toBeInTheDocument();
     expect(screen.getByText(/Turn one on, or create one, on the Jobs page\./)).toBeInTheDocument();
   });
 
   it("shows no lanes but a link to create a job when there are no jobs", async () => {
     serve({ jobs: () => ({ jobs: [] }) });
     renderDashboard();
-    await screen.findByRole("heading", { level: 1, name: "Nothing sums up the jobs yet" });
+    await screen.findByRole("heading", { level: 1, name: "Nothing sums up the checks yet" });
     expect(screen.getByText(/No jobs yet\./)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Create one" })).toHaveAttribute("href", "#/jobs/new");
     expect(laneNames()).toEqual([]);

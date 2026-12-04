@@ -171,7 +171,7 @@ test.describe("Settings, pair names on a phone", () => {
 
 // The rail takes 212 px of a tablet: beside a list (440 px for the runs) the other pane was left 44 px (a job's run)
 const STACKED = [
-  { page: "a job's runs", hash: "#/jobs/test:disk", list: "Runs", lead: "Run" },
+  { page: "a summary's runs", hash: "#/jobs/daily", list: "Runs", lead: "Run" },
 ];
 for (const p of STACKED) {
   test.describe(`${p.page}, the list and the lead pane`, () => {

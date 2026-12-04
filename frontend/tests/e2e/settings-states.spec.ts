@@ -61,6 +61,7 @@ test.describe("Settings states", () => {
   for (const [name, hash] of [
     ["worker model", "#/settings/worker"],
     ["jobs", "#/settings/jobs"],
+    ["scripts", "#/settings/scripts"],
   ]) {
     test(`${name}: nothing scrolls sideways, stands outside the window or is cut`, async ({ page }) => {
       await page.goto(`/${hash}`);
@@ -70,6 +71,27 @@ test.describe("Settings states", () => {
       await expectNoSidewaysScroll(page);
     });
   }
+
+  test("scripts with secrets: the list of secrets and the masked values stay inside the window, a new row too", async ({ page, network }) => {
+    network.use(
+      http.get("/api/settings", () =>
+        HttpResponse.json(
+          makeSettingsDoc((doc) => {
+            (doc.values.scripts as Record<string, unknown>).secrets = [
+              { name: "EXAMPLE_API_TOKEN_WITH_A_VERY_LONG_NAME_FOR_THE_LAYOUT", value: "********" },
+              { name: "EXAMPLE_PASSWORD", value: "********" },
+            ];
+          }),
+        ),
+      ),
+    );
+    await page.goto("/#/settings/scripts");
+    await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+    await page.getByRole("button", { name: "add" }).click();
+    await page.evaluate(() => document.fonts.ready);
+    expect(await stray(page)).toEqual([]);
+    await expectNoSidewaysScroll(page);
+  });
 
   test("the main model after a refused save: both messages are shown whole and nothing scrolls sideways", async ({ page, network }) => {
     network.use(

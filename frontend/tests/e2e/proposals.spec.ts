@@ -1,0 +1,120 @@
+// The Proposals page in real Chromium at 390, 768 and 1280 px in both colour schemes: the list with a card of every kind
+// open, a proposal whose check is gone, a failed one, the status select, one proposal by address, and the rail with its
+// count. In each the page and its panes do not scroll sideways, no control stands outside the window, and the cut text stays inside its box.
+import { http, HttpResponse } from "msw";
+import type { Page } from "@playwright/test";
+import { makeProposal } from "../mocks/fixtures/proposals";
+import { expect, test } from "./fixtures";
+import { expectNoSidewaysScroll } from "./polish-support";
+
+const LONG_NAME = `Example check with a very long name that cannot fit one line at any width of this suite ${"and on and on ".repeat(6)}end`;
+
+/** What stands outside the window inside the main part (a box that scrolls inside itself, like a code view, holds what it clips), (cut text gets its tooltip from the kit's TrimTips). */
+async function stray(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const out: string[] = [];
+    for (const el of document.querySelectorAll<HTMLElement>("main *")) {
+      const r = el.getBoundingClientRect();
+      if (!r.width || !el.checkVisibility()) continue;
+      // text that scrolls inside its own box (a code view) is not outside the window: its box is
+      let clipped = false;
+      for (let up = el.parentElement; up && !up.matches(".fd-pane-scroll, main"); up = up.parentElement) {
+        const x = getComputedStyle(up).overflowX;
+        if (x === "auto" || x === "scroll" || x === "hidden" || x === "clip") clipped = true;
+      }
+      if (clipped) continue;
+      const name = `${el.tagName.toLowerCase()}.${el.className}`.slice(0, 60);
+      if (r.right > window.innerWidth + 1 || r.left < -1) out.push(`${name} stands outside the window (${Math.round(r.left)}..${Math.round(r.right)})`);
+    }
+    return out;
+  });
+}
+
+/** The status select: on a phone and a tablet the head's filters fold behind one button, which is opened first. */
+async function statusSelect(page: Page) {
+  const select = page.getByRole("combobox", { name: "Status" });
+  if (!(await select.isVisible())) await page.getByRole("button", { name: /filters/ }).click();
+  await expect(select).toBeVisible();
+  return select;
+}
+
+const settle = async (page: Page) => {
+  await page.evaluate(() => document.fonts.ready);
+  expect(await stray(page)).toEqual([]);
+  await expectNoSidewaysScroll(page);
+};
+
+test.describe("Proposals", () => {
+  test.beforeEach(({ network }) => {
+    network.use(
+      http.get("/api/status", () =>
+        HttpResponse.json({
+          automation: { paused: false },
+          jobs: [],
+          llm_configured: true,
+          main_model: "test-main",
+          worker_model: "test-worker",
+          now: 1_800_000_000,
+          pending_approvals: 0,
+          pending_proposals: 4,
+          uptime_s: 7200,
+          version: "0.17.0",
+        }),
+      ),
+    );
+  });
+
+  test("the waiting proposals, one card of each kind open", async ({ page }) => {
+    await page.goto("/#/proposals");
+    await expect(page.getByRole("button", { name: /better script: Disk space/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /switch off: Clock drift/ })).toBeVisible();
+    await settle(page);
+  });
+
+  test("every status: the failed card shows its error and nothing sticks out", async ({ page }) => {
+    await page.goto("/#/proposals?status=all");
+    await expect(page.getByText("script: the shebang line is missing")).not.toBeVisible();
+    await page.getByRole("button", { name: /better script: Disk space/ }).last().click();
+    await expect(page.getByText("script: the shebang line is missing")).toBeVisible();
+    await settle(page);
+  });
+
+  test("the status select lists the five filters", async ({ page }) => {
+    await page.goto("/#/proposals");
+    const select = await statusSelect(page);
+    await expect(select.locator("option")).toHaveText(["pending", "approved", "rejected", "failed", "all"]);
+    await select.selectOption("failed");
+    await expect(page).toHaveURL(/status=failed/);
+    await settle(page);
+  });
+
+  test("a pending proposal whose check was deleted offers only reject", async ({ page, network }) => {
+    network.use(http.get("/api/proposals", () => HttpResponse.json({ proposals: [makeProposal({ id: 9, check_deleted: true, job_name: LONG_NAME })] })));
+    await page.goto("/#/proposals");
+    await expect(page.getByText(/can only be rejected/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "reject" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "approve" })).toHaveCount(0);
+    await settle(page);
+  });
+
+  test("a very long check name in a card head is cut inside its box", async ({ page, network }) => {
+    network.use(http.get("/api/proposals", () => HttpResponse.json({ proposals: [makeProposal({ id: 9, job_name: LONG_NAME })] })));
+    await page.goto("/#/proposals");
+    await expect(page.getByRole("button", { name: /better script/ })).toBeVisible();
+    await settle(page);
+  });
+
+  test("one proposal by address opens its card and links back to the list", async ({ page }) => {
+    await page.goto("/#/proposals/2");
+    await expect(page.getByRole("heading", { level: 1 }).first()).toContainText("Proposal #2");
+    await expect(page.getByText("Nothing watches the nightly backup")).toBeVisible();
+    await expect(page.getByRole("link", { name: /all proposals/ })).toHaveAttribute("href", "#/proposals");
+    await settle(page);
+  });
+
+  test("an unknown proposal says so", async ({ page }) => {
+    await page.goto("/#/proposals/999");
+    await expect(page.getByText(/not found/i)).toBeVisible();
+    await settle(page);
+  });
+});

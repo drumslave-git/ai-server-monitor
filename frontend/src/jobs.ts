@@ -4,6 +4,7 @@ import cronstrue from "cronstrue";
 import { useEffect, useState } from "react";
 import { api, ApiError, type Schemas } from "./api";
 import { useStream } from "./live";
+import { withQuery } from "./route";
 import type { Level } from "./ui";
 
 export type Job = Schemas["Job"];
@@ -152,3 +153,52 @@ export function useRunning(jobs: Pick<Job, "slug" | "running_run_id">[] | undefi
 export function runJob(slug: string): Promise<{ run_id: number }> {
   return api.post<{ run_id: number }>(`/api/jobs/${encodeURIComponent(slug)}/run`, undefined);
 }
+
+// ---- the check pages: types, addresses, the pieces of a script's own text
+
+export type Example = Schemas["ExampleOut"];
+export type CheckDraft = Schemas["CheckDraft"];
+export type CheckTest = Schemas["CheckTestResult"];
+export type PerfSeries = Schemas["PerfSeries"];
+export type CheckTile = Schemas["Tile"];
+export type JobParam = Schemas["JobParam"];
+
+/** The gallery of example checks, one of them opened (`example` is its slug). */
+export const galleryHref = (example?: string) => withQuery("#/jobs", { view: "gallery", example });
+export const newCheckHref = "#/jobs/new";
+export const newSummaryHref = "#/jobs/new/summary";
+export const proposalsListHref = "#/proposals";
+export const scriptSettingsHref = "#/settings/scripts";
+
+/** What an example does, as its script says it: the first comment line under the shebang that is not a `# param` line.
+ *  Empty when the script has none. */
+export function exampleSummary(script: string): string {
+  for (const line of script.split("\n").slice(1)) {
+    const m = /^#\s?(.*)$/.exec(line.trim());
+    if (!m) return "";
+    if (m[1] && !/^param\s/.test(m[1])) return m[1];
+  }
+  return "";
+}
+
+/** The values of the param fields as the API wants them: only the ones filled in (an empty field uses the script's default). */
+export function paramValues(fields: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(fields).filter(([, v]) => v.trim() !== ""));
+}
+
+/** The param fields of a job: the value it overrides, or empty (the default is the placeholder). */
+export function paramFields(params: JobParam[]): Record<string, string> {
+  return Object.fromEntries(params.map((p) => [p.name, p.value !== null && p.value !== undefined && p.value !== p.default ? p.value : ""]));
+}
+
+/** A POST the page can cancel: the AI calls take minutes. `api.post` has no signal. */
+export async function postCancelable<T>(path: string, body: unknown, signal: AbortSignal): Promise<T> {
+  const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+  const text = await response.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!response.ok) throw new ApiError(response.status, data?.detail ?? data);
+  return data as T;
+}
+
+/** The newest reading of a series, or null when it has none. */
+export const lastReading = (series: Pick<PerfSeries, "points">): number | null => (series.points.length ? series.points[series.points.length - 1][1] : null);

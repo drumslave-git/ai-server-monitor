@@ -1,0 +1,514 @@
+// A check: its script in an editor with Test run and Write with AI, its note, params and secrets, its schedule, the numbers it
+// measured as charts, and its runs. The same page, empty, makes a new check.
+import { useEffect, useState, type FormEvent } from "react";
+import { api } from "../../api";
+import { ActiveFilters, type ActiveFilter } from "../../components/ActiveFilters";
+import { CheckResult } from "../../components/CheckResult";
+import { jobRunsHref, RunRef } from "../../components/EntityRefs";
+import { CheckProposals } from "../../components/Proposals";
+import { ScriptDiff } from "../../components/ScriptDiff";
+import { ago, clock, bytes, until } from "../../fmt";
+import {
+  errorText,
+  firstLine,
+  galleryHref,
+  NOTIFY_CHOICES,
+  paramFields,
+  paramValues,
+  postCancelable,
+  runJob,
+  scriptSettingsHref,
+  STATUS_LEVEL,
+  STATUS_WORD,
+  TRIGGER_WORD,
+  type CheckDraft,
+  type CheckTest,
+  type Example,
+  type Job,
+  type JobParam,
+  type JobRun,
+  type PerfSeries,
+} from "../../jobs";
+import {
+  Button,
+  Cards,
+  CodeEditor,
+  Column,
+  Confirm,
+  Empty,
+  ErrorText,
+  Field,
+  FieldValue,
+  IconButton,
+  Inline,
+  Input,
+  Link,
+  MetricChart,
+  Meta,
+  Notice,
+  PageHeader,
+  Panel,
+  Select,
+  Status,
+  Switch,
+  Table,
+  Td,
+  Text,
+  Textarea,
+  Toolbar,
+  Tr,
+  useFieldId,
+} from "../../kit";
+import { useStream } from "../../live";
+import { useUrlFilters } from "../../route";
+import { useNow, usePoll } from "../../ui";
+import { AiCard } from "./ai";
+import { getPendingDraft, getSavedNotice, RunButton, ScheduleField, seconds, setPendingDraft, setSavedNotice, summaryNames, useAllJobs, useSchedule } from "./shared";
+
+/** What a new check starts with: a script that passes, in the Nagios format. */
+export const STARTER_SCRIPT = `#!/bin/bash
+# What this check looks at, in one line.
+echo "CHECK OK - nothing is wrong"
+exit 0
+`;
+
+const slugOf = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40);
+
+/** The runs shown on a check's page are filtered by the address (`?status=crit`): the server filters them. */
+const RUN_FILTERS = ["status", "trigger"] as const;
+
+export function CheckPage({ slug }: { slug: string }) {
+  const job = usePoll(() => api.get<Job>(`/api/jobs/${encodeURIComponent(slug)}`), 60_000, [slug]);
+  const others = useAllJobs();
+  useStream(["job.finished"], (e) => {
+    if (e.data.slug === slug) job.reload();
+  });
+  if (job.error && !job.data) return <ErrorText>{job.error}</ErrorText>;
+  if (!job.data) return <Meta>Loading…</Meta>;
+  return <CheckEditor key={`${slug}:${job.data.updated}`} job={job.data} all={others.all ?? []} reload={job.reload} />;
+}
+
+export function NewCheckPage() {
+  const others = useAllJobs();
+  if (others.error) return <ErrorText>{others.error}</ErrorText>;
+  if (!others.all) return <Meta>Loading…</Meta>;
+  return <CheckEditor job={null} all={others.all} reload={() => undefined} />;
+}
+
+function CheckEditor({ job, all, reload }: { job: Job | null; all: Job[]; reload: () => void }) {
+  const creating = job === null;
+  const formId = useFieldId();
+  const [name, setName] = useState(job?.name ?? "");
+  const [slug, setSlug] = useState(job?.slug ?? "");
+  const [slugTouched, setSlugTouched] = useState(false);
+  const pending = job ? getPendingDraft(job.slug) : null;
+  const [script, setScript] = useState(pending?.script ?? job?.script ?? STARTER_SCRIPT);
+  const [note, setNote] = useState(pending?.note ?? job?.note ?? "");
+  const [declared, setDeclared] = useState<{ params: JobParam[]; secrets: Job["secrets"] }>({ params: job?.params ?? [], secrets: job?.secrets ?? [] });
+  const [fields, setFields] = useState<Record<string, string>>(() => paramFields(job?.params ?? []));
+  const [timeout, setTimeoutText] = useState(job?.timeout_s ? String(job.timeout_s) : "");
+  const [notify, setNotify] = useState<Job["notify"]>(job?.notify ?? "warn_crit");
+  const [enabled, setEnabled] = useState(job?.enabled ?? true);
+  const schedule = useSchedule(job);
+  const [result, setResult] = useState<CheckTest | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [request, setRequest] = useState("");
+  const [asking, setAsking] = useState<"delete" | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState(() => (job && getSavedNotice()?.slug === job.slug ? getSavedNotice()!.text : null));
+  const now = useNow();
+  const [running, setRunning] = useState(job?.running_run_id != null);
+  useStream(["job"], (e) => {
+    if (job && e.data.slug === job.slug && (e.type === "job.started" || e.type === "job.finished")) setRunning(e.type === "job.started");
+  });
+  useEffect(
+    () => () => {
+      setSavedNotice(null);
+      setPendingDraft(null);
+    },
+    [],
+  );
+  const names = summaryNames(all);
+  const timeoutS = timeout.trim() ? Number(timeout) : null;
+  const edit = <T,>(set: (v: T) => void) => (v: T) => {
+    setSaved(false);
+    set(v);
+  };
+
+  /** What a script's test run (or the model's) says the script declares: the param fields follow it. */
+  const adopt = (r: CheckTest) => {
+    setResult(r);
+    setDeclared({ params: r.params, secrets: r.secrets });
+    setFields((f) => Object.fromEntries(r.params.map((p) => [p.name, f[p.name] ?? ""])));
+  };
+
+  const test = () => {
+    setTesting(true);
+    setError(null);
+    api.post<CheckTest>("/api/checks/test", { script, params: paramValues(fields), timeout_s: timeoutS ?? undefined }).then(
+      (r) => {
+        adopt(r);
+        setTesting(false);
+      },
+      (e) => {
+        setTesting(false);
+        setError(errorText(e));
+      },
+    );
+  };
+
+  const useDraft = (d: CheckDraft) => {
+    setScript(d.script);
+    setNote(d.note);
+    setSaved(false);
+    adopt(d.test);
+  };
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const body: Record<string, unknown> = {
+      name: name.trim(),
+      enabled,
+      script,
+      note,
+      params: paramValues(fields),
+      timeout_s: timeoutS,
+      notify,
+      ...schedule.body,
+    };
+    if (creating) {
+      body.slug = slug;
+      body.kind = "check";
+    }
+    setBusy(true);
+    setError(null);
+    const req = creating ? api.post<Job>("/api/jobs", body) : api.patch<Job>(`/api/jobs/${encodeURIComponent(job.slug)}`, body);
+    req.then(
+      (done) => {
+        setBusy(false);
+        if (creating) location.hash = `#/jobs/${done.slug}`;
+        else {
+          setSaved(true);
+          if (done.notice) setNotice(done.notice);
+          setSavedNotice(done.notice ? { slug: done.slug, text: done.notice } : null);
+        }
+      },
+      (err) => {
+        setBusy(false);
+        setError(errorText(err));
+      },
+    );
+  };
+
+  const remove = () => {
+    if (!job) return;
+    setBusy(true);
+    api.del(`/api/jobs/${encodeURIComponent(job.slug)}`).then(
+      () => {
+        location.hash = "#/jobs";
+      },
+      (err) => {
+        setBusy(false);
+        setError(errorText(err));
+      },
+    );
+  };
+
+  const start = () =>
+    job &&
+    runJob(job.slug).then(
+      (r) => {
+        location.hash = `#/jobs/${job.slug}/runs/${r.run_id}`;
+      },
+      (e) => setError(errorText(e)),
+    );
+
+  return (
+    <>
+      <PageHeader
+        title={creating ? "New check" : job.name}
+        back={{ label: "jobs", href: "#/jobs" }}
+        meta={
+          job && (
+            <>
+              {job.enabled ? (job.next_run ? <span title={clock(job.next_run)}>next {until(job.next_run, now)}</span> : "no schedule") : "off"}
+              {job.example && (
+                <>
+                  {" · copy of "}
+                  <Link href={galleryHref(job.example)}>{job.example}</Link>
+                </>
+              )}
+            </>
+          )
+        }
+      >
+        {job && <IconButton icon="remove" variant="danger" label="delete" onClick={() => setAsking("delete")} disabled={busy} />}
+        {job && <RunButton job={job} names={names} disabled={running} onRun={() => void start()} />}
+        <Button variant="primary" icon={creating ? "add" : "save"} type="submit" form={formId} disabled={busy}>
+          {creating ? "create check" : "save"}
+        </Button>
+      </PageHeader>
+      {error && <ErrorText>{error}</ErrorText>}
+      {saved && (
+        <Status tone="ok" plain>
+          saved
+        </Status>
+      )}
+      {notice && (
+        <Notice title="Saved" action={<IconButton small icon="close" label="dismiss" hint="Dismiss" onClick={() => setNotice(null)} />}>
+          {notice}
+        </Notice>
+      )}
+      <Column gap={4}>
+        {job && <CheckProposals slug={job.slug} />}
+        {job?.example && job.example_update && <ExampleUpdate job={job} onUpdated={reload} onError={setError} />}
+        <Column gap={4} id={formId} onSubmit={submit}>
+          <Panel title="Script" pad>
+            <Inline align="start" gap={4}>
+              <Field label="name" flex="2 1 260px">
+                <Input
+                  value={name}
+                  onChange={(e) => {
+                    edit(setName)(e.target.value);
+                    if (creating && !slugTouched) setSlug(slugOf(e.target.value));
+                  }}
+                  required
+                  maxLength={80}
+                />
+              </Field>
+              {creating ? (
+                <Field label="slug" flex="1 1 180px" help="Its id in links and logs. Cannot be changed later.">
+                  <Input
+                    value={slug}
+                    onChange={(e) => {
+                      setSlug(e.target.value);
+                      setSlugTouched(true);
+                    }}
+                    required
+                    pattern="[a-z0-9][a-z0-9_\-]*(:[a-z0-9][a-z0-9_\-]*)*"
+                    title="Lower-case letters, digits, - and _; parts joined by a colon"
+                  />
+                </Field>
+              ) : (
+                <Field label="slug" group flex="1 1 180px" help="Its id in links and logs.">
+                  <FieldValue>{job.slug}</FieldValue>
+                </Field>
+              )}
+            </Inline>
+            <Field label="script" group help="It prints its status and findings in the Nagios format: a first line “LABEL STATUS - text | label=value;warn;crit;min;max”, details under it, and exit code 0, 1, 2 or 3.">
+              <CodeEditor value={script} onChange={edit(setScript)} label="Script" minHeight="14rem" maxHeight="32rem" />
+            </Field>
+            <Inline gap={3} align="center">
+              <Button icon="test" onClick={test} disabled={testing || script.trim() === ""}>
+                {testing ? "testing…" : "test run"}
+              </Button>
+              <Meta>Runs the script as it is in the editor, nothing is saved.</Meta>
+            </Inline>
+            {result && <CheckResult result={result} />}
+          </Panel>
+        </Column>
+        <AiCard
+          title="Write with AI"
+          ask="write with AI"
+          request={{
+            value: request,
+            onChange: setRequest,
+            label: creating ? "what should the check look at" : "what should change",
+            placeholder: creating ? "Warn when any container has restarted in the last hour" : "Also report containers that are unhealthy",
+          }}
+          run={(signal) => postCancelable<CheckDraft>("/api/checks/draft", { request, script: creating ? undefined : script, name: name.trim() || undefined }, signal)}
+          before={creating ? "" : script}
+          actions={(d) => (
+            <Button icon="fix" variant="primary" onClick={() => useDraft(d)}>
+              put in the editor
+            </Button>
+          )}
+        />
+        <Panel title="Settings" pad>
+          <Field label="note" help="How the LLM should read this check's output when a summary sums it up (optional).">
+            <Textarea value={note} onChange={(e) => edit(setNote)(e.target.value)} rows={3} />
+          </Field>
+          <Params params={declared.params} fields={fields} onChange={(v) => edit(setFields)(v)} />
+          <Secrets secrets={declared.secrets} />
+          <ScheduleField schedule={schedule} />
+          <Inline align="start" gap={4}>
+            <Field label="timeout (seconds)" flex="1 1 160px" help="How long a run may take before it is stopped. Empty: the default.">
+              <Input type="number" min={1} step={1} value={timeout} onChange={(e) => edit(setTimeoutText)(e.target.value)} placeholder="default" />
+            </Field>
+            <Field label="notify" flex="2 1 260px" help="When the result is sent to Telegram.">
+              <Select value={notify} onChange={(e) => edit(setNotify)(e.target.value as Job["notify"])}>
+                {NOTIFY_CHOICES.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="enabled" group flex="0 0 76px">
+              <Switch checked={enabled} onChange={edit(setEnabled)} label="Enabled" />
+            </Field>
+          </Inline>
+        </Panel>
+        {job && <Charts slug={job.slug} />}
+        {job && <Runs slug={job.slug} />}
+      </Column>
+      {asking === "delete" && job && (
+        <Confirm title={`Delete the check ${job.name}?`} confirm="delete" onConfirm={remove} onClose={() => setAsking(null)}>
+          <Text block>
+            Its runs are deleted too{job.summaries.length ? `, and it is taken out of ${job.summaries.map((s) => names[s] ?? s).join(", ")}` : ""}. This cannot be undone.
+          </Text>
+        </Confirm>
+      )}
+    </>
+  );
+}
+
+/** One field per param the script declares: the default is the placeholder, an empty field uses it. */
+function Params({ params, fields, onChange }: { params: JobParam[]; fields: Record<string, string>; onChange: (v: Record<string, string>) => void }) {
+  if (params.length === 0) return null;
+  return (
+    <Field label="params" group help="The script's own settings. Empty: the script's default (shown grey).">
+      <Column gap={2}>
+        {params.map((p) => (
+          <Field key={p.name} label={p.name} help={p.description || undefined}>
+            <Input value={fields[p.name] ?? ""} placeholder={p.default ?? ""} onChange={(e) => onChange({ ...fields, [p.name]: e.target.value })} />
+          </Field>
+        ))}
+      </Column>
+    </Field>
+  );
+}
+
+/** The secrets the script reads: set once for all scripts in Settings. */
+function Secrets({ secrets }: { secrets: Job["secrets"] }) {
+  if (secrets.length === 0) return null;
+  return (
+    <Field label="secrets" group help={<>Kept in <Link href={scriptSettingsHref}>Settings → Scripts</Link>, not in the script.</>}>
+      <Column gap={1}>
+        {secrets.map((s) => (
+          <Inline key={s.name} gap={3} align="baseline">
+            <Text kind="data">{s.name}</Text>
+            <Status tone={s.configured ? "ok" : "warn"} hollow={!s.configured}>
+              {s.configured ? "configured" : "not set"}
+            </Status>
+            {s.description && <Meta>{s.description}</Meta>}
+          </Inline>
+        ))}
+      </Column>
+    </Field>
+  );
+}
+
+/** The gallery has a newer version of the example this check was copied from: the difference, and a button that takes it over. */
+function ExampleUpdate({ job, onUpdated, onError }: { job: Job; onUpdated: () => void; onError: (e: string) => void }) {
+  const examples = usePoll(() => api.get<Example[]>("/api/examples"), 300_000);
+  const [asking, setAsking] = useState(false);
+  const example = examples.data?.find((x) => x.slug === job.example);
+  const update = () =>
+    api.post<Job>(`/api/jobs/${encodeURIComponent(job.slug)}/update-from-example`, undefined).then(
+      () => onUpdated(),
+      (e) => onError(errorText(e)),
+    );
+  return (
+    <Notice
+      title="A newer version of this example is in the gallery"
+      tone="warn"
+      action={
+        <Button icon="update" onClick={() => setAsking(true)}>
+          update from gallery
+        </Button>
+      }
+    >
+      <Column gap={2}>
+        <Text block>
+          This check was copied from <Link href={galleryHref(job.example!)}>{job.example}</Link>. Updating replaces its script and note with the gallery's; its name, schedule and params stay.
+        </Text>
+        {example && <ScriptDiff before={job.script ?? ""} after={example.text} />}
+      </Column>
+      {asking && (
+        <Confirm title={`Update ${job.name} from the gallery?`} confirm="update" variant="warn" onConfirm={() => void update()} onClose={() => setAsking(false)}>
+          <Text block>Its script and note are replaced by the gallery's. The old ones are not kept.</Text>
+        </Confirm>
+      )}
+    </Notice>
+  );
+}
+
+/** One chart per number the check printed in the last 24 hours. */
+function Charts({ slug }: { slug: string }) {
+  const perf = usePoll(() => api.get<{ series: PerfSeries[] }>(`/api/jobs/${encodeURIComponent(slug)}/perf?hours=24`), 60_000, [slug]);
+  useStream(["job.finished"], (e) => {
+    if (e.data.slug === slug) perf.reload();
+  });
+  const series = perf.data?.series ?? [];
+  if (!perf.data || series.length === 0) return null;
+  return (
+    <Panel title="Numbers" meta="the last 24 hours">
+      <Cards>
+        {series.map((s) => (
+          <MetricChart key={s.label} label={s.label} unit={s.uom} points={s.points as [number, number][]} warn={s.warn_value} crit={s.crit_value} min={s.min} max={s.max} />
+        ))}
+      </Cards>
+    </Panel>
+  );
+}
+
+function Runs({ slug }: { slug: string }) {
+  const [filters, setFilters] = useUrlFilters(RUN_FILTERS);
+  const runs = usePoll(
+    () => api.get<{ items: JobRun[] }>(`/api/jobs/${encodeURIComponent(slug)}/runs?${new URLSearchParams({ limit: "50", ...(filters.status && { status: filters.status }), ...(filters.trigger && { trigger: filters.trigger }) })}`),
+    60_000,
+    [slug, filters.status, filters.trigger],
+  );
+  useStream(["job"], (e) => {
+    if (e.data.slug === slug) runs.reload();
+  });
+  const now = useNow();
+  const items = runs.data?.items ?? [];
+  const active: ActiveFilter[] = [
+    filters.status && { label: "status", value: STATUS_WORD[filters.status as JobRun["status"]] ?? filters.status, onClear: () => setFilters({ status: "" }) },
+    filters.trigger && { label: "trigger", value: TRIGGER_WORD[filters.trigger as JobRun["trigger"]] ?? filters.trigger, onClear: () => setFilters({ trigger: "" }) },
+  ].filter((x): x is ActiveFilter => Boolean(x));
+  return (
+    <Panel title="Runs" meta={runs.data ? `${items.length}` : undefined} aside={active.length > 0 ? <Toolbar><ActiveFilters items={active} /></Toolbar> : undefined}>
+      {runs.error && !runs.data && <ErrorText>{runs.error}</ErrorText>}
+      {runs.data && items.length === 0 ? (
+        <Empty>{active.length ? "No run matches these filters." : "No runs yet. The first comes on schedule, or start one with run now."}</Empty>
+      ) : (
+        <Table stack dense head={["started", "trigger", "status", "duration", "result", "exit", "output"]}>
+          <tbody>
+            {items.map((r) => (
+              <Tr key={r.id}>
+                <Td nowrap>
+                  <RunRef slug={slug} id={r.id}>
+                    <span title={clock(r.started)}>{ago(r.started, now)}</span>
+                  </RunRef>
+                </Td>
+                <Td nowrap>
+                  <Link href={jobRunsHref(slug, { trigger: r.trigger })}>{TRIGGER_WORD[r.trigger]}</Link>
+                </Td>
+                <Td nowrap>
+                  <Status tone={STATUS_LEVEL[r.status]} blink={r.status === "running"} href={jobRunsHref(slug, { status: r.status })}>
+                    {STATUS_WORD[r.status]}
+                  </Status>
+                </Td>
+                <Td nowrap>{r.duration_s != null ? seconds(r.duration_s) : "—"}</Td>
+                <Td wrap>{r.summary ? firstLine(r.summary) : r.error ? firstLine(r.error) : "—"}</Td>
+                <Td nowrap>{r.exit_code ?? "—"}</Td>
+                <Td nowrap>{r.output_bytes != null ? bytes(r.output_bytes) : "—"}</Td>
+              </Tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
+    </Panel>
+  );
+}
+

@@ -51,8 +51,8 @@ describe("the jobs list", () => {
     const user = userEvent.setup();
     open("#/jobs?kind=summary");
     const clear = await screen.findByRole("button", { name: "Clear the kind filter" });
-    await waitFor(() => expect(document.body).toHaveTextContent("each runs its jobs in order"));
-    expect(screen.getByText("No job matches these filters.")).toBeInTheDocument(); // the topics are filtered out
+    await waitFor(() => expect(document.body).toHaveTextContent("Example daily"));
+    expect(screen.getByText("No check matches these filters.")).toBeInTheDocument(); // the checks are filtered out
     await user.click(clear);
     expect(location.hash).toBe("#/jobs");
     expect(screen.queryByRole("button", { name: "Clear the kind filter" })).toBeNull();
@@ -60,7 +60,7 @@ describe("the jobs list", () => {
 
   it("says when nothing matches the filters", async () => {
     open("#/jobs?group=nothing-like-this");
-    expect(await screen.findByText("No job matches these filters.")).toBeInTheDocument();
+    expect(await screen.findByText("No check matches these filters.")).toBeInTheDocument();
   });
 });
 

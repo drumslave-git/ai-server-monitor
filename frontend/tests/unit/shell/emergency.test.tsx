@@ -255,7 +255,7 @@ describe("what switches itself off while stopped", () => {
       </AutomationProvider>,
     );
     const heading = await screen.findByRole("heading", { level: 2, name: "Disk is filling up on host-a" });
-    const button = within(heading.closest("section")!).getByRole("button", { name: "Run Example daily now: its 2 jobs, then the summary" });
+    const button = within(heading.closest("section")!).getByRole("button", { name: "Run Example daily now: sums up its 2 checks" });
     await waitFor(() => expect(button).toBeDisabled());
     expect(button).toHaveAttribute("title", STOPPED_REASON);
   });

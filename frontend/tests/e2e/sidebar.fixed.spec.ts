@@ -46,7 +46,7 @@ const measure = (page: Page) =>
 test("at 1400x900 every page, the gauges and the automation controls are in view without scrolling", async ({ page }, info) => {
   await open(page, 1400, 900);
   const m = await measure(page);
-  expect(m.items).toHaveLength(9);
+  expect(m.items).toHaveLength(10);
   expect(m.gauges.length).toBeGreaterThanOrEqual(4);
   expect(m.buttons.length).toBeGreaterThanOrEqual(2);
   for (const part of [...m.items, ...m.gauges, ...m.buttons, m.auto]) {
