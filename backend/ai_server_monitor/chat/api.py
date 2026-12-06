@@ -14,10 +14,13 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..context import AppContext
+from ..jobs import authoring
+from ..jobs.schemas import PROMPT_MAX, SCRIPT_MAX
 from ..outputs.sse import SSE_HEADERS
 from . import attachments, audit
 from . import explain as explaining
 from .cards import Answer
+from .composed import Composed
 from .engine import MAX_MESSAGE, CardClosed
 
 router = APIRouter()
@@ -38,6 +41,26 @@ class ExplainRequest(BaseModel):
     """The job run to explain."""
     finding: int | None = Field(default=None, ge=0)
     """Explain this finding of the run (its 0-based index) instead of the run as a whole."""
+
+
+class WriteCheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    request: str = Field(min_length=1, max_length=PROMPT_MAX)
+    """What the check should find out, in the owner's words."""
+    slug: str | None = None
+    """The check whose editor this is (empty: a new check)."""
+    name: str | None = Field(default=None, max_length=200)
+    """A new check's name, if the form has one."""
+    script: str | None = Field(default=None, max_length=SCRIPT_MAX)
+    """The script in the editor, to be improved (empty: write one from scratch)."""
+
+
+class FixRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: int
+    """The run of a check to fix the script from."""
 
 
 class ChatMessage(BaseModel):
@@ -246,8 +269,8 @@ async def explain(body: ExplainRequest, request: Request) -> StreamingResponse:
     the first message from the stored run (job, run, findings with evidence, the commands of
     its trace and their output) and answers it like `/api/chat`, with the same SSE events (the
     `session` event also carries `explain` {label, source}: the label and the whole message); the
-    stored first message carries `meta.explain` {label, run_id, job, finding} and the session is
-    titled with the label."""
+    stored first message carries `meta.explain` {label, run_id, job, finding}. The session is
+    named "<job or finding> Explanation <date>" at once and by the model after the answer."""
     ctx = _ctx(request)
     try:
         prepared = await explaining.build(ctx, body.run_id, body.finding)
@@ -255,12 +278,76 @@ async def explain(body: ExplainRequest, request: Request) -> StreamingResponse:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except explaining.ExplainError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return _started(ctx, prepared)
+
+
+_AUTHOR_RESPONSES: dict[int | str, dict[str, Any]] = {
+    200: {"content": {"text/event-stream": {}}, "description": "SSE stream"},
+    404: {"description": "No such check, or no such run (old runs are pruned)"},
+    409: {
+        "description": "The main model is not configured, the run is still running, or "
+        "the job is a summary"
+    },
+}
+
+
+@router.post(
+    "/api/chat/write-check",
+    response_class=StreamingResponse,
+    responses=_AUTHOR_RESPONSES,
+)
+async def write_check(body: WriteCheckRequest, request: Request) -> StreamingResponse:
+    """Write with AI: a new conversation with the main model that writes (or improves) a check
+    script and tests it with `check_test`; the owner opens a tested script in the editor. The
+    server composes the first message (the request, the script in the editor, the script
+    format) and answers it like `/api/chat`; the `session` event also carries `author`
+    {label, source, check} and the stored first message `meta.author` {label, kind: write,
+    check}."""
+    ctx = _ctx(request)
+    try:
+        prepared = await authoring.write_check(
+            ctx, body.request, name=body.name, slug=body.slug, script=body.script
+        )
+    except authoring.AuthoringNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except authoring.AuthoringError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return _started(ctx, prepared)
+
+
+@router.post(
+    "/api/chat/fix-run",
+    response_class=StreamingResponse,
+    responses=_AUTHOR_RESPONSES,
+)
+async def fix_run(body: FixRunRequest, request: Request) -> StreamingResponse:
+    """Fix with AI: a new conversation with the main model that finds why a check's run failed
+    and tests a fixed script with `check_test`, like Write with AI. The first message holds the
+    check's script, note and parameters and what the run printed; the stored first message
+    carries `meta.author` {label, kind: fix, check, run_id}."""
+    ctx = _ctx(request)
+    try:
+        prepared = await authoring.fix_check_run(ctx, body.run_id)
+    except authoring.AuthoringNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except authoring.AuthoringError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return _started(ctx, prepared)
+
+
+def _started(ctx: AppContext, first: Composed) -> StreamingResponse:
+    """The SSE stream of a new conversation that starts with a composed message."""
+    shown = {"label": first.label, "source": first.prompt}
+    if first.key == "author":
+        # where a tested script opens: the check, or a new one by the name the owner gave
+        shown["check"] = first.meta.get("check")
+        shown["name"] = first.meta.get("name")
 
     async def frames() -> AsyncIterator[str]:
-        async for event in ctx.chat.explain(prepared):
+        async for event in ctx.chat.start(first):
             if event["type"] == "session":
                 # the short label and the composed message, to show before anything is stored
-                event = {**event, "explain": {"label": prepared.label, "source": prepared.prompt}}
+                event = {**event, first.key: shown}
             yield _frame(event)
 
     return StreamingResponse(frames(), media_type="text/event-stream", headers=SSE_HEADERS)

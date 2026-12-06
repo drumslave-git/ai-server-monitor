@@ -88,12 +88,14 @@ CONTEXT_REQUIRED = "Required: the context size configured on your server."
 
 def _missing_context_size(settings: Settings) -> list[dict[str, Any]]:
     """422 details for the model profiles that have a model and no Context size: the main model
-    and a worker model with its own model. (A worker without its own model uses the main
-    model's; the decision model needs no window.)"""
+    and a worker model that is on with its own model. (A worker that is off or has no model
+    uses the main model's; the decision model needs no window.)"""
     return [
         {"loc": [section, "context_size"], "msg": CONTEXT_REQUIRED}
         for section, cfg in (("llm", settings.llm), ("worker", settings.worker))
-        if cfg.model.strip() and cfg.context_size is None
+        if cfg.model.strip()
+        and cfg.context_size is None
+        and (section == "llm" or settings.worker.enabled)
     ]
 
 
@@ -105,11 +107,12 @@ NO_OWN_MODEL = {
 
 def _effective(ctx: AppContext, profile: Profile, own: LLMSettings) -> LLMSettings:
     """The given (possibly unsaved) settings of the worker or decision model as the agents
-    would use them."""
+    would use them. The switch is taken as on: the button tests the form's model either way."""
+    data = {**own.model_dump(), "enabled": True}
     if profile == "decision":
-        decision = DecisionLLMSettings.model_validate(own.model_dump())
+        decision = DecisionLLMSettings.model_validate(data)
         return decision_config(ctx.settings.model_copy(update={"decision": decision}))
-    worker = WorkerLLMSettings.model_validate(own.model_dump())
+    worker = WorkerLLMSettings.model_validate(data)
     return worker_config(ctx.settings.model_copy(update={"worker": worker}))
 
 

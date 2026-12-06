@@ -32,6 +32,7 @@ export const settingsValues: Schemas["Settings"] = {
     reads_images: false,
   },
   worker: {
+    enabled: true,
     base_url: "",
     api_key: "",
     model: "test-worker",
@@ -47,8 +48,9 @@ export const settingsValues: Schemas["Settings"] = {
     extra_body: { keep_alive: "5m" },
     structured_output: "json_schema",
   },
-  // no decision model by default: the worker makes those calls
+  // off by default: the worker makes those calls
   decision: {
+    enabled: false,
     base_url: "",
     api_key: "",
     model: "",
@@ -220,12 +222,18 @@ const defs: Record<string, JsonSchema> = {
   WorkerLLMSettings: {
     type: "object",
     description: "A smaller, faster model for sub-tasks the main model hands off.",
-    properties: llmProperties("OpenAI-compatible API base URL. Empty = the main model's endpoint and API key."),
+    properties: {
+      enabled: flag(false, "Use the worker model. Off = the main model does the sub-tasks."),
+      ...llmProperties("OpenAI-compatible API base URL. Empty = the main model's endpoint and API key."),
+    },
   },
   DecisionLLMSettings: {
     type: "object",
     description: "A small, fast model for the short internal calls that answer yes/no or pick one. Empty model = the worker model makes them.",
-    properties: llmProperties("OpenAI-compatible API base URL. Empty = the worker model's endpoint and API key."),
+    properties: {
+      enabled: flag(false, "Use the decision model. Off = the worker model makes these calls."),
+      ...llmProperties("OpenAI-compatible API base URL. Empty = the worker model's endpoint and API key."),
+    },
   },
   JobsSettings: {
     type: "object",

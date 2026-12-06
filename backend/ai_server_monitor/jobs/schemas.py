@@ -259,27 +259,6 @@ class CheckTestResult(BaseModel):
     secrets: list[JobSecret] = []
 
 
-class CheckDraftRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    request: str = Field(min_length=1, max_length=PROMPT_MAX)
-    """What the check should find out, in the owner's words."""
-    script: str | None = Field(default=None, max_length=SCRIPT_MAX)
-    """The script in the editor, to be improved (empty: write one from scratch)."""
-    name: str | None = Field(default=None, max_length=200)
-
-
-class CheckDraft(BaseModel):
-    """What Write with AI and Fix with AI return; nothing is saved."""
-
-    script: str
-    note: str
-    explanation: str
-    """What the script does and what was changed, in words for the owner."""
-    test: CheckTestResult
-    """The Test run of exactly this script."""
-
-
 class ProposalCurrent(BaseModel):
     """What the check is now, for a diff against the proposal."""
 

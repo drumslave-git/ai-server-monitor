@@ -1,4 +1,4 @@
-// The check pages with something open (the AI card with its answer, a test result, a dialog), at every width in both colour
+// The check pages with something open (the AI card, the chat it opens, a test result, a dialog), at every width in both colour
 // schemes: the page keeps its width, nothing sticks out of the window, and what is shown stays inside the window.
 import { expect, test } from "./fixtures";
 import { STATES } from "./checks-support";

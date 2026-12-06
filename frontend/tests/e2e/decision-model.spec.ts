@@ -1,16 +1,17 @@
-// Settings → Decision model: the card with no model (the worker makes the calls) and with a model, at the width of each
-// project: the note about what an empty field means, the groups and the test result fit the pane, and
+// Settings → Decision model: the card with the switch off (the worker makes the calls), on with no model and on with a
+// model, at the width of each project: the note about what an empty field means, the groups and the test result fit the pane, and
 // nothing scrolls sideways.
 import { http, HttpResponse } from "msw";
 import { llmTestOk, makeSettingsDoc } from "../mocks/fixtures/settings";
 import { expect, test } from "./fixtures";
 import { expectNoSidewaysScroll } from "./polish-support";
 
+const OFF_NOTE = "Off: the worker model makes these calls, the main model when the worker is off.";
 const EMPTY_NOTE = "Empty model = the worker model makes these calls (domain selection, read/write marks, classification).";
 const FILLED_NOTE = "Empty base URL and API key = the worker model's.";
 const filled = () =>
   makeSettingsDoc((doc) => {
-    Object.assign(doc.values.decision as Record<string, unknown>, { model: "test-decision", context_size: 2048, temperature: 0 });
+    Object.assign(doc.values.decision as Record<string, unknown>, { enabled: true, model: "test-decision", context_size: 2048, temperature: 0 });
   });
 
 async function expectWholeInGroups(page: import("@playwright/test").Page) {
@@ -27,10 +28,27 @@ async function expectWholeInGroups(page: import("@playwright/test").Page) {
   }
 }
 
-test("with no model: the note, the groups fit", async ({ page }) => {
+test("switched off (the default): the switch comes first, the note says what does the work, the groups fit", async ({ page }) => {
   await page.goto("/#/settings/decision");
   await expect(page.getByRole("heading", { name: "Decision model" })).toBeVisible();
   const connection = page.getByRole("region", { name: "Connection" });
+  const toggle = connection.getByRole("switch", { name: /enabled/i });
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  const [first, second] = await Promise.all([toggle.boundingBox(), page.getByLabel(/^base url/).boundingBox()]);
+  expect(first!.y, "the switch is not below the base URL").toBeLessThanOrEqual(second!.y);
+  await expect(connection.getByText(OFF_NOTE, { exact: true })).toBeVisible();
+  await expect(connection.getByText(EMPTY_NOTE, { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel(/^model/).first()).toBeEditable();
+  await expectWholeInGroups(page);
+  await expectNoSidewaysScroll(page);
+});
+
+test("switched on with no model: the note, the groups fit", async ({ page }) => {
+  await page.goto("/#/settings/decision");
+  await expect(page.getByRole("heading", { name: "Decision model" })).toBeVisible();
+  const connection = page.getByRole("region", { name: "Connection" });
+  await connection.getByRole("switch", { name: /enabled/i }).click();
+  await expect(connection.getByText(OFF_NOTE, { exact: true })).toHaveCount(0);
   const note = connection.getByText(EMPTY_NOTE, { exact: true });
   await expect(note).toBeVisible();
   await expect(connection.getByText(FILLED_NOTE, { exact: true })).toHaveCount(0);
@@ -52,6 +70,7 @@ test("with a model: the fields and a long test result fit", async ({ page, netwo
   await expect(page.getByLabel(/^model/).first()).toHaveValue("test-decision");
   await expect(page.getByLabel(/^context size/)).toHaveValue("2048");
   const connection = page.getByRole("region", { name: "Connection" });
+  await expect(connection.getByRole("switch", { name: /enabled/i })).toHaveAttribute("aria-checked", "true");
   await expect(connection.getByText(FILLED_NOTE, { exact: true })).toBeVisible();
   await expect(connection.getByText(/Empty model/)).toHaveCount(0);
   await page.getByRole("button", { name: "test connection" }).click();

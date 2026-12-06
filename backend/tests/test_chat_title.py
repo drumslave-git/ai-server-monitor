@@ -10,6 +10,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from ai_server_monitor.chat.composed import Composed
 from ai_server_monitor.chat.store import make_title
 from ai_server_monitor.chat.title import clean_title
 from ai_server_monitor.config import Bootstrap
@@ -169,3 +170,38 @@ def test_telegram_sessions_get_titles_too(bootstrap: Bootstrap) -> None:
         assert events[-1]["type"] == "title"
         item = sessions(client)[0]
         assert item["channel"] == "telegram" and item["title"] == "Server health check"
+
+
+def test_a_composed_chat_is_named_at_once_and_by_the_model_after_its_answer(
+    bootstrap: Bootstrap,
+) -> None:
+    """Explain, Write with AI and Fix with AI: the list has the chat under its opening title
+    before the model says anything; the model's title, made from the short label (not the
+    whole composed message), replaces it after the first answer."""
+    llm = FakeLLM(say("The disk is fine now."))
+    llm.title_reply = "Root disk usage"
+    first = Composed(
+        key="explain",
+        label="Explain: / is 88% full",
+        prompt="# Source data\nSOURCE DATA OF THE RUN\n# Request\nExplain it.",
+        title="/ is 88% full Explanation 2026-12-06 10:00",
+    )
+    app = make_app(bootstrap, llm)
+    with TestClient(app) as client:
+
+        async def run() -> list[Any]:
+            engine = app.state.ctx.chat
+            seen: list[Any] = []
+            async for event in engine.start(first):
+                if event["type"] == "session":
+                    stored = await engine.store.get_session(event["session_id"])
+                    seen.append(stored["title"])
+                seen.append(event["type"])
+            return seen
+
+        seen = client.portal.call(run)  # type: ignore[union-attr]
+        assert seen[:2] == [first.title, "session"]  # named before the model answers
+        assert seen[-2:] == ["done", "title"]
+        assert sessions(client)[0]["title"] == "Root disk usage"
+    prompt = llm.title_requests[0]["messages"][-1]["content"]
+    assert "Explain: / is 88% full" in prompt and "SOURCE DATA" not in prompt

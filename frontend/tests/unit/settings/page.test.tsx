@@ -809,6 +809,35 @@ describe("the no-progress limit of a model", () => {
   });
 });
 
+describe("the worker model's switch", () => {
+  const connection = () => within(screen.getByRole("region", { name: "Connection" }));
+
+  it("is the first control of the Connection group, on in this fixture, and its note follows it", async () => {
+    mockApi();
+    const { user } = await open("#/settings/worker", "Worker model");
+    const toggle = connection().getByRole("switch", { name: /enabled/i });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect([...screen.getByRole("region", { name: "Connection" }).querySelectorAll("button[role=switch], input")][0]).toBe(toggle);
+    expect(connection().getByText(/^Empty base URL and API key = the main model's/)).toBeInTheDocument();
+    await user.click(toggle);
+    expect(connection().getByText("Off: the main model does the sub-tasks.")).toBeInTheDocument();
+    expect(connection().queryByText(/Empty base URL/)).not.toBeInTheDocument();
+    expect(field("model")).toHaveValue("test-worker");
+    expect(field("model")).toBeEnabled();
+  });
+
+  it("saves off, and asks for no context size while off", async () => {
+    const api = mockApi();
+    const { user } = await open("#/settings/worker", "Worker model");
+    await user.click(connection().getByRole("switch", { name: /enabled/i }));
+    await user.clear(field("context size"));
+    expect(screen.queryByText(/^Required: the context size/)).not.toBeInTheDocument();
+    await user.click(save());
+    await screen.findByText("Saved and applied.");
+    expect(api.puts[0]).toMatchObject({ worker: { enabled: false, model: "test-worker" } });
+  });
+});
+
 describe("the worker model's form", () => {
   it("says an empty endpoint and key mean the main model's, and has that for the placeholder", async () => {
     mockApi();
@@ -1115,7 +1144,11 @@ describe("other sections", () => {
 describe("the decision model's form", () => {
   const EMPTY_NOTE = "Empty model = the worker model makes these calls (domain selection, read/write marks, classification).";
   const FILLED_NOTE = "Empty base URL and API key = the worker model's.";
+  const OFF_NOTE = "Off: the worker model makes these calls, the main model when the worker is off.";
   const open_ = () => open("#/settings/decision", "Decision model");
+  const switchOn = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(within(screen.getByRole("region", { name: "Connection" })).getByRole("switch", { name: /enabled/i }));
+  };
 
   it("is a section after the worker model, with the schema's note and an icon, empty by default", async () => {
     mockApi();
@@ -1128,7 +1161,8 @@ describe("the decision model's form", () => {
 
   it("says, while the model is empty, that the worker model makes the calls, and its fields ask for the worker model", async () => {
     mockApi();
-    await open_();
+    const { user } = await open_();
+    await switchOn(user);
     const connection = within(screen.getByRole("region", { name: "Connection" }));
     expect(connection.getByText(EMPTY_NOTE)).toBeInTheDocument();
     expect(connection.queryByText(FILLED_NOTE)).not.toBeInTheDocument();
@@ -1139,6 +1173,7 @@ describe("the decision model's form", () => {
   it("says, once a model is typed, that an empty base URL and API key are the worker model's (the note follows the field)", async () => {
     mockApi();
     const { user } = await open_();
+    await switchOn(user);
     await user.type(field("model"), "tiny");
     const connection = within(screen.getByRole("region", { name: "Connection" }));
     expect(connection.getByText(FILLED_NOTE)).toBeInTheDocument();
@@ -1146,6 +1181,39 @@ describe("the decision model's form", () => {
     await user.clear(field("model"));
     expect(connection.getByText(EMPTY_NOTE)).toBeInTheDocument();
     expect(connection.queryByText(FILLED_NOTE)).not.toBeInTheDocument();
+  });
+
+  it("has the switch first in the Connection group, off by default, and says what does the work while it is off", async () => {
+    mockApi();
+    const { user } = await open_();
+    const connection = within(screen.getByRole("region", { name: "Connection" }));
+    const toggle = connection.getByRole("switch", { name: /enabled/i });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    const controls = [...screen.getByRole("region", { name: "Connection" }).querySelectorAll("button[role=switch], input")];
+    expect(controls[0]).toBe(toggle);
+    expect(connection.getByText(OFF_NOTE)).toBeInTheDocument();
+    expect(connection.queryByText(EMPTY_NOTE)).not.toBeInTheDocument();
+    // the other fields stay editable while it is off
+    await user.type(field("model"), "tiny");
+    expect(field("model")).toHaveValue("tiny");
+    expect(connection.getByText(OFF_NOTE)).toBeInTheDocument();
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(connection.queryByText(OFF_NOTE)).not.toBeInTheDocument();
+    expect(connection.getByText(FILLED_NOTE)).toBeInTheDocument();
+  });
+
+  it("saves the switch with the rest and tests the form's model while it is off", async () => {
+    const api = mockApi();
+    const { user } = await open_();
+    await user.type(field("model"), "tiny");
+    await user.click(screen.getByRole("button", { name: "test connection" }));
+    await screen.findByText(/^Model replied/);
+    expect(api.tests[0].body).toMatchObject({ enabled: false, model: "tiny" });
+    await switchOn(user);
+    await user.click(save());
+    await screen.findByText("Saved and applied.");
+    expect(api.puts[0]).toMatchObject({ decision: { enabled: true, model: "tiny" }, worker: { enabled: true } });
   });
 
   it("gives the other models' model field no placeholder", async () => {

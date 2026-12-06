@@ -2,10 +2,11 @@
 // params and secrets, the numbers, the runs, save and delete, and the update from the gallery.
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { delay, http, HttpResponse } from "msw";
+import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { makeJob } from "../../mocks/fixtures/dashboard";
-import { draftAnswer, jobsList, testResult } from "../../mocks/fixtures/jobs";
+import { openInEditor, setPendingDraft, takeAuthor } from "../../../src/components/Author";
+import { jobsList, testResult } from "../../mocks/fixtures/jobs";
 import { server } from "../../mocks/server";
 import { installDialogBehaviour } from "../kit/part1-support";
 import { FakeEventSource, installFakeEventSource } from "../shell/fake-event-source";
@@ -175,45 +176,17 @@ describe("the update from the gallery", () => {
 });
 
 describe("Write with AI", () => {
-  const ask = async (user: ReturnType<typeof userEvent.setup>, text = "also check inodes") => {
-    await user.click(await screen.findByRole("button", { name: /Write with AI/ }).catch(() => screen.getByText("Write with AI")));
-    await user.type(await screen.findByLabelText(/^what should change/), text);
+  it("opens a new chat with the request, the check and the script in the editor now", async () => {
+    const user = userEvent.setup();
+    await open();
+    await user.click(screen.getByText("Write with AI"));
+    expect(screen.getByText(/Opens a new chat with the main model/)).toBeInTheDocument();
+    await user.type(await screen.findByLabelText(/^what should change/), "  also check inodes ");
     await user.click(screen.getByRole("button", { name: "write with AI" }));
-  };
-
-  it("sends the request with the script, shows the explanation, the test and the difference, and puts the script in the editor", async () => {
-    const user = userEvent.setup();
-    const seen = capture("post", "/api/checks/draft", () => HttpResponse.json(draftAnswer()));
-    await open();
-    await ask(user);
-    expect(await screen.findByText("rewrote", { selector: "strong" })).toBeInTheDocument();
-    expect(seen[0].body).toMatchObject({ request: "also check inodes", name: "Disk of the root volume" });
-    expect(String(seen[0].body?.script)).toContain("df --output");
-    expect(screen.getByText("Test run of the new script")).toBeInTheDocument();
-    expect(screen.getByText("Difference to the script now")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "put in the editor" }));
-    await waitFor(() => expect(screen.getAllByRole("textbox", { name: "Script" })[0]).toHaveTextContent("checked twice"));
-    expect(screen.getByLabelText(/^note/)).toHaveValue("Compare with the last run.");
-  });
-
-  it("shows that the model works, for how long, and cancel stops waiting", async () => {
-    const user = userEvent.setup();
-    server.use(http.post("/api/checks/draft", async () => { await delay("infinite"); return HttpResponse.json({}); }));
-    await open();
-    await ask(user);
-    expect(await screen.findByText(/the model is working/)).toBeInTheDocument();
-    expect(screen.getByText(/It can take a few minutes/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "cancel" }));
-    expect(screen.queryByText(/the model is working/)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "write with AI" })).toBeInTheDocument();
-  });
-
-  it("shows the message when the model fails", async () => {
-    const user = userEvent.setup();
-    server.use(http.post("/api/checks/draft", () => HttpResponse.json({ detail: "The model did not answer" }, { status: 502 })));
-    await open();
-    await ask(user);
-    expect(await screen.findByText("The model did not answer")).toBeInTheDocument();
+    expect(location.hash).toBe("#/chat/new");
+    const request = takeAuthor();
+    expect(request).toMatchObject({ kind: "write", request: "also check inodes", slug: "script:disk", name: undefined });
+    expect(request?.kind === "write" && request.script).toContain("df --output");
   });
 
   it("needs words before it asks", async () => {
@@ -221,6 +194,22 @@ describe("Write with AI", () => {
     await open();
     await user.click(screen.getByText("Write with AI"));
     expect(screen.getByRole("button", { name: "write with AI" })).toBeDisabled();
+    await user.type(screen.getByLabelText(/^what should change/), "   ");
+    expect(screen.getByRole("button", { name: "write with AI" })).toBeDisabled();
+  });
+
+  it("a script opened from the chat is in the editor, not saved", async () => {
+    setPendingDraft({ slug: "script:disk", script: "#!/bin/bash\necho 'DISK OK - from the chat'\n", name: "Disk of the root volume" });
+    await open();
+    expect(await screen.findByRole("textbox", { name: "Script" })).toHaveTextContent("from the chat");
+    expect(screen.getByLabelText(/^name/)).toHaveValue("Disk of the root volume");
+  });
+
+  it("a script for another check is not taken", async () => {
+    setPendingDraft({ slug: "other:check", script: "#!/bin/bash\necho 'OTHER'\n" });
+    await open();
+    expect(await screen.findByRole("textbox", { name: "Script" })).toHaveTextContent("df --output");
+    setPendingDraft(null);
   });
 });
 
@@ -238,9 +227,8 @@ describe("a new check", () => {
     expect(seen[0].body).toMatchObject({ name: "My disk!", slug: "my-disk", kind: "check", enabled: true, notify: "warn_crit", timeout_s: null });
   });
 
-  it("keeps a slug typed by hand, and asks the AI without a script", async () => {
+  it("keeps a slug typed by hand, and asks the AI with the name and without a script", async () => {
     const user = userEvent.setup();
-    const seen = capture("post", "/api/checks/draft", () => HttpResponse.json(draftAnswer()));
     renderJobs("new");
     await screen.findByRole("heading", { level: 1, name: "New check" });
     await user.type(screen.getByLabelText(/^slug/), "mine");
@@ -249,8 +237,28 @@ describe("a new check", () => {
     await user.click(screen.getByText("Write with AI"));
     await user.type(screen.getByLabelText(/^what should the check look at/), "containers");
     await user.click(screen.getByRole("button", { name: "write with AI" }));
-    await screen.findByText("Test run of the new script");
-    expect(seen[0].body?.script).toBeUndefined();
+    expect(location.hash).toBe("#/chat/new");
+    expect(takeAuthor()).toEqual({ kind: "write", request: "containers", slug: null, name: "Other", script: undefined });
+  });
+
+  it("asks without a name when none is typed", async () => {
+    const user = userEvent.setup();
+    renderJobs("new");
+    await screen.findByRole("heading", { level: 1, name: "New check" });
+    await user.click(screen.getByText("Write with AI"));
+    await user.type(screen.getByLabelText(/^what should the check look at/), "containers");
+    await user.click(screen.getByRole("button", { name: "write with AI" }));
+    expect(takeAuthor()).toMatchObject({ kind: "write", slug: null, name: undefined });
+  });
+
+  it("a script opened from the chat starts the new check, under the name given there", async () => {
+    openInEditor({ slug: null, script: "#!/bin/bash\necho 'WIDGETS OK'\n", name: "Widgets count" });
+    expect(location.hash).toBe("#/jobs/new");
+    renderJobs("new");
+    await screen.findByRole("heading", { level: 1, name: "New check" });
+    expect(await screen.findByRole("textbox", { name: "Script" })).toHaveTextContent("WIDGETS OK");
+    expect(screen.getByLabelText(/^name/)).toHaveValue("Widgets count");
+    expect(screen.getByLabelText(/^slug/)).toHaveValue("widgets-count");
   });
 
   it("shows the message of a failed create", async () => {

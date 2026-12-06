@@ -4,12 +4,12 @@ import { api } from "../../api";
 import { CheckResult } from "../../components/CheckResult";
 import { jobRunsHref, jobHref } from "../../components/EntityRefs";
 import { ago, clock } from "../../fmt";
-import { errorText, postCancelable, runJob, STATUS_LEVEL, STATUS_WORD, TRIGGER_WORD, type CheckDraft, type Job } from "../../jobs";
-import { Button, ErrorText, KeyValue, Link, Meta, PageHeader, Panel, Status, Text } from "../../kit";
+import { errorText, runJob, STATUS_LEVEL, STATUS_WORD, TRIGGER_WORD, type Job } from "../../jobs";
+import { Button, Card, Column, ErrorText, Inline, KeyValue, Link, Meta, PageHeader, Panel, Status, Text } from "../../kit";
 import { useStream } from "../../live";
 import { useNow, usePoll } from "../../ui";
-import { AiCard } from "./ai";
-import { RunButton, setPendingDraft, summaryNames, useAllJobs, useRunDetail } from "./shared";
+import { startAuthor } from "../../components/Author";
+import { RunButton, summaryNames, useAllJobs, useRunDetail } from "./shared";
 
 export function CheckRunPage({ slug, runId }: { slug: string; runId: number }) {
   const job = usePoll(() => api.get<Job>(`/api/jobs/${encodeURIComponent(slug)}`), 60_000, [slug]);
@@ -24,7 +24,6 @@ export function CheckRunPage({ slug, runId }: { slug: string; runId: number }) {
   const others = useAllJobs();
   const now = useNow();
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
   if (job.error && !job.data) return <ErrorText>{job.error}</ErrorText>;
   if (!job.data) return <Meta>Loading…</Meta>;
   const j = job.data;
@@ -38,18 +37,6 @@ export function CheckRunPage({ slug, runId }: { slug: string; runId: number }) {
       },
       (e) => setError(errorText(e)),
     );
-  const save = (d: CheckDraft) =>
-    api.patch<Job>(`/api/jobs/${encodeURIComponent(slug)}`, { script: d.script, note: d.note }).then(
-      () => {
-        setSaved(true);
-        job.reload();
-      },
-      (e) => setError(errorText(e)),
-    );
-  const open = (d: CheckDraft) => {
-    setPendingDraft({ slug, script: d.script, note: d.note });
-    location.hash = jobHref(slug);
-  };
 
   return (
     <>
@@ -83,24 +70,19 @@ export function CheckRunPage({ slug, runId }: { slug: string; runId: number }) {
             {run.status === "running" ? <Text block dim>The script is running. This view updates when it ends.</Text> : <CheckResult result={run} />}
           </Panel>
           {run.status === "error" && (
-            <AiCard
-              title="Fix with AI"
-              ask="fix with AI"
-              defaultOpen
-              intro={<Text block dim>The model reads this run's error and the script, writes a fixed script and runs it once.</Text>}
-              run={(signal) => postCancelable<CheckDraft>(`/api/jobs/${encodeURIComponent(slug)}/runs/${runId}/fix`, undefined, signal)}
-              before={j.script ?? ""}
-              actions={(d) => (
-                <>
-                  <Button icon="save" variant="primary" onClick={() => void save(d)} disabled={saved}>
-                    {saved ? "saved to the check" : "save to the check"}
+            <Card title="Fix with AI" defaultOpen>
+              <Column gap={3}>
+                <Text block dim>
+                  Opens a new chat with the main model, which reads this run's error and the script, writes a fixed script and tests it. Open
+                  a script from the chat in the check's editor; nothing is saved until you save it there.
+                </Text>
+                <Inline gap={3} align="center">
+                  <Button icon="ai" variant="primary" onClick={() => startAuthor({ kind: "fix", runId })}>
+                    fix with AI
                   </Button>
-                  <Button icon="fix" onClick={() => open(d)}>
-                    open in the editor
-                  </Button>
-                </>
-              )}
-            />
+                </Inline>
+              </Column>
+            </Card>
           )}
         </>
       )}

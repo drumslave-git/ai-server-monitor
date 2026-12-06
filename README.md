@@ -63,12 +63,13 @@ docker compose up -d
    there are no config files.
 2. **Main model** (`llm`): base URL ending in `/v1` (`http://ollama:11434/v1`,
    `https://openrouter.ai/api/v1`...), model name, API key if needed. Press **Test connection**.
-3. **Worker model** (`worker`): a smaller model for `delegate` sub-tasks. Leave it
-   empty to use the main model for everything; an empty base URL means the main model's
-   endpoint and key.
+3. Optional: **Worker model** (`worker`): a smaller model for `delegate` sub-tasks. It is off
+   until you switch it on (**enabled**, first in Connection); off, the main model does everything. An empty
+   base URL means the main model's endpoint and key.
 4. Optional: **Decision model** (`decision`): a small, fast model for the short yes/no and pick-one
    calls (which MCP domains a request needs, whether a command is read-only or write, sorting MCP
-   tools into domains). Leave it empty and the worker model makes them.
+   tools into domains). It is off until you switch it on; off, the worker model makes them (the
+   main model while the worker is off).
 5. Optional: **Outputs** → Telegram (bot token, allowed chat ids);
    **MCP servers**; **Approvals** (whether changing commands are allowed).
 
@@ -120,8 +121,8 @@ Three model settings, all any OpenAI-compatible endpoint:
 | | Used for | Setting |
 |---|---|---|
 | **Main model** | chat, the summaries, chat titles | `llm` |
-| **Worker model** | `delegate` sub-tasks from the chat and the summaries | `worker` (empty model = the main model) |
-| **Decision model** | the short internal yes/no and pick-one calls: which MCP domains a request needs, read-only or write marks on the commands of an answer, sorting MCP tools into domains | `decision` (empty model = the worker model) |
+| **Worker model** | `delegate` sub-tasks from the chat and the summaries | `worker` (off by default; off or no model = the main model) |
+| **Decision model** | the short internal yes/no and pick-one calls: which MCP domains a request needs, read-only or write marks on the commands of an answer, sorting MCP tools into domains | `decision` (off by default; off or no model = the worker model) |
 
 - **Native tool calling is required** for the main and the worker model. The decision model only
   answers structured questions (its **Test connection** checks that); it never answers chat
@@ -217,10 +218,12 @@ The copies have notify `never`. Each script's thresholds are `# param` lines on 
 example `LOAD_WARN`, `SPACE_WARN`, `GPU_TEMP_WARN`). `docker:updates` declares the optional secrets
 `DOCKER_HUB_USER` and `DOCKER_HUB_TOKEN`, which raise Docker Hub's rate limit.
 
-**Write with AI** (on a new check or a check's page) drafts a script from what you ask for; **Fix with AI** (on a
-failed run) repairs the script from what that run printed. Either way the model test-runs the script in the
-sandbox, and the page shows its explanation, the test run and the diff to the script now. Nothing is saved until
-you save it. **Test run** runs the script in the editor once without saving anything.
+**Write with AI** (on a new check or a check's page) and **Fix with AI** (on a failed run) open a new chat with the
+main model, as Explain does: Write with AI with what you ask for and the script in the editor, Fix with AI with the
+script and what that run printed. The model test-runs its scripts in the sandbox; under each script that passed,
+**open in the editor** puts it in the check's editor (a new check's for a chat about none), and you keep asking in
+the chat for more changes. Nothing is saved until you save it in the editor. **Test run** runs the script in the
+editor once without saving anything.
 
 ### Summaries
 
@@ -273,7 +276,8 @@ timeout, note, schedule, notify, charts of its numbers over the last day, its ru
 the script failed. A **summary's page** shows its runs (the period each covered, how many chunk summaries were
 reused and written), and its edit form has the list of checks, the instructions and the domains. The
 **gallery** is `Jobs → Gallery`. The **Dashboard** has a card per summary and a tile per enabled check with
-numbers, its status and a sparkline per number.
+numbers, its status and a sparkline per number; drag a tile by its head and resize it from its bottom right
+corner (the places are kept in your browser).
 
 ### In the chat
 
@@ -355,7 +359,8 @@ before the timeout).
 ## Using it
 
 - **Dashboard** — one card per enabled summary (its status, headline, finding counts, last and
-  next run, *Run now*), a tile per enabled check (its status and a sparkline per number), every job's
+  next run, *Run now*), a tile per enabled check (its status and a sparkline per number; drag and resize the
+  tiles), every job's
   and summary's runs on a clock, and the findings of the summaries' latest runs. **Jobs** — the
   checks and summaries with their last results, a check's page (script, test run, numbers, runs),
   a run's page (status, findings, numbers, the whole output), the gallery and *Run now*.
@@ -367,6 +372,9 @@ before the timeout).
   explains in detail what it means, why it matters, the likely causes, how to confirm it and
   what you can do. It may look at the current state with read-only commands; keep asking
   in the same chat. The result messages in Telegram have the same button.
+- **Chats the app starts** (Explain, Write with AI, Fix with AI) are in the chat list at once, named
+  like `Disk space Explanation 2026-12-06 14:05`, `Disk space Script …` or `Disk space Fix …`; after
+  the first answer the main model gives the chat a proper name.
 - **Chat** — ask about the server ("what is using the most disk?"). Answers stream in; each tool
   call is shown with its command and output. The model sees the whole conversation (see *Long
   conversations* below). Commands in an answer have a **Run** button: **Run** for a command
@@ -619,7 +627,7 @@ values a fresh install starts with.
 | `llm.api_key` | secret | empty | API key, if the endpoint needs one. |
 | `llm.model` | string | empty | Model name as the endpoint knows it, e.g. qwen2.5:14b or gpt-4o-mini. |
 | `llm.max_output_tokens` | integer (min 64) | `16384` | Maximum tokens per answer, counting a thinking model's reasoning too. Too low and a model that thinks long runs out before it writes the answer (shown as an error). |
-| `llm.context_size` | integer | empty | The model's context window in tokens, as configured on the server (Ollama: OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). Required for the main model and for a worker model that has a model of its own (without one the worker uses the main model's); the decision model needs none. The app never reads it from the server: it sizes compaction, tool results and Explain with it. A model without it counts as not configured. |
+| `llm.context_size` | integer | empty | The model's context window in tokens, as configured on the server (Ollama: OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). Required for the main model and for a worker model that is on with a model of its own (off or without one, the worker uses the main model's); the decision model needs none. The app never reads it from the server: it sizes compaction, tool results and Explain with it. A model without it counts as not configured. |
 | `llm.reasoning_effort` | auto / none / low / medium / high | `auto` | How much a thinking model reasons before answering chat questions, sent as the API's reasoning_effort (left out from then on if the endpoint rejects it). auto = not sent, the model decides; none = no thinking (fast, shallower); low / medium / high = as the model supports. Short helper calls (chat titles, tests) always ask for none. |
 | `llm.temperature` | number or auto | `auto` | Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent, so the model's own default applies. |
 | `llm.top_p` | number or auto | `auto` | Nucleus sampling: only the most likely words that together cover this share of the probability are considered. auto = not sent, the model's own default applies. |
@@ -639,7 +647,7 @@ values a fresh install starts with.
 | `worker.api_key` | secret | empty | API key, if the endpoint needs one. |
 | `worker.model` | string | empty | Model name as the endpoint knows it, e.g. qwen2.5:14b or gpt-4o-mini. |
 | `worker.max_output_tokens` | integer (min 64) | `16384` | Maximum tokens per answer, counting a thinking model's reasoning too. Too low and a model that thinks long runs out before it writes the answer (shown as an error). |
-| `worker.context_size` | integer | empty | The model's context window in tokens, as configured on the server (Ollama: OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). Required for the main model and for a worker model that has a model of its own (without one the worker uses the main model's); the decision model needs none. The app never reads it from the server: it sizes compaction, tool results and Explain with it. A model without it counts as not configured. |
+| `worker.context_size` | integer | empty | The model's context window in tokens, as configured on the server (Ollama: OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). Required for the main model and for a worker model that is on with a model of its own (off or without one, the worker uses the main model's); the decision model needs none. The app never reads it from the server: it sizes compaction, tool results and Explain with it. A model without it counts as not configured. |
 | `worker.reasoning_effort` | auto / none / low / medium / high | `auto` | How much a thinking model reasons before answering chat questions, sent as the API's reasoning_effort (left out from then on if the endpoint rejects it). auto = not sent, the model decides; none = no thinking (fast, shallower); low / medium / high = as the model supports. Short helper calls (chat titles, tests) always ask for none. |
 | `worker.temperature` | number or auto | `auto` | Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent, so the model's own default applies. |
 | `worker.top_p` | number or auto | `auto` | Nucleus sampling: only the most likely words that together cover this share of the probability are considered. auto = not sent, the model's own default applies. |
@@ -649,6 +657,7 @@ values a fresh install starts with.
 | `worker.max_retries` | integer (min 0, max 10) | `2` | How many times a failed model request is retried before giving up: no answer, a timeout, a temporary error of the endpoint (HTTP 408, 409, 429, 5xx), or an answer that breaks off part-way. A tool call the model asked for is never run again because of it. When the chat's own answer breaks off after its first words are shown, the chat drops them and the answer starts again. |
 | `worker.extra_body` | map | empty | Extra provider-specific request fields (JSON), passed through verbatim. |
 | `worker.structured_output` | json_schema / tool_call | `json_schema` | How the short helper calls get their structured answer: picking the MCP domains a chat question needs, marking the commands of an answer read-only or write and sorting MCP tools into domains (made by the decision model; by the worker model while none is set). json_schema = the request carries the JSON schema (response_format) and the endpoint holds the model to it; tool_call = the model is asked to call a final_result tool, which small models sometimes skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test connection button says so). Chat answers and job runs are not affected. |
+| `worker.enabled` | boolean | off | Use the worker model. Off = the main model does the sub-tasks; the other fields here are kept and used once you switch it on. |
 
 ### Decision model (`decision`)
 
@@ -658,7 +667,7 @@ values a fresh install starts with.
 | `decision.api_key` | secret | empty | API key, if the endpoint needs one. |
 | `decision.model` | string | empty | Model name as the endpoint knows it, e.g. qwen2.5:14b or gpt-4o-mini. |
 | `decision.max_output_tokens` | integer (min 64) | `16384` | Maximum tokens per answer, counting a thinking model's reasoning too. Too low and a model that thinks long runs out before it writes the answer (shown as an error). |
-| `decision.context_size` | integer | empty | The model's context window in tokens, as configured on the server (Ollama: OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). Required for the main model and for a worker model that has a model of its own (without one the worker uses the main model's); the decision model needs none. The app never reads it from the server: it sizes compaction, tool results and Explain with it. A model without it counts as not configured. |
+| `decision.context_size` | integer | empty | The model's context window in tokens, as configured on the server (Ollama: OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). Required for the main model and for a worker model that is on with a model of its own (off or without one, the worker uses the main model's); the decision model needs none. The app never reads it from the server: it sizes compaction, tool results and Explain with it. A model without it counts as not configured. |
 | `decision.reasoning_effort` | auto / none / low / medium / high | `auto` | How much a thinking model reasons before answering chat questions, sent as the API's reasoning_effort (left out from then on if the endpoint rejects it). auto = not sent, the model decides; none = no thinking (fast, shallower); low / medium / high = as the model supports. Short helper calls (chat titles, tests) always ask for none. |
 | `decision.temperature` | number or auto | `auto` | Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent, so the model's own default applies. |
 | `decision.top_p` | number or auto | `auto` | Nucleus sampling: only the most likely words that together cover this share of the probability are considered. auto = not sent, the model's own default applies. |
@@ -668,6 +677,7 @@ values a fresh install starts with.
 | `decision.max_retries` | integer (min 0, max 10) | `2` | How many times a failed model request is retried before giving up: no answer, a timeout, a temporary error of the endpoint (HTTP 408, 409, 429, 5xx), or an answer that breaks off part-way. A tool call the model asked for is never run again because of it. When the chat's own answer breaks off after its first words are shown, the chat drops them and the answer starts again. |
 | `decision.extra_body` | map | empty | Extra provider-specific request fields (JSON), passed through verbatim. |
 | `decision.structured_output` | json_schema / tool_call | `json_schema` | How the short helper calls get their structured answer: picking the MCP domains a chat question needs, marking the commands of an answer read-only or write and sorting MCP tools into domains (made by the decision model; by the worker model while none is set). json_schema = the request carries the JSON schema (response_format) and the endpoint holds the model to it; tool_call = the model is asked to call a final_result tool, which small models sometimes skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test connection button says so). Chat answers and job runs are not affected. |
+| `decision.enabled` | boolean | off | Use the decision model. Off = the worker model makes these calls (the main model when the worker model is off); the other fields here are kept and used once you switch it on. |
 
 ### Chat (`chat`)
 
@@ -1395,6 +1405,32 @@ summaries.
   `{"emergency": true}` any more. `/api/automation` has `paused`, `since`, `by` and `benchmark` (no `emergency`,
   `queued_actions` or job lists); a summary's `next_run` is `null` while the LLM is paused. `/api/info` jobs have
   no `paused` field.
+
+### 0.19.0
+
+Every conversation with the model happens in a chat; the worker and the decision model are off unless you switch
+them on; the Dashboard's tiles move and resize.
+
+- **Write with AI and Fix with AI open a chat** with the main model, as Explain does. Write with AI sends what you
+  ask for and the script in the editor; Fix with AI sends the script and the failed run's output. The model
+  test-runs its scripts in the sandbox, and each script that passed has **open in the editor**, which puts it in the
+  check's editor (a new check's when the chat is about none). Nothing is saved until you save it there; keep asking
+  in the chat for more changes. The diff card on the check's page is gone.
+- **Chats are named at once.** A chat the app starts is in the chat list as soon as it starts, named like
+  `Disk space Explanation 2026-12-06 14:05`, `Disk space Script …` (`New check Script …`) or `Disk space Fix …`, in
+  the host's time zone; after the first answer the main model names it properly (Explain chats too).
+- **Worker and decision model: an on/off switch**, the first field of their Connection group, **off by default**.
+  Off, the main model does the worker's sub-tasks and the worker (or the main model) makes the decision calls; the
+  other fields are kept. **After the upgrade both are off**: switch them on in Settings if you use them. A worker
+  that is off needs no Context size, and benchmarks offer its endpoint only while it is on.
+- **Dashboard:** the check tiles are on a grid (react-grid-layout): drag a tile by its head, resize it from its
+  bottom right corner; the places are kept in your browser. On a phone the tiles stand in one column.
+- **Fix:** Settings → Main model → **Test connection** no longer fails with "reads_images: Extra inputs are not
+  permitted".
+- **API.** New `POST /api/chat/write-check` (`request`, `slug`, `name`, `script`) and `POST /api/chat/fix-run`
+  (`run_id`) stream a chat like `POST /api/chat/explain`; their `session` event carries `author` (`label`, `source`,
+  `check`, `name`). `POST /api/checks/draft` and `POST /api/jobs/{slug}/runs/{run_id}/fix` are gone. The `worker`
+  and `decision` settings have `enabled`.
 
 ## Troubleshooting
 

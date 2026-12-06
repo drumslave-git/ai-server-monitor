@@ -9,8 +9,9 @@ import { RunnableMarkdown } from "../components/RunnableMarkdown";
 import { pendingToThread, storedToThread, useAttachments, type ThreadAttachment } from "../chat/attachments";
 import { ago, bytes } from "../fmt";
 import { takeExplain, type ExplainRequest } from "../components/Explain";
+import { openInEditor, takeAuthor, type AuthorRequest } from "../components/Author";
 import { ThinkingFold, ThinkingPreview, ToolArguments } from "../components/Thinking";
-import { AttachmentChip, AttachmentImage, AttachmentRow, Code, Column, Command, Composer, Empty, EntityLink, ErrorText, Field, Fold, IconButton, Inline, Link, LinkButton, List, ListItem, Message, Meta, PageHeader, Pad, Pane, Panes, Select, Status, Text, Toolbar, type Tone } from "../kit";
+import { AttachmentChip, AttachmentImage, AttachmentRow, Button, Code, Column, Command, Composer, Empty, EntityLink, ErrorText, Field, Fold, IconButton, Inline, Link, LinkButton, List, ListItem, Message, Meta, PageHeader, Pad, Pane, Panes, Select, Status, Text, Toolbar, type Tone } from "../kit";
 import { useStream } from "../live";
 import { useMatchMedia, useNow, usePoll } from "../ui";
 import { parseHash, useUrlFilters } from "../route";
@@ -35,8 +36,10 @@ type ToolUse = {
   /** The proposal a `propose` call filed (its result says `"proposal": <id>`). */
   proposal?: number;
 };
-/** The first message of an Explain conversation: shown as its label, the source data folded. */
+/** The first message of an Explain, Write with AI or Fix with AI conversation: shown as its label, the source data folded. */
 type ExplainNote = { label: string; source: string };
+/** Where a Write with AI or Fix with AI conversation opens a tested script: the check, or a new one called `name`. */
+type AuthorTarget = { check: string | null; name: string | null };
 /** A command the owner ran from an answer (`run` event of POST /api/chat/sessions/{id}/run). */
 type CommandRun = {
   command: string;
@@ -50,7 +53,7 @@ type CommandRun = {
   output: string;
 };
 type Turn =
-  | { role: "user"; text: string; explain?: ExplainNote; attachments?: ThreadAttachment[] }
+  | { role: "user"; text: string; explain?: ExplainNote; author?: AuthorTarget; attachments?: ThreadAttachment[] }
   | { role: "run"; run: CommandRun }
   | {
       role: "assistant";
@@ -157,6 +160,24 @@ function proposalOf(name: string, text: string | undefined): number | undefined 
   return id ? Number(id) : undefined;
 }
 
+/** The script a `check_test` call tested, when the test ran (a script it refused has no result to open). */
+function testedScript(t: ToolUse): string | null {
+  if (t.name !== "check_test" || t.ok !== true) return null;
+  let args = t.args;
+  if (typeof args === "string") {
+    try {
+      args = JSON.parse(args);
+    } catch {
+      return null;
+    }
+  }
+  const script = (args as { script?: unknown } | null)?.script;
+  return typeof script === "string" && script.trim() ? script : null;
+}
+
+const authorTarget = (author: any): AuthorTarget | undefined =>
+  author && typeof author === "object" ? { check: typeof author.check === "string" ? author.check : null, name: typeof author.name === "string" ? author.name : null } : undefined;
+
 /** Rebuild the thread from stored messages: tool traffic folds into the answer it led to. */
 function toTurns(doc: SessionDoc): Turn[] {
   const cards = doc.cards ?? [];
@@ -172,11 +193,12 @@ function toTurns(doc: SessionDoc): Turn[] {
     } else if (m.role === "user") {
       if (current) turns.push(current);
       current = null;
-      const label = (m.meta as any)?.explain?.label;
+      const label = ((m.meta as any)?.author ?? (m.meta as any)?.explain)?.label;
       turns.push({
         role: "user",
         text: m.content ?? "",
         explain: typeof label === "string" ? { label, source: m.content ?? "" } : undefined,
+        author: authorTarget((m.meta as any)?.author),
         attachments: storedToThread(doc.id, (m.meta as any)?.attachments),
       });
     } else if (m.role === "assistant") {
@@ -262,6 +284,8 @@ export function ChatPage() {
   const routeId = params[0] && params[0] !== "new" ? params[0] : null;
   const showThread = params[0] !== undefined;
   const [turns, setTurns] = useState<Turn[]>([]);
+  /** Where this conversation opens a tested script (a Write with AI or Fix with AI conversation says; otherwise a new check). */
+  const target = turns.find((t): t is Extract<Turn, { role: "user" }> => t.role === "user" && !!t.author)?.author;
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState("");
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -337,10 +361,13 @@ export function ChatPage() {
     });
   };
 
-  // Explain (Dashboard, Jobs): a new conversation whose first message the server composes.
+  // Explain (Dashboard, Jobs), Write with AI and Fix with AI (the check pages): a new conversation whose first message the
+  // server composes.
   useEffect(() => {
     const request = takeExplain();
     if (request) void explain(request);
+    const authoring = takeAuthor();
+    if (authoring) void author(authoring);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -348,6 +375,16 @@ export function ChatPage() {
     sessionId.current = null;
     const label = request.finding === null ? "Explain this run" : "Explain this finding";
     await stream("/api/chat/explain", { run_id: request.runId, finding: request.finding }, { role: "user", text: "", explain: { label, source: "" } });
+  };
+
+  const author = async (request: AuthorRequest) => {
+    sessionId.current = null;
+    if (request.kind === "write") {
+      const body = { request: request.request, slug: request.slug ?? undefined, name: request.name, script: request.script };
+      await stream("/api/chat/write-check", body, { role: "user", text: "", explain: { label: `Write with AI: ${request.request}`, source: "" } });
+    } else {
+      await stream("/api/chat/fix-run", { run_id: request.runId }, { role: "user", text: "", explain: { label: "Fix with AI", source: "" } });
+    }
   };
 
   const stream = async (url: string, body: unknown, question: Turn, upload?: { accepted: () => void; refused: (detail: string) => void }) => {
@@ -396,12 +433,15 @@ export function ChatPage() {
             setTurns((all) => all.map((t, i) => (i === all.length - 2 && t.role === "run" ? { role: "run", run: data } : t)));
           } else if (type === "session") {
             sessionId.current = data.session_id;
-            if (data.explain) {
-              const note: ExplainNote = { label: data.explain.label, source: data.explain.source };
-              setTurns((all) => all.map((t, i) => (i === 0 && t.role === "user" ? { ...t, text: note.source, explain: note } : t)));
+            const first = data.author ?? data.explain;
+            if (first) {
+              const note: ExplainNote = { label: first.label, source: first.source };
+              const target = authorTarget(data.author);
+              setTurns((all) => all.map((t, i) => (i === 0 && t.role === "user" ? { ...t, text: note.source, explain: note, author: target } : t)));
             }
             history.replaceState(null, "", `#/chat/${data.session_id}`);
             setParams([data.session_id]);
+            sessions.reload(); // the conversation is in the list from its start, under the name the server gave it
           } else if (type === "thinking") {
             // The model's reasoning, in pieces: one entry per step, shown as a rolling preview while it streams.
             patchLast((t) => {
@@ -650,7 +690,14 @@ export function ChatPage() {
                   ) : t.role === "run" ? (
                     <RunCard key={i} run={t.run} />
                   ) : (
-                    <AssistantMessage key={i} turn={t} onRun={busy ? undefined : runCommand} onCardAnswered={() => sessionId.current && void load(sessionId.current)} />
+                    <AssistantMessage
+                      key={i}
+                      turn={t}
+                      onRun={busy ? undefined : runCommand}
+                      onCardAnswered={() => sessionId.current && void load(sessionId.current)}
+                      target={target}
+                      onOpenScript={busy ? undefined : (script) => openInEditor({ slug: target?.check ?? null, name: target?.name ?? null, script })}
+                    />
                   ),
                 )}
               </Pad>
@@ -736,10 +783,16 @@ function AssistantMessage({
   turn,
   onRun,
   onCardAnswered,
+  target,
+  onOpenScript,
 }: {
   turn: Extract<Turn, { role: "assistant" }>;
   onRun?: (command: string) => Promise<void>;
   onCardAnswered?: () => void;
+  /** Where a tested script opens (Write with AI, Fix with AI); a new check in any other conversation. */
+  target?: AuthorTarget;
+  /** Opens the script of a `check_test` call in the check's editor; absent while a turn runs. */
+  onOpenScript?: (script: string) => void;
 }) {
   // Tool calls in runs: what the model said before a call starts a new run, so that text stands above it.
   const groups = turn.tools.reduce<ToolUse[][]>((all, t) => {
@@ -792,6 +845,23 @@ function AssistantMessage({
             ))}
           </Fold>
           {group.map((t) => t.proposal !== undefined && <ProposalRef key={`${t.id}-proposal`} id={t.proposal} />)}
+          {onOpenScript &&
+            group.map((t) => {
+              const script = testedScript(t);
+              return (
+                script && (
+                  <Inline key={`${t.id}-open`}>
+                    <Button
+                      icon="scripts"
+                      onClick={() => onOpenScript(script)}
+                      title={`This tested script in the editor of ${target?.check ? (target.name ?? target.check) : "a new check"}; nothing is saved until you save it there`}
+                    >
+                      open in the editor
+                    </Button>
+                  </Inline>
+                )
+              );
+            })}
         </Column>
       ))}
       {folded.length > 0 && <ThinkingFold steps={folded} />}

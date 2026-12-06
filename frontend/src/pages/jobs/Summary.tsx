@@ -324,7 +324,7 @@ function DomainsField({ prompt, value, onChange }: { prompt: string; value: stri
         <Button
           onClick={classify}
           disabled={busy || prompt.trim().length < 10 || !classifiable}
-          title={classifiable ? "The worker model picks the domains this prompt needs" : "No domain has a tool switched on"}
+          title={classifiable ? "The decision model picks the domains this prompt needs (the worker or the main model while it is off)" : "No domain has a tool switched on"}
         >
           {busy ? "classifying…" : "classify"}
         </Button>

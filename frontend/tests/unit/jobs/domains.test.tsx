@@ -212,7 +212,7 @@ describe("classify", () => {
     await openForm(["new", "summary"], "New summary");
     const user = userEvent.setup();
     await user.type(prompt(), "Check the containers and the disks.");
-    expect(classifyButton()).toHaveAttribute("title", "The worker model picks the domains this prompt needs");
+    expect(classifyButton()).toHaveAttribute("title", "The decision model picks the domains this prompt needs (the worker or the main model while it is off)");
     await user.click(classifyButton());
     await waitFor(() => expect(chips()).toEqual(["docker", "storage"]));
     expect(bodies).toEqual([{ prompt: "Check the containers and the disks." }]);

@@ -483,10 +483,33 @@ export interface paths {
          *     the first message from the stored run (job, run, findings with evidence, the commands of
          *     its trace and their output) and answers it like `/api/chat`, with the same SSE events (the
          *     `session` event also carries `explain` {label, source}: the label and the whole message); the
-         *     stored first message carries `meta.explain` {label, run_id, job, finding} and the session is
-         *     titled with the label.
+         *     stored first message carries `meta.explain` {label, run_id, job, finding}. The session is
+         *     named "<job or finding> Explanation <date>" at once and by the model after the answer.
          */
         post: operations["explain_api_chat_explain_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/fix-run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fix Run
+         * @description Fix with AI: a new conversation with the main model that finds why a check's run failed
+         *     and tests a fixed script with `check_test`, like Write with AI. The first message holds the
+         *     check's script, note and parameters and what the run printed; the stored first message
+         *     carries `meta.author` {label, kind: fix, check, run_id}.
+         */
+        post: operations["fix_run_api_chat_fix_run_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -601,7 +624,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/checks/draft": {
+    "/api/chat/write-check": {
         parameters: {
             query?: never;
             header?: never;
@@ -611,12 +634,15 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Draft Check
-         * @description Write with AI: the worker model drafts a script for `request` (improving `script` when
-         *     given) and tests it, the main model reviews and improves it. One request, one answer (it
-         *     may take minutes). Nothing is saved: the owner reads the draft and saves it.
+         * Write Check
+         * @description Write with AI: a new conversation with the main model that writes (or improves) a check
+         *     script and tests it with `check_test`; the owner opens a tested script in the editor. The
+         *     server composes the first message (the request, the script in the editor, the script
+         *     format) and answers it like `/api/chat`; the `session` event also carries `author`
+         *     {label, source, check} and the stored first message `meta.author` {label, kind: write,
+         *     check}.
          */
-        post: operations["draft_check_api_checks_draft_post"];
+        post: operations["write_check_api_chat_write_check_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -895,27 +921,6 @@ export interface paths {
         get: operations["list_runs_api_jobs__slug__runs_get"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/jobs/{slug}/runs/{run_id}/fix": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Fix Check
-         * @description Fix with AI: the main model reads the check's script and what run `run_id` printed, tests
-         *     a better script and returns it like Write with AI. Nothing is saved.
-         */
-        post: operations["fix_check_api_jobs__slug__runs__run_id__fix_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1905,28 +1910,6 @@ export interface components {
              */
             command_timeout: string;
         };
-        /**
-         * CheckDraft
-         * @description What Write with AI and Fix with AI return; nothing is saved.
-         */
-        CheckDraft: {
-            /** Explanation */
-            explanation: string;
-            /** Note */
-            note: string;
-            /** Script */
-            script: string;
-            test: components["schemas"]["CheckTestResult"];
-        };
-        /** CheckDraftRequest */
-        CheckDraftRequest: {
-            /** Name */
-            name?: string | null;
-            /** Request */
-            request: string;
-            /** Script */
-            script?: string | null;
-        };
         /** CheckResult */
         CheckResult: {
             /** Detail */
@@ -2056,9 +2039,10 @@ export interface components {
          * DecisionLLMSettings
          * @description A small, fast model for the short internal calls that answer yes/no or pick one: which
          *     MCP domains a request needs, whether a command is read-only or write, and sorting MCP tools
-         *     into domains. It does not answer chat questions, ask you anything or file changes. Empty
-         *     model = the worker model makes these calls (the main model when there is no worker model
-         *     either). Empty base URL = the worker model's endpoint and API key with this model name.
+         *     into domains. It does not answer chat questions, ask you anything or file changes. Off (the
+         *     default), or no model = the worker model makes these calls (the main model when the worker
+         *     model is off or has no model either). Empty base URL = the worker model's endpoint and API
+         *     key with this model name.
          */
         DecisionLLMSettings: {
             /**
@@ -2080,11 +2064,19 @@ export interface components {
              * Context Size
              * @description The model's context window in tokens, as configured on the server (Ollama:
              *     OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). Required for the main model
-             *     and for a worker model that has a model of its own (without one the worker uses the main
-             *     model's); the decision model needs none. The app never reads it from the server: it sizes
-             *     compaction, tool results and Explain with it. A model without it counts as not configured.
+             *     and for a worker model that is on with a model of its own (off or without one, the worker
+             *     uses the main model's); the decision model needs none. The app never reads it from the
+             *     server: it sizes compaction, tool results and Explain with it. A model without it counts as
+             *     not configured.
              */
             context_size?: number | null;
+            /**
+             * Enabled
+             * @description Use the decision model. Off = the worker model makes these calls (the main model when the
+             *     worker model is off); the other fields here are kept and used once you switch it on.
+             * @default false
+             */
+            enabled: boolean;
             /**
              * Extra Body
              * @description Extra provider-specific request fields (JSON), passed through verbatim.
@@ -2269,6 +2261,11 @@ export interface components {
             fits: boolean | null;
             /** Reason */
             reason: string;
+        };
+        /** FixRunRequest */
+        FixRunRequest: {
+            /** Run Id */
+            run_id: number;
         };
         /** GeneralSettings */
         GeneralSettings: {
@@ -3120,9 +3117,10 @@ export interface components {
              * Context Size
              * @description The model's context window in tokens, as configured on the server (Ollama:
              *     OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). Required for the main model
-             *     and for a worker model that has a model of its own (without one the worker uses the main
-             *     model's); the decision model needs none. The app never reads it from the server: it sizes
-             *     compaction, tool results and Explain with it. A model without it counts as not configured.
+             *     and for a worker model that is on with a model of its own (off or without one, the worker
+             *     uses the main model's); the decision model needs none. The app never reads it from the
+             *     server: it sizes compaction, tool results and Explain with it. A model without it counts as
+             *     not configured.
              */
             context_size?: number | null;
             /**
@@ -4151,6 +4149,7 @@ export interface components {
              * @default {
              *       "api_key": "",
              *       "base_url": "",
+             *       "enabled": false,
              *       "extra_body": {},
              *       "max_output_tokens": 16384,
              *       "max_retries": 2,
@@ -4250,6 +4249,7 @@ export interface components {
              * @default {
              *       "api_key": "",
              *       "base_url": "",
+             *       "enabled": false,
              *       "extra_body": {},
              *       "max_output_tokens": 16384,
              *       "max_retries": 2,
@@ -4697,8 +4697,9 @@ export interface components {
         /**
          * WorkerLLMSettings
          * @description A smaller, faster model for sub-tasks the main model hands off (looking through the
-         *     host with the shell). Empty model = the main model does them too. Empty base URL = the
-         *     main model's endpoint and API key with this model name (e.g. a second Ollama model).
+         *     host with the shell). Off (the default), or no model = the main model does them too.
+         *     Empty base URL = the main model's endpoint and API key with this model name (e.g. a second
+         *     Ollama model).
          */
         WorkerLLMSettings: {
             /**
@@ -4719,11 +4720,19 @@ export interface components {
              * Context Size
              * @description The model's context window in tokens, as configured on the server (Ollama:
              *     OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). Required for the main model
-             *     and for a worker model that has a model of its own (without one the worker uses the main
-             *     model's); the decision model needs none. The app never reads it from the server: it sizes
-             *     compaction, tool results and Explain with it. A model without it counts as not configured.
+             *     and for a worker model that is on with a model of its own (off or without one, the worker
+             *     uses the main model's); the decision model needs none. The app never reads it from the
+             *     server: it sizes compaction, tool results and Explain with it. A model without it counts as
+             *     not configured.
              */
             context_size?: number | null;
+            /**
+             * Enabled
+             * @description Use the worker model. Off = the main model does the sub-tasks; the other fields here are
+             *     kept and used once you switch it on.
+             * @default false
+             */
+            enabled: boolean;
             /**
              * Extra Body
              * @description Extra provider-specific request fields (JSON), passed through verbatim.
@@ -4819,6 +4828,17 @@ export interface components {
              * @default auto
              */
             top_p: number | "auto";
+        };
+        /** WriteCheckRequest */
+        WriteCheckRequest: {
+            /** Name */
+            name?: string | null;
+            /** Request */
+            request: string;
+            /** Script */
+            script?: string | null;
+            /** Slug */
+            slug?: string | null;
         };
     };
     responses: never;
@@ -5653,6 +5673,53 @@ export interface operations {
             };
         };
     };
+    fix_run_api_chat_fix_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FixRunRequest"];
+            };
+        };
+        responses: {
+            /** @description SSE stream */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
+                };
+            };
+            /** @description No such check, or no such run (old runs are pruned) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The main model is not configured, the run is still running, or the job is a summary */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_sessions_api_chat_sessions_get: {
         parameters: {
             query?: {
@@ -5870,7 +5937,7 @@ export interface operations {
             };
         };
     };
-    draft_check_api_checks_draft_post: {
+    write_check_api_chat_write_check_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -5879,18 +5946,32 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CheckDraftRequest"];
+                "application/json": components["schemas"]["WriteCheckRequest"];
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description SSE stream */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CheckDraft"];
+                    "text/event-stream": unknown;
                 };
+            };
+            /** @description No such check, or no such run (old runs are pruned) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The main model is not configured, the run is still running, or the job is a summary */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -6351,38 +6432,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobRunList"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    fix_check_api_jobs__slug__runs__run_id__fix_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                slug: string;
-                run_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CheckDraft"];
                 };
             };
             /** @description Validation Error */

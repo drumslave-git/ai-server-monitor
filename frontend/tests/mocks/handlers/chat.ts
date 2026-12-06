@@ -1,5 +1,5 @@
 import { http, HttpResponse, type RequestHandler } from "msw";
-import { answerEvents, capabilitiesYes, explainEvents, pictureSvg, runEvents, sessionDocs, sessionList, sseResponse } from "../fixtures/chat";
+import { answerEvents, authorEvents, capabilitiesYes, explainEvents, pictureSvg, runEvents, sessionDocs, sessionList, sseResponse } from "../fixtures/chat";
 
 export const chatHandlers: RequestHandler[] = [
   // `channel` filters the list on the server (web or telegram), as the backend does
@@ -25,6 +25,17 @@ export const chatHandlers: RequestHandler[] = [
     const body = (await request.json()) as { run_id: number; finding: number | null };
     const label = body.finding === null ? "Explain this run" : "Explain this finding";
     return sseResponse(explainEvents(label, `Run ${body.run_id} of Example job: one finding.`));
+  }),
+  // Write with AI and Fix with AI: the server composes the first message from the request, the check and the run
+  http.post("/api/chat/write-check", async ({ request }) => {
+    const body = (await request.json()) as { request: string; slug?: string; name?: string };
+    const author = { label: `Write with AI: ${body.request}`, source: `What the owner wants:\n${body.request}`, check: body.slug ?? null, name: body.name ?? null };
+    return sseResponse(authorEvents(author));
+  }),
+  http.post("/api/chat/fix-run", async ({ request }) => {
+    const body = (await request.json()) as { run_id: number };
+    const author = { label: "Fix with AI: Disk of the root volume, run from 2026-12-06 10:00", source: `Run ${body.run_id}: status error`, check: "script:disk", name: "Disk of the root volume" };
+    return sseResponse(authorEvents(author));
   }),
   http.post("/api/chat/sessions/:id/run", async ({ request }) => {
     const body = (await request.json()) as { command: string };

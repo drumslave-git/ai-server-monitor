@@ -53,7 +53,7 @@ from pydantic_ai.profiles.zai import _glm_5_3_schema_profile  # pyright: ignore[
 from pydantic_ai.providers.openai_compatible import OpenAICompatibleProvider
 from pydantic_ai.settings import ModelSettings
 
-from ..config import LLMSettings, Settings
+from ..config import DecisionLLMSettings, LLMSettings, Settings, WorkerLLMSettings
 from ..tracing.scope import CallGroup, trace_call
 
 log = logging.getLogger(__name__)
@@ -64,12 +64,17 @@ NO_KEY = "not-needed"
 """The OpenAI SDK insists on a key; local servers ignore it."""
 
 
-def _effective(own: LLMSettings, fallback: LLMSettings) -> LLMSettings:
-    """`own` when a model is set (endpoint and key taken from `fallback` when its base URL is
-    empty), else `fallback`."""
-    if not own.model.strip():
+def _in_use(own: WorkerLLMSettings | DecisionLLMSettings) -> bool:
+    """The profile's switch is on and it has a model; else the fallback does its work."""
+    return own.enabled and bool(own.model.strip())
+
+
+def _effective(own: WorkerLLMSettings | DecisionLLMSettings, fallback: LLMSettings) -> LLMSettings:
+    """`own` when its switch is on and a model is set (endpoint and key taken from `fallback`
+    when its base URL is empty), else `fallback`."""
+    if not _in_use(own):
         return fallback
-    data = own.model_dump()
+    data = own.model_dump(exclude={"enabled"})
     if not own.base_url.strip():
         data["base_url"] = fallback.base_url
         data["api_key"] = fallback.api_key
@@ -77,15 +82,16 @@ def _effective(own: LLMSettings, fallback: LLMSettings) -> LLMSettings:
 
 
 def worker_config(settings: Settings) -> LLMSettings:
-    """The worker model's effective settings: its own when a model is set (endpoint and key
-    taken from the main model when its base URL is empty), else the main model's."""
+    """The worker model's effective settings: its own when its switch is on and a model is set
+    (endpoint and key taken from the main model when its base URL is empty), else the main
+    model's."""
     return _effective(settings.worker, settings.llm)
 
 
 def decision_config(settings: Settings) -> LLMSettings:
-    """The decision model's effective settings: its own when a model is set (endpoint and key
-    taken from the worker model's effective settings when its base URL is empty), else the
-    worker model's."""
+    """The decision model's effective settings: its own when its switch is on and a model is set
+    (endpoint and key taken from the worker model's effective settings when its base URL is
+    empty), else the worker model's."""
     return _effective(settings.decision, worker_config(settings))
 
 
@@ -460,8 +466,9 @@ class ModelHub:
             "worker": worker_config(settings),
             "decision": decision_config(settings),
         }
-        # No decision model of its own: the profile is the worker's (same config, same model)
-        self._decision_is_worker = not settings.decision.model.strip()
+        # No decision model in use (switch off or no model): the profile is the worker's (same
+        # config, same model)
+        self._decision_is_worker = not _in_use(settings.decision)
         self._tracing = tracing
         self._transport = transport
         self._models: dict[Profile, OpenAIChatModel] = {}

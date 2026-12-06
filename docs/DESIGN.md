@@ -14,7 +14,7 @@ code.
 | Part | Code | Library |
 |---|---|---|
 | Agent loop: tools, no-progress watchdog, approvals, tracing hooks | `agent/runtime.py` | Pydantic AI |
-| Models: main and worker on any OpenAI-compatible endpoint | `agent/models.py` (`ModelHub`) | Pydantic AI `OpenAIChatModel`, `openai`, `httpx` |
+| Models: main, worker and decision on any OpenAI-compatible endpoint (worker and decision each with an on/off switch, off by default) | `agent/models.py` (`ModelHub`) | Pydantic AI `OpenAIChatModel`, `openai`, `httpx` |
 | Read-only shell sandbox | `agent/shell.py` | the host's util-linux (`setpriv`, `prlimit`), `chroot` |
 | Root shell for approved changes | `agent/change_shell.py` | util-linux `nsenter` |
 | Tools: `bash`, `delegate`, `bash_write` | `agent/tools.py` | Pydantic AI |
@@ -91,6 +91,20 @@ title and what the UI shows (the source folded under it). The turn must look bef
 once; a forced `tool_choice` is not used because some servers ignore it and some endpoints reject
 `required`. Run times in the data are in the host's time zone. Telegram's result messages (of a
 summary or of a check) have an Explain button (signed callback `x:<run>:<sig>`) that runs the same turn in that chat.
+
+**Write with AI and Fix with AI** (`jobs/authoring.py`) are chats too: `POST /api/chat/write-check` (the owner's
+request, the check's slug or none for a new check, its name, the script in the editor) and `POST /api/chat/fix-run`
+(a run id) compose the first message (the check, its script, note and parameters, a failed run's output, the script
+format and how to work) and run it as a turn of the main model, which tests its scripts with `check_test` in the
+sandbox. Nothing is saved: the stored question carries `meta.author` (`label`, `kind`, `check`, `name`), and the
+chat page puts an *open in the editor* button under each passing `check_test` (once no turn is running); it opens
+that script in the check's editor (a new check's when `check` is none), where the owner saves it or not.
+
+**Names of chats** (`chat/composed.py`): every chat the app starts (Explain, Write with AI, Fix with AI) is named
+when it is created, without the model: `<subject> Explanation|Script|Fix <YYYY-MM-DD HH:MM>` in the host's time
+zone (the subject is the job and the finding, the check or `New check`); a chat the owner starts is named by its
+first message. The `session` event goes out before the model answers and the page lists the chat at once; after
+the first answer the main model names it from the label and the answer (`title` event).
 
 ## Checks, summaries and scheduling
 
@@ -295,7 +309,7 @@ sorting. A server removed in Settings loses its rows; a server renamed is a new 
 tools are sorted afresh and the owner's placements of the old name are gone. `GET
 /api/mcp/tools` says `sorting: true` while a sort runs.
 
-**Chat turns**: the worker model picks the request's domains (one structured call, Logs purpose
+**Chat turns**: the decision model picks the request's domains (one structured call, Logs purpose
 `mcp_classify`, with the domain descriptions, their tool names and the date line). Each domain is
 one Pydantic AI `Toolset` capability: the picked ones and the ones loaded earlier in the session
 (read from the stored answers' `meta.mcp_domains.loaded`) are given directly, every other domain
@@ -309,7 +323,7 @@ run resumed after an approval gets the same domains it had (`Suspended.domains`)
 (`agent/runtime.py`): a Pydantic AI upgrade can move it; `tests/test_mcp_turns.py` fails then.
 
 **Summaries**: a summary has a domain list (`job_domains`; with a *Classify* button that
-asks the worker model). A run gets exactly the enabled tools of those domains, all given
+asks the decision model). A run gets exactly the enabled tools of those domains, all given
 directly, nothing classified or loadable; the seeded summaries start with none.
 
 **Check scripts** reach the MCP tools through the `mcp` command (see Security boundaries). If the tools are not

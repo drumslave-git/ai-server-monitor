@@ -1120,7 +1120,7 @@ class TelegramBot:
         )
         await self._converse(
             chat_id,
-            self.app.chat.explain(prepared, channel="telegram", source=f"telegram:{chat_id}"),
+            self.app.chat.start(prepared, channel="telegram", source=f"telegram:{chat_id}"),
         )
 
     # ------------------------------------------------------------------ approvals

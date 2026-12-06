@@ -25,29 +25,38 @@ const SECTION_ICONS: Record<string, IconName> = {
     Test connection runs (the decision model makes no tool calls, so its test is one structured answer). */
 type ModelProfile = "main" | "worker" | "decision";
 const MODEL_SECTION: Record<ModelProfile, string> = { main: "llm", worker: "worker", decision: "decision" };
-const INHERITS: Record<ModelProfile, string[]> = {
-  main: [],
-  worker: ["Empty base URL and API key = the main model's. Empty model = the main model does the sub-tasks too."],
-  decision: [],
+/** What the Connection note says about the empty fields, and what does the work while the switch is off (the worker and
+    the decision model are off by default; their other fields stay editable, and are used once the switch is on). */
+const inheritsNote = (profile: ModelProfile, enabled: boolean, model: string): string[] => {
+  if (profile === "main") return [];
+  if (profile === "worker") {
+    return [
+      enabled
+        ? "Empty base URL and API key = the main model's. Empty model = the main model does the sub-tasks too."
+        : "Off: the main model does the sub-tasks.",
+    ];
+  }
+  // the decision model's note says only what applies: with no model the worker makes the calls (its endpoint and key are
+  // not used); with one, an empty base URL and API key are the worker's
+  if (!enabled) return ["Off: the worker model makes these calls, the main model when the worker is off."];
+  return [
+    model.trim()
+      ? "Empty base URL and API key = the worker model's."
+      : "Empty model = the worker model makes these calls (domain selection, read/write marks, classification).",
+  ];
 };
-/** The decision model's note says only what applies: with no model the worker makes the calls (its endpoint and key are
-    not used); with one, an empty base URL and API key are the worker's. */
-const decisionNote = (model: string) =>
-  model.trim()
-    ? "Empty base URL and API key = the worker model's."
-    : "Empty model = the worker model makes these calls (domain selection, read/write marks, classification).";
 const BASE_URL_PLACEHOLDER: Partial<Record<ModelProfile, string>> = { worker: "main model's endpoint", decision: "worker model's endpoint" };
 const MODEL_PLACEHOLDER: Partial<Record<ModelProfile, string>> = { decision: "worker model" };
 /** Said under Context size while the model needs it and the field is empty: the same words as the server's refusal. */
 const CONTEXT_REQUIRED = "Required: the context size configured on your server.";
 
 /** The groups of a model's fields, the same for the main, the worker and the decision model. */
-function modelGroups(profile: ModelProfile, modelName: string): FieldGroup[] {
-  const inherits = profile === "decision" ? [decisionNote(modelName)] : INHERITS[profile];
+function modelGroups(profile: ModelProfile, modelName: string, enabled: boolean): FieldGroup[] {
+  const inherits = inheritsNote(profile, enabled, modelName);
   return [
     {
       title: "Connection",
-      fields: ["base_url", "api_key", "model", ...(profile === "main" ? ["reads_images"] : [])],
+      fields: [...(profile === "main" ? [] : ["enabled"]), "base_url", "api_key", "model", ...(profile === "main" ? ["reads_images"] : [])],
       test: true,
       notes: [
         ...inherits,
@@ -114,11 +123,11 @@ function ModelForm({ profile, schema, value, onChange, ctx, onModels }: {
   onModels: (m: string[]) => void;
 }) {
   const section = MODEL_SECTION[profile];
-  const contextMissing = profile !== "decision" && String(value.model ?? "").trim() !== "" && (value.context_size ?? "") === "";
+  const contextMissing = profile !== "decision" && (profile === "main" || value.enabled === true) && String(value.model ?? "").trim() !== "" && (value.context_size ?? "") === "";
   const test = useLlmTest(profile, value, onModels);
   const form: FormContext = {
     ...ctx,
-    groups: { ...ctx.groups, [section]: modelGroups(profile, String(value.model ?? "")) },
+    groups: { ...ctx.groups, [section]: modelGroups(profile, String(value.model ?? ""), value.enabled === true) },
     placeholders: {
       ...(BASE_URL_PLACEHOLDER[profile] && { [`${section}.base_url`]: BASE_URL_PLACEHOLDER[profile]! }),
       ...(MODEL_PLACEHOLDER[profile] && { [`${section}.model`]: MODEL_PLACEHOLDER[profile]! }),

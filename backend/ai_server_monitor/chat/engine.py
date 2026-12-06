@@ -59,7 +59,8 @@ from ..tracing.parse import empty_answer_message
 from . import attachments
 from .audit import record_call
 from .cards import Answer, Cards, Question, ask_tool, check_answers, format_answers, questions_of
-from .explain import Explain, host_zone
+from .composed import Composed
+from .explain import host_zone
 from .marks import (
     RUN_MARK,  # noqa: F401  (re-exported: the mark the Run endpoint reads)
     add_marks,
@@ -113,6 +114,7 @@ class ChatEngine:
         channel: str = "web",
         source: str | None = None,
         title: str | None = None,
+        shown: str | None = None,
         user_meta: dict[str, Any] | None = None,
         limit: int | None = MAX_MESSAGE,
         require_look: bool = False,
@@ -121,8 +123,10 @@ class ChatEngine:
         """Answer `message` in a new or existing session. Yields events until `done`/`error`.
 
         `source` names who asks in the audit log of write actions (default `chat:<session>`);
-        `channel` is stored with a new session (web | telegram). A new session given a `title`
-        keeps it (no LLM title). `user_meta` is stored with the question; `limit` cuts it
+        `channel` is stored with a new session (web | telegram). A new session is named at once
+        (`title`, else its first message) and by the main model after its first answer.
+        `shown`: what the owner sees of a message the app composed (its label), which the LLM
+        title is made from. `user_meta` is stored with the question; `limit` cuts it
         (None: a message the app composed, e.g. an explain request, is kept whole).
         `require_look`: the answer must follow a look at the host (see `LookFirst`).
         `uploads`: the files attached to the message, already checked (`attachments.check`); they
@@ -143,6 +147,7 @@ class ChatEngine:
                     channel,
                     source,
                     title,
+                    shown,
                     user_meta,
                     limit,
                     require_look,
@@ -171,6 +176,7 @@ class ChatEngine:
         channel: str,
         source: str | None,
         title: str | None,
+        shown: str | None,
         user_meta: dict[str, Any] | None,
         limit: int | None,
         require_look: bool,
@@ -178,7 +184,7 @@ class ChatEngine:
     ) -> None:
         message = message.strip()[:limit] if limit else message.strip()
         names = ", ".join(u.name for u in uploads.files) if uploads else ""
-        is_new = session_id is None and title is None
+        is_new = session_id is None
         if session_id is None:
             session_id = await self.store.create_session(title or message or names, channel)
         elif not await self.store.session_exists(session_id):
@@ -196,7 +202,10 @@ class ChatEngine:
                         # Started before `done` goes out, so the model works while the client
                         # reads the answer; nothing below waits for it.
                         title_task = self._start_title(
-                            session_id, message or names, event["text"], event.get("trace_turn")
+                            session_id,
+                            shown or message or names,
+                            event["text"],
+                            event.get("trace_turn"),
                         )
                     await put(event)
             except _MODEL_ERRORS as exc:
@@ -219,20 +228,22 @@ class ChatEngine:
             if title:
                 await put({"type": "title", "session_id": session_id, "title": title})
 
-    async def explain(
-        self, request: Explain, *, channel: str = "web", source: str | None = None
+    async def start(
+        self, first: Composed, *, channel: str = "web", source: str | None = None
     ) -> AsyncIterator[Event]:
-        """A new conversation that starts with the explain message of a run or finding: shown
-        as its short label (`meta.explain`), titled with it, answered like any question."""
+        """A new conversation that starts with a message the app composed (Explain, Write with
+        AI, Fix with AI): shown as its short label (`meta.<key>`), named at once with its
+        opening title, answered like any question and then named by the model."""
         async for event in self.run(
-            request.prompt,
+            first.prompt,
             None,
             channel=channel,
             source=source,
-            title=request.label,
-            user_meta={"explain": request.meta},
+            title=first.title,
+            shown=first.label,
+            user_meta={first.key: first.meta},
             limit=None,
-            require_look=True,
+            require_look=first.require_look,
         ):
             yield event
 

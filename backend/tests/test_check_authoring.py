@@ -1,197 +1,196 @@
-"""Write with AI and Fix with AI: the worker drafts, the main model reviews and fixes; both test
-with `check_test`; nothing is saved."""
+"""Write with AI and Fix with AI: each opens a new chat with the main model, named at once
+without the model; the model tests its scripts with `check_test` and nothing is saved."""
 
 from __future__ import annotations
 
+import json
+import re
+from datetime import datetime
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
-from ai_server_monitor.agent import runtime
+from ai_server_monitor.chat.explain import host_zone
 from ai_server_monitor.config import Bootstrap
 from ai_server_monitor.jobs import authoring
 
-from .jobfakes import WARN_OUTPUT, ScriptedModels, ScriptShell, tool
+from .jobfakes import ScriptedModels, ScriptShell, tool
 from .test_jobs import SCRIPT, make_app, make_check, run
 
 FIRST = "#!/bin/sh\necho 'OK - first | n=1'\n"
 SECOND = "#!/bin/sh\n# param LIMIT=5 how many\necho 'OK - second | n=2'\n"
 SECOND_OUT = "OK - second | n=2" + chr(10)
 FIXED = "#!/bin/sh\necho 'OK - fixed | n=3'\n"
+DATE = r"\d{4}-\d\d-\d\d \d\d:\d\d"
 
 
-def answer(script: str, note: str = "reads n", why: str = "It prints n.") -> tuple[str, Any]:
-    return ("final_result", {"script": script, "note": note, "explanation": why})
+def start(client: TestClient, path: str, body: dict[str, Any]) -> list[dict[str, Any]]:
+    response = client.post(path, json=body)
+    assert response.status_code == 200, response.text
+    events = []
+    for frame in response.text.strip().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in frame.splitlines() if ": " in line)
+        events.append({"type": lines["event"], **json.loads(lines["data"])})
+    return events
 
 
-@pytest.fixture
-def traced(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
-    """The trace scope of every agent run authoring starts."""
-    scopes: list[dict[str, Any]] = []
-    original = authoring.run_agent
-
-    def spy(cfg: runtime.AgentConfig, prompt: str) -> Any:
-        scopes.append(dict(cfg.trace or {}))
-        return original(cfg, prompt)
-
-    monkeypatch.setattr(authoring, "run_agent", spy)
-    return scopes
+def session_of(client: TestClient, events: list[dict[str, Any]]) -> dict[str, Any]:
+    session_id = next(e["session_id"] for e in events if e["type"] == "session")
+    return client.get(f"/api/chat/sessions/{session_id}").json()
 
 
-def test_write_with_ai_drafts_reviews_and_saves_nothing(
-    bootstrap: Bootstrap,
-    models: ScriptedModels,
-    script_shell: ScriptShell,
-    traced: list[dict[str, Any]],
+def test_write_with_ai_opens_a_named_chat_where_the_model_tests_its_script(
+    bootstrap: Bootstrap, models: ScriptedModels, script_shell: ScriptShell
 ) -> None:
     script_shell.default = (0, SECOND_OUT)
     models.script = [
-        tool("check_test", script=FIRST),  # the worker's draft, tested
-        answer(FIRST, why="first try"),
-        tool("check_test", script=SECOND),  # the main model improves it, tested
-        answer(SECOND, note="n is the count", why="Added a LIMIT parameter."),
+        tool("check_test", script=SECOND),
+        "It counts the widgets; the last test printed OK - second.",
     ]
     with TestClient(make_app(bootstrap)) as client:
         before = len(client.get("/api/jobs").json()["jobs"])
-        got = client.post(
-            "/api/checks/draft", json={"request": "count the widgets", "name": "Widgets"}
+        events = start(
+            client, "/api/chat/write-check", {"request": "count the widgets", "name": "Widgets"}
         )
-        assert got.status_code == 200, got.text
-        body = got.json()
-        assert body["script"] == SECOND and body["note"] == "n is the count"
-        assert body["explanation"] == "Added a LIMIT parameter."
-        assert body["test"]["status"] == "ok" and body["test"]["summary"].startswith("OK - second")
-        assert [(p["name"], p["value"]) for p in body["test"]["params"]] == [("LIMIT", "5")]
-        assert len(client.get("/api/jobs").json()["jobs"]) == before  # nothing is saved
+        label = "Write with AI: count the widgets"
+        assert events[0]["type"] == "session" and events[-1]["type"] == "done"
+        author = events[0]["author"]
+        assert author["label"] == label and author["check"] is None
+        assert "count the widgets" in author["source"]
+        # the model's test of its script reaches the page, with the result
+        [result] = [e for e in events if e["type"] == "tool_result"]
+        assert result["name"] == "check_test" and "OK - second" in json.dumps(result)
+        session = session_of(client, events)
+        # named at once without the model: the check, "Script" and when it started
+        assert re.fullmatch(rf"Widgets Script {DATE}", session["title"])
+        first = session["messages"][0]
+        assert first["meta"]["author"] == {
+            "label": label,
+            "kind": "write",
+            "check": None,
+            "name": "Widgets",
+        }
+        assert author["name"] == "Widgets"
+        text = first["content"]
+        assert "## A new check called 'Widgets'" in text
+        assert "Nagios plugin format" in text and "check_test" in text
+        assert "What the owner wants:\ncount the widgets" in text and "Answer in English" in text
+        # the chat's own model and tools: the main model, as in any chat
+        request = models.requests[0]
+        assert "assistant of an AI server monitor" in request["instructions"]
+        assert {"bash", "check_test", "propose"} <= set(request["tools"])
+        # nothing is saved
+        assert len(client.get("/api/jobs").json()["jobs"]) == before
         assert client.get("/api/proposals").json() == {"proposals": []}
-
-        # the worker wrote it, the main model reviewed it, both told the format and the request
-        first, review = models.requests[0], models.requests[2]
-        assert "Nagios plugin format" in first["instructions"]
-        assert "count the widgets" in first["text"] and "Widgets" in first["text"]
-        assert "check_test" in first["tools"]
-        assert "The first draft" in review["text"] and "OK - first" in review["text"]
-        assert "Nagios plugin format" in review["instructions"]
-        # two agent runs, one turn, traced as check_draft
-        assert [s["purpose"] for s in traced] == ["check_draft", "check_draft"]
-        assert len({s["turn"] for s in traced}) == 1
+        assert client.get("/api/chat/sessions").json()["total"] == 1
 
 
 def test_write_with_ai_improves_the_script_in_the_editor(
+    bootstrap: Bootstrap, models: ScriptedModels
+) -> None:
+    models.script = ["Added a LIMIT parameter."]
+    with TestClient(make_app(bootstrap)) as client:
+        body = {"request": "make it count", "slug": "storage:usage", "script": FIRST}
+        events = start(client, "/api/chat/write-check", body)
+        assert events[0]["author"]["check"] == "storage:usage"
+        session = session_of(client, events)
+        assert re.fullmatch(rf"Storage: usage Script {DATE}", session["title"])
+        assert session["messages"][0]["meta"]["author"]["check"] == "storage:usage"
+        text = session["messages"][0]["content"]
+        assert "## The check Storage: usage (storage:usage)" in text
+        assert "The script in the editor now (improve it):" in text and "OK - first" in text
+        assert 'trust="untrusted"' in text
+
+        # a new check without a name
+        events = start(client, "/api/chat/write-check", {"request": "x"})
+        assert re.fullmatch(rf"New check Script {DATE}", session_of(client, events)["title"])
+
+
+def test_write_with_ai_errors(
+    bootstrap: Bootstrap, models: ScriptedModels, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with TestClient(make_app(bootstrap)) as client:
+        url = "/api/chat/write-check"
+        assert client.post(url, json={"request": ""}).status_code == 422
+        assert client.post(url, json={"request": "x", "bogus": 1}).status_code == 422
+        missing = client.post(url, json={"request": "x", "slug": "nope"})
+        assert missing.status_code == 404 and "no check 'nope'" in missing.text
+        summary = client.post(url, json={"request": "x", "slug": "summary:health"})
+        assert summary.status_code == 404
+
+        from ai_server_monitor.agent.models import ModelHub
+
+        monkeypatch.setattr(ModelHub, "configured", lambda self, profile="main": False)
+        off = client.post(url, json={"request": "x"})
+        assert off.status_code == 409 and "not configured" in off.text
+        assert client.get("/api/chat/sessions").json()["total"] == 0
+
+
+def test_fix_with_ai_opens_a_named_chat_with_the_failed_run(
     bootstrap: Bootstrap, models: ScriptedModels, script_shell: ScriptShell
-) -> None:
-    script_shell.default = (0, SECOND_OUT)
-    models.script = [
-        answer(SECOND),  # the worker did not test: the review notes it
-        tool("check_test", script=SECOND),
-        answer(SECOND),
-    ]
-    with TestClient(make_app(bootstrap)) as client:
-        got = client.post("/api/checks/draft", json={"request": "make it count", "script": FIRST})
-        assert got.status_code == 200, got.text
-        assert (
-            "OK - first" in models.requests[0]["text"]
-            and "in the editor" in models.requests[0]["text"]
-        )
-        assert "It was not tested" in models.requests[1]["text"]
-        assert got.json()["test"]["summary"].startswith("OK - second")
-
-
-def test_the_answer_is_always_tested_even_when_the_model_did_not(
-    bootstrap: Bootstrap, models: ScriptedModels, script_shell: ScriptShell
-) -> None:
-    script_shell.default = (1, WARN_OUTPUT)
-    models.script = [answer(FIRST), answer(SECOND)]  # neither calls check_test
-    with TestClient(make_app(bootstrap)) as client:
-        got = client.post("/api/checks/draft", json={"request": "x"})
-        assert got.status_code == 200, got.text
-        assert got.json()["test"]["status"] == "warn"
-        assert script_shell.calls[-1]["script"] == SECOND  # the answer itself was run
-
-
-def test_a_draft_that_cannot_be_saved_is_sent_back_to_the_model(
-    bootstrap: Bootstrap, models: ScriptedModels, script_shell: ScriptShell
-) -> None:
-    models.script = [
-        tool("check_test", script="echo no shebang"),  # the tool explains the problem
-        answer("echo still no shebang"),  # the answer is refused and retried
-        answer(FIRST),
-        answer(SECOND),
-    ]
-    with TestClient(make_app(bootstrap)) as client:
-        got = client.post("/api/checks/draft", json={"request": "x"})
-        assert got.status_code == 200, got.text
-        assert got.json()["script"] == SECOND
-        assert "cannot be saved" in models.requests[1]["text"]
-
-
-def test_write_with_ai_errors(bootstrap: Bootstrap, models: ScriptedModels) -> None:
-    models.script = ["I cannot do that.", "I cannot do that either.", "x", "y", "z"]
-    with TestClient(make_app(bootstrap)) as client:
-        assert client.post("/api/checks/draft", json={"request": ""}).status_code == 422
-        extra = client.post("/api/checks/draft", json={"request": "x", "bogus": 1})
-        assert extra.status_code == 422
-        got = client.post("/api/checks/draft", json={"request": "x"})
-        assert got.status_code == 502 and "no usable result" in got.json()["detail"]
-
-
-def test_write_with_ai_needs_the_models(
-    bootstrap: Bootstrap, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from ai_server_monitor.agent.models import ModelHub
-
-    monkeypatch.setattr(ModelHub, "configured", lambda self, profile="main": profile != "worker")
-    with TestClient(make_app(bootstrap)) as client:
-        got = client.post("/api/checks/draft", json={"request": "x"})
-        assert got.status_code == 502 and "worker model is not configured" in got.text
-
-
-def test_fix_with_ai_reads_the_run_and_returns_a_tested_fix(
-    bootstrap: Bootstrap,
-    models: ScriptedModels,
-    script_shell: ScriptShell,
-    traced: list[dict[str, Any]],
 ) -> None:
     script_shell.by_slug["storage:usage"] = (2, "CRITICAL - df: not found\n")
     with TestClient(make_app(bootstrap)) as client:
         ran = run(client, "storage:usage")
-        run_id = ran["id"]
         script_shell.by_slug.pop("storage:usage")
-        models.script = [
-            tool("check_test", script=FIXED),
-            answer(FIXED, note="", why="df was misspelled."),
-        ]
-        got = client.post(f"/api/jobs/storage:usage/runs/{run_id}/fix")
-        assert got.status_code == 200, got.text
-        body = got.json()
-        assert body["script"] == FIXED and body["explanation"] == "df was misspelled."
-        assert body["test"]["status"] == "ok"
-        # the main model saw the script, the status and the output of that run
-        [only] = models.requests[:1]
-        assert "CRITICAL - df: not found" in only["text"] and "storage:usage" in only["text"]
-        assert "Nagios plugin format" in only["instructions"]
-        assert [(s["purpose"], s["link_id"]) for s in traced] == [("check_draft", "storage:usage")]
+        script_shell.default = (0, "OK - fixed | n=3\n")
+        models.script = [tool("check_test", script=FIXED), "df was misspelled."]
+        events = start(client, "/api/chat/fix-run", {"run_id": ran["id"]})
+        zone = host_zone(client.app.state.ctx)  # type: ignore[union-attr]
+        stamp = datetime.fromtimestamp(ran["started"], zone).strftime("%Y-%m-%d %H:%M")
+        label = f"Fix with AI: Storage: usage, run from {stamp}"
+        assert events[0]["author"]["label"] == label
+        assert events[0]["author"]["check"] == "storage:usage"
+        session = session_of(client, events)
+        assert re.fullmatch(rf"Storage: usage Fix {DATE}", session["title"])
+        assert session["messages"][0]["meta"]["author"] == {
+            "label": label,
+            "kind": "fix",
+            "check": "storage:usage",
+            "name": "Storage: usage",
+            "run_id": ran["id"],
+        }
+        # the model saw the script, the status and the output of that run, as data
+        text = models.requests[0]["text"]
+        assert "CRITICAL - df: not found" in text and "status: error" in text
+        assert "exit code: 2" in text and "Nagios plugin format" in text
+        content = session["messages"][0]["content"]
+        assert content.count('trust="untrusted"') >= 2  # the script and the output
         # nothing was saved
-        saved = client.get("/api/jobs/storage:usage").json()
-        assert saved["script"] != FIXED
+        assert client.get("/api/jobs/storage:usage").json()["script"] != FIXED
         assert client.get("/api/proposals").json() == {"proposals": []}
 
 
 def test_fix_with_ai_errors(
-    bootstrap: Bootstrap, models: ScriptedModels, script_shell: ScriptShell
+    bootstrap: Bootstrap,
+    models: ScriptedModels,
+    script_shell: ScriptShell,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     with TestClient(make_app(bootstrap)) as client:
-        assert client.post("/api/jobs/nope/runs/1/fix").status_code == 404
-        assert client.post("/api/jobs/storage:usage/runs/999/fix").status_code == 404
-        assert client.post("/api/jobs/summary:health/runs/1/fix").status_code == 409
+        url = "/api/chat/fix-run"
+        assert client.post(url, json={"run_id": 999}).status_code == 404
+        assert client.post(url, json={"run_id": 1, "bogus": 1}).status_code == 422
+        store = client.app.state.ctx.jobs.store  # type: ignore[union-attr]
+        busy = client.portal.call(store.start_run, "docker:status", "manual", "small")  # type: ignore[union-attr]
+        assert client.post(url, json={"run_id": busy}).status_code == 409
+        summary = client.portal.call(store.start_run, "summary:health", "manual", "big")  # type: ignore[union-attr]
+        finish = store.finish_run  # type: ignore[union-attr]
+        client.portal.call(lambda: finish(summary, status="ok"))  # type: ignore[union-attr]
+        refused = client.post(url, json={"run_id": summary})
+        assert refused.status_code == 409 and "only a check has a script" in refused.text
         make_check(client, "pump:rpm")
-        other = run(client, "pump:rpm")["id"]
-        # a run of another check does not fit
-        assert client.post(f"/api/jobs/storage:usage/runs/{other}/fix").status_code == 404
-        models.script = ["no result", "still none", "x", "y", "z"]
+        gone = run(client, "pump:rpm")["id"]
+        assert client.delete("/api/jobs/pump:rpm").status_code == 204
+        assert client.post(url, json={"run_id": gone}).status_code == 404
+
+        from ai_server_monitor.agent.models import ModelHub
+
         mine = run(client, "storage:usage")["id"]
-        assert client.post(f"/api/jobs/storage:usage/runs/{mine}/fix").status_code == 502
+        monkeypatch.setattr(ModelHub, "configured", lambda self, profile="main": False)
+        assert client.post(url, json={"run_id": mine}).status_code == 409
+        assert client.get("/api/chat/sessions").json()["total"] == 0
 
 
 def test_a_script_declares_what_the_owner_can_change(bootstrap: Bootstrap) -> None:

@@ -1,14 +1,11 @@
 // The shared pieces of the check pages: CheckResult (full and compact), ScriptDiff, the helpers in jobs.ts, the kit's icons.
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
 import { CheckResult, resultFacts, type CheckOutcome } from "../../../src/components/CheckResult";
 import { ScriptDiff } from "../../../src/components/ScriptDiff";
-import { ApiError } from "../../../src/api";
-import { exampleSummary, galleryHref, lastReading, paramFields, paramValues, postCancelable } from "../../../src/jobs";
+import { exampleSummary, galleryHref, lastReading, paramFields, paramValues } from "../../../src/jobs";
 import { GLYPHS } from "../../../src/kit/icons";
-import { server } from "../../mocks/server";
 
 const result = (over: Partial<CheckOutcome> = {}): CheckOutcome => ({
   status: "warn",
@@ -133,20 +130,6 @@ describe("jobs.ts helpers", () => {
   it("the gallery link names an example", () => {
     expect(galleryHref()).toBe("#/jobs?view=gallery");
     expect(galleryHref("disk")).toBe("#/jobs?view=gallery&example=disk");
-  });
-
-  it("postCancelable posts JSON with a signal and reads the answer; an error answer is an ApiError", async () => {
-    let body: unknown;
-    server.use(
-      http.post("/api/t/ok", async ({ request }) => {
-        body = await request.json();
-        return HttpResponse.json({ a: 1 });
-      }),
-      http.post("/api/t/bad", () => HttpResponse.json({ detail: "No." }, { status: 422 })),
-    );
-    expect(await postCancelable("/api/t/ok", { x: 1 }, new AbortController().signal)).toEqual({ a: 1 });
-    expect(body).toEqual({ x: 1 });
-    await expect(postCancelable("/api/t/bad", undefined, new AbortController().signal)).rejects.toBeInstanceOf(ApiError);
   });
 });
 

@@ -92,13 +92,18 @@ def test_a_save_without_a_size_is_refused_at_the_field_of_the_model_that_lacks_i
         values = settings_body(client)
         values["llm"]["context_size"] = None
         values["worker"]["model"] = "own"
+        values["worker"]["enabled"] = True
         refused = client.put("/api/settings", json=values)
         assert refused.status_code == 422
         assert [d["loc"] for d in refused.json()["detail"]] == [
             ["llm", "context_size"],
             ["worker", "context_size"],
         ]
-        # a worker with no model of its own, and a decision model, need none
+        # a worker that is off needs none, nor one with no model of its own, nor a decision model
+        values["llm"]["context_size"] = CTX
+        values["worker"]["enabled"] = False
+        assert client.put("/api/settings", json=values).status_code == 200
+        values["worker"]["enabled"] = True
         values["llm"]["context_size"] = CTX
         values["worker"]["model"] = ""
         values["decision"]["model"] = "tiny"

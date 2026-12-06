@@ -335,7 +335,7 @@ def test_delegate_runs_the_worker_model_with_only_bash_and_it_is_traced(
         say("/var/lib/docker holds 30G."),
         say("Docker data fills /var: 30G."),
     )
-    app = make_app(bootstrap, llm, worker={"model": "small", "context_size": CTX})
+    app = make_app(bootstrap, llm, worker={"enabled": True, "model": "small", "context_size": CTX})
     with TestClient(app) as client:
         events = ask(client, "what fills /var?")
         main1, worker1, worker2, main2 = llm.requests
@@ -374,6 +374,8 @@ def test_worker_falls_back_to_the_main_model() -> None:
     )
     assert worker_config(settings) is settings.llm
     settings.worker.model = "small"
+    assert worker_config(settings) is settings.llm  # the switch is off
+    settings.worker.enabled = True
     cfg = worker_config(settings)
     assert (cfg.model, cfg.base_url, cfg.api_key.get_secret_value()) == ("small", LLM_URL, SECRET)
     settings.worker.base_url = "http://other:8080/v1"
@@ -510,7 +512,8 @@ def test_the_worker_model_test_uses_the_main_endpoint_when_its_own_is_empty(
         none = client.post("/api/settings/test-llm?profile=worker", json={"model": ""}).json()
         assert not none["ok"] and "use the main model" in none["error"]
         tested = client.post(
-            "/api/settings/test-llm?profile=worker", json={"model": "small", "context_size": CTX}
+            "/api/settings/test-llm?profile=worker",
+            json={"enabled": False, "model": "small", "context_size": CTX},  # the switch is off
         )
         assert tested.json()["ok"], tested.json()
     assert llm.requests[-1]["model"] == "small"

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime, tzinfo
 from typing import TYPE_CHECKING, Any
 
@@ -21,6 +21,7 @@ from ..agent.safety import wrap_untrusted
 from ..hostenv import resolve_timezone
 from ..tracing import codec
 from .attachments import NOT_CONFIGURED
+from .composed import Composed, opening_title
 
 if TYPE_CHECKING:
     from ..context import AppContext
@@ -75,15 +76,6 @@ class Command:
     """Its output contains an evidence line of the findings (kept longest)."""
 
 
-@dataclass
-class Explain:
-    label: str
-    """The short first message shown in the chat (and the session title)."""
-    prompt: str
-    """The whole first message the model gets: source data and the request."""
-    meta: dict[str, Any] = field(default_factory=dict)
-
-
 def stamp(ts: float | None, zone: tzinfo | None = None) -> str:
     """'2026-11-18 21:20' in `zone` (the host's time zone)."""
     if not ts:
@@ -98,7 +90,7 @@ def host_zone(app: AppContext) -> tzinfo:
         return UTC
 
 
-async def build(app: AppContext, run_id: int, finding: int | None = None) -> Explain:
+async def build(app: AppContext, run_id: int, finding: int | None = None) -> Composed:
     """The explain message of run `run_id` (or of its finding number `finding`, 0-based)."""
     run = await app.jobs.store.get_run(run_id)
     if run is None:
@@ -131,11 +123,20 @@ async def build(app: AppContext, run_id: int, finding: int | None = None) -> Exp
         zone,
     )
     if finding is not None:
-        label = f"Explain: {findings[finding].get('title') or 'finding'}"
+        subject = findings[finding].get("title") or "finding"
+        label = f"Explain: {subject}"
     else:
+        subject = job["name"]
         label = f"Explain: {job['name']} run from {stamp(run.get('started'), zone)}"
     meta = {"label": label, "run_id": run_id, "job": job["slug"], "finding": finding}
-    return Explain(label=label, prompt=prompt, meta=meta)
+    return Composed(
+        key="explain",
+        label=label,
+        prompt=prompt,
+        title=opening_title(subject, "Explanation", zone),
+        meta=meta,
+        require_look=True,
+    )
 
 
 def budget_chars(app: AppContext) -> int:

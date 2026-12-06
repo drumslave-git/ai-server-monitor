@@ -47,6 +47,7 @@ def test_the_hub_gives_the_typed_size_of_a_profile_and_no_other() -> None:
                 "context_size": 9000,
             },
             "worker": {
+                "enabled": True,
                 "base_url": LLM_URL,
                 "model": "small",
                 "context_size": 4000,
@@ -68,7 +69,9 @@ def test_a_model_without_a_context_size_is_not_configured_and_has_no_window() ->
 
 
 def test_the_decision_model_is_configured_without_a_context_size() -> None:
-    settings = Settings.model_validate({"decision": {"base_url": LLM_URL, "model": "tiny"}})
+    settings = Settings.model_validate(
+        {"decision": {"enabled": True, "base_url": LLM_URL, "model": "tiny"}}
+    )
     hub = ModelHub(settings, transport=httpx.MockTransport(FakeLLM().handler))
     assert hub.configured("decision")
 

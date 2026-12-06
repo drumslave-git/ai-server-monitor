@@ -1,5 +1,7 @@
 // The kit's charts of one check metric over time (recharts): a full chart with the warn and crit lines, and a sparkline for tiles.
-import type { ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
+import { Responsive, useContainerWidth, type LayoutItem } from "react-grid-layout";
+import "react-grid-layout/css/styles.css";
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { metricText, type Tone } from "./index";
 
@@ -89,12 +91,102 @@ export function Sparkline({ label, points, warn, crit, min, max }: { label: stri
   );
 }
 
-/** The tiles of the dashboard: a grid of Tile, as many columns as fit. */
-export function Tiles({ children }: { children: ReactNode }) {
-  return <div className="fd-tiles">{children}</div>;
+const GRID_BREAKPOINTS = { lg: 900, md: 560, xs: 0 };
+const GRID_COLS = { lg: 12, md: 8, xs: 1 };
+/** How wide a new tile is at each breakpoint, in columns: three side by side on a wide panel, two on a middle one, one on a phone. */
+const GRID_WIDTH = { lg: 4, md: 4, xs: 1 };
+const GRID_ROW = 24;
+const GRID_GAP = 12;
+
+type Breakpoint = keyof typeof GRID_COLS;
+type Layouts = Record<Breakpoint, readonly LayoutItem[]>;
+type SomeLayouts = Partial<Record<string, readonly LayoutItem[]>>;
+
+/** How many rows a new tile gets: its head and the room of each of its numbers (a label with its value, and the sparkline). */
+const defaultRows = (metrics: number) => Math.ceil((92 + 68 * metrics) / (GRID_ROW + GRID_GAP));
+
+/** The layouts kept in the browser under `key`; whatever is not a list of places is left out. */
+function readLayouts(key: string): SomeLayouts {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (typeof raw !== "object" || raw === null) return {};
+    const out: SomeLayouts = {};
+    for (const bp of Object.keys(GRID_COLS) as Breakpoint[]) {
+      const items = (raw as Record<string, unknown>)[bp];
+      if (Array.isArray(items)) out[bp] = items.filter((l): l is LayoutItem => typeof l?.i === "string" && [l.x, l.y, l.w, l.h].every(Number.isFinite));
+    }
+    return out;
+  } catch {
+    return {};
+  }
 }
 
-/** One check on the dashboard: its name (a link) and status, when it last ran, and its metrics (TileMetric) under them. */
+/** The places of `tiles` at each breakpoint: the saved ones of the tiles that still exist, a default place after them for each tile without one. */
+function placeTiles(tiles: { id: string; metrics: number }[], saved: SomeLayouts): Layouts {
+  const out = {} as Layouts;
+  for (const bp of Object.keys(GRID_COLS) as Breakpoint[]) {
+    const known = new Map(tiles.map((t) => [t.id, t]));
+    const kept = (saved[bp] ?? []).filter((l) => known.has(l.i));
+    const placed = new Set(kept.map((l) => l.i));
+    const w = GRID_WIDTH[bp];
+    const perRow = Math.max(1, Math.floor(GRID_COLS[bp] / w));
+    let y = Math.max(0, ...kept.map((l) => l.y + l.h));
+    let rowHeight = 0;
+    const added: LayoutItem[] = [];
+    for (const t of tiles.filter((t) => !placed.has(t.id))) {
+      const h = defaultRows(t.metrics);
+      if (added.length > 0 && added.length % perRow === 0) {
+        y += rowHeight;
+        rowHeight = 0;
+      }
+      added.push({ i: t.id, x: (added.length % perRow) * w, y, w, h });
+      rowHeight = Math.max(rowHeight, h);
+    }
+    out[bp] = [...kept, ...added].map((l) => ({ ...l, minW: 1, minH: 3 }));
+  }
+  return out;
+}
+
+/** The tiles of the dashboard on a grid (react-grid-layout): each tile is dragged by its head and resized from its bottom right
+ *  corner, one column on a phone. The places are kept in the browser's localStorage under `storageKey`; a tile without a place gets
+ *  one (as high as its `metrics` need), a tile that is gone drops out. `tiles` lists them by `id` with their `content` (a Tile). */
+export function TileGrid({ storageKey, tiles }: { storageKey: string; tiles: { id: string; metrics: number; content: ReactNode }[] }) {
+  // (drawn once the box is measured: before that the grid would take its default 1280 px and push the page sideways)
+  const { width, containerRef, mounted } = useContainerWidth({ measureBeforeMount: true });
+  const [saved, setSaved] = useState(() => readLayouts(storageKey));
+  const layouts = useMemo(() => placeTiles(tiles, saved), [tiles.map((t) => `${t.id}:${t.metrics}`).join("|"), saved]);
+  const keep = (_: unknown, all: SomeLayouts) => {
+    const next = placeTiles(tiles, all);
+    localStorage.setItem(storageKey, JSON.stringify(next));
+    setSaved(next);
+  };
+  return (
+    <div ref={containerRef} className="fd-tiles">
+      {mounted && (
+        <Responsive
+          width={width}
+          layouts={layouts}
+          breakpoints={GRID_BREAKPOINTS}
+          cols={GRID_COLS}
+          rowHeight={GRID_ROW}
+          margin={[GRID_GAP, GRID_GAP]}
+          containerPadding={[0, 0]}
+          dragConfig={{ handle: ".fd-tile-head", cancel: ".fd-tile-head .fd-status" }}
+          onLayoutChange={keep}
+        >
+          {tiles.map((t) => (
+            <div key={t.id} className="fd-tile-item">
+              {t.content}
+            </div>
+          ))}
+        </Responsive>
+      )}
+    </div>
+  );
+}
+
+/** One check on the dashboard: its name (a link) and status, when it last ran, and its metrics (TileMetric) under them. The head is
+ *  what a TileGrid drags it by; the metrics sit side by side as far as the tile is wide, and scroll inside it when it is too small. */
 export function Tile({ name, href, status, meta, children }: { name: string; href: string; status: ReactNode; meta?: ReactNode; children?: ReactNode }) {
   return (
     <section className="fd-tile" aria-label={name}>
@@ -105,7 +197,7 @@ export function Tile({ name, href, status, meta, children }: { name: string; hre
         {status}
       </div>
       {meta && <span className="fd-meta fd-tile-meta">{meta}</span>}
-      {children}
+      <div className="fd-tile-body">{children}</div>
     </section>
   );
 }

@@ -265,11 +265,3 @@ export function ScheduleField({ schedule }: { schedule: ReturnType<typeof useSch
     </Field>
   );
 }
-
-/** A script the owner took from the model to look at in the editor of its check (not saved): the editor reads it when it opens. */
-export type PendingDraft = { slug: string; script: string; note: string };
-let pendingDraft: PendingDraft | null = null;
-export const setPendingDraft = (draft: PendingDraft | null) => {
-  pendingDraft = draft;
-};
-export const getPendingDraft = (slug: string) => (pendingDraft?.slug === slug ? pendingDraft : null);

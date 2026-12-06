@@ -1,12 +1,13 @@
 // A run of a check (`#/jobs/<slug>/runs/<id>`): what it said, and Fix with AI for a run that failed.
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it } from "vitest";
-import { draftAnswer, scriptRuns } from "../../mocks/fixtures/jobs";
+import { takeAuthor } from "../../../src/components/Author";
+import { scriptRuns } from "../../mocks/fixtures/jobs";
 import { server } from "../../mocks/server";
 import { FakeEventSource, installFakeEventSource } from "../shell/fake-event-source";
-import { capture, renderJobs } from "./support";
+import { renderJobs } from "./support";
 
 installFakeEventSource();
 afterEach(() => {
@@ -61,43 +62,20 @@ describe("Fix with AI", () => {
     await openRun("53");
     expect(await screen.findByRole("button", { name: "fix with AI" })).toBeInTheDocument();
     expect(screen.getAllByText("df: command not found").length).toBeGreaterThan(0);
+    expect(screen.getByText(/Opens a new chat with the main model/)).toBeInTheDocument();
   });
 
-  it("asks for a fix without a body and shows the explanation, the test and the difference", async () => {
+  it("opens a new chat for this run, and asks the server for nothing itself", async () => {
     const user = userEvent.setup();
-    const seen = capture("post", "/api/jobs/:slug/runs/:id/fix", () => HttpResponse.json(draftAnswer()));
+    const posts: string[] = [];
+    server.events.on("request:start", ({ request }) => {
+      if (request.method === "POST") posts.push(new URL(request.url).pathname);
+    });
     await openRun("53");
     await user.click(await screen.findByRole("button", { name: "fix with AI" }));
-    expect(await screen.findByText("Test run of the new script")).toBeInTheDocument();
-    expect(seen[0].url.pathname).toBe("/api/jobs/script%3Adisk/runs/53/fix");
-    expect(seen[0].body).toBeUndefined();
-    expect(screen.getByText("Difference to the script now")).toBeInTheDocument();
-  });
-
-  it("save to the check patches the script and the note", async () => {
-    const user = userEvent.setup();
-    const seen = capture("patch", "/api/jobs/:slug", () => HttpResponse.json({}));
-    await openRun("53");
-    await user.click(await screen.findByRole("button", { name: "fix with AI" }));
-    await user.click(await screen.findByRole("button", { name: "save to the check" }));
-    expect(await screen.findByRole("button", { name: "saved to the check" })).toBeInTheDocument();
-    expect(seen[0].body).toMatchObject({ note: "Compare with the last run." });
-    expect(String(seen[0].body?.script)).toContain("checked twice");
-  });
-
-  it("open in the editor hands the draft to the check's page, not saved", async () => {
-    const user = userEvent.setup();
-    await openRun("53");
-    await user.click(await screen.findByRole("button", { name: "fix with AI" }));
-    await user.click(await screen.findByRole("button", { name: "open in the editor" }));
-    expect(location.hash).toBe("#/jobs/script%3Adisk");
-  });
-
-  it("shows the message when the model cannot fix it", async () => {
-    const user = userEvent.setup();
-    server.use(http.post("/api/jobs/:slug/runs/:id/fix", () => HttpResponse.json({ detail: "The model is busy" }, { status: 503 })));
-    await openRun("53");
-    await user.click(await screen.findByRole("button", { name: "fix with AI" }));
-    expect(await within(await screen.findByRole("region", { name: /Fix with AI|fix/i }).catch(() => document.body)).findByText("The model is busy")).toBeInTheDocument();
+    expect(location.hash).toBe("#/chat/new");
+    expect(takeAuthor()).toEqual({ kind: "fix", runId: 53 });
+    expect(posts).toEqual([]);
+    server.events.removeAllListeners();
   });
 });

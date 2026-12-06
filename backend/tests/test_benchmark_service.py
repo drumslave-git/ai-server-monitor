@@ -277,6 +277,25 @@ def test_a_run_a_stop_left_behind_is_marked_interrupted(bootstrap: Bootstrap) ->
         assert "the app stopped" in run["error"]
 
 
+def test_the_worker_model_is_a_backend_only_while_it_is_on(bootstrap: Bootstrap) -> None:
+    from ai_server_monitor.benchmarks.service import BenchmarkService
+
+    def used_by(worker: dict[str, Any]) -> list[list[str]]:
+        settings = _settings()
+        settings.worker = settings.worker.model_copy(update=worker)
+        app = type("App", (), {"settings": settings, "db": None})()
+        service = BenchmarkService.__new__(BenchmarkService)
+        service.app = app  # type: ignore[assignment]
+        return [b.used_by for b in service.backends()]
+
+    own = {"model": "small", "context_size": CTX}
+    assert used_by(own) == [["Main model"]]  # switch off
+    assert used_by({**own, "enabled": True}) == [["Main model", "Worker model"]]
+    assert used_by({"enabled": True}) == [["Main model"]]  # on, no model
+    other = {**own, "enabled": True, "base_url": "http://other.test/v1"}
+    assert used_by(other) == [["Main model"], ["Worker model"]]
+
+
 def test_the_page_asks_what_it_can_pick_and_how_models_are_judged(bootstrap: Bootstrap) -> None:
     backends = Backends()
     with _client(bootstrap, backends, pass_score=70) as client:
@@ -292,7 +311,7 @@ def test_the_page_asks_what_it_can_pick_and_how_models_are_judged(bootstrap: Boo
         assert listed == [
             {
                 "base_url": BASE,
-                "used_by": ["Main model", "Worker model"],
+                "used_by": ["Main model"],  # the worker model is off
                 "models": ["a", "b"],
                 "error": None,
             }

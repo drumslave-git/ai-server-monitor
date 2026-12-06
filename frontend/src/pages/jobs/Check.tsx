@@ -15,13 +15,11 @@ import {
   NOTIFY_CHOICES,
   paramFields,
   paramValues,
-  postCancelable,
   runJob,
   scriptSettingsHref,
   STATUS_LEVEL,
   STATUS_WORD,
   TRIGGER_WORD,
-  type CheckDraft,
   type CheckTest,
   type Example,
   type Job,
@@ -31,6 +29,7 @@ import {
 } from "../../jobs";
 import {
   Button,
+  Card,
   Cards,
   Column,
   Confirm,
@@ -62,8 +61,8 @@ import { MetricChart } from "../../kit/metrics";
 import { useStream } from "../../live";
 import { useUrlFilters } from "../../route";
 import { useNow, usePoll } from "../../ui";
-import { AiCard } from "./ai";
-import { getPendingDraft, getSavedNotice, RunButton, ScheduleField, seconds, setPendingDraft, setSavedNotice, summaryNames, useAllJobs, useSchedule } from "./shared";
+import { getPendingDraft, setPendingDraft, startAuthor } from "../../components/Author";
+import { getSavedNotice, RunButton, ScheduleField, seconds, setSavedNotice, summaryNames, useAllJobs, useSchedule } from "./shared";
 
 /** What a new check starts with: a script that passes, in the Nagios format. */
 export const STARTER_SCRIPT = `#!/bin/bash
@@ -103,12 +102,13 @@ export function NewCheckPage() {
 function CheckEditor({ job, all, reload }: { job: Job | null; all: Job[]; reload: () => void }) {
   const creating = job === null;
   const formId = useFieldId();
-  const [name, setName] = useState(job?.name ?? "");
-  const [slug, setSlug] = useState(job?.slug ?? "");
+  // a script opened from a Write with AI or Fix with AI chat (not saved), for this check or a new one
+  const pending = getPendingDraft(job?.slug ?? null);
+  const [name, setName] = useState(job?.name ?? pending?.name ?? "");
+  const [slug, setSlug] = useState(job?.slug ?? (pending?.name ? slugOf(pending.name) : ""));
   const [slugTouched, setSlugTouched] = useState(false);
-  const pending = job ? getPendingDraft(job.slug) : null;
   const [script, setScript] = useState(pending?.script ?? job?.script ?? STARTER_SCRIPT);
-  const [note, setNote] = useState(pending?.note ?? job?.note ?? "");
+  const [note, setNote] = useState(job?.note ?? "");
   const [declared, setDeclared] = useState<{ params: JobParam[]; secrets: Job["secrets"] }>({ params: job?.params ?? [], secrets: job?.secrets ?? [] });
   const [fields, setFields] = useState<Record<string, string>>(() => paramFields(job?.params ?? []));
   const [timeout, setTimeoutText] = useState(job?.timeout_s ? String(job.timeout_s) : "");
@@ -164,12 +164,6 @@ function CheckEditor({ job, all, reload }: { job: Job | null; all: Job[]; reload
     );
   };
 
-  const useDraft = (d: CheckDraft) => {
-    setScript(d.script);
-    setNote(d.note);
-    setSaved(false);
-    adopt(d.test);
-  };
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -314,23 +308,37 @@ function CheckEditor({ job, all, reload }: { job: Job | null; all: Job[]; reload
             {result && <CheckResult result={result} />}
           </Panel>
         </Column>
-        <AiCard
-          title="Write with AI"
-          ask="write with AI"
-          request={{
-            value: request,
-            onChange: setRequest,
-            label: creating ? "what should the check look at" : "what should change",
-            placeholder: creating ? "Warn when any container has restarted in the last hour" : "Also report containers that are unhealthy",
-          }}
-          run={(signal) => postCancelable<CheckDraft>("/api/checks/draft", { request, script: creating ? undefined : script, name: name.trim() || undefined }, signal)}
-          before={creating ? "" : script}
-          actions={(d) => (
-            <Button icon="fix" variant="primary" onClick={() => useDraft(d)}>
-              put in the editor
-            </Button>
-          )}
-        />
+        <Card title="Write with AI">
+          <Column gap={3}>
+            <Field label={creating ? "what should the check look at" : "what should change"}>
+              <Textarea
+                value={request}
+                onChange={(e) => setRequest(e.target.value)}
+                rows={3}
+                placeholder={creating ? "Warn when any container has restarted in the last hour" : "Also report containers that are unhealthy"}
+              />
+            </Field>
+            <Inline gap={3} align="center">
+              <Button
+                icon="ai"
+                variant="primary"
+                disabled={request.trim() === ""}
+                onClick={() =>
+                  startAuthor({
+                    kind: "write",
+                    request: request.trim(),
+                    slug: job?.slug ?? null,
+                    name: creating ? name.trim() || undefined : undefined,
+                    script: creating ? undefined : script,
+                  })
+                }
+              >
+                write with AI
+              </Button>
+              <Meta>Opens a new chat with the main model, which tests its scripts. Open a script from the chat in this editor; nothing is saved until you save it here.</Meta>
+            </Inline>
+          </Column>
+        </Card>
         <Panel title="Settings" pad>
           <Field label="note" help="How the LLM should read this check's output when a summary sums it up (optional).">
             <Textarea value={note} onChange={(e) => edit(setNote)(e.target.value)} rows={3} />

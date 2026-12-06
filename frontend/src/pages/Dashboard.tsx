@@ -30,7 +30,7 @@ import {
   type ScheduleRun,
   type Tone,
 } from "../kit";
-import { Sparkline, Tile, TileMetric, Tiles } from "../kit/metrics";
+import { Sparkline, Tile, TileGrid, TileMetric } from "../kit/metrics";
 import { useStream } from "../live";
 import { InlineMarkdown, useNow, usePoll } from "../ui";
 
@@ -308,6 +308,9 @@ function SummaryCard({ job, state, running, paused, now }: { job: Job; state: Su
   );
 }
 
+/** Where the browser keeps the places of the tiles. */
+const TILES_LAYOUT_KEY = "asm.dashboard.tiles";
+
 /** One tile per check: its status, when it last ran, and each number it measures as a value with a sparkline. */
 function CheckTiles({ tiles, now }: { tiles: CheckTile[]; now: number }) {
   return (
@@ -317,33 +320,37 @@ function CheckTiles({ tiles, now }: { tiles: CheckTile[]; now: number }) {
           No checks yet. <a href={newCheckHref}>Write one</a> or <a href={galleryHref()}>add one from the gallery</a>
         </Empty>
       ) : (
-        <Tiles>
-          {tiles.map((t) => (
-            <Tile
-              key={t.slug}
-              name={t.name}
-              href={jobHref(t.slug)}
-              status={
-                t.status ? (
-                  <Status tone={STATUS_LEVEL[t.status]} blink={t.status === "running"} href={jobsHref({ status: t.status })}>
-                    {STATUS_WORD[t.status]}
-                  </Status>
-                ) : (
-                  <Status tone="off" hollow>
-                    never run
-                  </Status>
-                )
-              }
-              meta={t.last_run ? <span title={clock(t.last_run)}>ran {ago(t.last_run, now)}</span> : undefined}
-            >
-              {t.metrics.map((m) => (
-                <TileMetric key={m.label} label={m.label} value={metricText(lastReading(m), m.uom)}>
-                  <Sparkline label={m.label} points={m.points as [number, number][]} warn={m.warn_value} crit={m.crit_value} min={m.min} max={m.max} />
-                </TileMetric>
-              ))}
-            </Tile>
-          ))}
-        </Tiles>
+        <TileGrid
+          storageKey={TILES_LAYOUT_KEY}
+          tiles={tiles.map((t) => ({
+            id: t.slug,
+            metrics: t.metrics.length,
+            content: (
+              <Tile
+                name={t.name}
+                href={jobHref(t.slug)}
+                status={
+                  t.status ? (
+                    <Status tone={STATUS_LEVEL[t.status]} blink={t.status === "running"} href={jobsHref({ status: t.status })}>
+                      {STATUS_WORD[t.status]}
+                    </Status>
+                  ) : (
+                    <Status tone="off" hollow>
+                      never run
+                    </Status>
+                  )
+                }
+                meta={t.last_run ? <span title={clock(t.last_run)}>ran {ago(t.last_run, now)}</span> : undefined}
+              >
+                {t.metrics.map((m) => (
+                  <TileMetric key={m.label} label={m.label} value={metricText(lastReading(m), m.uom)}>
+                    <Sparkline label={m.label} points={m.points as [number, number][]} warn={m.warn_value} crit={m.crit_value} min={m.min} max={m.max} />
+                  </TileMetric>
+                ))}
+              </Tile>
+            ),
+          }))}
+        />
       )}
     </Panel>
   );

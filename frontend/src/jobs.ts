@@ -157,7 +157,6 @@ export function runJob(slug: string): Promise<{ run_id: number }> {
 // ---- the check pages: types, addresses, the pieces of a script's own text
 
 export type Example = Schemas["ExampleOut"];
-export type CheckDraft = Schemas["CheckDraft"];
 export type CheckTest = Schemas["CheckTestResult"];
 export type PerfSeries = Schemas["PerfSeries"];
 export type CheckTile = Schemas["Tile"];
@@ -189,15 +188,6 @@ export function paramValues(fields: Record<string, string>): Record<string, stri
 /** The param fields of a job: the value it overrides, or empty (the default is the placeholder). */
 export function paramFields(params: JobParam[]): Record<string, string> {
   return Object.fromEntries(params.map((p) => [p.name, p.value !== null && p.value !== undefined && p.value !== p.default ? p.value : ""]));
-}
-
-/** A POST the page can cancel: the AI calls take minutes. `api.post` has no signal. */
-export async function postCancelable<T>(path: string, body: unknown, signal: AbortSignal): Promise<T> {
-  const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
-  const text = await response.text();
-  const data = text ? JSON.parse(text) : null;
-  if (!response.ok) throw new ApiError(response.status, data?.detail ?? data);
-  return data as T;
 }
 
 /** The newest reading of a series, or null when it has none. */

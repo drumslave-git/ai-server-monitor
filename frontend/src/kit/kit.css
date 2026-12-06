@@ -1028,12 +1028,27 @@ a.fd-attach-main:hover .fd-attach-name { text-decoration: underline; }
 .fd-spark .recharts-reference-line-line { stroke-dasharray: 3 3; stroke-width: 1; }
 
 /* Tiles of the dashboard. */
-.fd-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); gap: var(--space-3); min-width: 0; }
-.fd-tile { min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--line); background: var(--panel); }
-.fd-tile-head { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.fd-tiles { min-width: 0; }
+.fd-tiles .react-grid-layout { user-select: none; isolation: isolate; }
+.fd-tile-item { min-width: 0; min-height: 0; }
+.fd-tile { box-sizing: border-box; height: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--line); background: var(--panel); }
+.fd-tile-head { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); cursor: grab; touch-action: none; }
 .fd-tile-head .fd-title-link { min-width: 0; }
 .fd-tile-head .fd-status { flex: none; }
 .fd-tile-meta { min-width: 0; overflow-wrap: anywhere; }
+/* the numbers sit side by side as far as the tile is wide; a tile too small for them scrolls */
+.fd-tile-body { flex: 1 1 0; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); align-content: start; gap: var(--space-2) var(--space-4); }
+/* the grid's own states, in the kit's tokens */
+.fd-tiles .react-grid-item.react-draggable-dragging .fd-tile { border-color: var(--info-text); box-shadow: 0 6px 20px var(--backdrop); }
+.fd-tiles .react-grid-item.react-draggable-dragging .fd-tile-head { cursor: grabbing; }
+/* where the dragged tile will land: a tinted box with a solid dashed edge, under the dragged tile (z 3) */
+.fd-tiles .react-grid-item.react-grid-placeholder { z-index: 2; opacity: 1; background: color-mix(in srgb, var(--info) 22%, transparent); border: 1px dashed var(--info-text); }
+/* (always shown: the grid's own stylesheet hides the handle until hover, and a phone has none) */
+.fd-tiles .react-grid-item > .react-resizable-handle { opacity: 1; width: 24px; height: 24px; touch-action: none; }
+.fd-tiles .react-grid-item > .react-resizable-handle::after { right: 4px; bottom: 4px; width: 8px; height: 8px; border-right: 2px solid var(--line-strong); border-bottom: 2px solid var(--line-strong); }
+.fd-tiles .react-grid-item > .react-resizable-handle:hover::after, .fd-tiles .react-grid-item.resizing > .react-resizable-handle::after { border-color: var(--info-text); }
+.fd-tiles .react-grid-item.resizing .fd-tile { border-color: var(--info-text); }
+@media (prefers-reduced-motion: reduce) { .fd-tiles .react-grid-layout, .fd-tiles .react-grid-item { transition: none; } }
 .fd-tile-metric { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: var(--space-2); }
 .fd-tile-metric-label { font: 400 0.8571rem/1.5 var(--font-mono); color: var(--dim); }
 .fd-tile-metric-value { font: 500 1rem/1.5 var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }

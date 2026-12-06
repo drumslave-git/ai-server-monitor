@@ -11,18 +11,9 @@ from pydantic import BaseModel, Field
 from ..context import AppContext
 from ..mcp_client.api import page
 from ..mcp_client.turn import classify
-from .authoring import (
-    AuthoringError,
-    declared_params,
-    declared_secrets,
-    fix_run,
-    run_test_script,
-    write_draft,
-)
+from .authoring import declared_params, declared_secrets, run_test_script
 from .examples import BY_SLUG, EXAMPLES, Example
 from .schemas import (
-    CheckDraft,
-    CheckDraftRequest,
     CheckTestRequest,
     CheckTestResult,
     ExampleAdd,
@@ -179,33 +170,6 @@ async def test_check(request: Request, body: CheckTestRequest) -> CheckTestResul
         return await run_test_script(ctx, body.script, body.params, body.timeout_s)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
-
-
-@router.post("/api/checks/draft")
-async def draft_check(request: Request, body: CheckDraftRequest) -> CheckDraft:
-    """Write with AI: the worker model drafts a script for `request` (improving `script` when
-    given) and tests it, the main model reviews and improves it. One request, one answer (it
-    may take minutes). Nothing is saved: the owner reads the draft and saves it."""
-    try:
-        return await write_draft(_ctx(request), body.request, body.script, body.name)
-    except AuthoringError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from None
-
-
-@router.post("/api/jobs/{slug}/runs/{run_id}/fix")
-async def fix_check(request: Request, slug: str, run_id: int) -> CheckDraft:
-    """Fix with AI: the main model reads the check's script and what run `run_id` printed, tests
-    a better script and returns it like Write with AI. Nothing is saved."""
-    ctx = _ctx(request)
-    job = await _exists(ctx, slug)
-    if job["kind"] != "check":
-        raise HTTPException(status_code=409, detail=f"{slug!r} is a summary: it has no script")
-    try:
-        return await fix_run(ctx, slug, run_id)
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from None
-    except AuthoringError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from None
 
 
 def _series(points: list[dict[str, Any]]) -> list[PerfSeries]:

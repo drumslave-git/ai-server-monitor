@@ -106,10 +106,14 @@ class BenchmarkService:
         return self._cases
 
     def backends(self) -> list[Backend]:
-        """The endpoints of the main and the worker model (the worker's, when it has its own)."""
+        """The endpoints of the main model and of the worker model while it is on with a model
+        (the worker's own, or the main model's when its base URL is empty)."""
         settings = self.app.settings
         found: dict[str, Backend] = {}
-        for label, cfg in (("Main model", settings.llm), ("Worker model", worker_config(settings))):
+        models = [("Main model", settings.llm)]
+        if settings.worker.enabled and settings.worker.model.strip():
+            models.append(("Worker model", worker_config(settings)))
+        for label, cfg in models:
             url = cfg.base_url.strip().rstrip("/")
             if not url:
                 continue

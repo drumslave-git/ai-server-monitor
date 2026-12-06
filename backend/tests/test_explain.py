@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from datetime import datetime
 from typing import Any
@@ -22,6 +23,7 @@ from .test_telegram import make_app as telegram_app
 EVIDENCE = FINDING["evidence"][0]
 CHECK_FINDING = "/ is 88% full"  # the finding of WARN_OUTPUT
 CHECK_EVIDENCE = "/dev/sda1 88%"
+DATE = r"\d{4}-\d\d-\d\d \d\d:\d\d"
 
 
 def explain(client: TestClient, run_id: int, finding: int | None = None) -> list[dict[str, Any]]:
@@ -64,7 +66,8 @@ def test_explain_a_finding_and_a_run_starts_a_chat_with_the_source_data(
         assert events[0]["explain"]["label"] == f"Explain: {CHECK_FINDING}"
         assert "".join(e["text"] for e in events if e["type"] == "token").startswith("It is the")
         session = session_of(client, events)
-        assert session["title"] == f"Explain: {CHECK_FINDING}"  # no extra model call for it
+        # named at once without the model: the subject, "Explanation" and when it started
+        assert re.fullmatch(rf"{re.escape(CHECK_FINDING)} Explanation {DATE}", session["title"])
         first = session["messages"][0]
         assert first["role"] == "user"
         assert first["meta"]["explain"] == {
@@ -96,7 +99,10 @@ def test_explain_a_finding_and_a_run_starts_a_chat_with_the_source_data(
         # times in the host's time zone, named
         zone = host_zone(client.app.state.ctx)  # type: ignore[attr-defined]
         stamp = datetime.fromtimestamp(result["started"], zone).strftime("%Y-%m-%d %H:%M")
-        assert session["title"] == f"Explain: Storage: usage run from {stamp}"
+        assert re.fullmatch(rf"Storage: usage Explanation {DATE}", session["title"])
+        assert session["messages"][0]["meta"]["explain"]["label"] == (
+            f"Explain: Storage: usage run from {stamp}"
+        )
         assert f"started {stamp}, finished " in session["messages"][0]["content"]
         assert f"({zone_name(zone)})" in session["messages"][0]["content"]
         assert "about 450 words" in session["messages"][0]["content"]
@@ -271,4 +277,4 @@ def test_telegram_summary_has_an_explain_button_that_answers_in_the_chat(
         assert label.startswith("Explain: Night run from ") and answer == "The disk explanation."
         sessions = client.get("/api/chat/sessions").json()["items"]
         assert len(sessions) == 1 and sessions[0]["channel"] == "telegram"
-        assert sessions[0]["title"].startswith("Explain: Night run from ")
+        assert re.fullmatch(rf"Night Explanation {DATE}", sessions[0]["title"])

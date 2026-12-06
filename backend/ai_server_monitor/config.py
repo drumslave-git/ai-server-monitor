@@ -216,9 +216,10 @@ class LLMSettings(_Model):
     context_size: int | None = Field(default=None, gt=0)
     """The model's context window in tokens, as configured on the server (Ollama:
     OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). Required for the main model
-    and for a worker model that has a model of its own (without one the worker uses the main
-    model's); the decision model needs none. The app never reads it from the server: it sizes
-    compaction, tool results and Explain with it. A model without it counts as not configured."""
+    and for a worker model that is on with a model of its own (off or without one, the worker
+    uses the main model's); the decision model needs none. The app never reads it from the
+    server: it sizes compaction, tool results and Explain with it. A model without it counts as
+    not configured."""
     reasoning_effort: ReasoningEffort = "auto"
     """How much a thinking model reasons before answering chat questions, sent as the API's
     reasoning_effort (left out from then on if the endpoint rejects it). auto = not sent, the
@@ -273,8 +274,13 @@ class MainLLMSettings(LLMSettings):
 
 class WorkerLLMSettings(LLMSettings):
     """A smaller, faster model for sub-tasks the main model hands off (looking through the
-    host with the shell). Empty model = the main model does them too. Empty base URL = the
-    main model's endpoint and API key with this model name (e.g. a second Ollama model)."""
+    host with the shell). Off (the default), or no model = the main model does them too.
+    Empty base URL = the main model's endpoint and API key with this model name (e.g. a second
+    Ollama model)."""
+
+    enabled: bool = False
+    """Use the worker model. Off = the main model does the sub-tasks; the other fields here are
+    kept and used once you switch it on."""
 
     base_url: OptionalHttpUrl = ""
     """OpenAI-compatible API base URL, e.g. http://ollama:11434/v1, http://llama:8080/v1,
@@ -284,9 +290,14 @@ class WorkerLLMSettings(LLMSettings):
 class DecisionLLMSettings(LLMSettings):
     """A small, fast model for the short internal calls that answer yes/no or pick one: which
     MCP domains a request needs, whether a command is read-only or write, and sorting MCP tools
-    into domains. It does not answer chat questions, ask you anything or file changes. Empty
-    model = the worker model makes these calls (the main model when there is no worker model
-    either). Empty base URL = the worker model's endpoint and API key with this model name."""
+    into domains. It does not answer chat questions, ask you anything or file changes. Off (the
+    default), or no model = the worker model makes these calls (the main model when the worker
+    model is off or has no model either). Empty base URL = the worker model's endpoint and API
+    key with this model name."""
+
+    enabled: bool = False
+    """Use the decision model. Off = the worker model makes these calls (the main model when the
+    worker model is off); the other fields here are kept and used once you switch it on."""
 
     base_url: OptionalHttpUrl = ""
     """OpenAI-compatible API base URL, e.g. http://ollama:11434/v1, http://llama:8080/v1,

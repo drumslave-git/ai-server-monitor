@@ -1,5 +1,5 @@
 // The states of the check pages that checks.spec.ts measures at every width and checks-shots.fixed.spec.ts photographs:
-// each one opens a page and brings it into a state with something open (the AI card with its answer, a test result, a dialog).
+// each one opens a page and brings it into a state with something open (the AI card, the chat it opens, a test result, a dialog).
 import type { Page } from "@playwright/test";
 import { centre, expect } from "./fixtures";
 
@@ -12,6 +12,14 @@ async function load(page: Page, hash: string) {
   await page.evaluate(() => document.fonts.ready);
 }
 
+/** The check's Write with AI card opened and filled in; send: press its button, which opens a new chat. */
+async function writeWithAi(page: Page, send: boolean) {
+  await load(page, "#/jobs/script:disk");
+  await page.getByRole("button", { name: "Write with AI", exact: true }).click();
+  await page.getByLabel(/^what should change/).fill("also check inodes");
+  if (send) await page.getByRole("button", { name: "write with AI", exact: true }).click();
+}
+
 export const STATES: CheckState[] = [
   { name: "check", run: (page) => load(page, "#/jobs/script:disk") },
   {
@@ -22,16 +30,24 @@ export const STATES: CheckState[] = [
       await expect(page.getByText("DISK OK").first()).toBeVisible();
     },
   },
+  { name: "check-ai-card", run: (page) => writeWithAi(page, false) },
   {
-    name: "check-ai-answer",
+    name: "check-ai-chat",
     run: async (page) => {
-      await load(page, "#/jobs/script:disk");
-      await page.getByRole("button", { name: "Write with AI", exact: true }).click();
-      await page.getByLabel(/^what should change/).fill("also check inodes");
-      await page.getByRole("button", { name: "write with AI", exact: true }).click();
-      await expect(page.getByText("Difference to the script now")).toBeVisible();
-      // the diff and the buttons under it in the middle of the window
-      await centre(page.locator(".fd-diff"));
+      await writeWithAi(page, true);
+      // a new chat with the main model, its tested script with the button that opens it in the check's editor
+      const open = page.getByRole("button", { name: "open in the editor" });
+      await expect(open).toBeVisible();
+      await centre(open);
+    },
+  },
+  {
+    name: "check-ai-opened",
+    run: async (page) => {
+      await writeWithAi(page, true);
+      await page.getByRole("button", { name: "open in the editor" }).click();
+      // the check's editor with the script from the chat, not saved
+      await expect(page.locator(".cm-content").getByText(/DISK OK - (stored|41%)/)).toBeVisible();
     },
   },
   {
@@ -49,8 +65,9 @@ export const STATES: CheckState[] = [
     run: async (page) => {
       await load(page, "#/jobs/script:disk/runs/53");
       await page.getByRole("button", { name: "fix with AI", exact: true }).click();
-      await expect(page.getByText("Difference to the script now")).toBeVisible();
-      await centre(page.locator(".fd-diff"));
+      const open = page.getByRole("button", { name: "open in the editor" });
+      await expect(open).toBeVisible();
+      await centre(open);
     },
   },
   { name: "gallery", run: (page) => load(page, "#/jobs?view=gallery") },

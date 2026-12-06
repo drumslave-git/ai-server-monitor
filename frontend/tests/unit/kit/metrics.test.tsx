@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { metricText } from "../../../src/kit";
-import { MetricChart, Sparkline, Tile, TileMetric, Tiles } from "../../../src/kit/metrics";
+import { MetricChart, Sparkline, Tile, TileGrid, TileMetric } from "../../../src/kit/metrics";
 
 // happy-dom has no layout: a ResizeObserver that reports one size stands in for the browser's
 beforeEach(() => {
@@ -58,16 +58,25 @@ describe("Sparkline and tiles", () => {
 
   it("a tile names its check with a link, shows the status, the time and its numbers", () => {
     render(
-      <Tiles>
-        <Tile name="Disk usage" href="#/jobs/test:disk" status={<span>warning</span>} meta="ran 5m ago">
-          <TileMetric label="used" value="91%" tone="warn">
-            <span>spark</span>
-          </TileMetric>
-          <TileMetric label="inodes" value="12%">
-            <span>spark</span>
-          </TileMetric>
-        </Tile>
-      </Tiles>,
+      <TileGrid
+        storageKey="test.tiles"
+        tiles={[
+          {
+            id: "test:disk",
+            metrics: 2,
+            content: (
+              <Tile name="Disk usage" href="#/jobs/test:disk" status={<span>warning</span>} meta="ran 5m ago">
+                <TileMetric label="used" value="91%" tone="warn">
+                  <span>spark</span>
+                </TileMetric>
+                <TileMetric label="inodes" value="12%">
+                  <span>spark</span>
+                </TileMetric>
+              </Tile>
+            ),
+          },
+        ]}
+      />,
     );
     const tile = screen.getByRole("region", { name: "Disk usage" });
     expect(screen.getByRole("link", { name: "Disk usage" })).toHaveAttribute("href", "#/jobs/test:disk");

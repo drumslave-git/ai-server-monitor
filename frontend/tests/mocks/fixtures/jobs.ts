@@ -92,7 +92,6 @@ export function mcpTools(): McpToolsAnswer {
 }
 
 export type ExampleItem = ApiResponse<"/api/examples">[number];
-export type CheckDraftAnswer = ApiRequest<"/api/checks/draft", "post"> extends never ? never : ApiResponse<"/api/checks/draft", "post">;
 export type CheckTestAnswer = ApiResponse<"/api/checks/test", "post">;
 export type PerfAnswer = ApiResponse<"/api/jobs/{slug}/perf">;
 
@@ -186,9 +185,3 @@ export const testResult = (over: Partial<CheckTestAnswer> = {}): CheckTestAnswer
   ...over,
 });
 
-export const draftAnswer = (): CheckDraftAnswer => ({
-  script: "#!/bin/bash\n# Disk space, checked twice.\necho 'DISK OK - 41% used'\n",
-  note: "Compare with the last run.",
-  explanation: "I **rewrote** the check to read `df` twice.",
-  test: testResult(),
-});

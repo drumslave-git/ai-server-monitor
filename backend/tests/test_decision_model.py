@@ -46,7 +46,9 @@ def _llm(**over: Any) -> dict[str, Any]:
 def test_an_empty_decision_model_is_the_workers_configuration() -> None:
     plain = Settings(llm=_llm())
     assert decision_config(plain) == worker_config(plain) == plain.llm
-    with_worker = Settings(llm=_llm(), worker={"model": "small", "temperature": 0.1})
+    with_worker = Settings(
+        llm=_llm(), worker={"enabled": True, "model": "small", "temperature": 0.1}
+    )
     assert decision_config(with_worker) == worker_config(with_worker)
     assert decision_config(with_worker).model == "small"
     assert decision_config(with_worker).base_url == LLM_URL
@@ -56,12 +58,13 @@ def test_a_decision_model_takes_the_workers_endpoint_and_key_when_it_has_none() 
     settings = Settings(
         llm=_llm(),
         worker={
+            "enabled": True,
             "model": "small",
             "base_url": WORKER_URL,
             "api_key": "worker-key",
             "context_size": CTX,
         },
-        decision={"model": "tiny", "temperature": 0.0, "context_size": 2048},
+        decision={"enabled": True, "model": "tiny", "temperature": 0.0, "context_size": 2048},
     )
     cfg = decision_config(settings)
     assert (cfg.model, cfg.base_url, cfg.temperature, cfg.context_size) == (
@@ -72,7 +75,7 @@ def test_a_decision_model_takes_the_workers_endpoint_and_key_when_it_has_none() 
     )
     assert cfg.api_key.get_secret_value() == "worker-key"
     # a worker without a model of its own passes the main model's endpoint on
-    no_worker = Settings(llm=_llm(), decision={"model": "tiny"})
+    no_worker = Settings(llm=_llm(), decision={"enabled": True, "model": "tiny"})
     cfg = decision_config(no_worker)
     assert (cfg.base_url, cfg.api_key.get_secret_value()) == (LLM_URL, "main-key")
 
@@ -81,19 +84,25 @@ def test_a_decision_model_with_its_own_endpoint_keeps_it() -> None:
     settings = Settings(
         llm=_llm(),
         worker={
+            "enabled": True,
             "model": "small",
             "base_url": WORKER_URL,
             "api_key": "worker-key",
             "context_size": CTX,
         },
-        decision={"model": "tiny", "base_url": "http://own.test/v1", "api_key": "own-key"},
+        decision={
+            "enabled": True,
+            "model": "tiny",
+            "base_url": "http://own.test/v1",
+            "api_key": "own-key",
+        },
     )
     cfg = decision_config(settings)
     assert (cfg.base_url, cfg.api_key.get_secret_value()) == ("http://own.test/v1", "own-key")
 
 
 def test_settings_without_the_decision_section_still_load() -> None:
-    old = {"llm": _llm(), "worker": {"model": "small", "context_size": CTX}}
+    old = {"llm": _llm(), "worker": {"enabled": True, "model": "small", "context_size": CTX}}
     settings = Settings.model_validate(old)
     assert isinstance(settings.decision, DecisionLLMSettings)
     assert settings.decision.model == "" and settings.decision.base_url == ""
@@ -136,8 +145,8 @@ async def test_a_decision_model_is_its_own_model_with_its_own_settings() -> None
     hub = ModelHub(
         Settings(
             llm=_llm(),
-            worker={"model": "small", "context_size": CTX},
-            decision={"model": "tiny", "temperature": 0.0, "context_size": 2048},
+            worker={"enabled": True, "model": "small", "context_size": CTX},
+            decision={"enabled": True, "model": "tiny", "temperature": 0.0, "context_size": 2048},
         )
     )
     try:
@@ -150,6 +159,80 @@ async def test_a_decision_model_is_its_own_model_with_its_own_settings() -> None
         assert hub.context_window("decision") == 2048
     finally:
         await hub.aclose()
+
+
+# --------------------------------------------------------------------------- the switches
+
+
+def test_the_switches_are_off_by_default_and_a_stored_file_without_them_loads_off() -> None:
+    fresh = Settings(llm=_llm())
+    assert fresh.worker.enabled is False and fresh.decision.enabled is False
+    old = Settings.model_validate(
+        {
+            "llm": _llm(),
+            "worker": {"model": "small", "context_size": CTX},
+            "decision": {"model": "t"},
+        }
+    )
+    assert old.worker.enabled is False and old.decision.enabled is False
+    assert worker_config(old) is old.llm and decision_config(old) is old.llm
+
+
+def test_a_switch_that_is_off_hands_the_work_to_the_fallback_even_with_a_model_set() -> None:
+    worker = {"model": "small", "context_size": CTX}
+    decision = {"model": "tiny"}
+    both_off = Settings(llm=_llm(), worker=worker, decision=decision)
+    assert worker_config(both_off) is both_off.llm
+    assert decision_config(both_off) is both_off.llm
+    worker_on = Settings(llm=_llm(), worker={**worker, "enabled": True}, decision=decision)
+    assert worker_config(worker_on).model == "small"
+    assert decision_config(worker_on) == worker_config(worker_on)  # decision off: the worker's
+    decision_on = Settings(llm=_llm(), worker=worker, decision={**decision, "enabled": True})
+    assert worker_config(decision_on) is decision_on.llm
+    cfg = decision_config(decision_on)  # worker off: the decision model falls through to main
+    assert (cfg.model, cfg.base_url) == ("tiny", LLM_URL)
+    # a switch that is on with no model is no model
+    empty = Settings(llm=_llm(), worker={"enabled": True}, decision={"enabled": True})
+    assert worker_config(empty) is empty.llm and decision_config(empty) is empty.llm
+
+
+async def test_the_hub_follows_the_switches() -> None:
+    off = ModelHub(
+        Settings(
+            llm=_llm(),
+            worker={"model": "small", "context_size": CTX},
+            decision={"model": "tiny", "context_size": 2048},
+        )
+    )
+    on = ModelHub(
+        Settings(
+            llm=_llm(),
+            worker={"enabled": True, "model": "small", "context_size": CTX},
+            decision={"model": "tiny", "context_size": 2048},
+        )
+    )
+    try:
+        assert [off.name(p) for p in ("main", "worker", "decision")] == ["fake"] * 3
+        assert off.model("decision") is off.model("worker")
+        assert [on.name(p) for p in ("main", "worker", "decision")] == ["fake", "small", "small"]
+        assert on.model("decision") is on.model("worker")
+    finally:
+        await off.aclose()
+        await on.aclose()
+
+
+def test_the_settings_api_round_trips_the_switches(bootstrap: Bootstrap) -> None:
+    with TestClient(make_app(bootstrap, FakeLLM())) as client:
+        values = client.get("/api/settings").json()["values"]
+        assert values["worker"]["enabled"] is False and values["decision"]["enabled"] is False
+        assert _save(client, worker={"enabled": True}).status_code == 200
+        values = client.get("/api/settings").json()["values"]
+        assert values["worker"]["enabled"] is True and values["decision"]["enabled"] is False
+        assert (
+            _save(client, decision={"enabled": True}, worker={"enabled": False}).status_code == 200
+        )
+        values = client.get("/api/settings").json()["values"]
+        assert values["worker"]["enabled"] is False and values["decision"]["enabled"] is True
 
 
 # --------------------------------------------------------------------------- the context size
@@ -174,24 +257,45 @@ def test_a_save_asks_a_size_of_the_main_model_and_of_an_own_worker_not_of_the_de
         refused = _save(client, llm=no_size)
         assert refused.status_code == 422 and _problems(refused) == [["llm", "context_size"]]
         # a worker with a model of its own needs its own size; one without a model does not
-        own = _save(client, worker={"model": "small", "context_size": None})
+        own = _save(client, worker={"enabled": True, "model": "small", "context_size": None})
         assert own.status_code == 422 and _problems(own) == [["worker", "context_size"]]
-        both = _save(client, llm=no_size, worker={"model": "small", "context_size": None})
+        both = _save(
+            client, llm=no_size, worker={"enabled": True, "model": "small", "context_size": None}
+        )
         assert _problems(both) == [["llm", "context_size"], ["worker", "context_size"]]
-        assert _save(client, worker={"model": "", "context_size": None}).status_code == 200
-        assert _save(client, worker={"model": "small", "context_size": 4096}).status_code == 200
+        assert (
+            _save(client, worker={"enabled": True, "model": "", "context_size": None}).status_code
+            == 200
+        )
+        assert (
+            _save(
+                client, worker={"enabled": True, "model": "small", "context_size": 4096}
+            ).status_code
+            == 200
+        )
         # the decision model needs none, with a model of its own or without
-        decision = _save(client, decision={"model": "tiny", "context_size": None})
+        decision = _save(client, decision={"enabled": True, "model": "tiny", "context_size": None})
         assert decision.status_code == 200, decision.text
-        assert _save(client, decision={"model": "", "context_size": None}).status_code == 200
+        assert (
+            _save(client, decision={"enabled": True, "model": "", "context_size": None}).status_code
+            == 200
+        )
+
+
+def test_a_worker_that_is_off_needs_no_size(bootstrap: Bootstrap) -> None:
+    with TestClient(make_app(bootstrap, FakeLLM())) as client:
+        off = _save(client, worker={"enabled": False, "model": "small", "context_size": None})
+        assert off.status_code == 200, off.text
+        on = _save(client, worker={"enabled": True, "model": "small", "context_size": None})
+        assert on.status_code == 422 and _problems(on) == [["worker", "context_size"]]
 
 
 def test_the_decision_model_is_configured_without_a_size_and_the_others_are_not() -> None:
     hub = ModelHub(
         Settings(
             llm=_llm(context_size=None),
-            worker={"model": "small"},
-            decision={"model": "tiny"},
+            worker={"enabled": True, "model": "small"},
+            decision={"enabled": True, "model": "tiny"},
         )
     )
     assert hub.configured("decision") and not hub.configured("main")
@@ -237,7 +341,13 @@ def test_the_decision_test_is_one_structured_answer_from_the_inherited_endpoint(
     app = make_app(
         bootstrap,
         llm,
-        worker={"model": "small", "base_url": WORKER_URL, "api_key": "wk", "context_size": CTX},
+        worker={
+            "enabled": True,
+            "model": "small",
+            "base_url": WORKER_URL,
+            "api_key": "wk",
+            "context_size": CTX,
+        },
     )
     with TestClient(app) as client:
         result = client.post(
@@ -251,6 +361,26 @@ def test_the_decision_test_is_one_structured_answer_from_the_inherited_endpoint(
     assert request["response_format"]["type"] == "json_schema"
     assert ("worker.test", "Bearer wk") in llm.targets
     assert all(host == "worker.test" for host, _ in llm.targets)
+
+
+def test_test_connection_tests_the_forms_model_while_its_switch_is_off(
+    bootstrap: Bootstrap,
+) -> None:
+    # nothing is stored as on: both switches are off, and the form's model is still the one tried
+    llm = Spy(
+        lambda body: final(body, {"word": decision_word(body)}),
+    )
+    app = make_app(bootstrap, llm)
+    with TestClient(app) as client:
+        result = client.post(
+            "/api/settings/test-llm?profile=decision", json={"enabled": False, "model": "tiny"}
+        ).json()
+        assert result["ok"] is True, result
+        assert llm.requests[0]["model"] == "tiny"
+        # no model typed: still the same refusal as before
+        assert client.post(
+            "/api/settings/test-llm?profile=worker", json={"enabled": False, "model": ""}
+        ).json() == {"ok": False, "error": "No worker model set: sub-tasks use the main model."}
 
 
 def test_the_decision_test_honours_structured_output_tool_call(bootstrap: Bootstrap) -> None:
@@ -311,11 +441,22 @@ def _turn(client: TestClient) -> dict[str, Any]:
     [
         ({}, {}, "fake"),  # nothing set: as before, one model does everything
         (
-            {"model": "small", "context_size": CTX},
+            {"enabled": True, "model": "small", "context_size": CTX},
             {},
             "small",
         ),  # the worker makes the calls the main model made
-        ({"model": "small", "context_size": CTX}, {"model": "tiny"}, "tiny"),
+        (
+            {"enabled": True, "model": "small", "context_size": CTX},
+            {"enabled": True, "model": "tiny"},
+            "tiny",
+        ),
+        # switches off: the models are set and unused
+        ({"model": "small", "context_size": CTX}, {"model": "tiny"}, "fake"),
+        (
+            {"enabled": True, "model": "small", "context_size": CTX},
+            {"model": "tiny"},
+            "small",
+        ),
     ],
 )
 def test_the_command_marks_are_made_by_the_decision_model(
@@ -340,8 +481,8 @@ def test_the_chat_title_stays_with_the_main_model(bootstrap: Bootstrap) -> None:
     settings = Settings.model_validate(
         {
             "llm": _llm(),
-            "worker": {"model": "small", "context_size": CTX},
-            "decision": {"model": "tiny"},
+            "worker": {"enabled": True, "model": "small", "context_size": CTX},
+            "decision": {"enabled": True, "model": "tiny"},
         }
     )
     app = create_app(
@@ -367,10 +508,14 @@ def with_models(url: str, worker: dict[str, Any], decision: dict[str, Any]) -> S
     return out
 
 
+ON = {"enabled": True}
 MODELS = [
     ({}, {}, "fake"),
-    ({"model": "small", "context_size": CTX}, {}, "small"),
-    ({"model": "small", "context_size": CTX}, {"model": "tiny"}, "tiny"),
+    ({**ON, "model": "small", "context_size": CTX}, {}, "small"),
+    ({**ON, "model": "small", "context_size": CTX}, {**ON, "model": "tiny"}, "tiny"),
+    # switches off: the models are set and unused
+    ({"model": "small", "context_size": CTX}, {"model": "tiny"}, "fake"),
+    ({**ON, "model": "small", "context_size": CTX}, {"model": "tiny"}, "small"),
 ]
 
 
@@ -398,7 +543,9 @@ async def test_the_sort_endpoint_and_the_job_form_classify_use_the_decision_mode
     async for app in start_app(
         tmp_path,
         llm,
-        with_models(fake46.url, {"model": "small", "context_size": CTX}, {"model": "tiny"}),
+        with_models(
+            fake46.url, {**ON, "model": "small", "context_size": CTX}, {**ON, "model": "tiny"}
+        ),
     ):
         async with client(app) as http:
             r = await http.post("/api/mcp/sort", json={})
@@ -414,7 +561,7 @@ async def test_the_form_classify_falls_back_to_the_worker_model(
 ) -> None:
     llm = mcp_llm(picks=["climate"])
     async for app in start_app(
-        tmp_path, llm, with_models(fake46.url, {"model": "small", "context_size": CTX}, {})
+        tmp_path, llm, with_models(fake46.url, {**ON, "model": "small", "context_size": CTX}, {})
     ):
         await sorted_app(app)
         async with client(app) as http:

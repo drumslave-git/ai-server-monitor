@@ -115,12 +115,38 @@ export const newSession: SessionDoc = {
   ],
 };
 
+/** What the server stores of a Write with AI conversation for the check script:disk: the composed first message with its
+ *  label, the model's test of a script, and the answer. */
+export const authorSession: SessionDoc = {
+  id: "s-author",
+  title: "Disk of the root volume Script 2026-12-06 10:00",
+  channel: "web",
+  created: now,
+  updated: now,
+  cards: [],
+  messages: [
+    message({
+      role: "user",
+      content: "## The check Disk of the root volume (script:disk)\nWhat the owner wants:\nalso check inodes",
+      meta: { author: { label: "Write with AI: also check inodes", kind: "write", check: "script:disk", name: "Disk of the root volume" } },
+    }),
+    message({
+      role: "assistant",
+      content: null,
+      tool_calls: [{ id: "call-test", type: "function", function: { name: "check_test", arguments: JSON.stringify({ script: "#!/bin/bash\necho 'DISK OK - stored'\n" }) } }],
+    }),
+    message({ role: "tool", name: "check_test", tool_call_id: "call-test", content: "DISK OK - stored", meta: { ok: true } }),
+    message({ role: "assistant", content: "The script passes.", meta: { trace_turn: "t-author" } }),
+  ],
+};
+
 export const sessionDocs: Record<string, SessionDoc> = {
   "s-disk": diskSession,
   "s-telegram": telegramSession,
   "s-long": longSession,
   "s-untitled": untitledSession,
   "s-new": newSession,
+  "s-author": authorSession,
 };
 
 // ---- the answer stream: Server-Sent Events as the backend writes them ----
@@ -185,6 +211,21 @@ export const explainEvents = (label: string, source: string): ChatEvent[] => [
   ["session", { session_id: "s-explain", explain: { label, source } }],
   ["token", { text: "This run found one problem." }],
   ["done", { session_id: "s-explain", message_id: 2, steps: 1, usage: {}, stopped: null, trace_turn: "t-explain" }],
+];
+
+/** The script the model tests in a Write with AI or Fix with AI conversation. */
+export const TESTED_SCRIPT = "#!/bin/bash\n# Disk space and inodes.\necho 'DISK OK - 41% used, inodes 3%'\n";
+
+/** Who a Write with AI or Fix with AI conversation is for: the label shown, the composed message, the check it opens in. */
+export type AuthorNote = { label: string; source: string; check: string | null; name: string | null };
+
+/** The events of a Write with AI or Fix with AI conversation: the model tests a script with check_test, then answers. */
+export const authorEvents = (author: AuthorNote, session = "s-author"): ChatEvent[] => [
+  ["session", { session_id: session, author }],
+  ["tool_call", { id: "call-test", name: "check_test", args: { script: TESTED_SCRIPT }, kind: null }],
+  ["tool_result", { id: "call-test", ok: true, preview: "DISK OK - 41% used, inodes 3%" }],
+  ["token", { text: "The script passes: it reads `df` for space and inodes." }],
+  ["done", { session_id: session, message_id: 4, steps: 2, usage: {}, stopped: null, trace_turn: "t-author" }],
 ];
 
 // ---- attachments (ASM-46) ----
