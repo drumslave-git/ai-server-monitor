@@ -311,7 +311,8 @@ def create_app(
         stored = getattr(ctx.settings, MODEL_SECTIONS[profile])
         current = stored.model_dump(mode="json", context={"reveal_secrets": True})
         try:
-            cfg = LLMSettings.model_validate(merge_secrets(body, current))
+            # the profile's own class: the form sends the fields only it has (reads_images)
+            cfg: LLMSettings = type(stored).model_validate(merge_secrets(body, current))
         except ValidationError as exc:
             raise _validation_error(exc) from exc
         if profile != "main":

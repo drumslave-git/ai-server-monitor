@@ -136,6 +136,25 @@ def test_worker_fails_when_it_answers_with_text(
     assert echo_shell == []
 
 
+@pytest.mark.parametrize(
+    ("profile", "section"), [("main", "llm"), ("worker", "worker"), ("decision", "decision")]
+)
+def test_each_model_form_is_tested_with_all_its_fields(
+    bootstrap: Bootstrap, echo_shell: list[str], profile: str, section: str
+) -> None:
+    """The page sends the whole section as Settings returns it, fields only one profile has
+    included (the main model's reads_images), and it is not refused as extra inputs."""
+    llm = FakeLLM(*[say("done")] * 6)
+    with TestClient(make_app(bootstrap, llm)) as client:
+        form = client.get("/api/settings").json()["values"][section]
+        form.update(model="fake", context_size=CTX)
+        if profile == "main":
+            assert "reads_images" in form
+            form["reads_images"] = True
+        response = client.post(f"/api/settings/test-llm?profile={profile}", json=form)
+    assert response.status_code == 200, response.text  # was 422: reads_images extra input
+
+
 def _app(bootstrap: Bootstrap, handler: Any) -> Any:
     settings = Settings.model_validate(
         {"llm": {"base_url": LLM_URL, "context_size": CTX, "model": "fake", "api_key": "sk-test"}}
