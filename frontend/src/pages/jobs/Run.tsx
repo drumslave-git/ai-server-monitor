@@ -8,7 +8,9 @@ import { errorText, runJob, STATUS_LEVEL, STATUS_WORD, TRIGGER_WORD, type Job } 
 import { Button, Card, Column, ErrorText, Inline, KeyValue, Link, Meta, PageHeader, Panel, Status, Text } from "../../kit";
 import { useStream } from "../../live";
 import { useNow, usePoll } from "../../ui";
-import { startAuthor } from "../../components/Author";
+import { authorStart, openInEditor } from "../../components/Author";
+import { runPlace, usePlacedConversation } from "../../chat/conversation";
+import { InlineChat } from "../../chat/InlineChat";
 import { RunButton, summaryNames, useAllJobs, useRunDetail } from "./shared";
 
 export function CheckRunPage({ slug, runId }: { slug: string; runId: number }) {
@@ -24,6 +26,7 @@ export function CheckRunPage({ slug, runId }: { slug: string; runId: number }) {
   const others = useAllJobs();
   const now = useNow();
   const [error, setError] = useState<string | null>(null);
+  const conversation = usePlacedConversation(runPlace(runId));
   if (job.error && !job.data) return <ErrorText>{job.error}</ErrorText>;
   if (!job.data) return <Meta>Loading…</Meta>;
   const j = job.data;
@@ -71,17 +74,29 @@ export function CheckRunPage({ slug, runId }: { slug: string; runId: number }) {
           </Panel>
           {run.status === "error" && (
             <Card title="Fix with AI" defaultOpen>
-              <Column gap={3}>
-                <Text block dim>
-                  Opens a new chat with the main model, which reads this run's error and the script, writes a fixed script and tests it. Open
-                  a script from the chat in the check's editor; nothing is saved until you save it there.
-                </Text>
-                <Inline gap={3} align="center">
-                  <Button icon="ai" variant="primary" onClick={() => startAuthor({ kind: "fix", runId })}>
-                    fix with AI
-                  </Button>
-                </Inline>
-              </Column>
+              {conversation.current !== null || conversation.turns.length > 0 || conversation.busy ? (
+                <InlineChat
+                  conversation={conversation}
+                  placeholder="Ask for another fix, or about the error"
+                  script={{
+                    label: "open in the editor",
+                    hint: (target) => `This tested script in the editor of ${target?.name ?? j.name}; nothing is saved until you save it there`,
+                    use: (text, target) => openInEditor({ slug: target?.check ?? slug, name: target?.name ?? null, script: text }, conversation.session()),
+                  }}
+                />
+              ) : (
+                <Column gap={3}>
+                  <Text block dim>
+                    A chat with the main model, here and listed in Chat: it reads this run's error and the script, writes a fixed script and
+                    tests it. Open a tested script in the check's editor; nothing is saved until you save it there.
+                  </Text>
+                  <Inline gap={3} align="center">
+                    <Button icon="ai" variant="primary" onClick={() => void conversation.start(...authorStart({ kind: "fix", runId }))}>
+                      fix with AI
+                    </Button>
+                  </Inline>
+                </Column>
+              )}
             </Card>
           )}
         </>

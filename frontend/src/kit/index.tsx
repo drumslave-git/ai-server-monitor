@@ -612,10 +612,17 @@ export function Inline({
   );
 }
 
-/** Content that scrolls inside a height limit (CSS length) instead of stretching the page. */
-export function Scroll({ max, children }: { max: string; children: ReactNode }) {
+/** Content that scrolls inside a height limit (CSS length) instead of stretching the page.
+ *  endOn: when it changes, the box scrolls to its end (a conversation that grows), the page stays where it is.
+ *  label: its name for assistive tech (a region). */
+export function Scroll({ max, endOn, label, children }: { max: string; endOn?: unknown; label?: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (endOn !== undefined && el) el.scrollTo(0, el.scrollHeight);
+  }, [endOn]);
   return (
-    <div className="fd-scroll" style={{ maxHeight: max }}>
+    <div ref={ref} className="fd-scroll" style={{ maxHeight: max }} role={label ? "region" : undefined} aria-label={label}>
       {children}
     </div>
   );

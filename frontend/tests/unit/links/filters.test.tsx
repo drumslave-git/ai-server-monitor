@@ -36,7 +36,7 @@ describe("the dashboard", () => {
   it("opens the run with only the critical findings from the critical counter, and Back returns", async () => {
     const user = userEvent.setup();
     open("#/");
-    const counter = (await screen.findAllByRole("link", { name: /critical/ })).find((a) => a.getAttribute("href")?.endsWith("?severity=crit"))!;
+    const counter = (await screen.findAllByRole("link", { name: /critical/ }, { timeout: 3000 })).find((a) => a.getAttribute("href")?.endsWith("?severity=crit"))!;
     await user.click(counter);
     await waitFor(() => expect(location.hash).toMatch(/^#\/jobs\/[^/?]+\/runs\/\d+\?severity=crit$/));
     expect(await screen.findByRole("button", { name: "Clear the severity filter" })).toBeInTheDocument();

@@ -96,9 +96,12 @@ summary or of a check) have an Explain button (signed callback `x:<run>:<sig>`) 
 request, the check's slug or none for a new check, its name, the script in the editor) and `POST /api/chat/fix-run`
 (a run id) compose the first message (the check, its script, note and parameters, a failed run's output, the script
 format and how to work) and run it as a turn of the main model, which tests its scripts with `check_test` in the
-sandbox. Nothing is saved: the stored question carries `meta.author` (`label`, `kind`, `check`, `name`), and the
-chat page puts an *open in the editor* button under each passing `check_test` (once no turn is running); it opens
-that script in the check's editor (a new check's when `check` is none), where the owner saves it or not.
+sandbox. Nothing is saved: the stored question carries `meta.author` (`label`, `kind`, `check`, `name`). The page
+that started the chat shows it inline (`chat/InlineChat.tsx`, the same `useConversation` hook and thread as the Chat
+page; no redirect), and under each passing `check_test` (once no turn is running) puts a button: *use in the editor*
+on the check's page puts that script in its editor; *open in the editor* on the run's page and the Chat page opens
+the check's editor (a new check's when `check` is none) with the script and the conversation. The owner saves it or
+not. Each page keeps its last conversation in memory while the app is open (`usePlacedConversation`).
 
 **Names of chats** (`chat/composed.py`): every chat the app starts (Explain, Write with AI, Fix with AI) is named
 when it is created, without the model: `<subject> Explanation|Script|Fix <YYYY-MM-DD HH:MM>` in the host's time

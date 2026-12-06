@@ -218,12 +218,15 @@ The copies have notify `never`. Each script's thresholds are `# param` lines on 
 example `LOAD_WARN`, `SPACE_WARN`, `GPU_TEMP_WARN`). `docker:updates` declares the optional secrets
 `DOCKER_HUB_USER` and `DOCKER_HUB_TOKEN`, which raise Docker Hub's rate limit.
 
-**Write with AI** (on a new check or a check's page) and **Fix with AI** (on a failed run) open a new chat with the
-main model, as Explain does: Write with AI with what you ask for and the script in the editor, Fix with AI with the
-script and what that run printed. The model test-runs its scripts in the sandbox; under each script that passed,
-**open in the editor** puts it in the check's editor (a new check's for a chat about none), and you keep asking in
-the chat for more changes. Nothing is saved until you save it in the editor. **Test run** runs the script in the
-editor once without saving anything.
+**Write with AI** (on a new check or a check's page) and **Fix with AI** (on a failed run) start a chat with the
+main model on that same page: Write with AI with what you ask for and the script in the editor, Fix with AI with the
+script and what that run printed. It is an ordinary chat, in the chat list at once (*open it there* opens it in
+Chat), and you keep asking in the box under it. The model test-runs its scripts in the sandbox; under each script
+that passed, **use in the editor** (on the check's page) puts it in the editor above and leaves your other edits as
+they are, and **open in the editor** (on a run's page, and in Chat) opens the check's editor with it (a new check's
+for a chat about none), the conversation coming along. Nothing is saved until you save it in the editor. While the
+app is open, a page shows its last conversation again; **new conversation** closes it there (it stays in Chat).
+**Test run** runs the script in the editor once without saving anything.
 
 ### Summaries
 
@@ -1411,11 +1414,12 @@ summaries.
 Every conversation with the model happens in a chat; the worker and the decision model are off unless you switch
 them on; the Dashboard's tiles move and resize.
 
-- **Write with AI and Fix with AI open a chat** with the main model, as Explain does. Write with AI sends what you
-  ask for and the script in the editor; Fix with AI sends the script and the failed run's output. The model
-  test-runs its scripts in the sandbox, and each script that passed has **open in the editor**, which puts it in the
-  check's editor (a new check's when the chat is about none). Nothing is saved until you save it there; keep asking
-  in the chat for more changes. The diff card on the check's page is gone.
+- **Write with AI and Fix with AI are chats** with the main model, shown on the page that started them (the check's
+  page, the run's page) and listed in Chat. Write with AI sends what you ask for and the script in the editor; Fix
+  with AI sends the script and the failed run's output. The model test-runs its scripts in the sandbox; each script
+  that passed has **use in the editor** on the check's page (your other edits stay) and **open in the editor** on a
+  run's page and in Chat (the check's editor, a new check's when the chat is about none). Nothing is saved until you
+  save it there; keep asking in the box under the conversation. The diff card on the check's page is gone.
 - **Chats are named at once.** A chat the app starts is in the chat list as soon as it starts, named like
   `Disk space Explanation 2026-12-06 14:05`, `Disk space Script …` (`New check Script …`) or `Disk space Fix …`, in
   the host's time zone; after the first answer the main model names it properly (Explain chats too).

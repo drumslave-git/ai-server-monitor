@@ -1,25 +1,20 @@
-// Write with AI and Fix with AI: each opens a new chat with the main model, as Explain does. The model tests its scripts with
-// `check_test`; the owner opens a tested script in the check's editor from the chat, and nothing is saved until they save it there.
+// Write with AI and Fix with AI: a chat with the main model embedded in the check's page (Write with AI) and in the page of a
+// failed run (Fix with AI). It is an ordinary conversation, listed in Chat. The model tests its scripts with `check_test`; the
+// owner puts a tested script in the check's editor, and nothing is saved until they save it there.
+import { checkPlace, placeConversation } from "../chat/conversation";
 import { jobHref } from "./EntityRefs";
 
-/** What a new chat starts with: a check to write (or improve: `slug` and the editor's `script`), or a failed run to fix. */
+/** What a new conversation starts with: a check to write (or improve: `slug` and the editor's `script`), or a failed run to fix. */
 export type AuthorRequest =
   | { kind: "write"; request: string; slug: string | null; name?: string; script?: string }
   | { kind: "fix"; runId: number };
 
-let pending: AuthorRequest | null = null;
-
-/** Opens a new chat for `request`. */
-export function startAuthor(request: AuthorRequest) {
-  pending = request;
-  location.hash = "#/chat/new";
-}
-
-/** The Chat page takes the request once when it opens (a reload does not repeat it). */
-export function takeAuthor(): AuthorRequest | null {
-  const request = pending;
-  pending = null;
-  return request;
+/** How the conversation for `request` starts: the address, its body, and what its first message says until the server's own
+ *  label comes (useConversation's `start`). */
+export function authorStart(request: AuthorRequest): [url: string, body: unknown, label: string] {
+  if (request.kind === "fix") return ["/api/chat/fix-run", { run_id: request.runId }, "Fix with AI"];
+  const body = { request: request.request, slug: request.slug ?? undefined, name: request.name, script: request.script };
+  return ["/api/chat/write-check", body, `Write with AI: ${request.request}`];
 }
 
 /** A script from a chat, for the editor of the check `slug` (null: a new check, called `name`). Not saved: the editor reads it
@@ -37,8 +32,10 @@ export function getPendingDraft(slug: string | null): PendingDraft | null {
   return draft && draft.slug === slug ? draft : null;
 }
 
-/** Opens the check's editor (a new check's when `slug` is null) with `script` in it. */
-export function openInEditor(next: PendingDraft) {
+/** Opens the check's editor (a new check's when `slug` is null) with `script` in it, and the conversation `session` it came
+ *  from in its Write with AI card. */
+export function openInEditor(next: PendingDraft, session?: string | null) {
   draft = next;
+  if (session) placeConversation(checkPlace(next.slug), session);
   location.hash = next.slug ? jobHref(next.slug) : "#/jobs/new";
 }

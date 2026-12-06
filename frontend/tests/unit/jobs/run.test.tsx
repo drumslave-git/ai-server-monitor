@@ -3,7 +3,8 @@ import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it } from "vitest";
-import { takeAuthor } from "../../../src/components/Author";
+import { placeConversation, runPlace } from "../../../src/chat/conversation";
+import { authorEvents, sseResponse } from "../../mocks/fixtures/chat";
 import { scriptRuns } from "../../mocks/fixtures/jobs";
 import { server } from "../../mocks/server";
 import { FakeEventSource, installFakeEventSource } from "../shell/fake-event-source";
@@ -12,6 +13,7 @@ import { renderJobs } from "./support";
 installFakeEventSource();
 afterEach(() => {
   location.hash = "";
+  placeConversation(runPlace(53), null);
 });
 
 const openRun = async (id: string) => {
@@ -62,20 +64,25 @@ describe("Fix with AI", () => {
     await openRun("53");
     expect(await screen.findByRole("button", { name: "fix with AI" })).toBeInTheDocument();
     expect(screen.getAllByText("df: command not found").length).toBeGreaterThan(0);
-    expect(screen.getByText(/Opens a new chat with the main model/)).toBeInTheDocument();
+    expect(screen.getByText(/A chat with the main model, here and listed in Chat/)).toBeInTheDocument();
   });
 
-  it("opens a new chat for this run, and asks the server for nothing itself", async () => {
+  it("starts the conversation for this run on this page, which stays", async () => {
     const user = userEvent.setup();
-    const posts: string[] = [];
-    server.events.on("request:start", ({ request }) => {
-      if (request.method === "POST") posts.push(new URL(request.url).pathname);
-    });
+    const asked: unknown[] = [];
+    const fix = { label: "Fix with AI: Disk of the root volume, run from 2026-12-06 10:00", source: "Run 53", check: "script:disk", name: "Disk of the root volume" };
+    server.use(
+      http.post("/api/chat/fix-run", async ({ request }) => {
+        asked.push(await request.json());
+        return sseResponse(authorEvents(fix));
+      }),
+    );
+    location.hash = "#/jobs/script:disk/runs/53";
     await openRun("53");
     await user.click(await screen.findByRole("button", { name: "fix with AI" }));
-    expect(location.hash).toBe("#/chat/new");
-    expect(takeAuthor()).toEqual({ kind: "fix", runId: 53 });
-    expect(posts).toEqual([]);
-    server.events.removeAllListeners();
+    expect(await screen.findByText("The script passes.")).toBeInTheDocument();
+    expect(asked).toEqual([{ run_id: 53 }]);
+    expect(location.hash).toBe("#/jobs/script:disk/runs/53");
+    expect(screen.queryByRole("button", { name: "fix with AI" })).not.toBeInTheDocument();
   });
 });

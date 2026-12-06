@@ -1,5 +1,7 @@
-// The check pages with something open (the AI card, the chat it opens, a test result, a dialog), at every width in both colour
+// The check pages with something open (the AI card, its conversation, a test result, a dialog), at every width in both colour
 // schemes: the page keeps its width, nothing sticks out of the window, and what is shown stays inside the window.
+import { http, HttpResponse } from "msw";
+import { authorSession, newSession } from "../mocks/fixtures/chat";
 import { expect, test } from "./fixtures";
 import { STATES } from "./checks-support";
 
@@ -59,5 +61,24 @@ test.describe("summary", () => {
     });
     expect(colours.empty, "the selected run has an empty cell").not.toBeNull();
     expect(colours.empty, "an empty cell in the selected row's own colour").not.toBe(colours.row);
+  });
+});
+
+test.describe("check-ai-chat", () => {
+  test("a long conversation scrolls in its own box, shown at its end, with the composer under it", async ({ page, network }) => {
+    // twelve questions and answers before the tested script
+    const [first, call, result, answer] = authorSession.messages;
+    const [question, reply] = newSession.messages;
+    const long = { ...authorSession, messages: [first, ...Array.from({ length: 12 }, () => [question, reply]).flat(), call, result, answer] };
+    network.use(http.get("/api/chat/sessions/s-author", () => HttpResponse.json(long)));
+    await STATES.find((s) => s.name === "check-ai-chat")!.run(page);
+    const box = page.getByRole("region", { name: "Conversation" });
+    await expect(box.getByText("The script passes.")).toBeVisible();
+    const sizes = await box.evaluate((el) => ({ scroll: el.scrollHeight, client: el.clientHeight, top: el.scrollTop, window: window.innerHeight }));
+    expect(sizes.scroll, "the conversation is longer than its box").toBeGreaterThan(sizes.client);
+    expect(sizes.client, "the box is no taller than about two thirds of the window").toBeLessThanOrEqual(Math.ceil(sizes.window * 0.65) + 1);
+    expect(sizes.scroll - sizes.top - sizes.client, "the box shows the end of the conversation").toBeLessThanOrEqual(1);
+    // the composer stays under the box, in the card
+    await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
   });
 });

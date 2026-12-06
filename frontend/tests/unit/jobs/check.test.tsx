@@ -5,7 +5,8 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { makeJob } from "../../mocks/fixtures/dashboard";
-import { openInEditor, setPendingDraft, takeAuthor } from "../../../src/components/Author";
+import { openInEditor, setPendingDraft } from "../../../src/components/Author";
+import { sseResponse } from "../../mocks/fixtures/chat";
 import { jobsList, testResult } from "../../mocks/fixtures/jobs";
 import { server } from "../../mocks/server";
 import { installDialogBehaviour } from "../kit/part1-support";
@@ -176,19 +177,6 @@ describe("the update from the gallery", () => {
 });
 
 describe("Write with AI", () => {
-  it("opens a new chat with the request, the check and the script in the editor now", async () => {
-    const user = userEvent.setup();
-    await open();
-    await user.click(screen.getByText("Write with AI"));
-    expect(screen.getByText(/Opens a new chat with the main model/)).toBeInTheDocument();
-    await user.type(await screen.findByLabelText(/^what should change/), "  also check inodes ");
-    await user.click(screen.getByRole("button", { name: "write with AI" }));
-    expect(location.hash).toBe("#/chat/new");
-    const request = takeAuthor();
-    expect(request).toMatchObject({ kind: "write", request: "also check inodes", slug: "script:disk", name: undefined });
-    expect(request?.kind === "write" && request.script).toContain("df --output");
-  });
-
   it("needs words before it asks", async () => {
     const user = userEvent.setup();
     await open();
@@ -229,6 +217,7 @@ describe("a new check", () => {
 
   it("keeps a slug typed by hand, and asks the AI with the name and without a script", async () => {
     const user = userEvent.setup();
+    const asked = capture("post", "/api/chat/write-check", () => sseResponse([]));
     renderJobs("new");
     await screen.findByRole("heading", { level: 1, name: "New check" });
     await user.type(screen.getByLabelText(/^slug/), "mine");
@@ -237,18 +226,21 @@ describe("a new check", () => {
     await user.click(screen.getByText("Write with AI"));
     await user.type(screen.getByLabelText(/^what should the check look at/), "containers");
     await user.click(screen.getByRole("button", { name: "write with AI" }));
-    expect(location.hash).toBe("#/chat/new");
-    expect(takeAuthor()).toEqual({ kind: "write", request: "containers", slug: null, name: "Other", script: undefined });
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0].body).toEqual({ request: "containers", name: "Other" });
+    expect(location.hash).toBe("");
   });
 
   it("asks without a name when none is typed", async () => {
     const user = userEvent.setup();
+    const asked = capture("post", "/api/chat/write-check", () => sseResponse([]));
     renderJobs("new");
     await screen.findByRole("heading", { level: 1, name: "New check" });
     await user.click(screen.getByText("Write with AI"));
     await user.type(screen.getByLabelText(/^what should the check look at/), "containers");
     await user.click(screen.getByRole("button", { name: "write with AI" }));
-    expect(takeAuthor()).toMatchObject({ kind: "write", slug: null, name: undefined });
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0].body).toEqual({ request: "containers" });
   });
 
   it("a script opened from the chat starts the new check, under the name given there", async () => {

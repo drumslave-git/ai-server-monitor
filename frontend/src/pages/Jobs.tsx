@@ -44,7 +44,7 @@ function JobRoute({ slug, sub, id }: { slug: string; sub?: string; id?: string }
   if (error) return <ErrorText>{error}</ErrorText>;
   if (kind?.slug !== slug) return <Meta>Loading…</Meta>;
   const runId = sub === "runs" && /^\d+$/.test(id ?? "") ? Number(id) : null;
-  if (kind.kind === "check") return runId !== null ? <CheckRunPage slug={slug} runId={runId} /> : <CheckPage slug={slug} />;
+  if (kind.kind === "check") return runId !== null ? <CheckRunPage key={runId} slug={slug} runId={runId} /> : <CheckPage key={slug} slug={slug} />;
   if (sub === "edit") return <SummaryEdit slug={slug} />;
   return <SummaryPage slug={slug} runId={runId} />;
 }

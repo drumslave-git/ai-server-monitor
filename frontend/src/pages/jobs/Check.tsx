@@ -61,7 +61,9 @@ import { MetricChart } from "../../kit/metrics";
 import { useStream } from "../../live";
 import { useUrlFilters } from "../../route";
 import { useNow, usePoll } from "../../ui";
-import { getPendingDraft, setPendingDraft, startAuthor } from "../../components/Author";
+import { authorStart, getPendingDraft, setPendingDraft } from "../../components/Author";
+import { checkPlace, placeConversation, usePlacedConversation, type Conversation } from "../../chat/conversation";
+import { InlineChat } from "../../chat/InlineChat";
 import { getSavedNotice, RunButton, ScheduleField, seconds, setSavedNotice, summaryNames, useAllJobs, useSchedule } from "./shared";
 
 /** What a new check starts with: a script that passes, in the Nagios format. */
@@ -84,22 +86,25 @@ const RUN_FILTERS = ["status", "trigger"] as const;
 export function CheckPage({ slug }: { slug: string }) {
   const job = usePoll(() => api.get<Job>(`/api/jobs/${encodeURIComponent(slug)}`), 60_000, [slug]);
   const others = useAllJobs();
+  // (above the editor, which a save opens anew: the conversation stays)
+  const conversation = usePlacedConversation(checkPlace(slug));
   useStream(["job.finished"], (e) => {
     if (e.data.slug === slug) job.reload();
   });
   if (job.error && !job.data) return <ErrorText>{job.error}</ErrorText>;
   if (!job.data) return <Meta>Loading…</Meta>;
-  return <CheckEditor key={`${slug}:${job.data.updated}`} job={job.data} all={others.all ?? []} reload={job.reload} />;
+  return <CheckEditor key={`${slug}:${job.data.updated}`} job={job.data} all={others.all ?? []} reload={job.reload} conversation={conversation} />;
 }
 
 export function NewCheckPage() {
   const others = useAllJobs();
+  const conversation = usePlacedConversation(checkPlace(null));
   if (others.error) return <ErrorText>{others.error}</ErrorText>;
   if (!others.all) return <Meta>Loading…</Meta>;
-  return <CheckEditor job={null} all={others.all} reload={() => undefined} />;
+  return <CheckEditor job={null} all={others.all} reload={() => undefined} conversation={conversation} />;
 }
 
-function CheckEditor({ job, all, reload }: { job: Job | null; all: Job[]; reload: () => void }) {
+function CheckEditor({ job, all, reload, conversation }: { job: Job | null; all: Job[]; reload: () => void; conversation: Conversation }) {
   const creating = job === null;
   const formId = useFieldId();
   // a script opened from a Write with AI or Fix with AI chat (not saved), for this check or a new one
@@ -140,6 +145,19 @@ function CheckEditor({ job, all, reload }: { job: Job | null; all: Job[]; reload
   const edit = <T,>(set: (v: T) => void) => (v: T) => {
     setSaved(false);
     set(v);
+  };
+  // Write with AI: the conversation the card shows (one started here, or the one a script or the check came from)
+  const talking = conversation.current !== null || conversation.turns.length > 0 || conversation.busy;
+  const writeWithAi = () => {
+    const start = authorStart({
+      kind: "write",
+      request: request.trim(),
+      slug: job?.slug ?? null,
+      name: creating ? name.trim() || undefined : undefined,
+      script: creating ? undefined : script,
+    });
+    setRequest("");
+    void conversation.start(...start);
   };
 
   /** What a script's test run (or the model's) says the script declares: the param fields follow it. */
@@ -187,7 +205,14 @@ function CheckEditor({ job, all, reload }: { job: Job | null; all: Job[]; reload
     req.then(
       (done) => {
         setBusy(false);
-        if (creating) location.hash = `#/jobs/${done.slug}`;
+        if (creating) {
+          // the Write with AI conversation goes on with the check on its page
+          if (conversation.current) {
+            placeConversation(checkPlace(done.slug), conversation.current);
+            placeConversation(checkPlace(null), null);
+          }
+          location.hash = `#/jobs/${done.slug}`;
+        }
         else {
           setSaved(true);
           if (done.notice) setNotice(done.notice);
@@ -308,36 +333,35 @@ function CheckEditor({ job, all, reload }: { job: Job | null; all: Job[]; reload
             {result && <CheckResult result={result} />}
           </Panel>
         </Column>
-        <Card title="Write with AI">
-          <Column gap={3}>
-            <Field label={creating ? "what should the check look at" : "what should change"}>
-              <Textarea
-                value={request}
-                onChange={(e) => setRequest(e.target.value)}
-                rows={3}
-                placeholder={creating ? "Warn when any container has restarted in the last hour" : "Also report containers that are unhealthy"}
-              />
-            </Field>
-            <Inline gap={3} align="center">
-              <Button
-                icon="ai"
-                variant="primary"
-                disabled={request.trim() === ""}
-                onClick={() =>
-                  startAuthor({
-                    kind: "write",
-                    request: request.trim(),
-                    slug: job?.slug ?? null,
-                    name: creating ? name.trim() || undefined : undefined,
-                    script: creating ? undefined : script,
-                  })
-                }
-              >
-                write with AI
-              </Button>
-              <Meta>Opens a new chat with the main model, which tests its scripts. Open a script from the chat in this editor; nothing is saved until you save it here.</Meta>
-            </Inline>
-          </Column>
+        <Card title="Write with AI" reveal={talking}>
+          {talking ? (
+            <InlineChat
+              conversation={conversation}
+              placeholder="Ask for a change, or about the script"
+              script={{
+                label: "use in the editor",
+                hint: () => "Puts this tested script in the editor on this page; nothing is saved until you save",
+                use: (text) => edit(setScript)(text),
+              }}
+            />
+          ) : (
+            <Column gap={3}>
+              <Field label={creating ? "what should the check look at" : "what should change"}>
+                <Textarea
+                  value={request}
+                  onChange={(e) => setRequest(e.target.value)}
+                  rows={3}
+                  placeholder={creating ? "Warn when any container has restarted in the last hour" : "Also report containers that are unhealthy"}
+                />
+              </Field>
+              <Inline gap={3} align="center">
+                <Button icon="ai" variant="primary" disabled={request.trim() === ""} onClick={writeWithAi}>
+                  write with AI
+                </Button>
+                <Meta>A chat with the main model, here and listed in Chat. It tests its scripts; put one in the editor, nothing is saved until you save.</Meta>
+              </Inline>
+            </Column>
+          )}
         </Card>
         <Panel title="Settings" pad>
           <Field label="note" help="How the LLM should read this check's output when a summary sums it up (optional).">
