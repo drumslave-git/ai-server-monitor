@@ -864,6 +864,26 @@ export interface paths {
         patch: operations["update_job_api_jobs__slug__patch"];
         trace?: never;
     };
+    "/api/jobs/{slug}/perf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Job Perf
+         * @description The performance data of the check's runs in the last `hours`, one series per label.
+         */
+        get: operations["job_perf_api_jobs__slug__perf_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/jobs/{slug}/run": {
         parameters: {
             query?: never;
@@ -3720,6 +3740,11 @@ export interface components {
             /** Warn Value */
             warn_value?: number | null;
         };
+        /** PerfResponse */
+        PerfResponse: {
+            /** Series */
+            series: components["schemas"]["PerfSeries"][];
+        };
         /** PerfSeries */
         PerfSeries: {
             /** Crit */
@@ -6308,6 +6333,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Job"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    job_perf_api_jobs__slug__perf_get: {
+        parameters: {
+            query?: {
+                hours?: number;
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PerfResponse"];
                 };
             };
             /** @description Validation Error */

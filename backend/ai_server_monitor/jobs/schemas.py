@@ -314,6 +314,10 @@ class PerfSeries(BaseModel):
     """[time, value] pairs, oldest first."""
 
 
+class PerfResponse(BaseModel):
+    series: list[PerfSeries]
+
+
 class Tile(BaseModel):
     slug: str
     name: str

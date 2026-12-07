@@ -164,8 +164,8 @@ output, the performance data and the time it took.
   made from its status text.
 - **Performance data** are `label=value[unit];warn;crit;min;max` tokens (units `s`, `ms`, `us`, `%`, `B`, `KB`,
   `MB`, `GB`, `TB`, `c`; `U` for an unknown value; a label with spaces in single quotes), on line 1 after
-  `|` or from a `|` in a long-text line to the end. They are stored with each run, shown on the run's page and
-  drawn as sparklines on the Dashboard.
+  `|` or from a `|` in a long-text line to the end. They are stored with each run and drawn as charts on the
+  check's page and as sparklines on the Dashboard.
 - A comment line `# param NAME=default description` declares a **parameter**: an environment variable that
   has your value from the check's page, or the default. `# secret NAME description` declares a **secret**: an
   environment variable with the value from Settings → Scripts, set only for a script that declares it. Names
@@ -274,7 +274,7 @@ error. `GET /api/proposals[?status=]`, `GET /api/proposals/{id}`, `POST /api/pro
 last result, schedule, next run, notify and switch, and *Run now*; it filters from the address like the other
 lists. A **check's page** has the script editor with
 *Test run*, Write with AI, the parameters and secrets it declares (each secret shows *configured* or *not set*),
-timeout, note, schedule, notify, its runs and its proposals. A
+timeout, note, schedule, notify, charts of its numbers over the last day, its runs and its proposals. A
 **run's page** shows the status, the findings, the numbers and the whole output, and **Fix with AI** when
 the script failed. A **summary's page** shows its runs (the period each covered, how many chunk summaries were
 reused and written), and its edit form has the list of checks, the instructions and the domains. The
@@ -1435,12 +1435,6 @@ them on; the Dashboard's tiles move and resize.
   (`run_id`) stream a chat like `POST /api/chat/explain`; their `session` event carries `author` (`label`, `source`,
   `check`, `name`). `POST /api/checks/draft` and `POST /api/jobs/{slug}/runs/{run_id}/fix` are gone. The `worker`
   and `decision` settings have `enabled`.
-
-### 0.19.1
-
-- **A check's page has no charts any more:** the *Numbers* panel (a chart per number over the last 24 hours) is
-  gone. The numbers are still on each run's page and in the Dashboard tiles' sparklines.
-- **API.** `GET /api/jobs/{slug}/perf` is gone; `GET /api/checks/tiles` still carries each check's series.
 
 ## Troubleshooting
 

@@ -1017,9 +1017,12 @@ a.fd-attach-main:hover .fd-attach-name { text-decoration: underline; }
 .fd-diff .cm-mergeView .cm-editor { border: 0; }
 /* (a box too narrow for two columns gets one editor with the removed parts in it: DiffView) */
 
-/* Sparkline: the limits are dashed lines in the tones of warn and crit. */
+/* Metric chart and sparkline: the limits are dashed lines in the tones of warn and crit. */
+.fd-metric .recharts-reference-line-line { stroke-dasharray: 5 4; }
 .fd-metric-warn line, .fd-metric-warn .recharts-reference-line-line { stroke: var(--warn-text); }
 .fd-metric-crit line, .fd-metric-crit .recharts-reference-line-line { stroke: var(--crit-text); }
+.fd-metric-key-warn { --chart: var(--warn-text); }
+.fd-metric-key-crit { --chart: var(--crit-text); }
 .fd-spark { width: 100%; height: 2.25rem; min-width: 0; }
 .fd-spark .recharts-line-curve { stroke: var(--info-text); }
 .fd-spark .recharts-reference-line-line { stroke-dasharray: 3 3; stroke-width: 1; }

@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { metricText } from "../../../src/kit";
-import { Sparkline, Tile, TileGrid, TileMetric } from "../../../src/kit/metrics";
+import { MetricChart, Sparkline, Tile, TileGrid, TileMetric } from "../../../src/kit/metrics";
 
 // happy-dom has no layout: a ResizeObserver that reports one size stands in for the browser's
 beforeEach(() => {
@@ -34,12 +34,26 @@ describe("metricText", () => {
   });
 });
 
+describe("MetricChart", () => {
+  it("is a figure named by the number, its unit and how many readings it has", () => {
+    const { container } = render(<MetricChart label="used" unit="%" points={POINTS} warn={80} crit={95} min={0} max={100} />);
+    expect(screen.getByRole("img", { name: "used (%): 2 readings" }).tagName).toBe("FIGURE");
+    expect(screen.getByText("used (%)", { selector: "figcaption" })).toBeInTheDocument();
+    expect(container.querySelectorAll(".recharts-line")).toHaveLength(1);
+    expect(container.querySelectorAll(".fd-metric-warn, .fd-metric-crit").length).toBeGreaterThan(0);
+  });
+
+  it("has no unit in its title when the number has none", () => {
+    render(<MetricChart label="load1" points={POINTS} />);
+    expect(screen.getByRole("img", { name: "load1: 2 readings" })).toBeInTheDocument();
+  });
+});
+
 describe("Sparkline and tiles", () => {
   it("a sparkline is named by its number", () => {
     const { container } = render(<Sparkline label="used" points={POINTS} warn={80} crit={95} />);
     expect(screen.getByRole("img", { name: "used: 2 readings" })).toBeInTheDocument();
     expect(container.querySelectorAll(".recharts-line")).toHaveLength(1);
-    expect(container.querySelectorAll(".fd-metric-warn, .fd-metric-crit").length).toBeGreaterThan(0);
   });
 
   it("a tile names its check with a link, shows the status, the time and its numbers", () => {

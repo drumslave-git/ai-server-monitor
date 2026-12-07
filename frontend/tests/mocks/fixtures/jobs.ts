@@ -93,6 +93,7 @@ export function mcpTools(): McpToolsAnswer {
 
 export type ExampleItem = ApiResponse<"/api/examples">[number];
 export type CheckTestAnswer = ApiResponse<"/api/checks/test", "post">;
+export type PerfAnswer = ApiResponse<"/api/jobs/{slug}/perf">;
 
 export const DISK_SCRIPT = `#!/bin/bash
 # Disk space of the root volume.
@@ -162,6 +163,11 @@ export function examples(): ExampleItem[] {
     { slug: "ping", name: "Ping", kind: "check", text: "#!/bin/bash\n# Reachability of a host.\necho 'PING OK'\n", note: "", interval_s: 300, cron: null, notify: "warn_crit", members: [], params: [], secrets: [], hash: "def456", copies: [] },
     { slug: "daily", name: "Daily summary", kind: "summary", text: "Sum up the day.", note: "", interval_s: null, cron: "0 6 * * *", notify: "changed", members: ["disk", "ping"], params: [], secrets: [], hash: "ghi789", copies: ["daily", "daily-2"] },
   ] as ExampleItem[];
+}
+
+export function perfAnswer(now = nowSeconds()): PerfAnswer {
+  const points: [number, number][] = [70, 74, 79, 85, 91].map((v, i) => [now - (5 - i) * 600, v]);
+  return { series: [{ label: "used", uom: "%", warn: "80", crit: "95", warn_value: 80, crit_value: 95, min: 0, max: 100, value: 91, points }] } as PerfAnswer;
 }
 
 export const testResult = (over: Partial<CheckTestAnswer> = {}): CheckTestAnswer => ({

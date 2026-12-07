@@ -50,25 +50,29 @@ def test_a_draft_script_is_run_once_and_nothing_is_stored(
         )
 
 
-def test_the_tiles_carry_each_checks_perf_series(
+def test_a_checks_perf_series_and_the_tiles(
     bootstrap: Bootstrap, script_shell: ScriptShell
 ) -> None:
     script_shell.queue = [(0, OK_OUTPUT), (1, WARN_OUTPUT)]
     with TestClient(make_app(bootstrap)) as client:
+        assert client.get("/api/jobs/nope/perf").status_code == 404
+        assert client.get("/api/jobs/resources:load/perf", params={"hours": 0}).status_code == 422
+        assert client.get("/api/jobs/resources:load/perf").json() == {"series": []}
         assert client.get("/api/checks/tiles").json() == []
 
         run(client, "resources:load")
         run(client, "resources:load")
-        [tile] = client.get("/api/checks/tiles").json()
-        assert tile["slug"] == "resources:load" and tile["status"] == "warn"
-        by_label: dict[str, Any] = {m["label"]: m for m in tile["metrics"]}
+        series = client.get("/api/jobs/resources:load/perf", params={"hours": 1}).json()["series"]
+        by_label: dict[str, Any] = {s["label"]: s for s in series}
         assert set(by_label) == {"load", "used"}
         load = by_label["load"]
         assert load["value"] == 0.5 and (load["warn"], load["crit"]) == ("2", "4")
         assert len(load["points"]) == 1 and len(by_label["used"]["points"]) == 1
         assert by_label["used"]["uom"] == "%" and by_label["used"]["max"] == 100
-        # the charts on the check's page are gone, and their endpoint with them
-        assert client.get("/api/jobs/resources:load/perf").status_code == 404
+
+        [tile] = client.get("/api/checks/tiles").json()
+        assert tile["slug"] == "resources:load" and tile["status"] == "warn"
+        assert {m["label"] for m in tile["metrics"]} == {"load", "used"}
         # a disabled check has no tile
         client.patch("/api/jobs/resources:load", json={"enabled": False})
         assert client.get("/api/checks/tiles").json() == []
