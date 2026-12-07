@@ -1451,6 +1451,8 @@ them on; the Dashboard's tiles move and resize.
 - **Settings → MCP servers:** the typed *tool filter* and *tool overrides* fields are gone from the server
   form; the tool list that Load tools opens sets them. Until the tools are loaded, the Tools group says how
   many are on.
+- **Fix:** a chat answer or summary that was running when Settings were saved no longer fails with "Cannot
+  send a request, as the client has been closed": it finishes on the models it started with.
 - **API.** `GET /api/checks/tiles` is gone. `POST /api/settings/test/{kind}` and
   `POST /api/settings/test-llm` with `Accept: text/event-stream` stream the test's steps (`log` events), then
   the result (`done`) or the error (`failed`); without that header they answer as before.

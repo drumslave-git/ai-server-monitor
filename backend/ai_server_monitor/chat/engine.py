@@ -27,7 +27,6 @@ from pydantic_ai.exceptions import AgentRunError, UnexpectedModelBehavior
 from pydantic_ai.messages import TextPart
 from pydantic_ai.models.openai import OpenAIChatModelSettings
 
-from ..agent.models import ModelHub
 from ..agent.output import scrub_output
 from ..agent.prompts import chat_prompt, host_line
 from ..agent.runtime import (
@@ -140,19 +139,21 @@ class ChatEngine:
 
         async def turn() -> None:
             try:
-                await self._turn(
-                    put,
-                    message,
-                    session_id,
-                    channel,
-                    source,
-                    title,
-                    shown,
-                    user_meta,
-                    limit,
-                    require_look,
-                    uploads,
-                )
+                # A settings save during the turn does not change its models.
+                async with self.app.models.use():
+                    await self._turn(
+                        put,
+                        message,
+                        session_id,
+                        channel,
+                        source,
+                        title,
+                        shown,
+                        user_meta,
+                        limit,
+                        require_look,
+                        uploads,
+                    )
             finally:
                 await queue.put(None)
 
@@ -371,21 +372,22 @@ class ChatEngine:
     ) -> str | None:
         """Ask the main model for a short title and store it. Any failure, timeout or unusable
         reply leaves the title cut from the first message in place (returns None)."""
-        hub: ModelHub = self.app.models
         try:
-            agent: Agent[None, str] = Agent(hub.model("main"), instructions=TITLE_SYSTEM)
-            async with asyncio.timeout(TITLE_TIMEOUT_S):
-                with trace_scope(
-                    "chat_title", link_kind="chat", link_id=session_id, turn=trace_turn
-                ):
-                    result = await agent.run(
-                        title_prompt(question, answer),
-                        model_settings=OpenAIChatModelSettings(
-                            temperature=0.2,
-                            max_tokens=TITLE_MAX_TOKENS,
-                            openai_reasoning_effort="none",
-                        ),
-                    )
+            # Held on its own: the title outlives a turn whose client went away.
+            async with self.app.models.use() as hub:
+                agent: Agent[None, str] = Agent(hub.model("main"), instructions=TITLE_SYSTEM)
+                async with asyncio.timeout(TITLE_TIMEOUT_S):
+                    with trace_scope(
+                        "chat_title", link_kind="chat", link_id=session_id, turn=trace_turn
+                    ):
+                        result = await agent.run(
+                            title_prompt(question, answer),
+                            model_settings=OpenAIChatModelSettings(
+                                temperature=0.2,
+                                max_tokens=TITLE_MAX_TOKENS,
+                                openai_reasoning_effort="none",
+                            ),
+                        )
             # Only the answer text counts: a reply that is all (or cut-off) reasoning has none.
             text = "".join(p.content for p in result.response.parts if isinstance(p, TextPart))
             title = clean_title(text)
@@ -891,6 +893,7 @@ class ChatEngine:
             try:
                 trace_turn = uuid.uuid4().hex[:12]
                 async with contextlib.AsyncExitStack() as stack:
+                    await stack.enter_async_context(self.app.models.use())
                     keep = await self.store.loaded_domains(session_id)
                     cfg, kinds, turn = await self._config(
                         session_id,

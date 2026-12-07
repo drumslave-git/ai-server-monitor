@@ -473,6 +473,27 @@ class ModelHub:
         self._transport = transport
         self._models: dict[Profile, OpenAIChatModel] = {}
         self._clients: list[httpx.AsyncClient] = []
+        self._users = 0
+        """The work (a chat turn, a summary run...) inside `use` right now."""
+        self._retired = False
+        """A settings save replaced the hub: its clients close once `_users` is 0."""
+
+    @asynccontextmanager
+    async def use(self) -> AsyncIterator[ModelHub]:
+        """Hold the hub for one piece of work: inside, `AppContext.models` is this hub (in this
+        task and the tasks it starts), and a settings save that replaces it closes its clients
+        only after the last holder lets go."""
+        self._users += 1
+        token = _held.set(self)
+        try:
+            yield self
+        finally:
+            self._users -= 1
+            try:
+                if self._retired and not self._users:
+                    await self._close()
+            finally:
+                _held.reset(token)
 
     def _slot(self, profile: Profile) -> Profile:
         return "worker" if profile == "decision" and self._decision_is_worker else profile
@@ -533,7 +554,23 @@ class ModelHub:
         return model
 
     async def aclose(self) -> None:
-        for client in self._clients:
-            await client.aclose()
-        self._clients.clear()
+        """Close the HTTP clients: now when nothing uses the hub, else when the last `use`
+        ends."""
+        self._retired = True
+        if not self._users:
+            await self._close()
+
+    async def _close(self) -> None:
+        clients, self._clients = self._clients, []
         self._models.clear()
+        for client in clients:
+            await client.aclose()
+
+
+_held: ContextVar[ModelHub | None] = ContextVar("asm_held_hub", default=None)
+
+
+def held_hub() -> ModelHub | None:
+    """The hub the current work holds (`ModelHub.use`), while it still holds it."""
+    hub = _held.get()
+    return hub if hub is not None and hub._users else None

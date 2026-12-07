@@ -148,7 +148,8 @@ async def classify_domains(request: Request, body: ClassifyRequest) -> ClassifyR
     if not domains:
         return ClassifyResult(domains=[])
     try:
-        picked = await classify(ctx.models.model("decision"), domains, body.prompt)
+        async with ctx.models.use() as hub:
+            picked = await classify(hub.model("decision"), domains, body.prompt)
     except Exception as exc:
         raise HTTPException(
             status_code=502, detail=f"classification failed: {type(exc).__name__}: {exc}"

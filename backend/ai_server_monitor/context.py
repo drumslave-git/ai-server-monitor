@@ -17,7 +17,7 @@ import httpx
 
 from .actions import ActionService, Notifier
 from .agent.change_shell import ChangeShell
-from .agent.models import ModelHub
+from .agent.models import ModelHub, held_hub
 from .agent.safety import Scrubber
 from .automation import CANCELLED as PAUSE_CANCELLED
 from .automation import EMERGENCY_KEY, AutomationState
@@ -95,7 +95,6 @@ class AppContext:
         """APScheduler: the checks, the summaries and the housekeeping jobs (pruning, approval
         sweeps)."""
         self.models = ModelHub(self.settings, tracing=self.tracing, transport=llm_transport)
-        """The agents' models (main, worker, decision), rebuilt with every settings change."""
         self.change_shell = ChangeShell()
         """A root shell on the host for approved changing commands (probed at start)."""
         self.oauth = McpOAuth(self.db)
@@ -158,6 +157,16 @@ class AppContext:
         await self.db.close()
         log.info("stopped")
 
+    @property
+    def models(self) -> ModelHub:
+        """The agents' models (main, worker, decision), rebuilt with every settings change. Work
+        that holds a hub (`ModelHub.use`: a chat turn, a summary run) sees that one to its end."""
+        return held_hub() or self._hub
+
+    @models.setter
+    def models(self, hub: ModelHub) -> None:
+        self._hub = hub
+
     def sort_model(self) -> Any:
         """The model that sorts MCP tools into domains: the decision model (the worker's while
         none is set; None when not configured)."""
@@ -176,7 +185,8 @@ class AppContext:
 
         async def refresh() -> None:
             try:
-                await self.domains.refresh(enabled, self.sort_model())
+                async with self.models.use():
+                    await self.domains.refresh(enabled, self.sort_model())
             except Exception:
                 log.exception("listing MCP servers after the settings save failed")
 
@@ -293,7 +303,7 @@ class AppContext:
             await self.telegram.stop()
             self.telegram = None
         self.schedule.stop()
-        await self.models.aclose()
+        await self._hub.aclose()  # the live hub; work that holds it closes it when it ends
 
     # ------------------------------------------------------------------ the "pause LLM" switch
 

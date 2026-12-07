@@ -314,7 +314,7 @@ class JobRunner:
                 if job["kind"] == "check":
                     fields.update(await self._check(job, run_id))
                 else:
-                    async with self._slots:
+                    async with self._slots, self.app.models.use():
                         fields.update(await self._summary(job, turn, run_id))
         except asyncio.CancelledError as exc:
             reason = exc.args[0] if exc.args else "cancelled"

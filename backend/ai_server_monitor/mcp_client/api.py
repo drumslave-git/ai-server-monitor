@@ -149,9 +149,10 @@ async def sort(request: Request, body: SortRequest) -> SortResult:
         servers = [s for s in servers if s.name == body.server]
         if not servers:
             raise HTTPException(404, f"no enabled MCP server {body.server!r}")
-    result = await ctx.domains.refresh(
-        servers, ctx.sort_model(), again=True, include_owner=body.include_owner
-    )
+    async with ctx.models.use():
+        result = await ctx.domains.refresh(
+            servers, ctx.sort_model(), again=True, include_owner=body.include_owner
+        )
     return SortResult.model_validate(result)
 
 
@@ -252,7 +253,8 @@ async def sort_tested(ctx: AppContext, body: dict[str, Any], details: dict[str, 
         progress.note("Every tool has a domain already")
         return "All its tools have a domain."
     progress.note(f"{len(unsorted)} of its tools have no domain yet: sorting them")
-    result = await ctx.domains.sort_tools(ctx.sort_model(), [server])
+    async with ctx.models.use():
+        result = await ctx.domains.sort_tools(ctx.sort_model(), [server])
     if result["error"]:
         return f"Sorting its tools into domains failed ({result['error']})."
     placed = {t["domain"] for t in await ctx.domains.tools([server]) if t["domain"]}
