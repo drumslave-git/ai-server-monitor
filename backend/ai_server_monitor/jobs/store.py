@@ -260,8 +260,13 @@ class JobStore:
     async def update(self, slug: str, changes: dict[str, Any]) -> dict[str, Any]:
         """Apply the given fields (a schedule change sets interval_s and cron together).
         The returned `notice` says what was dropped on the way (parameters the changed script
-        no longer declares)."""
+        no longer declares). A new `slug` renames the job (`rename`); the returned job has it."""
         job = await self.require(slug)
+        new_slug = changes.get("slug")
+        if new_slug is not None and new_slug != slug:
+            await self._rename_ok(job, new_slug)
+        else:
+            new_slug = None
         is_check = job["kind"] == "check"
         wrong = (
             ("prompt", "members", "domains")
@@ -316,9 +321,73 @@ class JobStore:
             if members != job["members"]:
                 await self._set_members(slug, members)
         await self._save(slug, fields)
+        if new_slug is not None:
+            await self._rename(slug, new_slug)
+            slug = new_slug
         out = await self.require(slug)
         out["notice"] = notice
         return out
+
+    async def _rename_ok(self, job: dict[str, Any], new: str) -> None:
+        """JobError when `job` cannot get the slug `new`: a bad or taken slug, or a run of the
+        job, or of a summary it is in, that is still going (it writes under the old slug)."""
+        if not valid_slug(new):
+            raise JobError(SLUG_RULE)
+        if await self.get(new) is not None:
+            raise JobError(f"a job {new!r} exists already")
+        running = await self.running_runs()
+        if job["slug"] in running:
+            raise JobError("the job is running: change its slug when the run has finished")
+        for summary in job["summaries"]:
+            if summary in running:
+                raise JobError(
+                    f"the summary {summary!r} it is in is running: change the slug when that "
+                    "run has finished"
+                )
+
+    async def _rename(self, old: str, new: str) -> None:
+        """Move the job and everything that names it by its slug to `new`, in one transaction:
+        its runs, a summary's chunk summaries, proposals about it, its token rates, the job
+        label of memory notes its runs wrote, its LLM and tool calls in the trace, the
+        conversations that write or explain it, and a summary's last Telegram signature."""
+        from ..outputs.telegram import SUMMARY_KEY  # telegram imports the jobs package
+
+        async with self.db.transaction() as conn:
+            await conn.execute(
+                "UPDATE jobs SET slug = ?, updated = ? WHERE slug = ?", (new, time.time(), old)
+            )
+            for table in ("job_runs", "chunk_summaries"):
+                await conn.execute(
+                    f"UPDATE {table} SET job_slug = ? WHERE job_slug = ?", (new, old)
+                )
+            # a new check's proposal names a check that does not exist yet, never this one
+            await conn.execute(
+                "UPDATE proposals SET job_slug = ? WHERE job_slug = ? AND kind != 'new_check'",
+                (new, old),
+            )
+            await conn.execute(
+                "UPDATE OR REPLACE token_rates SET scope = ? WHERE scope = ?", (new, old)
+            )
+            await conn.execute(
+                "UPDATE memory_notes SET source_label = ? "
+                "WHERE source_kind = 'run' AND source_label = ?",
+                (new, old),
+            )
+            for table in ("llm_calls", "llm_tool_calls"):
+                await conn.execute(
+                    f"UPDATE {table} SET link_id = ? WHERE link_kind = 'job' AND link_id = ?",
+                    (new, old),
+                )
+            for path in ("$.author.check", "$.explain.job"):
+                await conn.execute(
+                    "UPDATE chat_messages SET meta = json_set(meta, ?, ?) "
+                    "WHERE json_valid(meta) AND json_extract(meta, ?) = ?",
+                    (path, new, path, old),
+                )
+            await conn.execute(
+                "UPDATE OR REPLACE kv SET key = ? WHERE key = ?",
+                (f"{SUMMARY_KEY}:{new}", f"{SUMMARY_KEY}:{old}"),
+            )
 
     async def _save(self, slug: str, fields: dict[str, Any]) -> None:
         if not fields:

@@ -217,7 +217,8 @@ async def get_job(request: Request, slug: str) -> Job:
 @router.patch("/api/jobs/{slug}")
 async def update_job(request: Request, slug: str, body: JobUpdate) -> Job:
     """Change the given fields. A changed script is validated; the values of parameters it no
-    longer declares are dropped, and `notice` says so."""
+    longer declares are dropped, and `notice` says so. A new `slug` renames the job: its runs,
+    proposals, trace and conversations move along; the answer is the job under the new slug."""
     ctx = _ctx(request)
     await _exists(ctx, slug)
     try:
@@ -226,8 +227,10 @@ async def update_job(request: Request, slug: str, body: JobUpdate) -> Job:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     except JobError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
+    if job["slug"] != slug:
+        await ctx.tracing.rates.load()  # its token rates moved to the new slug
     await ctx.jobs_changed()
-    return await _job(ctx, slug, job.get("notice"))
+    return await _job(ctx, job["slug"], job.get("notice"))
 
 
 @router.delete("/api/jobs/{slug}", status_code=204)

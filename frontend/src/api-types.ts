@@ -839,7 +839,8 @@ export interface paths {
         /**
          * Update Job
          * @description Change the given fields. A changed script is validated; the values of parameters it no
-         *     longer declares are dropped, and `notice` says so.
+         *     longer declares are dropped, and `notice` says so. A new `slug` renames the job: its runs,
+         *     proposals, trace and conversations move along; the answer is the job under the new slug.
          */
         patch: operations["update_job_api_jobs__slug__patch"];
         trace?: never;
@@ -2660,6 +2661,8 @@ export interface components {
             prompt?: string | null;
             /** Script */
             script?: string | null;
+            /** Slug */
+            slug?: string | null;
             /** Timeout S */
             timeout_s?: number | null;
         };

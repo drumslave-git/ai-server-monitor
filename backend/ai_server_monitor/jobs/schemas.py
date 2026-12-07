@@ -85,6 +85,10 @@ class JobCreate(_JobFields):
 class JobUpdate(_JobFields):
     """Only the fields given are changed. Setting interval_s clears cron and vice versa."""
 
+    slug: str | None = Field(default=None, pattern=SLUG_PATTERN, min_length=2, max_length=40)
+    """A new slug: the job, its runs and everything that names it move to it. Not while the
+    job, or a summary it is in, is running."""
+
 
 class Finding(BaseModel):
     severity: Literal["info", "warn", "crit"]
