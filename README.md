@@ -165,7 +165,7 @@ output, the performance data and the time it took.
 - **Performance data** are `label=value[unit];warn;crit;min;max` tokens (units `s`, `ms`, `us`, `%`, `B`, `KB`,
   `MB`, `GB`, `TB`, `c`; `U` for an unknown value; a label with spaces in single quotes), on line 1 after
   `|` or from a `|` in a long-text line to the end. They are stored with each run and drawn as charts on the
-  check's page and as sparklines on the Dashboard.
+  check's page.
 - A comment line `# param NAME=default description` declares a **parameter**: an environment variable that
   has your value from the check's page, or the default. `# secret NAME description` declares a **secret**: an
   environment variable with the value from Settings → Scripts, set only for a script that declares it. Names
@@ -278,9 +278,8 @@ timeout, note, schedule, notify, charts of its numbers over the last day, its ru
 **run's page** shows the status, the findings, the numbers and the whole output, and **Fix with AI** when
 the script failed. A **summary's page** shows its runs (the period each covered, how many chunk summaries were
 reused and written), and its edit form has the list of checks, the instructions and the domains. The
-**gallery** is `Jobs → Gallery`. The **Dashboard** has a card per summary and a tile per enabled check with
-numbers, its status and a sparkline per number; drag a tile by its head and resize it from its bottom right
-corner (the places are kept in your browser).
+**gallery** is `Jobs → Gallery`. The **Dashboard** has a card per summary and every check's and summary's runs
+on a clock.
 
 ### In the chat
 
@@ -362,9 +361,8 @@ before the timeout).
 ## Using it
 
 - **Dashboard** — one card per enabled summary (its status, headline, finding counts, last and
-  next run, *Run now*), a tile per enabled check (its status and a sparkline per number; drag and resize the
-  tiles), every job's
-  and summary's runs on a clock, and the findings of the summaries' latest runs. **Jobs** — the
+  next run, *Run now*), every job's and summary's runs on a clock, and the findings of the summaries'
+  latest runs. **Jobs** — the
   checks and summaries with their last results, a check's page (script, test run, numbers, runs),
   a run's page (status, findings, numbers, the whole output), the gallery and *Run now*.
   **Proposals** — what the model suggests, to approve or reject.
@@ -1435,6 +1433,13 @@ them on; the Dashboard's tiles move and resize.
   (`run_id`) stream a chat like `POST /api/chat/explain`; their `session` event carries `author` (`label`, `source`,
   `check`, `name`). `POST /api/checks/draft` and `POST /api/jobs/{slug}/runs/{run_id}/fix` are gone. The `worker`
   and `decision` settings have `enabled`.
+
+### 0.19.1
+
+- **The Dashboard has no Checks section any more:** the check tiles with their sparklines, drag and resize are
+  gone. Each check's numbers are on its page and its runs' pages.
+- **API.** `GET /api/checks/tiles` is gone.
+- The frontend no longer uses react-grid-layout.
 
 ## Troubleshooting
 

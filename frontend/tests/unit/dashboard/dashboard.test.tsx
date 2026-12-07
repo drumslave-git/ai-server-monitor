@@ -188,6 +188,24 @@ describe("run now", () => {
   });
 });
 
+describe("no Checks section", () => {
+  it("shows no check tiles and does not ask for them", async () => {
+    let asked = false;
+    server.use(
+      http.get("/api/checks/tiles", () => {
+        asked = true;
+        return HttpResponse.json([]);
+      }),
+    );
+    serve();
+    const { container } = renderDashboard();
+    await card();
+    expect(screen.queryByRole("heading", { level: 2, name: /^Checks(\s*\d+)?$/ })).not.toBeInTheDocument();
+    expect(container.querySelector(".fd-tiles, .fd-tile, .fd-spark")).toBeNull();
+    expect(asked).toBe(false);
+  });
+});
+
 describe("jobs on the clock", () => {
   it("lists the topics first, then the summaries, each linking to its job", async () => {
     serve();

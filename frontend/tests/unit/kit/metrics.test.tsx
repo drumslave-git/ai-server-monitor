@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { metricText } from "../../../src/kit";
-import { MetricChart, Sparkline, Tile, TileGrid, TileMetric } from "../../../src/kit/metrics";
+import { MetricChart } from "../../../src/kit/metrics";
 
 // happy-dom has no layout: a ResizeObserver that reports one size stands in for the browser's
 beforeEach(() => {
@@ -46,42 +46,5 @@ describe("MetricChart", () => {
   it("has no unit in its title when the number has none", () => {
     render(<MetricChart label="load1" points={POINTS} />);
     expect(screen.getByRole("img", { name: "load1: 2 readings" })).toBeInTheDocument();
-  });
-});
-
-describe("Sparkline and tiles", () => {
-  it("a sparkline is named by its number", () => {
-    const { container } = render(<Sparkline label="used" points={POINTS} warn={80} crit={95} />);
-    expect(screen.getByRole("img", { name: "used: 2 readings" })).toBeInTheDocument();
-    expect(container.querySelectorAll(".recharts-line")).toHaveLength(1);
-  });
-
-  it("a tile names its check with a link, shows the status, the time and its numbers", () => {
-    render(
-      <TileGrid
-        storageKey="test.tiles"
-        tiles={[
-          {
-            id: "test:disk",
-            metrics: 2,
-            content: (
-              <Tile name="Disk usage" href="#/jobs/test:disk" status={<span>warning</span>} meta="ran 5m ago">
-                <TileMetric label="used" value="91%" tone="warn">
-                  <span>spark</span>
-                </TileMetric>
-                <TileMetric label="inodes" value="12%">
-                  <span>spark</span>
-                </TileMetric>
-              </Tile>
-            ),
-          },
-        ]}
-      />,
-    );
-    const tile = screen.getByRole("region", { name: "Disk usage" });
-    expect(screen.getByRole("link", { name: "Disk usage" })).toHaveAttribute("href", "#/jobs/test:disk");
-    expect(tile).toHaveTextContent("ran 5m ago");
-    expect(screen.getByText("91%")).toHaveClass("fd-t-warn");
-    expect(screen.getByText("12%")).not.toHaveClass("fd-t-warn");
   });
 });

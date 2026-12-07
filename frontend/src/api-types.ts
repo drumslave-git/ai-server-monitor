@@ -671,27 +671,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/checks/tiles": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Tiles
-         * @description Every enabled check with performance data in the last day: its status, last run and
-         *     one series per metric.
-         */
-        get: operations["tiles_api_checks_tiles_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/examples": {
         parameters: {
             query?: never;
@@ -4512,19 +4491,6 @@ export interface components {
              */
             web_url: string;
         };
-        /** Tile */
-        Tile: {
-            /** Last Run */
-            last_run?: number | null;
-            /** Metrics */
-            metrics: components["schemas"]["PerfSeries"][];
-            /** Name */
-            name: string;
-            /** Slug */
-            slug: string;
-            /** Status */
-            status?: ("running" | "ok" | "warn" | "crit" | "error") | null;
-        };
         /** Timeline */
         Timeline: {
             /** Entries */
@@ -6013,26 +5979,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    tiles_api_checks_tiles_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Tile"][];
                 };
             };
         };

@@ -318,14 +318,6 @@ class PerfResponse(BaseModel):
     series: list[PerfSeries]
 
 
-class Tile(BaseModel):
-    slug: str
-    name: str
-    status: Literal["running", "ok", "warn", "crit", "error"] | None = None
-    last_run: float | None = None
-    metrics: list[PerfSeries]
-
-
 class ExampleOut(BaseModel):
     slug: str
     name: str

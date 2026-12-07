@@ -135,26 +135,3 @@ export function dashboardStatus(now = nowSeconds()): StatusAnswer {
     },
   };
 }
-
-export type TilesAnswer = ApiResponse<"/api/checks/tiles">;
-
-/** What the dashboard's tiles show: a check with two numbers (one over its warning limit), one with a single number
- *  and no limits, one that has a status but no numbers, and one that never ran. */
-export function dashboardTiles(now = nowSeconds()): TilesAnswer {
-  const points = (values: number[]): [number, number][] => values.map((v, i) => [now - (values.length - i) * 600, v]);
-  return [
-    {
-      slug: "test:disk",
-      name: "Disk usage",
-      status: "warn",
-      last_run: now - 600,
-      metrics: [
-        { label: "used", uom: "%", warn: "80", crit: "95", warn_value: 80, crit_value: 95, min: 0, max: 100, value: 91, points: points([70, 74, 79, 85, 91]) },
-        { label: "inodes", uom: "%", warn: null, crit: null, min: 0, max: 100, value: 12, points: points([11, 11, 12, 12, 12]) },
-      ],
-    },
-    { slug: "test:load", name: "Load", status: "ok", last_run: now - 120, metrics: [{ label: "load1", uom: "", warn: null, crit: null, min: null, max: null, value: 0.4, points: points([0.2, 0.9, 0.4]) }] },
-    { slug: "test:services", name: "Services", status: "ok", last_run: now - 1800, metrics: [] },
-    { slug: "test:fresh", name: "Fresh check", status: null, last_run: null, metrics: [] },
-  ] as TilesAnswer;
-}

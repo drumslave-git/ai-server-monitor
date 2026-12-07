@@ -5,7 +5,7 @@ import { callsOfHref, jobEditHref, jobHref, jobsHref, RunRef, runFindingsHref, r
 import { ExplainButton } from "../components/Explain";
 import { Findings } from "../components/Findings";
 import { ago, clock, until } from "../fmt";
-import { errorText, findingCounts, firstLine, galleryHref, lastReading, newCheckHref, runJob, scheduleWord, STATUS_LEVEL, STATUS_TEXT, STATUS_WORD, useRunning, type CheckTile, type Job, type JobRun } from "../jobs";
+import { errorText, findingCounts, firstLine, runJob, scheduleWord, STATUS_LEVEL, STATUS_TEXT, useRunning, type Job, type JobRun } from "../jobs";
 import {
   Actions,
   Button,
@@ -18,7 +18,6 @@ import {
   Lane,
   Legend,
   Link,
-  metricText,
   LinkButton,
   Meta,
   Notice,
@@ -30,7 +29,6 @@ import {
   type ScheduleRun,
   type Tone,
 } from "../kit";
-import { Sparkline, Tile, TileGrid, TileMetric } from "../kit/metrics";
 import { useStream } from "../live";
 import { InlineMarkdown, useNow, usePoll } from "../ui";
 
@@ -44,7 +42,6 @@ type SummaryState = NonNullable<StatusResponse["overall"]>["summaries"][number];
 export function DashboardPage() {
   const status = usePoll(() => api.get<StatusResponse>("/api/status"), 30_000);
   const jobs = usePoll(() => api.get<{ jobs: Job[] }>("/api/jobs"), 30_000);
-  const tiles = usePoll(() => api.get<CheckTile[]>("/api/checks/tiles"), 30_000);
   const { state: auto } = useAutomation();
   const now = useNow();
   const items = jobs.data?.jobs ?? [];
@@ -53,7 +50,6 @@ export function DashboardPage() {
   useStream(["job.finished", "automation"], () => {
     status.reload();
     jobs.reload();
-    tiles.reload();
     history.reload();
   });
 
@@ -100,8 +96,6 @@ export function DashboardPage() {
           ))}
         </Split>
       )}
-
-      <CheckTiles tiles={tiles.data ?? []} now={now} />
 
       <Panel
         title="Checks and summaries on the clock"
@@ -304,54 +298,6 @@ function SummaryCard({ job, state, running, paused, now }: { job: Job; state: Su
           {run && <ExplainButton runId={run.id} />}
         </Actions>
       </Hero>
-    </Panel>
-  );
-}
-
-/** Where the browser keeps the places of the tiles. */
-const TILES_LAYOUT_KEY = "asm.dashboard.tiles";
-
-/** One tile per check: its status, when it last ran, and each number it measures as a value with a sparkline. */
-function CheckTiles({ tiles, now }: { tiles: CheckTile[]; now: number }) {
-  return (
-    <Panel title="Checks" meta={<Link href={jobsHref({ kind: "check" })}>{tiles.length}</Link>} pad={tiles.length > 0}>
-      {tiles.length === 0 ? (
-        <Empty>
-          No checks yet. <a href={newCheckHref}>Write one</a> or <a href={galleryHref()}>add one from the gallery</a>
-        </Empty>
-      ) : (
-        <TileGrid
-          storageKey={TILES_LAYOUT_KEY}
-          tiles={tiles.map((t) => ({
-            id: t.slug,
-            metrics: t.metrics.length,
-            content: (
-              <Tile
-                name={t.name}
-                href={jobHref(t.slug)}
-                status={
-                  t.status ? (
-                    <Status tone={STATUS_LEVEL[t.status]} blink={t.status === "running"} href={jobsHref({ status: t.status })}>
-                      {STATUS_WORD[t.status]}
-                    </Status>
-                  ) : (
-                    <Status tone="off" hollow>
-                      never run
-                    </Status>
-                  )
-                }
-                meta={t.last_run ? <span title={clock(t.last_run)}>ran {ago(t.last_run, now)}</span> : undefined}
-              >
-                {t.metrics.map((m) => (
-                  <TileMetric key={m.label} label={m.label} value={metricText(lastReading(m), m.uom)}>
-                    <Sparkline label={m.label} points={m.points as [number, number][]} warn={m.warn_value} crit={m.crit_value} min={m.min} max={m.max} />
-                  </TileMetric>
-                ))}
-              </Tile>
-            ),
-          }))}
-        />
-      )}
     </Panel>
   );
 }

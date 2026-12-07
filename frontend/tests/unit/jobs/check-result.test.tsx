@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { CheckResult, resultFacts, type CheckOutcome } from "../../../src/components/CheckResult";
 import { ScriptDiff } from "../../../src/components/ScriptDiff";
-import { exampleSummary, galleryHref, lastReading, paramFields, paramValues } from "../../../src/jobs";
+import { exampleSummary, galleryHref, paramFields, paramValues } from "../../../src/jobs";
 import { GLYPHS } from "../../../src/kit/icons";
 
 const result = (over: Partial<CheckOutcome> = {}): CheckOutcome => ({
@@ -120,11 +120,6 @@ describe("jobs.ts helpers", () => {
       { name: "A", default: "1", description: "", value: "1" },
       { name: "B", default: "1", description: "", value: "2" },
     ])).toEqual({ A: "", B: "2" });
-  });
-
-  it("lastReading is the last point of a series", () => {
-    expect(lastReading({ label: "a", uom: "", points: [[1, 2], [3, 4]], min: null, max: null } as never)).toBe(4);
-    expect(lastReading({ label: "a", uom: "", points: [], min: null, max: null } as never)).toBeNull();
   });
 
   it("the gallery link names an example", () => {

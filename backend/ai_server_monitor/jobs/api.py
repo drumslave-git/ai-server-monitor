@@ -27,15 +27,11 @@ from .schemas import (
     PerfResponse,
     PerfSeries,
     RunStarted,
-    Tile,
     job_out,
 )
 from .store import JobError, UnknownDomain
 
 router = APIRouter()
-
-TILE_HOURS = 24
-"""The span of the points on a check's tile."""
 
 
 def _ctx(request: Request) -> AppContext:
@@ -201,34 +197,6 @@ async def job_perf(
     await _exists(ctx, slug)
     points = await ctx.jobs.store.perf_points(slug, time.time() - hours * 3600)
     return PerfResponse(series=_series(points))
-
-
-@router.get("/api/checks/tiles")
-async def tiles(request: Request) -> list[Tile]:
-    """Every enabled check with performance data in the last day: its status, last run and
-    one series per metric."""
-    ctx = _ctx(request)
-    store = ctx.jobs.store
-    latest = await store.latest_runs()
-    since = time.time() - TILE_HOURS * 3600
-    out = []
-    for job in await store.list():
-        if job["kind"] != "check" or not job["enabled"]:
-            continue
-        series = _series(await store.perf_points(job["slug"], since))
-        if not series:
-            continue
-        last = latest.get(job["slug"])
-        out.append(
-            Tile(
-                slug=job["slug"],
-                name=job["name"],
-                status=last["status"] if last else None,
-                last_run=last["started"] if last else None,
-                metrics=series,
-            )
-        )
-    return out
 
 
 @router.get("/api/jobs/runs/{run_id}")

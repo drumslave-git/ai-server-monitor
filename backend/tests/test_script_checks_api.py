@@ -1,4 +1,4 @@
-"""The script-check endpoints: the test run, performance series and tiles, the gallery."""
+"""The script-check endpoints: the test run, the performance series, the gallery."""
 
 from __future__ import annotations
 
@@ -50,15 +50,14 @@ def test_a_draft_script_is_run_once_and_nothing_is_stored(
         )
 
 
-def test_a_checks_perf_series_and_the_tiles(
-    bootstrap: Bootstrap, script_shell: ScriptShell
-) -> None:
+def test_a_checks_perf_series(bootstrap: Bootstrap, script_shell: ScriptShell) -> None:
     script_shell.queue = [(0, OK_OUTPUT), (1, WARN_OUTPUT)]
     with TestClient(make_app(bootstrap)) as client:
         assert client.get("/api/jobs/nope/perf").status_code == 404
         assert client.get("/api/jobs/resources:load/perf", params={"hours": 0}).status_code == 422
         assert client.get("/api/jobs/resources:load/perf").json() == {"series": []}
-        assert client.get("/api/checks/tiles").json() == []
+        # the dashboard's tiles are gone, and their endpoint with them
+        assert client.get("/api/checks/tiles").status_code == 404
 
         run(client, "resources:load")
         run(client, "resources:load")
@@ -69,13 +68,6 @@ def test_a_checks_perf_series_and_the_tiles(
         assert load["value"] == 0.5 and (load["warn"], load["crit"]) == ("2", "4")
         assert len(load["points"]) == 1 and len(by_label["used"]["points"]) == 1
         assert by_label["used"]["uom"] == "%" and by_label["used"]["max"] == 100
-
-        [tile] = client.get("/api/checks/tiles").json()
-        assert tile["slug"] == "resources:load" and tile["status"] == "warn"
-        assert {m["label"] for m in tile["metrics"]} == {"load", "used"}
-        # a disabled check has no tile
-        client.patch("/api/jobs/resources:load", json={"enabled": False})
-        assert client.get("/api/checks/tiles").json() == []
 
 
 def test_the_gallery_lists_examples_and_adds_copies(bootstrap: Bootstrap) -> None:

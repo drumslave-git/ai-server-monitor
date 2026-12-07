@@ -159,7 +159,6 @@ export function runJob(slug: string): Promise<{ run_id: number }> {
 export type Example = Schemas["ExampleOut"];
 export type CheckTest = Schemas["CheckTestResult"];
 export type PerfSeries = Schemas["PerfSeries"];
-export type CheckTile = Schemas["Tile"];
 export type JobParam = Schemas["JobParam"];
 
 /** The gallery of example checks, one of them opened (`example` is its slug). */
@@ -190,5 +189,3 @@ export function paramFields(params: JobParam[]): Record<string, string> {
   return Object.fromEntries(params.map((p) => [p.name, p.value !== null && p.value !== undefined && p.value !== p.default ? p.value : ""]));
 }
 
-/** The newest reading of a series, or null when it has none. */
-export const lastReading = (series: Pick<PerfSeries, "points">): number | null => (series.points.length ? series.points[series.points.length - 1][1] : null);
