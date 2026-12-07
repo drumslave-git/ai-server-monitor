@@ -612,8 +612,9 @@ class ChatEngine:
                 streamed += event["text"]
                 yield event
             elif kind == "retry":
-                # The model's answer broke off and is asked for again: the client drops the
-                # text of it shown so far, and so does this count of what went out.
+                # The model's answer is asked for again (it broke off, or the server could not
+                # read its tool call): the client drops the text of it shown so far, and so does
+                # this count of what went out.
                 streamed = ""
                 yield event
             elif kind == "tool_call":

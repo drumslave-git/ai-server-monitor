@@ -155,7 +155,7 @@ async def test_the_chat_answer_shown_as_it_arrives_is_asked_again_after_a_retry_
         await hub.aclose()
     kinds = [e["type"] for e in events]
     at = kinds.index("retry")
-    assert events[at] == {"type": "retry", "attempt": 2, "of": 3}
+    assert events[at] == {"type": "retry", "attempt": 2, "of": 3, "reason": "broke_off"}
     assert set(kinds[:at]) == {"token"}  # part of the answer had already been passed on
     after = "".join(e["text"] for e in events[at:] if e["type"] == "token")
     assert after == events[-1]["output"] == "A long answer, shown word by word."

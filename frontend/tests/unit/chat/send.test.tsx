@@ -234,11 +234,31 @@ describe("the streamed answer", () => {
     stream.send("session", { session_id: "s-new" });
     stream.send("token", { text: "Half an ans" });
     expect(await screen.findByText(/Half an ans/)).toBeInTheDocument();
-    stream.send("retry", { attempt: 2, of: 3 });
+    stream.send("retry", { attempt: 2, of: 3, reason: "broke_off" });
     expect(await screen.findByText("answer broke off, asking again (2 of 3)")).toBeInTheDocument();
     expect(screen.queryByText(/Half an ans/)).not.toBeInTheDocument();
     stream.send("token", { text: "A whole answer." });
     expect(await screen.findByText("A whole answer.")).toBeInTheDocument();
+    expect(screen.queryByText(/asking again/)).not.toBeInTheDocument();
+    stream.send("done", { session_id: "s-new", message_id: 2, steps: 1, usage: {}, stopped: null, trace_turn: "t-new" });
+    stream.close();
+  });
+
+  it("says when the server could not read the tool call and the model is asked again", async () => {
+    const user = userEvent.setup();
+    const stream = liveStream();
+    chatPosts(() => stream.response());
+    renderChat("#/chat/new");
+    await user.type(box(), "hello{Enter}");
+    stream.send("session", { session_id: "s-new" });
+    stream.send("token", { text: "Let me test it" });
+    expect(await screen.findByText(/Let me test it/)).toBeInTheDocument();
+    stream.send("retry", { attempt: 2, of: 2, reason: "bad_tool_call" });
+    expect(await screen.findByText("tool call could not be read, asking again (2 of 2)")).toBeInTheDocument();
+    expect(screen.queryByText(/Let me test it/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/answer broke off/)).not.toBeInTheDocument();
+    stream.send("token", { text: "Tested." });
+    expect(await screen.findByText("Tested.")).toBeInTheDocument();
     expect(screen.queryByText(/asking again/)).not.toBeInTheDocument();
     stream.send("done", { session_id: "s-new", message_id: 2, steps: 1, usage: {}, stopped: null, trace_turn: "t-new" });
     stream.close();

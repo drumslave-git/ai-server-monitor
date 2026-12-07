@@ -173,10 +173,11 @@ export function useConversation(
               }
             });
           } else if (type === "retry") {
-            // The answer broke off and is asked for again: what it had shown since the last tool goes.
+            // The answer is asked for again (it broke off, or the server could not read its tool
+            // call): what it had shown since the last tool goes.
             patchLast((t) => {
               t.text = "";
-              t.retry = { attempt: data.attempt, of: data.of };
+              t.retry = { attempt: data.attempt, of: data.of, reason: data.reason };
             });
           } else if (type === "token") {
             patchLast((t) => {

@@ -10,7 +10,8 @@ Its retry loop ends when the response headers are in, so `WholeBody` reads the w
 before handing the response up: a streamed answer that breaks off is then a failed request the
 SDK repeats like any other. Only the chat's own answer is passed on as it arrives (`live`); when
 it breaks off, `Reopened` asks for it again, and `AnswerRetry` tells the client to drop the text
-it has shown of it.
+it has shown of it. `Reopened` also asks once more, with the server's error, for any streamed
+response whose tool call the server could not read.
 """
 
 from __future__ import annotations
@@ -35,8 +36,15 @@ import httpx
 from openai import AsyncOpenAI
 from openai._models import FinalRequestOptions
 from pydantic_ai import NativeOutput
-from pydantic_ai.exceptions import ModelConnectionError
-from pydantic_ai.messages import CustomEvent, ModelMessage, ModelResponse
+from pydantic_ai.exceptions import ModelAPIError, ModelConnectionError
+from pydantic_ai.messages import (
+    CustomEvent,
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    RetryFeedbackPart,
+    RetryInfo,
+)
 from pydantic_ai.models import ModelRequestParameters, StreamedResponse
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
 from pydantic_ai.profiles import ModelProfile, merge_profile
@@ -169,23 +177,26 @@ class HubModel(OpenAIChatModel):
     ) -> AsyncIterator[StreamedResponse]:
         opener = super().request_stream
 
-        def open_stream() -> AbstractAsyncContextManager[StreamedResponse]:
-            return opener(messages, model_settings, model_request_parameters, run_context)
+        def open_stream(feedback: str | None) -> AbstractAsyncContextManager[StreamedResponse]:
+            sent = messages
+            if feedback is not None:
+                # pydantic-ai's own feedback on a response it could not use, as it renders it
+                # (`messages` came prepared: only the new request is)
+                part = RetryFeedbackPart(content=feedback, retry=RetryInfo(cause="model_retry"))
+                asked = self.prepare_messages(
+                    [ModelRequest(parts=[part])], model_request_parameters
+                )
+                sent = [*messages, *asked]
+            return opener(sent, model_settings, model_request_parameters, run_context)
 
         # The HTTP request, with its retries, is made when the stream is opened; the group is
         # set only around that, never while the caller holds the stream.
-        retries = self.client.max_retries
-        if _live.get() and retries > 0:
-            reopened = await Reopened.start(open_stream, retries, self._retry_wait)
-            try:
-                yield reopened
-            finally:
-                await reopened.release()
-            return
-        async with AsyncExitStack() as stack:
-            with trace_call():
-                stream = await stack.enter_async_context(open_stream())
-            yield stream
+        retries = self.client.max_retries if _live.get() else 0
+        reopened = await Reopened.start(open_stream, retries, self._retry_wait)
+        try:
+            yield reopened
+        finally:
+            await reopened.release()
 
     def _retry_wait(self, retry: int) -> float:
         """The OpenAI SDK's own wait before its `retry`-th retry (1, 2, ...) of a request: 0.5 s,
@@ -197,28 +208,65 @@ class HubModel(OpenAIChatModel):
 
 @dataclass(kw_only=True)
 class AnswerRetry(CustomEvent):
-    """The live answer broke off and is asked for again: drop the text shown of it so far; the
-    new attempt's text follows. `attempt` counts from 1 (the first request); `of` is how many
-    there may be (1 + `max_retries`)."""
+    """The model's answer is asked for again: drop the text shown of it so far; the new
+    attempt's text follows. `reason`: the live answer `broke_off`, or the server could not read
+    the answer's tool call (`bad_tool_call`, see `Reopened`). `attempt` counts the requests made
+    for that reason from 1 (the first request); `of` is how many there may be (1 + `max_retries`
+    for `broke_off`, 1 + `TOOL_CALL_REPAIRS` for `bad_tool_call`)."""
 
     attempt: int
     of: int
+    reason: Literal["broke_off", "bad_tool_call"] = "broke_off"
+
+
+TOOL_CALL_REPAIRS = 1
+"""How many times a response whose tool call the server could not read is asked for again, with
+the server's error added (option (b) agreed with the owner on 2026-12-07)."""
+UNREAD_TOOL_CALL = "error parsing tool call"
+"""How Ollama starts the error it sends inside the stream, and then ends the stream, when it
+cannot parse a tool call the model wrote (e.g. a quote left unescaped in a JSON string)."""
+
+
+def unread_tool_call(exc: ModelAPIError) -> bool:
+    """`exc` is the server's report that it could not read the model's tool call."""
+    return exc.in_stream and UNREAD_TOOL_CALL in exc.message
+
+
+def tool_call_feedback(exc: ModelAPIError) -> str:
+    """What the model is told when it is asked again after `unread_tool_call`."""
+    return (
+        f"The server could not read the tool call of your last response, so no tool was run: "
+        f"{exc.message}\nMake the call again with arguments that are valid JSON."
+    )
+
+
+OpenStream = Callable[[str | None], AbstractAsyncContextManager[StreamedResponse]]
+"""Opens the model request's stream; with feedback text, the request carries it after the
+messages, as pydantic-ai's feedback on a response it could not use."""
 
 
 class Reopened(StreamedResponse):
-    """The live answer's stream (see `live_answer`), asked for again when it breaks off part-way
-    (`ModelConnectionError` while reading it), at most `max_retries` times, with the SDK's wait
-    before each. Each new request is the same call of the trace (attempt 2, 3, ...), and one
-    `AnswerRetry` comes before its events. Only this model request is repeated: the tools of a
-    response run once it is complete, so none has run for one that broke off. The response,
-    usage and state are those of the last request."""
+    """A model request's stream, asked for again when it fails part-way:
+
+    - The live answer (see `live_answer`, `retries` > 0) breaks off (`ModelConnectionError`
+      while reading it): asked for again at most `retries` times, with the SDK's wait before
+      each. (Other requests are read whole first, see `WholeBody`, and the SDK repeats them.)
+    - The server could not read the response's tool call (`unread_tool_call`): asked for again
+      at most `TOOL_CALL_REPAIRS` times, at once, with the server's error as retry feedback
+      (`tool_call_feedback`), so the model sees what to fix. The feedback is part of the repeated
+      request only, not of the run's messages.
+
+    Each new request is the same call of the trace (attempt 2, 3, ...), and one `AnswerRetry`
+    comes before its events. Only this model request is repeated: the tools of a response run
+    once it is complete, so none has run for one that failed. The response, usage and state are
+    those of the last request."""
 
     def __init__(
         self,
         first: StreamedResponse,
         stack: AsyncExitStack,
         group: CallGroup,
-        open_stream: Callable[[], AbstractAsyncContextManager[StreamedResponse]],
+        open_stream: OpenStream,
         retries: int,
         wait: Callable[[int], float],
     ):
@@ -229,18 +277,20 @@ class Reopened(StreamedResponse):
         self._open = open_stream
         self._retries = retries
         self._wait = wait
+        self._feedback: str | None = None
+        """The retry prompt the current request carries (`tool_call_feedback`)."""
 
     @classmethod
     async def start(
         cls,
-        open_stream: Callable[[], AbstractAsyncContextManager[StreamedResponse]],
+        open_stream: OpenStream,
         retries: int,
         wait: Callable[[int], float],
     ) -> Reopened:
         stack = AsyncExitStack()
         try:
             with trace_call() as group:
-                first = await stack.enter_async_context(open_stream())
+                first = await stack.enter_async_context(open_stream(None))
         except BaseException:
             await stack.aclose()
             raise
@@ -257,7 +307,7 @@ class Reopened(StreamedResponse):
         return self._event_iterator
 
     async def _events(self) -> AsyncIterator[Any]:
-        attempt = 1
+        broke = repaired = 0
         while True:
             try:
                 async for event in self._inner:
@@ -266,23 +316,42 @@ class Reopened(StreamedResponse):
                     self.final_result_event = self._inner.final_result_event
                     yield event
             except ModelConnectionError:
-                if attempt > self._retries or self._cancelled or self._inner.cancelled:
+                if broke >= self._retries or self._cancelled or self._inner.cancelled:
                     raise
-                attempt += 1
+                broke += 1
                 self.final_result_event = None
-                yield AnswerRetry(attempt=attempt, of=self._retries + 1)
-                await self._reopen(attempt - 1)
+                yield AnswerRetry(attempt=broke + 1, of=self._retries + 1)
+                log.info(
+                    "the live answer broke off: asking again (retry %d of %d)", broke, self._retries
+                )
+                await self._reopen(self._wait(broke))
+                continue
+            except ModelAPIError as exc:
+                if (
+                    not unread_tool_call(exc)
+                    or repaired >= TOOL_CALL_REPAIRS
+                    or self._cancelled
+                    or self._inner.cancelled
+                ):
+                    raise
+                repaired += 1
+                self.final_result_event = None
+                self._feedback = tool_call_feedback(exc)
+                yield AnswerRetry(
+                    attempt=repaired + 1, of=TOOL_CALL_REPAIRS + 1, reason="bad_tool_call"
+                )
+                log.info("the server could not read the model's tool call: asking again")
+                await self._reopen(0.0)
                 continue
             self._finished = True
             return
 
-    async def _reopen(self, retry: int) -> None:
-        log.info("the live answer broke off: asking again (retry %d of %d)", retry, self._retries)
+    async def _reopen(self, wait: float) -> None:
         await self._stack.aclose()
-        await asyncio.sleep(self._wait(retry))
+        await asyncio.sleep(wait)
         self._stack = AsyncExitStack()
         with trace_call(self._group):
-            stream = await self._stack.enter_async_context(self._open())
+            stream = await self._stack.enter_async_context(self._open(self._feedback))
         if self._request_deadline is not None:
             stream._enforce_request_deadline(self._request_deadline)
         self._inner = stream

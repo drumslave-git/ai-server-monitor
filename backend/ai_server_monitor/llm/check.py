@@ -194,9 +194,12 @@ async def check_model(
                         "The model is thinking" if kind == "thinking" else "The model is writing"
                     )
                 elif kind == "retry":
-                    progress.note(
-                        f"The answer broke off: asking again ({event['attempt']} of {event['of']})"
+                    why = (
+                        "The server could not read the model's tool call"
+                        if event["reason"] == "bad_tool_call"
+                        else "The answer broke off"
                     )
+                    progress.note(f"{why}: asking again ({event['attempt']} of {event['of']})")
                 elif kind == "tool_call":
                     progress.note(f"The model called {event['name']}")
                 elif kind == "tool_result" and event["name"] == "bash":

@@ -720,8 +720,13 @@ async def run_agent(
                 continue
             event = item
             if isinstance(event, AnswerRetry):
-                # the answer broke off and is asked for again: its text so far is void
-                yield {"type": "retry", "attempt": event.attempt, "of": event.of}
+                # the answer is asked for again: its text so far is void
+                yield {
+                    "type": "retry",
+                    "attempt": event.attempt,
+                    "of": event.of,
+                    "reason": event.reason,
+                }
             elif isinstance(event, PartStartEvent) and isinstance(event.part, TextPart):
                 if event.part.content:
                     yield {"type": "token", "text": event.part.content, "step": run.steps}

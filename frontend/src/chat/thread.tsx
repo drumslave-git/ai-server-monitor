@@ -65,8 +65,9 @@ export type Turn =
       live?: boolean;
       error?: string;
       stopped?: boolean;
-      /** The answer broke off and is being asked for again (event `retry`), until its first new token. */
-      retry?: { attempt: number; of: number };
+      /** The answer is being asked for again (event `retry`), until its first new token: it broke
+       * off (`broke_off`) or the server could not read its tool call (`bad_tool_call`). */
+      retry?: { attempt: number; of: number; reason?: "broke_off" | "bad_tool_call" };
       /** Questions the model asked the owner (`ask_owner`), open or answered. */
       cards?: ChatCard[];
       /** The run stopped for these approvals (action ids); `text` is the waiting note. */
@@ -414,7 +415,8 @@ function AssistantMessage({
         <RunnableMarkdown text={turn.text} onRun={turn.live ? undefined : onRun} />
       ) : active && turn.retry ? (
         <Status tone="warn" blink href={turn.session ? llmCallsHref({ link_kind: "chat", link_id: turn.session, status: "error" }) : undefined}>
-          answer broke off, asking again ({turn.retry.attempt} of {turn.retry.of})
+          {turn.retry.reason === "bad_tool_call" ? "tool call could not be read" : "answer broke off"}, asking
+          again ({turn.retry.attempt} of {turn.retry.of})
         </Status>
       ) : active ? (
         <Status tone="info" blink>

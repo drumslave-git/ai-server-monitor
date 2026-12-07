@@ -98,7 +98,7 @@ def test_a_broken_answer_is_dropped_and_asked_for_again(
         assert set(kinds[at + 1 : -1]) == {"token"} and kinds[-1] == "done"
         assert kinds.count("retry") == 1
         retry = events[[e["type"] for e in events].index("retry")]
-        assert retry == {"type": "retry", "attempt": 2, "of": 3}
+        assert retry == {"type": "retry", "attempt": 2, "of": 3, "reason": "broke_off"}
         shown_before = answer(events[: events.index(retry)])
         assert shown_before and ANSWER.startswith(shown_before)  # the broken attempt's text
         assert answer(events[events.index(retry) :]) == ANSWER  # the second attempt, whole
@@ -147,8 +147,8 @@ def test_an_answer_that_always_breaks_ends_in_error_and_nothing_is_stored(
         events = ask(client, "how full is the disk?")
         retries = [e for e in events if e["type"] == "retry"]
         assert retries == [
-            {"type": "retry", "attempt": 2, "of": 3},
-            {"type": "retry", "attempt": 3, "of": 3},
+            {"type": "retry", "attempt": 2, "of": 3, "reason": "broke_off"},
+            {"type": "retry", "attempt": 3, "of": 3, "reason": "broke_off"},
         ]
         assert events[-1]["type"] == "error"
         assert events[-1]["message"] == "The language model failed: Connection error."
