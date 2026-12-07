@@ -1,7 +1,8 @@
 """The context window a run is sized from (`llm/window.py`) and compaction instead of a hard cut
 (`agent/compaction.py`): the number is the one typed in Settings, nothing is asked of the server;
 when a conversation is summarised, that the chat sends its whole stored history, and what the
-window decides elsewhere (tool result length, explain budget)."""
+window decides elsewhere (tool result length, explain budget), in characters at the rate the
+model's server counted (`llm/rates.py`)."""
 
 from __future__ import annotations
 
@@ -15,14 +16,10 @@ from fastapi.testclient import TestClient
 
 from ai_server_monitor.agent.models import ModelHub
 from ai_server_monitor.agent.runtime import AgentConfig, AgentTool, history_messages, run_agent
-from ai_server_monitor.chat.explain import (
-    CHARS_PER_TOKEN,
-    MIN_BUDGET_CHARS,
-    SOURCE_SHARE,
-    budget_chars,
-)
+from ai_server_monitor.chat.explain import MIN_BUDGET_CHARS, SOURCE_SHARE, budget_chars
 from ai_server_monitor.config import Bootstrap, Settings
 from ai_server_monitor.db import Database
+from ai_server_monitor.llm.rates import START, TokenRates
 from ai_server_monitor.llm.window import _current, result_chars, run_result_chars, use_run_window
 from ai_server_monitor.settings_store import SettingsStore
 
@@ -33,9 +30,11 @@ from .test_chat import FakeLLM, ask, call, make_app, say
 
 
 def test_a_tool_result_may_take_a_tenth_of_the_window() -> None:
-    assert result_chars(200_000) == 80_000
-    assert result_chars(8192) == 3276
-    assert result_chars(0) == 1  # never zero
+    assert result_chars(200_000, 4.0) == 80_000
+    assert result_chars(8192, 4.0) == 3276
+    assert result_chars(8192, 1.9) == 1556
+    assert result_chars(8192, START) == 819
+    assert result_chars(0, 4.0) == 1  # never zero
 
 
 def test_the_hub_gives_the_typed_size_of_a_profile_and_no_other() -> None:
@@ -79,9 +78,12 @@ def test_the_decision_model_is_configured_without_a_context_size() -> None:
 def test_outside_a_run_there_is_no_window_and_inside_one_it_is_the_run_s() -> None:
     with pytest.raises(LookupError):
         run_result_chars()
-    token = use_run_window(1000)
+    rate = [2.0]
+    token = use_run_window(1000, lambda: rate[0])
     try:
-        assert run_result_chars() == result_chars(1000)
+        assert run_result_chars() == result_chars(1000, 2.0) == 200
+        rate[0] = 3.0  # measured during the run: the next result is sized by it
+        assert run_result_chars() == 300
     finally:
         _current.reset(token)
 
@@ -198,17 +200,35 @@ async def test_settings_rows_saved_with_the_removed_keys_still_load_and_save(db:
 # --------------------------------------------------------------------------- explain budget
 
 
-def explain_app(llm: dict[str, Any]) -> Any:
+def measured(rates: TokenRates) -> Any:
+    """Stands in for `Tracing` in a hub: its rates, and a transport left as it is."""
+    return SimpleNamespace(rates=rates, wrap_transport=lambda transport: transport)
+
+
+def explain_app(llm: dict[str, Any], rates: TokenRates | None = None) -> Any:
     settings = Settings.model_validate({"llm": llm})
+    tracing = measured(rates) if rates is not None else None
     return SimpleNamespace(
         settings=settings,
-        models=ModelHub(settings, transport=httpx.MockTransport(FakeLLM().handler)),
+        models=ModelHub(
+            settings, tracing=tracing, transport=httpx.MockTransport(FakeLLM().handler)
+        ),
     )
 
 
 def test_the_explain_budget_is_a_share_of_the_typed_window() -> None:
-    app = explain_app({"base_url": LLM_URL, "model": "fake", "context_size": 16000})
-    assert budget_chars(app) == int(16000 * SOURCE_SHARE * CHARS_PER_TOKEN)
+    app = explain_app({"base_url": LLM_URL, "model": "fake", "context_size": 100_000})
+    assert budget_chars(app) == int(100_000 * SOURCE_SHARE * START)
+
+
+def test_the_explain_budget_is_in_characters_at_the_main_model_s_measured_rate(
+    db: Database,
+) -> None:
+    rates = TokenRates(db)
+    rates.observe("fake", "", 2500, 1000)
+    rates.observe("other", "", 9000, 1000)  # another model's rate is not used
+    llm = {"base_url": LLM_URL, "model": "fake", "context_size": 16000}
+    assert budget_chars(explain_app(llm, rates)) == int(16000 * SOURCE_SHARE * 2.5)
 
 
 def test_a_small_window_still_gets_the_least_budget() -> None:
@@ -225,9 +245,11 @@ def test_the_explain_budget_of_an_unconfigured_model_is_an_error() -> None:
 # --------------------------------------------------------------------------- tool result length
 
 
+async def big(_: dict[str, Any]) -> str:
+    return "x" * 15_000
+
+
 async def test_a_tool_result_is_cut_to_a_tenth_of_the_window() -> None:
-    async def big(_: dict[str, Any]) -> str:
-        return "x" * 50_000
 
     tool = AgentTool(
         name="dump", description="A long output.", parameters={"type": "object"}, handler=big
@@ -249,5 +271,41 @@ async def test_a_tool_result_is_cut_to_a_tenth_of_the_window() -> None:
             await summary_hub.aclose()
         [result] = [e for e in events if e["type"] == "tool_result"]
         assert result["truncated"] is (window == 1000)
-        # a 1000 token window allows 400 characters (a little more for the cut marker)
+        # nothing counted yet: a 1000 token window allows 100 characters (a little more for
+        # the cut marker); a 200000 token window, 20000
         assert (result["size"] < 1000) is (window == 1000)
+
+
+async def test_a_tool_result_is_cut_at_the_rate_the_model_s_server_counted(
+    db: Database,
+) -> None:
+    tool = AgentTool(
+        name="dump", description="A long output.", parameters={"type": "object"}, handler=big
+    )
+    sizes: dict[float, int] = {}
+    for rate in (START, 4.0):
+        rates = TokenRates(db)
+        if rate != START:
+            rates.observe("fake", "", 4000, 1000)
+        settings = Settings.model_validate(
+            {"llm": {"base_url": LLM_URL, "model": "fake", "context_size": 1000}}
+        )
+        main = FakeLLM(call("dump", {}), say("done"))
+        hub = ModelHub(
+            settings, tracing=measured(rates), transport=httpx.MockTransport(main.handler)
+        )
+        try:
+            cfg = AgentConfig(
+                model=hub.model("main"),
+                instructions="t",
+                tools=[tool],
+                context_window=hub.context_window("main"),
+            )
+            events = [e async for e in run_agent(cfg, "dump it")]
+        finally:
+            await hub.aclose()
+        [result] = [e for e in events if e["type"] == "tool_result"]
+        assert result["truncated"]
+        sizes[rate] = result["size"]
+    # 100 characters at START, 400 at four characters per token (each with the cut marker)
+    assert 100 <= sizes[START] < 300 and 400 <= sizes[4.0] < 600

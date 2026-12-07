@@ -31,8 +31,6 @@ log = logging.getLogger(__name__)
 SOURCE_SHARE = 0.4
 """Share of the context the source data may take: the rest is the instructions, the tools,
 the commands the model runs now and its answer."""
-CHARS_PER_TOKEN = 4
-"""The same rough estimate the trace uses (`tracing.store.estimate_tokens`)."""
 MIN_BUDGET_CHARS = 12000
 MIN_OUTPUT_CHARS = 600
 """An output is never cut below this before outputs are left out entirely."""
@@ -141,9 +139,11 @@ async def build(app: AppContext, run_id: int, finding: int | None = None) -> Com
 
 def budget_chars(app: AppContext) -> int:
     """How many characters of source data fit the main model's context: its typed context size
-    (Settings → Main model), the number the runs are sized from."""
+    (Settings → Main model), the number the runs are sized from, times its characters per token
+    as its server's counts measured them (`llm/rates.py`)."""
     tokens = app.models.context_window("main")
-    return max(MIN_BUDGET_CHARS, int(tokens * SOURCE_SHARE * CHARS_PER_TOKEN))
+    rate = app.models.chars_per_token("main")
+    return max(MIN_BUDGET_CHARS, int(tokens * SOURCE_SHARE * rate))
 
 
 async def trace_data(app: AppContext, turn: str | None) -> list[Command]:

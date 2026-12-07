@@ -123,6 +123,7 @@ class AppContext:
 
     async def start(self) -> None:
         await self.db.connect()
+        await self.tracing.rates.load()
         self.tracing.applog.install()
         self.tracing.applog.start()
         if self._seed is not None:

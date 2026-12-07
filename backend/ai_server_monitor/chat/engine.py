@@ -279,7 +279,11 @@ class ChatEngine:
         result = await app_shell(app).run(
             command,
             timeout_s=chat.command_timeout.total_seconds(),
-            max_chars=max(result_chars(app.models.context_window("main")) - 400, 400),
+            max_chars=max(
+                result_chars(app.models.context_window("main"), app.models.chars_per_token("main"))
+                - 400,
+                400,
+            ),
         )
         await record_call(
             app.db,

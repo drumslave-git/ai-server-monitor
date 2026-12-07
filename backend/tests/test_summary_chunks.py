@@ -20,6 +20,8 @@ from ai_server_monitor.jobs.chunks import (
     summarize_check,
 )
 from ai_server_monitor.jobs.prompts import chunk_prompt, perf_lines, render_check_run
+from ai_server_monitor.llm.rates import START
+from ai_server_monitor.llm.rates import current_scope as rate_scope
 from ai_server_monitor.tracing import current_scope
 
 from .jobfakes import WARN_OUTPUT, ScriptedModels, ScriptShell
@@ -73,7 +75,7 @@ async def go(
         runs=runs,
         start=start,
         end=end,
-        budget=budget,
+        budget=lambda: budget,
         turn=turn,
     )
 
@@ -94,8 +96,40 @@ async def put(db: Database, first: float, last: float, runs: int, level: int, te
 # ---------------------------------------------------------------- splitting and combining
 
 
-def test_the_chunk_budget_is_half_the_context_window_in_characters() -> None:
-    assert chunk_budget(8192) == 8192 * 4 // 2
+def test_the_chunk_budget_is_half_the_context_window_in_characters_at_the_measured_rate() -> None:
+    assert chunk_budget(8192, 4.0) == 8192 * 4 // 2
+    assert chunk_budget(8192, 1.9) == int(8192 * 1.9 / 2)
+    assert chunk_budget(8192, START) == 4096  # nothing counted yet: one character per token
+    assert chunk_budget(1, 0.5) == 1  # never zero
+
+
+async def test_the_budget_is_asked_for_again_before_each_chunk(db: Database) -> None:
+    """A rate the server measured during the summary sizes the chunks after it."""
+    ask = FakeAsk()
+    runs = [make_run(i) for i in range(6)]
+    size = len(render_check_run(runs[0])) + 1
+    budgets = iter([int(size * 1.5), int(size * 3.5), int(size * 3.5)])
+    asked: list[int] = []
+
+    def budget() -> int:
+        asked.append(next(budgets, 100_000))
+        return asked[-1]
+
+    await summarize_check(
+        db,
+        ask,
+        slug="storage:usage",
+        name="Storage",
+        note="",
+        runs=runs,
+        start=T0 - 1,
+        end=T0 + 86400,
+        budget=budget,
+        turn="turn1",
+    )
+    chunks = [prompt for combine, prompt in ask.calls if not combine]
+    assert [sum(f"long line {i}" in c for i in range(6)) for c in chunks] == [1, 3, 2]
+    assert len(asked) == 4  # one per chunk, one for the merge
 
 
 async def test_no_runs_need_no_call(db: Database) -> None:
@@ -362,6 +396,41 @@ def test_the_checks_note_goes_into_the_chunk_call(
     call = models.chunks[0]
     assert "The root disk is always busy." in call["text"] and call["tools"] == []
     assert call["kind"] == "chunk" and "OK - all fine" in call["text"]
+
+
+def test_chunk_calls_are_counted_for_their_check_and_sized_by_its_rate(
+    bootstrap: Bootstrap, models: ScriptedModels, script_shell: ScriptShell
+) -> None:
+    """The summary's chunk calls are measured for the member check (`llm/rates.py`), and that
+    check's measured rate, not the model's rate over all its calls, sizes its chunks."""
+    from .jobfakes import finish
+
+    scopes: list[str] = []
+
+    def reply(call: dict[str, Any]) -> str:
+        scopes.append(rate_scope())
+        return "Fine."
+
+    models.chunk_reply = reply
+    models.script = [finish("ok", "Fine."), finish("ok", "Fine.")]
+    with TestClient(make_app(bootstrap)) as client:
+        ctx = client.app.state.ctx  # type: ignore[union-attr]
+        for _ in range(3):
+            run(client, "storage:usage")
+        # a dense rate over all the model's calls does not size a check's chunks
+        ctx.tracing.rates.observe("big", "", 1, 1000)
+        make_summary(client, "night", ["storage:usage"])
+        run(client, "night")
+        assert scopes == ["storage:usage"]  # the three runs fit one chunk at START
+        # the check's own rate does: 0.001 characters per token leaves one run per chunk
+        ctx.tracing.rates.observe("big", "storage:usage", 1, 1000)
+        client.portal.call(ctx.db.execute, "DELETE FROM chunk_summaries")
+        make_summary(client, "morning", ["storage:usage"])
+        run(client, "morning")
+    # one chunk, then three and the merges of their notes, all counted for the check
+    kinds = [c["kind"] for c in models.chunks]
+    assert kinds[:4] == ["chunk"] * 4 and kinds[4:] and set(kinds[4:]) == {"combine"}
+    assert scopes == ["storage:usage"] * len(kinds)
 
 
 def test_a_cancelled_summary_keeps_the_chunks_it_finished_and_stores_the_stop(

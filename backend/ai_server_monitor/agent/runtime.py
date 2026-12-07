@@ -77,6 +77,7 @@ from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset
 from pydantic_ai.usage import RunUsage
 
+from ..llm.rates import model_rate
 from ..llm.window import result_chars, use_run_window
 from ..tracing import trace_scope
 from ..tracing.scope import current_scope
@@ -361,7 +362,7 @@ class _Run:
 
     def _shape(self, name: str, value: Any) -> tuple[str, bool]:
         scrub = self.cfg.scrub
-        limit = result_chars(self.window)
+        limit = result_chars(self.window, model_rate(self.cfg.model))
         if isinstance(value, str):
             text = scrub.text(value) if scrub else value
             return cap_text(text, limit)
@@ -513,7 +514,9 @@ class _Run:
         # tools (see mcp_client.toolsets.Reachable). Pydantic AI enters them again per run.
         stack = contextlib.AsyncExitStack()
         await asyncio.gather(*(stack.enter_async_context(t) for t in cfg.toolsets))
-        use_run_window(self.window)  # (this task's own context: the run's tools read it)
+        model = cfg.model
+        # (this task's own context: the run's tools read it)
+        use_run_window(self.window, lambda: model_rate(model))
         _nested.set(lambda delta: self.queue.put_nowait(("nested", delta)))
         try:
             with trace_scope(**cfg.trace), live_answer(cfg.live):

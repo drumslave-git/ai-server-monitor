@@ -152,7 +152,7 @@ async def check(app: AppContext, files: Sequence[tuple[str, bytes]]) -> Checked:
         capability = image_capability(app)
         if not capability.images:
             raise Refused(f"The main model cannot read images. {capability.reason}")
-    limit = result_chars(app.models.context_window("main"))
+    limit = result_chars(app.models.context_window("main"), app.models.chars_per_token("main"))
     long = [u for u in uploads if u.text is not None and len(u.text) > limit]
     visible: str | None = None
     if long:

@@ -21,6 +21,7 @@ from typing import Any, Protocol
 import httpx
 
 from ..db import Database
+from ..llm.rates import TokenRates, prompt_chars
 from .applog import AppLog
 from .config import TraceConfig
 from .scope import TraceScope, current_scope
@@ -89,6 +90,9 @@ class Tracing:
     ):
         self.config = config or TraceConfig()
         self.store = TraceStore(db, self.config, scrubber)
+        self.rates = TokenRates(db)
+        """Characters per token of each model, from the counts its server reports (measured also
+        with the trace off); `ModelHub` sizes chunks, tool results and explains with them."""
         self.events = events
         self.applog = AppLog(self.store, self.config)
         self._tasks: set[asyncio.Task[Any]] = set()
@@ -96,7 +100,7 @@ class Tracing:
     # ------------------------------------------------------------------ recording
 
     def wrap_transport(self, inner: httpx.AsyncBaseTransport | None = None) -> TracingTransport:
-        return TracingTransport(inner, self._submit_call, lambda: self.config.enabled)
+        return TracingTransport(inner, self._submit_call)
 
     def start_tool(self, tool: str, args: Any) -> ToolTimer:
         return ToolTimer(self, tool, args)
@@ -112,9 +116,29 @@ class Tracing:
     def _submit_call(self, call: PendingCall) -> None:
         try:
             record = call.record()
-            self._spawn(self._save_call(record, call.scope))
+            self._measure(call, record)
+            if self.config.enabled:
+                self._spawn(self._save_call(record, call.scope))
         except Exception:
             log.warning("could not record an LLM call", exc_info=True)
+
+    def _measure(self, call: PendingCall, record: Any) -> None:
+        """Characters per token of a call whose prompt the server counted (`llm/rates.py`): kept
+        for the model, and for the check when it is one of its summary chunks."""
+        if not record.prompt_tokens or record.usage_estimated or not record.model:
+            return
+        chars = prompt_chars(call.payload)
+        if not chars:
+            return
+        for scope in {"", call.rate_scope}:
+            if self.rates.observe(record.model, scope, chars, record.prompt_tokens):
+                self._spawn(self._save_rate(record.model, scope))
+
+    async def _save_rate(self, model: str, scope: str) -> None:
+        try:
+            await self.rates.save(model, scope)
+        except Exception:
+            log.warning("could not store a token rate", exc_info=True)
 
     def _submit_tool(self, record: ToolRecord) -> None:
         if not self.config.enabled:

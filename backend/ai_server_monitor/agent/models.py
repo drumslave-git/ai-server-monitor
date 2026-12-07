@@ -62,6 +62,7 @@ from pydantic_ai.providers.openai_compatible import OpenAICompatibleProvider
 from pydantic_ai.settings import ModelSettings
 
 from ..config import DecisionLLMSettings, LLMSettings, Settings, WorkerLLMSettings
+from ..llm.rates import START
 from ..tracing.scope import CallGroup, trace_call
 
 log = logging.getLogger(__name__)
@@ -157,6 +158,8 @@ class HubModel(OpenAIChatModel):
     attempt 2, 3, ... of the same call."""
 
     structured_output: str = "tool_call"
+    token_rate: Callable[[], float] | None = None
+    """Its characters per token as measured now (`ModelHub.chars_per_token`; `llm/rates.py`)."""
 
     async def request(
         self,
@@ -599,6 +602,12 @@ class ModelHub:
     def settings(self, profile: Profile) -> ModelSettings:
         return model_settings(self.config(profile))
 
+    def chars_per_token(self, profile: Profile, scope: str = "") -> float:
+        """Characters per token of the profile's model, measured from the counts its server
+        reported (`llm/rates.py`; `scope`: a check's slug for its summary chunks)."""
+        rates = getattr(self._tracing, "rates", None)
+        return rates.rate(self.name(profile), scope) if rates is not None else START
+
     def context_window(self, profile: Profile) -> int:
         """The context window the owner typed for the profile (Settings → Context size). Callers
         check `configured` first: a profile without one is not configured."""
@@ -631,6 +640,7 @@ class ModelHub:
         )
         model = HubModel(cfg.model, provider=provider, settings=model_settings(cfg))
         model.structured_output = cfg.structured_output
+        model.token_rate = lambda: self.chars_per_token(profile)
         return model
 
     async def aclose(self) -> None:

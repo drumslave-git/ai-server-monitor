@@ -3,7 +3,9 @@
 The runs of a check in the period are rendered compactly. Chunk summaries stored earlier that lie
 fully inside the period are reused (a non-overlapping set that covers the most runs); the runs
 they do not cover are split, in time order, into chunks whose text fits the chunk budget, and
-each chunk is summarized by one plain model call and stored. When a check ends up with more than
+each chunk is summarized by one plain model call and stored. The budget is asked for again before
+each call: the server's token count of one chunk can change the check's characters per token
+(`llm/rates.py`), and with it the size of the next. When a check ends up with more than
 one chunk summary they are combined the same way (groups that fit the budget, one call per
 group, stored with the level above their inputs) until one text remains.
 """
@@ -12,22 +14,22 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, tzinfo
 from typing import Any
 
 from ..db import Database
-from ..llm.window import CHARS_PER_TOKEN
 from .prompts import chunk_prompt, combine_prompt, render_check_run
 
 NO_RUNS = "No runs in this period."
 
 
-def chunk_budget(context_window: int) -> int:
+def chunk_budget(context_window: int, chars_per_token: float) -> int:
     """The characters of input one chunk call gets: half of the model's context window (the
-    other half is for the instructions and the answer)."""
-    return max(1, context_window * CHARS_PER_TOKEN // 2)
+    other half is for the instructions and the answer), at the characters per token measured
+    for the check (`llm/rates.py`)."""
+    return max(1, int(context_window * chars_per_token / 2))
 
 
 @dataclass
@@ -121,20 +123,15 @@ def best_reuse(pieces: list[Piece], runs: list[dict[str, Any]]) -> list[Piece]:
     return [pieces[i] for i in pick[1] if covered[i]]
 
 
-def split_runs(runs: list[dict[str, Any]], budget: int, zone: tzinfo) -> list[list[dict[str, Any]]]:
-    """`runs` (time order) in chunks whose rendered text fits `budget`, filled greedily. A run
-    longer than the budget is a chunk by itself, sent whole."""
-    chunks: list[list[dict[str, Any]]] = []
+def take_chunk(runs: Sequence[dict[str, Any]], budget: int, zone: tzinfo) -> int:
+    """How many of `runs` (time order) the next chunk takes: as many as their rendered text fits
+    `budget`, at least one (a run longer than the budget is a chunk by itself, sent whole)."""
     size = 0
-    for run in runs:
-        length = len(render_check_run(run, zone)) + 1
-        if chunks and size + length <= budget:
-            chunks[-1].append(run)
-            size += length
-        else:
-            chunks.append([run])
-            size = length
-    return chunks
+    for count, run in enumerate(runs):
+        size += len(render_check_run(run, zone)) + 1
+        if count and size > budget:
+            return count
+    return len(runs)
 
 
 def group_pieces(pieces: list[Piece], budget: int) -> list[list[Piece]]:
@@ -186,7 +183,7 @@ async def summarize_check(
     runs: list[dict[str, Any]],
     start: float,
     end: float,
-    budget: int,
+    budget: Callable[[], int],
     zone: tzinfo = UTC,
     turn: str | None = None,
 ) -> CheckText:
@@ -195,7 +192,7 @@ async def summarize_check(
 
     Stored chunk summaries of `slug` inside the period are reused; the rest is summarized with
     `ask` (one call per chunk) and stored with `turn`; several pieces are merged the same way.
-    `budget`: characters of input per call (`chunk_budget`)."""
+    `budget`: characters of input per call (`chunk_budget`), asked for before each call."""
     if not runs:
         return CheckText(NO_RUNS)
     reuse = best_reuse(await stored_pieces(db, slug, start, end), runs)
@@ -214,7 +211,10 @@ async def summarize_check(
         if index >= 0:
             stretches[index].append(run)
     for index in range(len(stretches)):
-        for chunk in split_runs(stretches[index], budget, zone):
+        rest = stretches[index]
+        while rest:
+            count = take_chunk(rest, budget(), zone)
+            chunk, rest = rest[:count], rest[count:]
             answer = await ask(False, chunk_prompt(name, slug, note, chunk, zone))
             piece = Piece(chunk[0]["started"], chunk[-1]["started"], len(chunk), 0, answer.text)
             await save_piece(db, slug, piece, answer, turn)
@@ -224,7 +224,7 @@ async def summarize_check(
             pieces.append(reuse[index])
     while len(pieces) > 1:
         merged: list[Piece] = []
-        for group in group_pieces(pieces, budget):
+        for group in group_pieces(pieces, budget()):
             if len(group) == 1:
                 merged.append(group[0])
                 continue

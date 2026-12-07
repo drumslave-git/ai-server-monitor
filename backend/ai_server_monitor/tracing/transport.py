@@ -6,7 +6,9 @@ the model is captured no matter which caller made it.
 
 Only `POST …/chat/completions` is recorded. The response stream is passed through untouched
 (same chunks, same timing) while a copy is parsed on the side; the row is written when the
-response is closed, from a background task, so tracing never delays or breaks a call.
+response is closed, from a background task, so tracing never delays or breaks a call. With the
+trace switched off a call is still parsed: the token count the server reports is measured for
+`llm/rates.py`; only the row is not written.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from typing import Any
 
 import httpx
 
+from ..llm.rates import current_scope as current_rate_scope
 from .images import redact_images
 from .parse import (
     STREAM_DROPPED,
@@ -47,6 +50,8 @@ class PendingCall:
 
     def __init__(self, request: httpx.Request, payload: dict[str, Any]):
         self.scope: TraceScope | None = current_scope()
+        self.rate_scope = current_rate_scope()
+        """The check whose summary chunk this call is ("" for any other call)."""
         self.group: CallGroup | None = current_group()
         self.payload = payload
         self.base_url = public_base_url(request.url)
@@ -235,17 +240,15 @@ class TracingTransport(httpx.AsyncBaseTransport):
         self,
         inner: httpx.AsyncBaseTransport | None,
         submit: Callable[[PendingCall], None],
-        enabled: Callable[[], bool],
     ):
         self._inner = inner or httpx.AsyncHTTPTransport()
         self._submit = submit
-        self._enabled = enabled
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         if request.method != "POST" or not request.url.path.endswith(_ENDPOINT):
             return await self._inner.handle_async_request(request)
         payload = await self._payload(request)
-        if payload is None or not self._enabled():
+        if payload is None:
             return await self._inner.handle_async_request(request)
         call = PendingCall(request, payload)
         try:

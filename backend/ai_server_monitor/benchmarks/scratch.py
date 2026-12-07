@@ -90,6 +90,7 @@ class ScratchApp(AppContext):
         scenarios use. No scheduler, no Telegram, no application log, no MCP servers."""
         self.bootstrap.data_dir.mkdir(parents=True, exist_ok=True)
         await self.db.connect()
+        await self.tracing.rates.load()
         assert self._seed is not None
         await self.store.save(self._seed)
         self.settings = await self.store.load()

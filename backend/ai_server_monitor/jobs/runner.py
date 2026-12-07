@@ -32,6 +32,7 @@ from ..agent.tools import app_bash, app_delegate, app_shell, request_mcp_write
 from ..automation import CANCELLED
 from ..chat.explain import host_zone
 from ..config import Settings
+from ..llm.rates import counted_for
 from ..llm.text import strip_reasoning
 from ..mcp_client import turn as mcp_turn
 from ..memory.store import Writer
@@ -399,9 +400,10 @@ class JobRunner:
         fields = await self._agent(job, turn, run_id, start, end)
         return {"period_start": start, "period_end": end, **fields}
 
-    def _ask(self, slug: str, turn: str) -> Ask:
-        """One plain call of the main model (no tools) for step 1, traced under the run's turn
-        like the agent's calls."""
+    def _ask(self, slug: str, turn: str, check: str) -> Ask:
+        """One plain call of the main model (no tools) for step 1 about `check`, traced under
+        the run's turn like the agent's calls; its token count is measured for the check
+        (`llm/rates.py`)."""
         app = self.app
         host = host_line(app.host_env.root)
         language = app.settings.general.language
@@ -412,7 +414,10 @@ class JobRunner:
                 instructions=chunk_instructions(host, language, combine),
             )
             result = None
-            with trace_scope("job", link_kind="job", link_id=slug, turn=turn):
+            with (
+                trace_scope("job", link_kind="job", link_id=slug, turn=turn),
+                counted_for(check),
+            ):
                 async with agent.run_stream_events(prompt) as stream:
                     async for event in stream:
                         if isinstance(event, AgentRunResultEvent):
@@ -441,8 +446,7 @@ class JobRunner:
         and how many chunk summaries were reused and written."""
         slug = job["slug"]
         app = self.app
-        ask = self._ask(slug, turn)
-        budget = chunk_budget(app.models.context_window("main"))
+        window = app.models.context_window("main")
         zone = host_zone(app)
         checks = []
         expected: dict[str, str] = {}
@@ -454,16 +458,19 @@ class JobRunner:
             counts: dict[str, int] = {}
             for run in runs:
                 counts[run["status"]] = counts.get(run["status"], 0) + 1
+            check = member["slug"]
             done = await summarize_check(
                 app.db,
-                ask,
+                self._ask(slug, turn, check),
                 slug=member["slug"],
                 name=member["name"],
                 note=member.get("note") or "",
                 runs=runs,
                 start=start,
                 end=end,
-                budget=budget,
+                budget=lambda check=check: chunk_budget(
+                    window, app.models.chars_per_token("main", check)
+                ),
                 zone=zone,
                 turn=turn,
             )
