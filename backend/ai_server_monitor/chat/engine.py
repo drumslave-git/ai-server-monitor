@@ -662,7 +662,11 @@ class ChatEngine:
                         "step": event["step"],
                     },
                 )
-                yield {k: v for k, v in event.items() if k not in ("text", "step")}
+                shown = {k: v for k, v in event.items() if k not in ("text", "step")}
+                if event["name"] == "check_test":
+                    # (the whole result: a check's page shows the model's test as its own)
+                    shown["text"] = event["text"]
+                yield shown
             elif kind == "tool_progress":
                 yield event
             elif kind == "end":

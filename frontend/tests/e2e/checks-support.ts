@@ -35,19 +35,21 @@ export const STATES: CheckState[] = [
     name: "check-ai-chat",
     run: async (page) => {
       await writeWithAi(page, true);
-      // the conversation with the main model in the card, its tested script with the button that puts it in the editor above
-      const use = page.getByRole("button", { name: "use in the editor" });
-      await expect(use).toBeVisible();
-      await centre(use);
+      // the conversation with the main model in the card, ended with its answer
+      const answer = page.getByRole("region", { name: "Conversation" }).getByText("The script passes.");
+      await expect(answer).toBeVisible();
+      await centre(answer);
     },
   },
   {
-    name: "check-ai-opened",
+    name: "check-ai-editor",
     run: async (page) => {
       await writeWithAi(page, true);
-      await page.getByRole("button", { name: "use in the editor" }).click();
-      // the check's editor on the same page with the script from the conversation, not saved
-      await expect(page.locator(".cm-content").getByText(/DISK OK - (stored|41%)/)).toBeVisible();
+      // the script the model wrote is in the editor on the same page, with its test's result under it, not saved
+      await expect(page.locator(".cm-content").getByText(/DISK OK - 41%/)).toBeVisible();
+      const result = page.getByText("41% used, inodes 3%", { exact: true });
+      await expect(result).toBeVisible();
+      await centre(result);
     },
   },
   {

@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Schemas } from "../api";
 import { useStream } from "../live";
+import { pendingToThread, type Pending } from "./attachments";
 import { approvalOf, authorTarget, proposalOf, toTurns, type CommandRun, type ExplainNote, type Turn } from "./thread";
 
 type SessionDoc = Schemas["ChatSession"];
@@ -12,6 +13,12 @@ type SessionDoc = Schemas["ChatSession"];
 export type Upload = { accepted: () => void; refused: (detail: string) => void };
 
 export type Conversation = ReturnType<typeof useConversation>;
+
+/** A tool call of the answer that streams, or its result: heard live only, not when a stored thread is read. A check's page
+ *  follows the scripts its Write with AI conversation tests (`text`: the whole result, which the server sends for `check_test`). */
+export type ToolEvent =
+  | { type: "tool_call"; id: string; name: string; args: unknown }
+  | { type: "tool_result"; id: string; name: string; ok: boolean; text?: string };
 
 export function useConversation(
   options: {
@@ -38,6 +45,13 @@ export function useConversation(
   /** The session ("" for a new conversation that has none yet) whose last turn failed or was stopped: its error and
    *  its stop mark are not stored, so the live thread stays. */
   const keepThread = useRef<string | null>(null);
+  const watchers = useRef(new Set<(event: ToolEvent) => void>());
+  const tell = (event: ToolEvent) => watchers.current.forEach((w) => w(event));
+  /** Hear the tool calls of the answers that stream from now on, and their results; returns the call that stops it. */
+  const watchTools = useCallback((watcher: (event: ToolEvent) => void) => {
+    watchers.current.add(watcher);
+    return () => void watchers.current.delete(watcher);
+  }, []);
 
   const load = useCallback(async (id: string) => {
     try {
@@ -150,6 +164,7 @@ export function useConversation(
               t.text = "";
               t.previewing = false;
             });
+            tell({ type: "tool_call", id: data.id, name: data.name, args: data.args });
           } else if (type === "card") {
             patchLast((t) => {
               t.cards = [...(t.cards ?? []), data.card];
@@ -172,6 +187,7 @@ export function useConversation(
                 use.proposal = proposalOf(use.name, data.preview);
               }
             });
+            tell({ type: "tool_result", id: data.id, name: data.name, ok: data.ok, text: data.text });
           } else if (type === "retry") {
             // The answer is asked for again (it broke off, or the server could not read its tool
             // call): what it had shown since the last tool goes.
@@ -254,6 +270,15 @@ export function useConversation(
     stream,
     /** A question in this conversation (a new one when there is none). */
     ask: (message: string) => stream("/api/chat", { message, session_id: sessionId.current }, { role: "user", text: message }),
+    /** A question with files (a new conversation when there is none): `upload` hears whether the server took them. */
+    askWithFiles: (message: string, files: Pending[], upload: Upload) => {
+      const form = new FormData();
+      if (message) form.append("message", message);
+      if (sessionId.current) form.append("session_id", sessionId.current);
+      for (const { file } of files) form.append("files", file);
+      return stream("/api/chat/upload", form, { role: "user", text: message, attachments: pendingToThread(files) }, upload);
+    },
+    watchTools,
     /** A new conversation whose first message the server composes (Explain, Write with AI, Fix with AI): `label` stands for it
      *  until the server's own label and source data come with the session. */
     start: (url: string, body: unknown, label: string) => {

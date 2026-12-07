@@ -161,7 +161,8 @@ async def chat(body: ChatRequest, request: Request) -> StreamingResponse:
     (the `token`s before it were said to the owner: they stay as that call's narration),
     `tool_progress` {id, name,
     elapsed_s} (every few seconds while a tool is still running), `tool_result` {id, name, ok,
-    truncated, size, preview}, `token` {text} (the answer, in pieces), `retry` {attempt, of}
+    truncated, size, preview; for `check_test` its whole result `text` too}, `token` {text}
+    (the answer, in pieces), `retry` {attempt, of}
     (the answer broke off and is asked for again: drop its text shown since the last
     `tool_call`/`tool_result`; attempt 2 of `of` = 1 + `max_retries`), `card` {card} (the model
     asked the owner questions: the open card, see `POST /api/chat/cards/{id}/answer`), then `done`

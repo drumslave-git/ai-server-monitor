@@ -1,6 +1,7 @@
 // Write with AI and Fix with AI: a chat with the main model embedded in the check's page (Write with AI) and in the page of a
-// failed run (Fix with AI). It is an ordinary conversation, listed in Chat. The model tests its scripts with `check_test`; the
-// owner puts a tested script in the check's editor, and nothing is saved until they save it there.
+// failed run (Fix with AI). It is an ordinary conversation, listed in Chat. The model writes the script with `check_test`, which
+// tests it: on the check's page each one goes into the editor at once, from a run's page the owner opens one there. Nothing is
+// saved until they save it in the editor.
 import { checkPlace, placeConversation } from "../chat/conversation";
 import { jobHref } from "./EntityRefs";
 

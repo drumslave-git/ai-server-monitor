@@ -157,10 +157,8 @@ export function proposalOf(name: string, text: string | undefined): number | und
   return id ? Number(id) : undefined;
 }
 
-/** The script a `check_test` call tested, when the test ran (a script it refused has no result to open). */
-function testedScript(t: ToolUse): string | null {
-  if (t.name !== "check_test" || t.ok !== true) return null;
-  let args = t.args;
+/** The script of a `check_test` call, from its arguments (an object live, their JSON in a stored thread). */
+export function checkTestScript(args: unknown): string | null {
   if (typeof args === "string") {
     try {
       args = JSON.parse(args);
@@ -170,6 +168,23 @@ function testedScript(t: ToolUse): string | null {
   }
   const script = (args as { script?: unknown } | null)?.script;
   return typeof script === "string" && script.trim() ? script : null;
+}
+
+/** The script a `check_test` call tested, when the test ran (a script it refused has no result to open). */
+function testedScript(t: ToolUse): string | null {
+  return t.name === "check_test" && t.ok === true ? checkTestScript(t.args) : null;
+}
+
+/** The script of the last `check_test` call in a thread: the last one the model put in a check's editor. */
+export function lastTestScript(turns: Turn[]): string | null {
+  for (const turn of [...turns].reverse()) {
+    if (turn.role !== "assistant") continue;
+    for (const t of [...turn.tools].reverse()) {
+      const script = t.name === "check_test" ? checkTestScript(t.args) : null;
+      if (script) return script;
+    }
+  }
+  return null;
 }
 
 export const authorTarget = (author: any): AuthorTarget | undefined =>

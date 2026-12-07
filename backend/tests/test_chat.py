@@ -228,6 +228,8 @@ def test_bash_answers_the_question_and_everything_is_persisted(
         assert tool_call["args"] == {"command": "df -h /"} and shell == ["df -h /"]
         result = next(e for e in events if e["type"] == "tool_result")
         assert result["ok"] and "/dev/sda1" in result["preview"] and SECRET not in result["preview"]
+        # (only check_test's whole result goes to the page; other tools send their preview)
+        assert "text" not in result
         done = events[-1]
         assert done["steps"] == 2 and done["stopped"] is None
         assert done["usage"] == {"prompt_tokens": 20, "completion_tokens": 10}

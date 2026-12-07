@@ -1,6 +1,6 @@
 // A check: its script in an editor with Test run and Write with AI, its note, params and secrets, its schedule, the numbers it
 // measured as charts, and its runs. The same page, empty, makes a new check.
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "../../api";
 import { ActiveFilters, type ActiveFilter } from "../../components/ActiveFilters";
 import { CheckResult } from "../../components/CheckResult";
@@ -64,6 +64,7 @@ import { useNow, usePoll } from "../../ui";
 import { authorStart, getPendingDraft, setPendingDraft } from "../../components/Author";
 import { checkPlace, placeConversation, usePlacedConversation, type Conversation } from "../../chat/conversation";
 import { InlineChat } from "../../chat/InlineChat";
+import { checkTestScript, lastTestScript } from "../../chat/thread";
 import { getSavedNotice, RunButton, ScheduleField, seconds, setSavedNotice, summaryNames, useAllJobs, useSchedule } from "./shared";
 
 /** What a new check starts with: a script that passes, in the Nagios format. */
@@ -72,6 +73,23 @@ export const STARTER_SCRIPT = `#!/bin/bash
 echo "CHECK OK - nothing is wrong"
 exit 0
 `;
+
+/** The name of the editor's script when a message from the Write with AI card carries it (the model's instructions name it). */
+export const EDITOR_FILE = "script-in-the-editor.sh";
+
+/** The model's test of a script (the text of its `check_test` result), as a Test run shows it; null when it is not one. Lists cut
+ *  to fit the model's window end in a note, which is left out. */
+function modelTest(text: string | undefined): CheckTest | null {
+  let r: any;
+  try {
+    r = JSON.parse(text ?? "");
+  } catch {
+    return null;
+  }
+  if (!r || typeof r !== "object" || typeof r.status !== "string" || typeof r.summary !== "string") return null;
+  const items = (v: unknown) => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : []);
+  return { ...r, findings: items(r.findings), perf: items(r.perf), params: items(r.params), secrets: items(r.secrets) };
+}
 
 const slugOf = (name: string) =>
   name
@@ -122,6 +140,11 @@ function CheckEditor({ job, all, reload, conversation }: { job: Job | null; all:
   const schedule = useSchedule(job);
   const [result, setResult] = useState<CheckTest | null>(null);
   const [testing, setTesting] = useState(false);
+  /** The model's `check_test` call that is running: its script is in the editor, its result comes into the result pane. */
+  const [modelTesting, setModelTesting] = useState<string | null>(null);
+  /** The script the model last saw or wrote in the Write with AI conversation (null: what its thread says). A message from the
+   *  card carries the editor's script when it is not this one. */
+  const seen = useRef<string | null>(null);
   const [request, setRequest] = useState("");
   const [asking, setAsking] = useState<"delete" | null>(null);
   const [busy, setBusy] = useState(false);
@@ -149,15 +172,25 @@ function CheckEditor({ job, all, reload, conversation }: { job: Job | null; all:
   // Write with AI: the conversation the card shows (one started here, or the one a script or the check came from)
   const talking = conversation.current !== null || conversation.turns.length > 0 || conversation.busy;
   const writeWithAi = () => {
+    // (a new check's script goes along once the owner wrote something in place of the starter)
+    const shown = creating && script === STARTER_SCRIPT ? undefined : script;
     const start = authorStart({
       kind: "write",
       request: request.trim(),
       slug: job?.slug ?? null,
       name: creating ? name.trim() || undefined : undefined,
-      script: creating ? undefined : script,
+      script: shown,
     });
+    // (the starter is not the owner's: a follow-up does not carry it either)
+    seen.current = script;
     setRequest("");
     void conversation.start(...start);
+  };
+  /** The editor's script for the next message from the card, when the model has not seen it as it is. */
+  const editorScript = () => {
+    if (script === (seen.current ?? lastTestScript(conversation.turns))) return null;
+    const sent = script;
+    return { file: new File([sent], EDITOR_FILE, { type: "text/plain" }), sent: () => void (seen.current = sent) };
   };
 
   /** What a script's test run (or the model's) says the script declares: the param fields follow it. */
@@ -166,6 +199,33 @@ function CheckEditor({ job, all, reload, conversation }: { job: Job | null; all:
     setDeclared({ params: r.params, secrets: r.secrets });
     setFields((f) => Object.fromEntries(r.params.map((p) => [p.name, f[p.name] ?? ""])));
   };
+  const adoptRef = useRef(adopt);
+  adoptRef.current = adopt;
+
+  // The model writes the script: each `check_test` call of the conversation puts its script in the editor and its result in
+  // the result pane, as a Test run of it would (nothing is saved).
+  const watchTools = conversation.watchTools;
+  useEffect(
+    () =>
+      watchTools((e) => {
+        if (e.name !== "check_test") return;
+        if (e.type === "tool_call") {
+          const next = checkTestScript(e.args);
+          if (!next) return;
+          seen.current = next;
+          setSaved(false);
+          setScript(next);
+          setResult(null);
+          setModelTesting(e.id);
+          return;
+        }
+        setModelTesting((id) => (id === e.id ? null : id));
+        const r = e.ok ? modelTest(e.text) : null;
+        if (r) adoptRef.current(r);
+      }),
+    [watchTools],
+  );
+  const runningModelTest = modelTesting !== null && conversation.busy;
 
   const test = () => {
     setTesting(true);
@@ -181,7 +241,6 @@ function CheckEditor({ job, all, reload, conversation }: { job: Job | null; all:
       },
     );
   };
-
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -325,8 +384,8 @@ function CheckEditor({ job, all, reload, conversation }: { job: Job | null; all:
               <CodeEditor value={script} onChange={edit(setScript)} label="Script" minHeight="14rem" maxHeight="32rem" />
             </Field>
             <Inline gap={3} align="center">
-              <Button icon="test" onClick={test} disabled={testing || script.trim() === ""}>
-                {testing ? "testing…" : "test run"}
+              <Button icon="test" onClick={test} disabled={testing || runningModelTest || script.trim() === ""}>
+                {testing || runningModelTest ? "testing…" : "test run"}
               </Button>
               <Meta>Runs the script as it is in the editor, nothing is saved.</Meta>
             </Inline>
@@ -335,15 +394,7 @@ function CheckEditor({ job, all, reload, conversation }: { job: Job | null; all:
         </Column>
         <Card title="Write with AI" reveal={talking}>
           {talking ? (
-            <InlineChat
-              conversation={conversation}
-              placeholder="Ask for a change, or about the script"
-              script={{
-                label: "use in the editor",
-                hint: () => "Puts this tested script in the editor on this page; nothing is saved until you save",
-                use: (text) => edit(setScript)(text),
-              }}
-            />
+            <InlineChat conversation={conversation} placeholder="Ask for a change, or about the script" attach={editorScript} />
           ) : (
             <Column gap={3}>
               <Field label={creating ? "what should the check look at" : "what should change"}>
@@ -358,7 +409,7 @@ function CheckEditor({ job, all, reload, conversation }: { job: Job | null; all:
                 <Button icon="ai" variant="primary" disabled={request.trim() === ""} onClick={writeWithAi}>
                   write with AI
                 </Button>
-                <Meta>A chat with the main model, here and listed in Chat. It tests its scripts; put one in the editor, nothing is saved until you save.</Meta>
+                <Meta>A chat with the main model, here and listed in Chat. It writes the script in the editor above and tests it; nothing is saved until you save.</Meta>
               </Inline>
             </Column>
           )}

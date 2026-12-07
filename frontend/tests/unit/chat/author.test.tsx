@@ -1,15 +1,17 @@
 // Write with AI (a check's page) and Fix with AI (a failed run's page) are chats with the main model embedded in the page: the
-// page does not change, the conversation is listed in Chat, the model tests scripts with check_test, and a tested script goes
-// into the check's editor (on the same page for Write with AI), not saved. The Chat page opens a tested script in the editor too.
-import { screen, waitFor, within } from "@testing-library/react";
+// page does not change, the conversation is listed in Chat, and the model writes scripts with check_test, which tests them. On a
+// check's page each one goes into the editor as the model makes it, with its result, not saved; a message from the card carries
+// the editor's script when the model has not seen it. A failed run's page and the Chat page open a tested script in the editor.
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { EditorView } from "@uiw/react-codemirror";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { checkPlace, placeConversation, runPlace } from "../../../src/chat/conversation";
 import { authorStart, getPendingDraft, openInEditor, setPendingDraft } from "../../../src/components/Author";
 import { makeJob } from "../../mocks/fixtures/dashboard";
 import { answerEvents, authorEvents, authorSession, liveStream, newSession, sseResponse, TESTED_SCRIPT } from "../../mocks/fixtures/chat";
-import { jobsList } from "../../mocks/fixtures/jobs";
+import { DISK_SCRIPT, jobsList } from "../../mocks/fixtures/jobs";
 import { server } from "../../mocks/server";
 import { installDialogBehaviour } from "../kit/part1-support";
 import { installFakeEventSource } from "../shell/fake-event-source";
@@ -51,6 +53,12 @@ const openCheck = async () => {
   await screen.findByRole("heading", { level: 1, name: "Disk of the root volume" });
   return view;
 };
+
+/** The owner's edit at the end of the check's script (jsdom cannot type into CodeMirror; its own change is what typing makes). */
+function typeInEditor(text: string) {
+  const view = EditorView.findFromDOM(screen.getByRole("textbox", { name: "Script" }))!;
+  act(() => view.dispatch({ changes: { from: view.state.doc.length, insert: text } }));
+}
 
 const writeCard = () => screen.getByRole("button", { name: "Write with AI" }).closest("section")!;
 
@@ -108,7 +116,7 @@ describe("Write with AI on a check's page", () => {
     stream.close();
   });
 
-  it("a tested script goes into the editor on this page once the answer is complete; the other edits stay, nothing is saved", async () => {
+  it("each test the model makes puts its script in the editor on this page and its result under it; the other edits stay, nothing is saved", async () => {
     const user = userEvent.setup();
     const stream = liveStream();
     feed("/api/chat/write-check", stream);
@@ -122,50 +130,143 @@ describe("Write with AI on a check's page", () => {
     await user.click(screen.getByText("Write with AI"));
     await user.type(screen.getByLabelText(/^what should change/), "also check inodes");
     await user.click(screen.getByRole("button", { name: "write with AI" }));
-    const events = authorEvents(WRITE);
-    for (const event of events.slice(0, 3)) stream.send(...event);
-    await screen.findByText(/^used a tool/);
-    expect(screen.queryByRole("button", { name: "use in the editor" })).not.toBeInTheDocument();
-    for (const event of events.slice(3)) stream.send(...event);
+    const [session, call, result, ...rest] = authorEvents(WRITE);
+    stream.send(...session);
+    stream.send(...call);
+    // the model's script is in the editor while its test runs; the page's own test run waits for it
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Script" })).toHaveTextContent("inodes 3%"));
+    expect(screen.getByRole("button", { name: "testing…" })).toBeDisabled();
+    stream.send(...result);
+    // its result shows as a test run's does
+    expect(await screen.findByText("41% used, inodes 3%")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "test run" })).toBeEnabled();
+    for (const event of rest) stream.send(...event);
     stream.close();
-    // the live thread is replaced by the stored one: its script is the one that goes in
+    // the stored thread that replaces the live one changes nothing in the editor, and there is nothing to click to use a script
     expect(await screen.findByText("The script passes.")).toBeInTheDocument();
-    const button = await screen.findByRole("button", { name: "use in the editor" });
-    expect(button).toHaveAttribute("title", expect.stringContaining("editor on this page"));
-    await user.click(button);
-    expect(screen.getByRole("textbox", { name: "Script" })).toHaveTextContent("DISK OK - stored");
+    expect(screen.getByRole("textbox", { name: "Script" })).toHaveTextContent("inodes 3%");
+    expect(screen.getByText("41% used, inodes 3%")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /in the editor/ })).not.toBeInTheDocument();
     expect(screen.getByLabelText(/^note/)).toHaveValue("Read inodes too.");
     expect(location.hash).toBe("#/jobs/script:disk");
     expect(saves).toEqual([]);
   });
 
-  it("asks the model more in the same conversation, from the box under it", async () => {
+  it("a test that failed puts its script in the editor without a result; another tool changes nothing", async () => {
+    const user = userEvent.setup();
+    const stream = liveStream();
+    feed("/api/chat/write-check", stream);
+    await openCheck();
+    await user.click(screen.getByText("Write with AI"));
+    await user.type(screen.getByLabelText(/^what should change/), "also check inodes");
+    await user.click(screen.getByRole("button", { name: "write with AI" }));
+    const [session, call] = authorEvents(WRITE);
+    stream.send(...session);
+    stream.send("tool_call", { id: "call-bash", name: "bash", args: { command: "echo '#!/bin/bash'" }, kind: null });
+    stream.send("tool_result", { id: "call-bash", name: "bash", ok: true, truncated: false, size: 12, preview: "#!/bin/bash" });
+    await screen.findByText(/^used a tool/);
+    expect(screen.getByRole("textbox", { name: "Script" })).toHaveTextContent("df --output");
+    stream.send(...call);
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Script" })).toHaveTextContent("inodes 3%"));
+    expect(screen.getByRole("button", { name: "testing…" })).toBeDisabled();
+    stream.send("tool_result", { id: "call-test", name: "check_test", ok: false, truncated: false, size: 40, preview: "the script cannot be saved", text: "the script cannot be saved: no shebang" });
+    expect(await screen.findByRole("button", { name: "test run" })).toBeEnabled();
+    expect(screen.getByRole("textbox", { name: "Script" })).toHaveTextContent("inodes 3%");
+    expect(screen.queryByText("41% used, inodes 3%")).not.toBeInTheDocument();
+    stream.close();
+  });
+
+  it("asks the model more in the same conversation, from the box under it, with the editor's script when the model has not seen it", async () => {
     const user = userEvent.setup();
     const asked: unknown[] = [];
+    const uploaded: { fields: Record<string, string>; files: { name: string; text: string }[] }[] = [];
     const [question, answer] = newSession.messages;
+    const reply = (text: string) => [{ ...question, content: text }, { ...answer, content: `Answer ${asked.length + uploaded.length}.` }];
+    const thread: unknown[] = [];
     server.use(
       http.post("/api/chat", async ({ request }) => {
-        asked.push(await request.json());
-        return sseResponse(answerEvents("Inodes are read with df -i.", "s-author"));
+        const body = (await request.json()) as { message: string };
+        asked.push(body);
+        thread.push(...reply(body.message));
+        return sseResponse(answerEvents(`Answer ${asked.length + uploaded.length}.`, "s-author"));
       }),
-      // once asked, the stored conversation has the question and its answer
-      http.get("/api/chat/sessions/s-author", () =>
-        HttpResponse.json(
-          asked.length
-            ? { ...authorSession, messages: [...authorSession.messages, { ...question, content: "how are inodes read?" }, { ...answer, content: "Inodes are read with df -i." }] }
-            : authorSession,
-        ),
-      ),
+      http.post("/api/chat/upload", async ({ request }) => {
+        const form = await request.formData();
+        const fields: Record<string, string> = {};
+        const files: { name: string; text: string }[] = [];
+        for (const [key, value] of form.entries()) {
+          if (typeof value === "string") fields[key] = value;
+          else files.push({ name: `${key}:${value.name}`, text: await value.text() });
+        }
+        uploaded.push({ fields, files });
+        thread.push(...reply(fields.message));
+        return sseResponse(answerEvents(`Answer ${asked.length + uploaded.length}.`, "s-author"));
+      }),
+      // once asked, the stored conversation has the questions and their answers
+      http.get("/api/chat/sessions/s-author", () => HttpResponse.json({ ...authorSession, messages: [...authorSession.messages, ...thread] })),
     );
     placeConversation(checkPlace("script:disk"), "s-author");
     await openCheck();
     expect(await screen.findByText("The script passes.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "send" })).toHaveAttribute("aria-disabled", "true");
+    // the editor has the saved script, not the one the model tested last: the message carries it
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "how are inodes read?{Enter}");
+    expect(await screen.findByText("Answer 1.")).toBeInTheDocument();
+    expect(uploaded).toHaveLength(1);
+    expect(uploaded[0].fields).toEqual({ message: "how are inodes read?", session_id: "s-author" });
+    expect(uploaded[0].files).toHaveLength(1);
+    expect(uploaded[0].files[0].name).toBe("files:script-in-the-editor.sh");
+    expect(uploaded[0].files[0].text).toContain("df --output");
+    expect(screen.getByText("how are inodes read?")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("");
+    // the model has it now: the next message goes without it
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "and the warn level?{Enter}");
+    expect(await screen.findByText("Answer 2.")).toBeInTheDocument();
+    expect(asked).toEqual([{ message: "and the warn level?", session_id: "s-author" }]);
+    // the owner changed the script: the next message carries it again
+    typeInEditor("\n# mine");
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "look at my change{Enter}");
+    expect(await screen.findByText("Answer 3.")).toBeInTheDocument();
+    expect(uploaded).toHaveLength(2);
+    expect(uploaded[1].files[0].text).toMatch(/\n# mine$/);
+  });
+
+  it("a message whose script the model has seen goes without it; a refused one stays in the box with the server's reason", async () => {
+    const user = userEvent.setup();
+    const asked: unknown[] = [];
+    const [question, answer] = newSession.messages;
+    const thread: unknown[] = [];
+    server.use(
+      http.post("/api/chat", async ({ request }) => {
+        const body = (await request.json()) as { message: string };
+        asked.push(body);
+        thread.push({ ...question, content: body.message }, { ...answer, content: "Inodes are read with df -i." });
+        return sseResponse(answerEvents("Inodes are read with df -i.", "s-author"));
+      }),
+      http.post("/api/chat/upload", () => HttpResponse.json({ detail: "The attachments are too large." }, { status: 413 })),
+      // the model's last test is the script the check has saved; once asked, the stored conversation has the answer
+      http.get("/api/chat/sessions/s-author", () => {
+        const [first, call, ...rest] = authorSession.messages;
+        return HttpResponse.json({
+          ...authorSession,
+          messages: [first, { ...call, tool_calls: [{ ...call.tool_calls![0], function: { name: "check_test", arguments: JSON.stringify({ script: DISK_SCRIPT }) } }] }, ...rest, ...thread],
+        });
+      }),
+    );
+    placeConversation(checkPlace("script:disk"), "s-author");
+    await openCheck();
+    expect(await screen.findByText("The script passes.")).toBeInTheDocument();
     await user.type(screen.getByRole("textbox", { name: "Message" }), "how are inodes read?{Enter}");
     await waitFor(() => expect(asked).toEqual([{ message: "how are inodes read?", session_id: "s-author" }]));
     expect(await screen.findByText("Inodes are read with df -i.")).toBeInTheDocument();
-    expect(screen.getByText("how are inodes read?")).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("");
+    // the owner's change goes along, and the server refuses it: nothing is lost
+    typeInEditor("\n# mine");
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "look at my change{Enter}");
+    expect(await screen.findByText("The attachments are too large.")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("look at my change");
+    // the thread is as it was: the refused message is not in it
+    expect(within(screen.getByRole("region", { name: "Conversation" })).queryByText("look at my change")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Script" })).toHaveTextContent("# mine");
   });
 
   it("the page opens with the conversation it had, which stays through a save; new conversation brings the request box back", async () => {
@@ -194,17 +295,58 @@ describe("Write with AI on a check's page", () => {
     await user.click(screen.getByText("Write with AI"));
     await user.type(screen.getByLabelText(/^what should the check look at/), "also check inodes");
     await user.click(screen.getByRole("button", { name: "write with AI" }));
-    await user.click(await screen.findByRole("button", { name: "use in the editor" }));
+    // the model's script is in the new check's editor
+    expect(await screen.findByText("The script passes.")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Script" })).toHaveTextContent("inodes 3%");
     await user.click(screen.getByRole("button", { name: "create check" }));
     await waitFor(() => expect(location.hash).toBe("#/jobs/my-disk"));
-    expect(created[0].body).toMatchObject({ name: "My disk", slug: "my-disk" });
-    expect(String(created[0].body?.script)).toMatch(/DISK OK - (stored|41%)/);
+    expect(created[0].body).toMatchObject({ name: "My disk", slug: "my-disk", script: TESTED_SCRIPT });
     page.unmount();
     server.use(http.get("/api/jobs/my-disk", () => HttpResponse.json(makeJob({ slug: "my-disk", name: "My disk", kind: "check" }))));
     renderJobs("my-disk");
     await screen.findByRole("heading", { level: 1, name: "My disk" });
     expect(await screen.findByText("The script passes.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "open it there" })).toHaveAttribute("href", "#/chat/s-author");
+  });
+
+  it("a new check's starter script is not the owner's: it goes neither with the start nor with a follow-up", async () => {
+    const user = userEvent.setup();
+    const asked: unknown[] = [];
+    const uploaded: unknown[] = [];
+    const [question, answer] = newSession.messages;
+    const started: { script?: string }[] = [];
+    // the model asked before it wrote anything: the stored thread has no check_test
+    const thread: unknown[] = [authorSession.messages[0], { ...answer, content: "Which volume should it watch?" }];
+    server.use(
+      http.post("/api/chat/write-check", async ({ request }) => {
+        started.push((await request.json()) as { script?: string });
+        return sseResponse(answerEvents("Which volume should it watch?", "s-author"));
+      }),
+      http.post("/api/chat", async ({ request }) => {
+        const body = (await request.json()) as { message: string };
+        asked.push(body);
+        thread.push({ ...question, content: body.message }, { ...answer, content: "The root one then." });
+        return sseResponse(answerEvents("The root one then.", "s-author"));
+      }),
+      http.post("/api/chat/upload", () => {
+        uploaded.push(true);
+        return sseResponse(answerEvents("The root one then.", "s-author"));
+      }),
+      http.get("/api/chat/sessions/s-author", () => HttpResponse.json({ ...authorSession, messages: thread })),
+    );
+    history.replaceState(null, "", "#/jobs/new");
+    renderJobs("new");
+    await screen.findByRole("heading", { level: 1, name: "New check" });
+    await user.click(screen.getByText("Write with AI"));
+    await user.type(screen.getByLabelText(/^what should the check look at/), "disk space");
+    await user.click(screen.getByRole("button", { name: "write with AI" }));
+    expect(await screen.findByText("Which volume should it watch?")).toBeInTheDocument();
+    expect(started).toHaveLength(1);
+    expect(started[0].script).toBeUndefined();
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "the root one{Enter}");
+    expect(await screen.findByText("The root one then.")).toBeInTheDocument();
+    expect(asked).toEqual([{ message: "the root one", session_id: "s-author" }]);
+    expect(uploaded).toEqual([]);
   });
 });
 

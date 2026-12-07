@@ -223,11 +223,13 @@ example `LOAD_WARN`, `SPACE_WARN`, `GPU_TEMP_WARN`). `docker:updates` declares t
 **Write with AI** (on a new check or a check's page) and **Fix with AI** (on a failed run) start a chat with the
 main model on that same page: Write with AI with what you ask for and the script in the editor, Fix with AI with the
 script and what that run printed. It is an ordinary chat, in the chat list at once (*open it there* opens it in
-Chat), and you keep asking in the box under it. The model test-runs its scripts in the sandbox; under each script
-that passed, **use in the editor** (on the check's page) puts it in the editor above and leaves your other edits as
-they are, and **open in the editor** (on a run's page, and in Chat) opens the check's editor with it (a new check's
-for a chat about none), the conversation coming along. Nothing is saved until you save it in the editor. While the
-app is open, a page shows its last conversation again; **new conversation** closes it there (it stays in Chat).
+Chat), and you keep asking in the box under it. The model writes the script by test-running it in the sandbox: on
+the check's page each script it tries goes straight into the editor above, with its result under it as a **Test
+run** shows one, while your other edits stay as they are. When you change the script yourself, your next message
+takes it to the model as the file `script-in-the-editor.sh`. On a run's page, and in Chat, **open in the editor**
+under a script that passed opens the check's editor with it (a new check's for a chat about none), the conversation
+coming along. Nothing is saved until you save it in the editor. While the app is open, a page shows its last
+conversation again; **new conversation** closes it there (it stays in Chat).
 **Test run** runs the script in the editor once without saving anything.
 
 ### Summaries
@@ -1458,12 +1460,20 @@ them on; the Dashboard's tiles move and resize.
   the result (`done`) or the error (`failed`); without that header they answer as before.
 - The frontend no longer uses react-grid-layout. It uses eventsource-parser to read the streamed tests.
 
+### 0.19.4
+
+- **Write with AI writes the script in the editor.** On a check's page each script the model tests goes into the
+  editor while the conversation runs, with its result under the editor; the *use in the editor* button is gone.
+  When you have changed the script yourself, your next message takes it to the model. The model no longer offers
+  to file the script as a proposal. Nothing is saved until you save.
+- **API.** In the chat stream, the `tool_result` event of `check_test` carries the whole result as `text`.
+
 ## Troubleshooting
 
 - **A check shows `error`** — open the run on the Jobs page: its error says why (`timed out after Ns`,
   `UNKNOWN: ...` when the script exited with 3, `exit code N`, `no output`, `no data: the script printed
   only its status line`, or the sandbox's own error such as a missing host tool). The whole output is on
-  the run's page; **Fix with AI** proposes a repaired script. A check that needs a secret says so on its
+  the run's page; **Fix with AI** asks the main model to repair the script. A check that needs a secret says so on its
   page when Settings → Scripts lacks it.
 - **A summary shows `error`** — open the run on the Jobs page: its error says why (model unreachable,
   timed out, no result). Settings → Main model → **Test**. Thinking models need *Max output tokens* of

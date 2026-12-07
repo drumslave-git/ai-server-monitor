@@ -216,6 +216,21 @@ export const explainEvents = (label: string, source: string): ChatEvent[] => [
 /** The script the model tests in a Write with AI or Fix with AI conversation. */
 export const TESTED_SCRIPT = "#!/bin/bash\n# Disk space and inodes.\necho 'DISK OK - 41% used, inodes 3%'\n";
 
+/** What the model's test of TESTED_SCRIPT found: the whole `check_test` result the server sends with its tool_result. */
+export const TESTED_RESULT = {
+  status: "ok",
+  summary: "41% used, inodes 3%",
+  findings: [],
+  perf: [{ label: "used", value: 41, uom: "%", warn: "80", crit: "90", warn_value: 80, crit_value: 90, min: 0, max: 100 }],
+  exit_code: 0,
+  output: "DISK OK - 41% used, inodes 3% | used=41%;80;90;0;100\n",
+  output_bytes: 55,
+  duration_s: 0.2,
+  error: null,
+  params: [],
+  secrets: [],
+};
+
 /** Who a Write with AI or Fix with AI conversation is for: the label shown, the composed message, the check it opens in. */
 export type AuthorNote = { label: string; source: string; check: string | null; name: string | null };
 
@@ -223,7 +238,7 @@ export type AuthorNote = { label: string; source: string; check: string | null; 
 export const authorEvents = (author: AuthorNote, session = "s-author"): ChatEvent[] => [
   ["session", { session_id: session, author }],
   ["tool_call", { id: "call-test", name: "check_test", args: { script: TESTED_SCRIPT }, kind: null }],
-  ["tool_result", { id: "call-test", ok: true, preview: "DISK OK - 41% used, inodes 3%" }],
+  ["tool_result", { id: "call-test", name: "check_test", ok: true, truncated: false, size: 300, preview: "DISK OK - 41% used, inodes 3%", text: JSON.stringify(TESTED_RESULT) }],
   ["token", { text: "The script passes: it reads `df` for space and inodes." }],
   ["done", { session_id: session, message_id: 4, steps: 2, usage: {}, stopped: null, trace_turn: "t-author" }],
 ];

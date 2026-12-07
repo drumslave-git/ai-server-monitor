@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useDropzone } from "react-dropzone";
 import { api, type Schemas } from "../api";
-import { pendingToThread, useAttachments } from "../chat/attachments";
+import { useAttachments } from "../chat/attachments";
 import { useConversation } from "../chat/conversation";
 import { submitOnEnter, ThreadTurns } from "../chat/thread";
 import { ago, bytes } from "../fmt";
@@ -60,12 +60,7 @@ export function ChatPage() {
       await conversation.ask(message);
       return;
     }
-    const form = new FormData();
-    if (message) form.append("message", message);
-    const id = conversation.session();
-    if (id) form.append("session_id", id);
-    for (const { file } of files) form.append("files", file);
-    await conversation.stream("/api/chat/upload", form, { role: "user", text: message, attachments: pendingToThread(files) }, {
+    await conversation.askWithFiles(message, files, {
       accepted: attach.handOver,
       refused: (detail) => {
         setRefusal(detail);

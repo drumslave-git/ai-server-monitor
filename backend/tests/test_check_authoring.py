@@ -58,9 +58,15 @@ def test_write_with_ai_opens_a_named_chat_where_the_model_tests_its_script(
         author = events[0]["author"]
         assert author["label"] == label and author["check"] is None
         assert "count the widgets" in author["source"]
-        # the model's test of its script reaches the page, with the result
+        # the model's test of its script reaches the page: the script with its call, the whole
+        # result with its result (the check's page puts both in its editor and result pane)
+        [call] = [e for e in events if e["type"] == "tool_call"]
+        assert call["name"] == "check_test" and call["args"]["script"] == SECOND
         [result] = [e for e in events if e["type"] == "tool_result"]
-        assert result["name"] == "check_test" and "OK - second" in json.dumps(result)
+        assert result["name"] == "check_test" and result["ok"] is True
+        tested = json.loads(result["text"])
+        assert tested["status"] == "ok" and tested["summary"] == "OK - second"
+        assert [p["name"] for p in tested["params"]] == ["LIMIT"]
         session = session_of(client, events)
         # named at once without the model: the check, "Script" and when it started
         assert re.fullmatch(rf"Widgets Script {DATE}", session["title"])
@@ -75,6 +81,10 @@ def test_write_with_ai_opens_a_named_chat_where_the_model_tests_its_script(
         text = first["content"]
         assert "## A new check called 'Widgets'" in text
         assert "Nagios plugin format" in text and "check_test" in text
+        # the model writes the script in the owner's editor with check_test, and does not propose it
+        assert "puts its script in the owner's script editor" in text
+        assert "do not `propose` it" in text
+        assert f"the attached file `{authoring.EDITOR_FILE}`" in text
         assert "What the owner wants:\ncount the widgets" in text and "Answer in English" in text
         # the chat's own model and tools: the main model, as in any chat
         request = models.requests[0]

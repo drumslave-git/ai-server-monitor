@@ -98,10 +98,13 @@ request, the check's slug or none for a new check, its name, the script in the e
 format and how to work) and run it as a turn of the main model, which tests its scripts with `check_test` in the
 sandbox. Nothing is saved: the stored question carries `meta.author` (`label`, `kind`, `check`, `name`). The page
 that started the chat shows it inline (`chat/InlineChat.tsx`, the same `useConversation` hook and thread as the Chat
-page; no redirect), and under each passing `check_test` (once no turn is running) puts a button: *use in the editor*
-on the check's page puts that script in its editor; *open in the editor* on the run's page and the Chat page opens
-the check's editor (a new check's when `check` is none) with the script and the conversation. The owner saves it or
-not. Each page keeps its last conversation in memory while the app is open (`usePlacedConversation`).
+page; no redirect). On the check's page the model writes the editor's script: the hook tells the page each live
+`check_test` call (`watchTools`), whose script goes into the editor at once (unsaved), and its result, whose whole
+text the stream carries for `check_test` only, into the result pane. A message from the card attaches the editor's
+script as `script-in-the-editor.sh` (`POST /api/chat/upload`) when it is not the one the model last wrote or saw,
+and the prompt tells the model not to `propose` it. Under each passing `check_test` (once no turn is running) the
+run's page and the Chat page put *open in the editor*, which opens the check's editor (a new check's when `check`
+is none) with the script and the conversation. The owner saves it or not. Each page keeps its last conversation in memory while the app is open (`usePlacedConversation`).
 
 **Names of chats** (`chat/composed.py`): every chat the app starts (Explain, Write with AI, Fix with AI) is named
 when it is created, without the model: `<subject> Explanation|Script|Fix <YYYY-MM-DD HH:MM>` in the host's time
