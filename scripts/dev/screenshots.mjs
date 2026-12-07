@@ -9,7 +9,7 @@
 // The hardware meters never show the machine the script runs on: /api/hardware is answered with
 // the invented reading HARDWARE below.
 import { spawn } from "node:child_process";
-import { mkdirSync, writeFileSync, mkdtempSync } from "node:fs";
+import { mkdirSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -35,60 +35,75 @@ const HARDWARE = {
 };
 
 const port = 9333;
+// Chrome's profile goes in a folder of its own, removed in the finally below whether the shots
+// succeed or fail.
+const profile = mkdtempSync(join(tmpdir(), "asm-shot-"));
 const proc = spawn(chrome, [
   "--headless=new", "--disable-gpu", "--hide-scrollbars", `--remote-debugging-port=${port}`,
-  `--user-data-dir=${mkdtempSync(join(tmpdir(), "asm-shot-"))}`, "about:blank",
+  `--user-data-dir=${profile}`, "about:blank",
 ], { stdio: "ignore" });
+// "close" comes when Chrome exits and also when it could not start; "error" is the latter.
+const closed = new Promise((r) => proc.once("close", r));
+let failed;
+proc.once("error", (e) => (failed = e));
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let target;
-for (let i = 0; i < 50 && !target; i++) {
-  try {
-    const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-    target = list.find((t) => t.type === "page");
-  } catch { /* chrome is still starting */ }
-  if (!target) await sleep(200);
-}
-const ws = new WebSocket(target.webSocketDebuggerUrl);
-await new Promise((r) => (ws.onopen = r));
-let id = 0;
-const pending = new Map();
-ws.onmessage = (m) => {
-  const msg = JSON.parse(m.data);
-  if (msg.id && pending.has(msg.id)) pending.get(msg.id)(msg.result ?? msg.error);
-  if (msg.method === "Fetch.requestPaused") {
-    ws.send(JSON.stringify({
-      id: ++id,
-      method: "Fetch.fulfillRequest",
-      params: {
-        requestId: msg.params.requestId,
-        responseCode: 200,
-        responseHeaders: [{ name: "content-type", value: "application/json" }],
-        body: Buffer.from(JSON.stringify(HARDWARE)).toString("base64"),
-      },
-    }));
+try {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let target;
+  for (let i = 0; i < 50 && !target && !failed; i++) {
+    try {
+      const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+      target = list.find((t) => t.type === "page");
+    } catch { /* chrome is still starting */ }
+    if (!target) await sleep(200);
   }
-};
-const call = (method, params = {}) => new Promise((resolve) => {
-  const n = ++id;
-  pending.set(n, resolve);
-  ws.send(JSON.stringify({ id: n, method, params }));
-});
-
-await call("Fetch.enable", { patterns: [{ urlPattern: "*/api/hardware*" }] });
-
-for (const s of shots.filter((x) => !only || only.includes(x.name))) {
-  await call("Emulation.setEmulatedMedia", {
-    features: [{ name: "prefers-color-scheme", value: process.env.SHOT_SCHEME ?? "dark" }],
+  if (!target) throw failed ?? new Error(`Chrome gave no page on port ${port}`);
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((r) => (ws.onopen = r));
+  let id = 0;
+  const pending = new Map();
+  ws.onmessage = (m) => {
+    const msg = JSON.parse(m.data);
+    if (msg.id && pending.has(msg.id)) pending.get(msg.id)(msg.result ?? msg.error);
+    if (msg.method === "Fetch.requestPaused") {
+      ws.send(JSON.stringify({
+        id: ++id,
+        method: "Fetch.fulfillRequest",
+        params: {
+          requestId: msg.params.requestId,
+          responseCode: 200,
+          responseHeaders: [{ name: "content-type", value: "application/json" }],
+          body: Buffer.from(JSON.stringify(HARDWARE)).toString("base64"),
+        },
+      }));
+    }
+  };
+  const call = (method, params = {}) => new Promise((resolve) => {
+    const n = ++id;
+    pending.set(n, resolve);
+    ws.send(JSON.stringify({ id: n, method, params }));
   });
-  await call("Emulation.setDeviceMetricsOverride", {
-    width: s.width, height: s.height, deviceScaleFactor: s.mobile ? 2 : 1, mobile: !!s.mobile,
-  });
-  await call("Page.navigate", { url: `${base}/?shot=${s.name}#/${s.route}` });
-  await sleep(Number(process.env.SHOT_WAIT ?? 6000));
-  const { data } = await call("Page.captureScreenshot", { format: "png" });
-  writeFileSync(join(out, `${s.name}.png`), Buffer.from(data, "base64"));
-  console.log("saved", s.name);
+
+  await call("Fetch.enable", { patterns: [{ urlPattern: "*/api/hardware*" }] });
+
+  for (const s of shots.filter((x) => !only || only.includes(x.name))) {
+    await call("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-color-scheme", value: process.env.SHOT_SCHEME ?? "dark" }],
+    });
+    await call("Emulation.setDeviceMetricsOverride", {
+      width: s.width, height: s.height, deviceScaleFactor: s.mobile ? 2 : 1, mobile: !!s.mobile,
+    });
+    await call("Page.navigate", { url: `${base}/?shot=${s.name}#/${s.route}` });
+    await sleep(Number(process.env.SHOT_WAIT ?? 6000));
+    const { data } = await call("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(out, `${s.name}.png`), Buffer.from(data, "base64"));
+    console.log("saved", s.name);
+  }
+  ws.close();
+} finally {
+  proc.kill();
+  await closed;
+  // Chrome's helper processes can still hold files in the profile for a moment after it exits:
+  // maxRetries gives them that moment.
+  rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
 }
-ws.close();
-proc.kill();
