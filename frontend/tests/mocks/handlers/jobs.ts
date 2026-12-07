@@ -2,7 +2,7 @@
 // POST /api/jobs/:slug/run) and GET /api/mcp/tools (handlers/mcp.ts). Saves answer with the job as the API would store it.
 import { http, HttpResponse, type RequestHandler } from "msw";
 import { makeJob, nowSeconds } from "../fixtures/dashboard";
-import { examples, jobsList, perfAnswer, runWithQueue, testResult, type JobCreateBody, type JobUpdateBody } from "../fixtures/jobs";
+import { examples, jobsList, runWithQueue, testResult, type JobCreateBody, type JobUpdateBody } from "../fixtures/jobs";
 
 /** The slug of `/api/jobs/<slug>[/...]` as a server reads it: the path segment decoded once (msw's `params` are decoded
  *  already, and decoding them again would hide a link that encodes the slug twice). */
@@ -31,7 +31,6 @@ export const jobsHandlers: RequestHandler[] = [
     return HttpResponse.json({ ...job, ...changed, updated: nowSeconds() });
   }),
   http.delete("/api/jobs/:slug", () => new HttpResponse(null, { status: 204 })),
-  http.get("/api/jobs/:slug/perf", () => HttpResponse.json(perfAnswer())),
   http.get("/api/examples", () => HttpResponse.json(examples())),
   http.post("/api/examples/:slug/add", ({ params }) => HttpResponse.json(makeJob({ slug: `${String(params.slug)}-copy`, name: "A copy" }), { status: 201 })),
   http.post("/api/jobs/:slug/update-from-example", ({ request }) => HttpResponse.json({ ...jobsList().jobs.find((j) => j.slug === slugOf(request)), example_update: false })),

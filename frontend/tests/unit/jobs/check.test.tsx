@@ -31,7 +31,7 @@ const open = async (slug = "script:disk") => {
 };
 
 describe("an existing check", () => {
-  it("has the header, the script, the settings with params and secrets, the numbers and the runs", async () => {
+  it("has the header, the script, the settings with params and secrets and the runs, and no charts", async () => {
     await open();
     expect(screen.getByText(/copy of/)).toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: "disk" })[0]).toHaveAttribute("href", "#/jobs?view=gallery&example=disk");
@@ -45,9 +45,10 @@ describe("an existing check", () => {
     expect(screen.getByText("not set")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Settings → Scripts" })).toHaveAttribute("href", "#/settings/scripts");
     expect(screen.getByLabelText(/^timeout/)).toHaveValue(20);
-    expect(await screen.findByText("used (%)", { selector: "figcaption" })).toBeInTheDocument();
     const runs = (await screen.findByRole("heading", { name: "Runs" })).closest("section")!;
     await within(runs).findByText("df: command not found");
+    expect(screen.queryByRole("heading", { name: "Numbers" })).not.toBeInTheDocument();
+    expect(document.querySelector("figure.fd-chart")).toBeNull();
     expect(within(runs).getAllByRole("row")).toHaveLength(4);
     expect(within(runs).getByText("127")).toBeInTheDocument();
     expect(within(runs).getAllByRole("link").some((a) => /runs\/53$/.test(a.getAttribute("href") ?? ""))).toBe(true);

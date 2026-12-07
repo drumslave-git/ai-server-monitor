@@ -24,7 +24,6 @@ from .schemas import (
     JobRun,
     JobRunList,
     JobUpdate,
-    PerfResponse,
     PerfSeries,
     RunStarted,
     Tile,
@@ -190,17 +189,6 @@ def _series(points: list[dict[str, Any]]) -> list[PerfSeries]:
             for key in ("warn", "crit", "warn_value", "crit_value", "min", "max"):
                 setattr(series, key, item.get(key))
     return list(by_label.values())
-
-
-@router.get("/api/jobs/{slug}/perf")
-async def job_perf(
-    request: Request, slug: str, hours: Annotated[int, Query(ge=1, le=24 * 366)] = 24
-) -> PerfResponse:
-    """The performance data of the check's runs in the last `hours`, one series per label."""
-    ctx = _ctx(request)
-    await _exists(ctx, slug)
-    points = await ctx.jobs.store.perf_points(slug, time.time() - hours * 3600)
-    return PerfResponse(series=_series(points))
 
 
 @router.get("/api/checks/tiles")

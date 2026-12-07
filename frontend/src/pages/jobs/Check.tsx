@@ -1,5 +1,5 @@
-// A check: its script in an editor with Test run and Write with AI, its note, params and secrets, its schedule, the numbers it
-// measured as charts, and its runs. The same page, empty, makes a new check.
+// A check: its script in an editor with Test run and Write with AI, its note, params and secrets, its schedule, and its runs.
+// The same page, empty, makes a new check.
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../../api";
 import { ActiveFilters, type ActiveFilter } from "../../components/ActiveFilters";
@@ -25,12 +25,10 @@ import {
   type Job,
   type JobParam,
   type JobRun,
-  type PerfSeries,
 } from "../../jobs";
 import {
   Button,
   Card,
-  Cards,
   Column,
   Confirm,
   Empty,
@@ -57,7 +55,6 @@ import {
   useFieldId,
 } from "../../kit";
 import { CodeEditor } from "../../kit/editor";
-import { MetricChart } from "../../kit/metrics";
 import { useStream } from "../../live";
 import { useUrlFilters } from "../../route";
 import { useNow, usePoll } from "../../ui";
@@ -388,7 +385,6 @@ function CheckEditor({ job, all, reload, conversation }: { job: Job | null; all:
             </Field>
           </Inline>
         </Panel>
-        {job && <Charts slug={job.slug} />}
         {job && <Runs slug={job.slug} />}
       </Column>
       {asking === "delete" && job && (
@@ -470,25 +466,6 @@ function ExampleUpdate({ job, onUpdated, onError }: { job: Job; onUpdated: () =>
         </Confirm>
       )}
     </Notice>
-  );
-}
-
-/** One chart per number the check printed in the last 24 hours. */
-function Charts({ slug }: { slug: string }) {
-  const perf = usePoll(() => api.get<{ series: PerfSeries[] }>(`/api/jobs/${encodeURIComponent(slug)}/perf?hours=24`), 60_000, [slug]);
-  useStream(["job.finished"], (e) => {
-    if (e.data.slug === slug) perf.reload();
-  });
-  const series = perf.data?.series ?? [];
-  if (!perf.data || series.length === 0) return null;
-  return (
-    <Panel title="Numbers" meta="the last 24 hours">
-      <Cards>
-        {series.map((s) => (
-          <MetricChart key={s.label} label={s.label} unit={s.uom} points={s.points as [number, number][]} warn={s.warn_value} crit={s.crit_value} min={s.min} max={s.max} />
-        ))}
-      </Cards>
-    </Panel>
   );
 }
 
