@@ -385,19 +385,27 @@ class WholeBody(httpx.AsyncBaseTransport):
         response = await self._inner.handle_async_request(request)
         if _live.get():
             return response
-        try:
-            body = b"".join([chunk async for chunk in response.stream])  # type: ignore[union-attr]
-        finally:
-            await response.aclose()
-        return httpx.Response(
-            response.status_code,
-            headers=response.headers,
-            stream=httpx.ByteStream(body),
-            extensions=response.extensions,
-        )
+        return await _read_whole(response)
 
     async def aclose(self) -> None:
         await self._inner.aclose()
+
+
+async def _read_whole(response: httpx.Response) -> httpx.Response:
+    """`response` with its whole body read, as a new response whose body can be read again.
+    The connection's own stream must be read only once: httpcore reads a finished one again in a
+    loop that never awaits, and once the server closes the connection that loop spins forever and
+    the whole app stands still (measured on httpcore 1.0.9)."""
+    try:
+        body = b"".join([chunk async for chunk in response.stream])  # type: ignore[union-attr]
+    finally:
+        await response.aclose()
+    return httpx.Response(
+        response.status_code,
+        headers=response.headers,
+        stream=httpx.ByteStream(body),
+        extensions=response.extensions,
+    )
 
 
 class EffortGuard(httpx.AsyncBaseTransport):
@@ -415,6 +423,9 @@ class EffortGuard(httpx.AsyncBaseTransport):
         response = await self._inner.handle_async_request(request)
         if self.rejected or response.status_code != 400:
             return response
+        # Read through `_read_whole`, not `response.aread()`: `WholeBody` reads the body of the
+        # response returned here once more.
+        response = await _read_whole(response)
         await response.aread()
         if "reasoning_effort" not in response.text:
             return response
