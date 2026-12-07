@@ -1,6 +1,8 @@
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
-import { api, ApiError } from "../../src/api";
+import { api, ApiError, type TestStep } from "../../src/api";
+import { sseResponse } from "../mocks/fixtures/chat";
+import { testStream } from "../mocks/fixtures/settings";
 import { server } from "../mocks/server";
 
 /** The request the app sent: method, path, query, JSON body, content type. */
@@ -74,5 +76,59 @@ describe("api", () => {
   it("an error answer that is not JSON is reported as a failure, not as an ApiError", async () => {
     server.use(http.get("/api/thing", () => new HttpResponse("<html>bad gateway</html>", { status: 502 })));
     await expect(api.get("/api/thing")).rejects.toBeInstanceOf(SyntaxError);
+  });
+});
+
+describe("api.test", () => {
+  const STEPS: TestStep[] = [
+    { t: 0, text: "Connecting" },
+    { t: 0.4, text: "Connected" },
+  ];
+
+  it("asks for the stream, hears each step in order, and resolves to the result", async () => {
+    let accept: string | null = null;
+    server.use(
+      http.post("/api/settings/test/mcp", ({ request }) => {
+        accept = request.headers.get("accept");
+        return testStream(STEPS, { done: { ok: true, message: "Connected: 2 tools." } });
+      }),
+    );
+    const heard: TestStep[] = [];
+    await expect(api.test("/api/settings/test/mcp", { name: "home" }, (s) => heard.push(s))).resolves.toEqual({ ok: true, message: "Connected: 2 tools." });
+    expect(accept).toBe("text/event-stream");
+    expect(heard).toEqual(STEPS);
+  });
+
+  it("reads events split across the pieces of the stream, and skips keepalive comments", async () => {
+    server.use(
+      http.post("/api/settings/test/mcp", () =>
+        sseResponse([["log", { t: 0, text: "one" }], ["log", { t: 1, text: "two" }], ["done", { ok: true }]], 7),
+      ),
+    );
+    const heard: string[] = [];
+    await expect(api.test("/api/settings/test/mcp", {}, (s) => heard.push(s.text))).resolves.toEqual({ ok: true });
+    expect(heard).toEqual(["one", "two"]);
+  });
+
+  it("a failed test is the ApiError its error answer would be", async () => {
+    const detail = [{ loc: ["body", "base_url"], msg: "Value error, no scheme" }];
+    server.use(http.post("/api/settings/test-llm", () => testStream(STEPS.slice(0, 1), { failed: { status: 422, detail } })));
+    const heard: TestStep[] = [];
+    const error = await api.test("/api/settings/test-llm", {}, (s) => heard.push(s)).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 422, message: "base_url: Value error, no scheme" });
+    expect(heard).toEqual(STEPS.slice(0, 1));
+  });
+
+  it("a plain answer (an error before the test starts) is read as JSON", async () => {
+    server.use(http.post("/api/settings/test/nope", () => HttpResponse.json({ detail: "Unknown test: nope" }, { status: 404 })));
+    await expect(api.test("/api/settings/test/nope", {}, () => {})).rejects.toMatchObject({ status: 404, message: "Unknown test: nope" });
+    server.use(http.post("/api/settings/test/ok", () => HttpResponse.json({ ok: true })));
+    await expect(api.test("/api/settings/test/ok", {}, () => {})).resolves.toEqual({ ok: true });
+  });
+
+  it("a stream that ends before the result says the connection ended", async () => {
+    server.use(http.post("/api/settings/test/mcp", () => sseResponse([["log", { t: 0, text: "Connecting" }]])));
+    await expect(api.test("/api/settings/test/mcp", {}, () => {})).rejects.toThrow("The connection to the server ended before the test did.");
   });
 });

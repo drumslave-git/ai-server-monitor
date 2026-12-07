@@ -32,6 +32,8 @@ What it does:
 **Test connection** checks the endpoint and the model, then runs the model the way a real run does (main:
 the chat's instructions and tools; worker: a `delegate` sub-task's) and asks it to run `echo` with `bash`.
 It passes only on a real tool call; a model that writes the call as text fails the test.
+While it runs, the line under the button names the step it is on and counts the seconds; the **log** under
+the result keeps every step with its time (each request, what the model did) and stays after the result.
 
 - [Quick start](#quick-start) · [The compose file](#the-compose-file) · [Models](#models)
 - [Jobs](#jobs) · [MCP servers](#mcp-servers) · [Using it](#using-it) · [Hardware meters](#hardware-meters) · [Security model](#security-model)
@@ -316,7 +318,11 @@ HTTP+SSE, anything else Streamable HTTP; nothing is tried first. **Load tools** 
 as it is, lists the tools with their whole descriptions and sorts new ones into domains; when it
 fails it says what the server answered (`HTTP 401 Unauthorized to POST /mcp`, `HTTP 404 Not
 Found …` with the path tried, connection refused, DNS lookup failed, TLS failed, no answer
-before the timeout).
+before the timeout). While it runs, the line under the button names the step it is on (connecting, each
+request to the server and its answer, the sorting of new tools) and counts the seconds; the **log** under the
+result keeps every step with its time, also when the load fails. Tokens and keys are never in it. Before the
+tools are loaded, the server's **Tools** group says how many are on; they are switched on and given their own
+policy in the list that Load tools opens.
 
 - **Sign in with OAuth** (Home Assistant's MCP Server integration, and any server that follows
   the MCP authorization spec): set **Auth** to `oauth` on the server, save, then press
@@ -1438,8 +1444,17 @@ them on; the Dashboard's tiles move and resize.
 
 - **The Dashboard has no Checks section any more:** the check tiles with their sparklines, drag and resize are
   gone. Each check's numbers are on its page and its runs' pages.
-- **API.** `GET /api/checks/tiles` is gone.
-- The frontend no longer uses react-grid-layout.
+- **Settings tests say what they are doing:** *Test connection* (models, judge, Telegram) and *Load tools*
+  (MCP servers) name the step they are on with a seconds counter while they run, and keep a **log** of every
+  step with its time under the result, so a slow or failed test shows where the time went. Secrets are never in
+  the log.
+- **Settings → MCP servers:** the typed *tool filter* and *tool overrides* fields are gone from the server
+  form; the tool list that Load tools opens sets them. Until the tools are loaded, the Tools group says how
+  many are on.
+- **API.** `GET /api/checks/tiles` is gone. `POST /api/settings/test/{kind}` and
+  `POST /api/settings/test-llm` with `Accept: text/event-stream` stream the test's steps (`log` events), then
+  the result (`done`) or the error (`failed`); without that header they answer as before.
+- The frontend no longer uses react-grid-layout. It uses eventsource-parser to read the streamed tests.
 
 ## Troubleshooting
 

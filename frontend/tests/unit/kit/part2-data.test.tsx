@@ -656,6 +656,14 @@ describe("TestLine", () => {
     expect(screen.getByText("loading…")).toBeInTheDocument();
     expect(screen.queryByText("testing…")).toBeNull();
   });
+
+  it("running names the step it is on beside its words, and nothing without one", () => {
+    const { container, rerender } = render(<TestLine running />);
+    expect(container.querySelector(".fd-testline-step")).toBeNull();
+    rerender(<TestLine running step="Connecting to 10.0.0.5:8000" />);
+    expect(screen.getByText("Connecting to 10.0.0.5:8000")).toHaveClass("fd-testline-step");
+    expect(screen.getByText("testing…")).toBeInTheDocument();
+  });
 });
 
 describe("Fold", () => {

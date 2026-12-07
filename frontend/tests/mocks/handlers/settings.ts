@@ -2,7 +2,7 @@
 // handlers/index.ts and answers with the small shell document; a test of the Settings page overrides it with
 // `server.use(http.get("/api/settings", () => HttpResponse.json(makeSettingsDoc())))`.)
 import { http, HttpResponse, type RequestHandler } from "msw";
-import { connectionTestOk, llmTestOk, makeSettingsDoc } from "../fixtures/settings";
+import { connectionTestOk, llmTestOk, llmTestSteps, makeSettingsDoc, mcpTestSteps, streamed, testStream } from "../fixtures/settings";
 
 const SECRET_KEYS = new Set(["api_key", "token", "docker_hub_token"]);
 
@@ -21,6 +21,7 @@ const maskOne = (v: unknown) => (typeof v === "string" && v !== "" ? "********" 
 export const settingsHandlers: RequestHandler[] = [
   http.get("/api/settings", () => HttpResponse.json(makeSettingsDoc())),
   http.put("/api/settings", async ({ request }) => HttpResponse.json({ values: masked(await request.json()) })),
-  http.post("/api/settings/test-llm", () => HttpResponse.json(llmTestOk)),
-  http.post("/api/settings/test/:kind", () => HttpResponse.json(connectionTestOk)),
+  // a test the page follows as it runs streams its steps, then the result
+  http.post("/api/settings/test-llm", ({ request }) => (streamed(request) ? testStream(llmTestSteps, { done: llmTestOk }) : HttpResponse.json(llmTestOk))),
+  http.post("/api/settings/test/:kind", ({ request }) => (streamed(request) ? testStream(mcpTestSteps, { done: connectionTestOk }) : HttpResponse.json(connectionTestOk))),
 ];

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMcpSignIn } from "./McpSignIn";
-import { McpToolPicker, mcpTools } from "./McpTools";
+import { McpToolPicker, McpToolSummary, mcpTools } from "./McpTools";
+import { TestLog, TestRunning, useTestSteps } from "./TestSteps";
 import { api, type ConnectionTestResult, type Json, type JsonObject, type JsonSchema } from "../api";
 import { Button, Card, Cards, Column, ErrorText, Field as KitField, FieldError, FormGrid, FormGroup, FormGroups, FormWide, IconButton, Input, Joined, Meta, Pad, Panel, SectionHead, Segmented, Select, Status, Switch, TestLine, Text, Textarea } from "../kit";
 
@@ -80,7 +81,7 @@ export type FormContext = {
 export type FieldGroup = { title: string; fields: string[]; wide?: string[]; notes?: string[]; test?: boolean; tools?: boolean };
 
 /** What an object's form is given to place in its groups: the buttons and the result of its connection test, the tool picker. */
-export type Slots = { test?: { actions: ReactNode; result: ReactNode }; tools?: ReactNode };
+export type Slots = { test?: { actions: ReactNode; result: ReactNode; log?: ReactNode }; tools?: ReactNode };
 
 export function resolve(schema: JsonSchema, defs: Record<string, JsonSchema>): JsonSchema {
   if (!schema.$ref) return schema;
@@ -212,7 +213,7 @@ export function ObjectFields({ schema, value, onChange, path, ctx, inset, slots 
       const tools = g.tools ? slots?.tools : undefined;
       if (fields.length === 0 && !tools) return false;
       return (
-        <FormGroup key={g.title} title={g.title} notes={g.notes} actions={test?.actions} result={test?.result}>
+        <FormGroup key={g.title} title={g.title} notes={g.notes} actions={test?.actions} result={test?.result} log={test?.log}>
           {tools && <FormWide key="tools">{tools}</FormWide>}
           {fields.map((f) => (g.wide?.includes(f) ? <FormWide key={f}>{named[f]}</FormWide> : named[f]))}
         </FormGroup>
@@ -555,8 +556,9 @@ const buttonLabel = (label: string) => label.charAt(0).toLowerCase() + label.sli
 /** The connection test of a node and what it gives its form to place (see FieldGroup): a node is a
     connection when its schema has a `test` extra; any other node gets nothing. The values tested are the ones
     in the form right now (saved or not); secrets that are still masked are filled in by the server from the
-    stored ones. An MCP server's test is its setup step: it loads the tools (the picker), and a server that
-    signs in with OAuth has its Connect button in the same row. */
+    stored ones. While it runs, the line under the buttons names the step it is on, and the log under it keeps
+    every step (see TestSteps). An MCP server's test is its setup step: it loads the tools (the picker; before
+    that, a line says how many are on), and a server that signs in with OAuth has its Connect button in the same row. */
 function Tested({ spec, value, index, onEdit, children }: {
   spec?: JsonSchema; value: Json; index?: number; onEdit?: (v: Json) => void; children: (slots: Slots) => ReactNode;
 }) {
@@ -570,11 +572,14 @@ function Tested({ spec, value, index, onEdit, children }: {
     : value;
   const snapshot = JSON.stringify(tested);
   const requestId = useRef(0);
+  const log = useTestSteps();
+  const { clear } = log;
   useEffect(() => {
     requestId.current++; // an edit makes an older answer (or a test still running) stale
     setResult(null);
     setRunning(null);
-  }, [snapshot]);
+    clear();
+  }, [snapshot, clear]);
   // an MCP server that signs in with OAuth shows its login state and the Connect button
   const server = mcp && value && typeof value === "object" && !Array.isArray(value) ? value : null;
   const signIn = useMcpSignIn(server?.auth === "oauth" && typeof server.name === "string" && server.name !== "" ? server.name : null);
@@ -584,13 +589,16 @@ function Tested({ spec, value, index, onEdit, children }: {
     const mine = ++requestId.current;
     setRunning(mode ?? "");
     setResult(null);
+    log.start();
     const query = new URLSearchParams();
     if (mode) query.set("mode", mode);
     if (index !== undefined) query.set("index", String(index));
     let outcome: ConnectionTestResult;
     try {
       const qs = query.toString();
-      outcome = await api.post<ConnectionTestResult>(`/api/settings/test/${kind}${qs ? `?${qs}` : ""}`, value);
+      outcome = await api.test<ConnectionTestResult>(`/api/settings/test/${kind}${qs ? `?${qs}` : ""}`, value, (step) => {
+        if (mine === requestId.current) log.add(step);
+      });
     } catch (e) {
       outcome = { ok: false, message: `The test could not run: ${(e as Error).message}`, details: {} };
     }
@@ -615,7 +623,7 @@ function Tested({ spec, value, index, onEdit, children }: {
   );
   const line = (
     <>
-      {running !== null && <TestLine running>{mcp && running === "" ? "loading…" : undefined}</TestLine>}
+      {running !== null && <TestRunning label={mcp && running === "" ? "loading…" : "testing…"} steps={log.steps} started={log.started} />}
       {result && <TestLine ok={result.ok}>{result.message}</TestLine>}
       {signIn?.line}
     </>
@@ -623,8 +631,8 @@ function Tested({ spec, value, index, onEdit, children }: {
   return (
     <>
       {children({
-        test: { actions, result: line },
-        tools: tools && onEdit ? <McpToolPicker tools={tools} value={value as JsonObject} onChange={onEdit} /> : undefined,
+        test: { actions, result: line, log: <TestLog steps={log.steps} /> },
+        tools: !mcp || !onEdit ? undefined : tools ? <McpToolPicker tools={tools} value={value as JsonObject} onChange={onEdit} /> : <McpToolSummary value={value as JsonObject} />,
       })}
     </>
   );

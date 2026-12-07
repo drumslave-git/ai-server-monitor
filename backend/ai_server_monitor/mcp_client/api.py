@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, ValidationError
 
+from .. import progress
 from ..config import Settings
 from .domains import DomainError, ListedTool
 from .toolsets import kind_of
@@ -248,7 +249,9 @@ async def sort_tested(ctx: AppContext, body: dict[str, Any], details: dict[str, 
     ]
     unsorted = await ctx.domains.record_listing(server, tools)
     if not unsorted:
+        progress.note("Every tool has a domain already")
         return "All its tools have a domain."
+    progress.note(f"{len(unsorted)} of its tools have no domain yet: sorting them")
     result = await ctx.domains.sort_tools(ctx.sort_model(), [server])
     if result["error"]:
         return f"Sorting its tools into domains failed ({result['error']})."

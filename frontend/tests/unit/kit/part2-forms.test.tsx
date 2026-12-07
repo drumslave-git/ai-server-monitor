@@ -548,6 +548,22 @@ describe("form layout helpers", () => {
     expect(within(screen.getByRole("region", { name: "Limits" })).queryByText("Needs a restart.")).toBeNull();
   });
 
+  it("FormGroup puts its log after the result, outside the part that is read out", () => {
+    render(
+      <FormGroup title="Connection" actions={<Button>test connection</Button>} result="ok" log={<pre>+0.0 s  sent</pre>}>
+        <Field label="host">
+          <Input />
+        </Field>
+      </FormGroup>,
+    );
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("ok");
+    expect(status).not.toHaveTextContent("sent");
+    const log = screen.getByText("+0.0 s sent", { normalizer: (s) => s.replace(/\s+/g, " ") });
+    expect(log.closest(".fd-form-actions")).not.toBeNull();
+    expect(status.compareDocumentPosition(log) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("Toolbar without side is one row; with side it has the side part and the main part", () => {
     const { container, rerender } = render(
       <Toolbar>

@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from pydantic_ai import Agent, ModelRetry
 from pydantic_ai.models import Model
 
+from .. import progress
 from ..agent.models import helper_output
 from ..db import Database
 from ..tracing import trace_scope
@@ -289,6 +290,9 @@ class DomainStore:
         made that end up empty are deleted unless a job uses them. Returns {"sorted": n,
         "error": text or None}."""
         servers = None if servers is None else list(servers)
+        waited = self._sorting.locked()
+        if waited:
+            progress.note("Waiting for the sorting that is already running to end")
         async with self._sorting:
             tools = await self.tools(servers)
             targets = [
@@ -297,13 +301,22 @@ class DomainStore:
                 if t["domain_id"] is None or (again and (include_owner or t["set_by"] == "model"))
             ]
             if not targets:
+                if waited:
+                    progress.note("Nothing left to sort: that sorting placed them")
                 return {"sorted": 0, "error": None}
             if model is None:
                 return await self._failed(targets, "the decision model is not configured")
+            progress.note(
+                f"Asking {model.model_name} to sort {len(targets)} tools into domains "
+                "(one structured answer)"
+            )
+            started = time.monotonic()
             try:
                 out = await self._ask(model, targets, await self.tools(), await self.domains())
             except Exception as exc:
+                progress.note(f"No usable answer after {time.monotonic() - started:.1f} s")
                 return await self._failed(targets, f"{type(exc).__name__}: {exc}")
+            progress.note(f"Answered after {time.monotonic() - started:.1f} s")
             await self._apply(out, targets)
             return {"sorted": len(targets), "error": None}
 

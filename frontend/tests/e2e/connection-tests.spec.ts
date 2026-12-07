@@ -2,7 +2,7 @@
 // at the width of each project: the buttons and their result stay inside the Connection group (and the card), under
 // the last field, above the next group, and nothing pushes the page sideways.
 import { http, HttpResponse } from "msw";
-import { makeSettingsDoc } from "../mocks/fixtures/settings";
+import { llmTestOk, llmTestSteps, makeSettingsDoc, mcpTestSteps, testStream } from "../mocks/fixtures/settings";
 import { expect, test } from "./fixtures";
 import { expectNoSidewaysScroll } from "./polish-support";
 import type { Locator, Page } from "@playwright/test";
@@ -150,4 +150,127 @@ test.describe("Settings, connection tests under their fields", () => {
       await expectNoSidewaysScroll(page);
     });
   }
+});
+
+// While a test runs, the line under its buttons names the step it is on; its log keeps every step under the result.
+const LONG_STEP = "POST https://grafana-mcp.home.internal.example:8443/mcp/v1/streamable/session/0123456789abcdef0123456789abcdef (tools/list): HTTP 200 OK in 1830 ms";
+const logOf = (group: Locator) => group.locator("details").filter({ has: group.page().locator("summary", { hasText: /^log/ }) });
+
+/** `what` starts where `start` starts, at the left. */
+async function expectSameLeft(start: Locator, what: Locator) {
+  const [a, b] = await Promise.all([start.boundingBox(), what.boundingBox()]);
+  expect(Math.abs(a!.x - b!.x), "starts at the same left edge").toBeLessThanOrEqual(1);
+}
+
+test.describe("Settings, the log of a test", () => {
+  test("model: the log is under the result in the Connection group, flush with the buttons, its long lines wrapped", async ({ page, network }) => {
+    network.use(http.post("/api/settings/test-llm", () => testStream([...llmTestSteps, { t: 2.2, text: LONG_STEP }], { done: llmTestOk })));
+    await page.goto("/#/settings/llm");
+    const group = page.getByRole("region", { name: "Connection" });
+    const button = group.getByRole("button", { name: "test connection" });
+    await button.click();
+    const result = group.getByText(/^Model replied/);
+    await expect(result).toBeVisible();
+    const log = logOf(group);
+    await expect(log.getByText("6 steps")).toBeVisible();
+    const lines = log.locator("pre");
+    await expect(lines).toContainText("+1.4 s The model called bash");
+    await expect(lines).toContainText(LONG_STEP);
+    await expectAbove(result, log);
+    await expectSameLeft(button, log);
+    await expectInside(page, group, log);
+    await expectInside(page, group, lines);
+    // a long line wraps: the log never scrolls sideways
+    expect(await lines.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), "no sideways scroll in the log").toBe(true);
+    // closed, it is one line under the result
+    await log.locator("summary").click();
+    await expect(lines).toBeHidden();
+    await expectInside(page, group, log);
+    await expectNoSidewaysScroll(page);
+  });
+
+  test("model: while it runs, its step is beside testing… where it fits and on a full line under it on a phone", async ({ page }) => {
+    // a stream that sends two steps and never ends (MSW answers with a whole body, so the page's fetch sends this one)
+    await page.addInitScript((step) => {
+      const fetch0 = window.fetch;
+      window.fetch = (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (new URL(url, location.href).pathname !== "/api/settings/test-llm") return fetch0(input, init);
+        const frame = (t: number, text: string) => `event: log\ndata: ${JSON.stringify({ t, text })}\n\n`;
+        const body = new ReadableStream({
+          start: (c) => c.enqueue(new TextEncoder().encode(frame(0.1, "Asking the model") + frame(0.4, step))),
+        });
+        return Promise.resolve(new Response(body, { headers: { "content-type": "text/event-stream" } }));
+      };
+    }, LONG_STEP);
+    await page.goto("/#/settings/llm");
+    const group = page.getByRole("region", { name: "Connection" });
+    await group.getByRole("button", { name: "test connection" }).click();
+    const step = group.locator(".fd-testline-step");
+    await expect(step).toHaveText(LONG_STEP);
+    const words = group.locator(".fd-status", { hasText: "testing…" });
+    await expectInside(page, group, step);
+    const [w, s] = await Promise.all([words.boundingBox(), step.boundingBox()]);
+    if (page.viewportSize()!.width < 600) {
+      expect(s!.y, "under testing…").toBeGreaterThanOrEqual(w!.y + w!.height);
+      await expectSameLeft(words, step);
+    } else {
+      expect(s!.x, "beside testing…").toBeGreaterThan(w!.x + w!.width);
+      expect(s!.y, "on its line").toBeLessThan(w!.y + w!.height);
+    }
+    await expectNoSidewaysScroll(page);
+  });
+
+  test("mcp: before load tools the Tools group says how many are on, with no typed tool fields", async ({ page }) => {
+    await page.goto("/#/settings/mcp/test-server");
+    const card = page.locator(".fd-card-focus");
+    const tools = card.getByRole("region", { name: "Tools" });
+    const summary = tools.getByText("1 tool on", { exact: true });
+    await expect(summary).toBeVisible();
+    await expect(tools.getByLabel(/^tool filter/i)).toHaveCount(0);
+    await expect(tools.getByLabel(/^tool overrides/i)).toHaveCount(0);
+    await expect(tools.getByRole("radiogroup", { name: "Default policy" })).toBeVisible();
+    await expectInside(page, card, summary);
+    await expectInside(page, card, tools.getByText(/Load tools to see and change them\.$/));
+    await expectNoSidewaysScroll(page);
+  });
+
+  test("mcp: load tools keeps its log under the result, in the Connection group, above the Tools group", async ({ page }) => {
+    await page.goto("/#/settings/mcp/test-server");
+    const card = page.locator(".fd-card-focus");
+    const connection = card.getByRole("region", { name: "Connection" });
+    const tools = card.getByRole("region", { name: "Tools" });
+    await connection.getByRole("button", { name: "load tools" }).click();
+    const result = connection.getByText("Connected: 2 tools.");
+    await expect(result).toBeVisible();
+    const log = logOf(connection);
+    await expect(log.getByText(`${mcpTestSteps.length} steps`)).toBeVisible();
+    await expectAbove(result, log);
+    await expectAbove(log, tools.locator("h3"));
+    await expectSameLeft(connection.getByRole("button", { name: "reload tools" }), log);
+    await expectInside(page, card, log);
+    // the picker took the place of the line that counted the tools
+    await expect(tools.getByText("1 tool on", { exact: true })).toHaveCount(0);
+    await expect(tools.getByRole("switch", { name: "Use list_things" })).toBeVisible();
+    await expectNoSidewaysScroll(page);
+  });
+
+  test("mcp: a load that fails keeps its log beside the error", async ({ page, network }) => {
+    network.use(
+      http.post("/api/settings/test/mcp", () =>
+        testStream(mcpTestSteps.slice(0, 2), { done: { ok: false, message: "Connection refused: mcp.example:8080.", details: {} } }),
+      ),
+    );
+    await page.goto("/#/settings/mcp/test-server");
+    const card = page.locator(".fd-card-focus");
+    const connection = card.getByRole("region", { name: "Connection" });
+    await connection.getByRole("button", { name: "load tools" }).click();
+    const error = connection.getByText("Connection refused: mcp.example:8080.");
+    await expect(error).toBeVisible();
+    const log = logOf(connection);
+    await expect(log.getByText("2 steps")).toBeVisible();
+    await expectAbove(error, log);
+    await expectInside(page, card, log);
+    await expectNoSidewaysScroll(page);
+  });
 });

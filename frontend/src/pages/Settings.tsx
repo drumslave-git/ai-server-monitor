@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import { decodeSegment } from "../ui";
 import { api, ApiError, type FieldError, type Json, type JsonObject, type JsonSchema, type LlmTestResult, type SettingsDoc } from "../api";
 import { ObjectFields, resolve, type FieldGroup, type FormContext } from "../components/SchemaForm";
+import { TestLog, TestRunning, useTestSteps } from "../components/TestSteps";
 import { Button, Count, ErrorText, IconButton, type IconName, List, ListItem, ListPicker, Meta, PageHeader, Pane, Panes, SectionHead, setRootFontSize, Status, TestLine } from "../kit";
 
 /** What each settings section is, as an icon (the sections that are also pages use those pages' icons). */
@@ -108,7 +109,8 @@ const GROUPS: Record<string, FieldGroup[]> = {
   // an MCP server: how to reach it (its test, or sign-in and loading the tools, ends the group), then the tools it gave
   "mcp.servers.*": [
     { title: "Connection", fields: ["name", "enabled", "url", "transport", "auth", "token", "headers", "timeout"], wide: ["headers"], test: true },
-    { title: "Tools", fields: ["tool_filter", "default_policy", "tool_overrides"], wide: ["tool_overrides"], tools: true },
+    // the tools chosen and their own settings (tool_filter, tool_overrides) are set in the picker, never typed (see ctx.hide)
+    { title: "Tools", fields: ["default_policy"], tools: true },
   ],
 };
 
@@ -249,8 +251,10 @@ export function SettingsPage() {
     suggestions: { "llm.model": models, "worker.model": models, "decision.model": models, "benchmark.judge_model": models },
     groups: GROUPS,
     focusEntry,
-    // a server that signs in with OAuth has no bearer token (its headers stay: a server may want both)
-    hide: (path, holder) => holder.auth === "oauth" && /^mcp\.servers\.\d+\.token$/.test(path),
+    // a server that signs in with OAuth has no bearer token (its headers stay: a server may want both);
+    // the tools of a server are chosen in its tool picker, not typed as names and JSON
+    hide: (path, holder) =>
+      (holder.auth === "oauth" && /^mcp\.servers\.\d+\.token$/.test(path)) || /^mcp\.servers\.\d+\.(tool_filter|tool_overrides)$/.test(path),
   };
 
   const update = (key: string, v: Json) => {
@@ -362,24 +366,30 @@ export function SettingsPage() {
 /** The connection test of a model, for the Connection group: a "test connection" button, an ok / failed
     line, and a result that goes away as soon as the values it was run with are edited. It feeds the
     models the endpoint lists into the suggestions of the Model field. */
-function useLlmTest(profile: ModelProfile | "judge", llm: JsonObject, onModels: (m: string[]) => void): { actions: ReactNode; result: ReactNode } {
+function useLlmTest(profile: ModelProfile | "judge", llm: JsonObject, onModels: (m: string[]) => void): { actions: ReactNode; result: ReactNode; log: ReactNode } {
   type Line = { ok: boolean; text: string };
   const [result, setResult] = useState<(Line & { structured?: Line | null }) | null>(null);
   const [running, setRunning] = useState(false);
   const requestId = useRef(0);
+  const log = useTestSteps();
+  const { clear } = log;
   const snapshot = JSON.stringify(llm);
   useEffect(() => {
     requestId.current++; // an edit makes an older answer (or a test still running) stale
     setResult(null);
     setRunning(false);
-  }, [snapshot]);
+    clear();
+  }, [snapshot, clear]);
   const run = async () => {
     const mine = ++requestId.current;
     setRunning(true);
     setResult(null);
+    log.start();
     let outcome: Line & { structured?: Line | null };
     try {
-      const r = await api.post<LlmTestResult>(`/api/settings/test-llm?profile=${profile}`, llm);
+      const r = await api.test<LlmTestResult>(`/api/settings/test-llm?profile=${profile}`, llm, (step) => {
+        if (mine === requestId.current) log.add(step);
+      });
       if (mine !== requestId.current) return;
       if (r.models?.length) onModels(r.models);
       outcome = r.ok
@@ -408,10 +418,11 @@ function useLlmTest(profile: ModelProfile | "judge", llm: JsonObject, onModels: 
     ),
     result: (
       <>
-        {running && <TestLine running />}
+        {running && <TestRunning label="testing…" steps={log.steps} started={log.started} />}
         {result && <TestLine ok={result.ok}>{result.text}</TestLine>}
         {result?.structured && <TestLine ok={result.structured.ok}>{result.structured.text}</TestLine>}
       </>
     ),
+    log: <TestLog steps={log.steps} />,
   };
 }

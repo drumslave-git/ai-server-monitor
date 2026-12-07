@@ -17,7 +17,8 @@ and Pydantic AI connects the servers when the run starts and closes them when it
 - `HttpSeen` is the HTTP client FastMCP uses for a server (through the transport's
   `httpx_client_factory`); it keeps what the server last answered wrong, because the MCP SDK
   turns an error status into "Server returned an error response" and a connection failure
-  loses its cause on the way up.
+  loses its cause on the way up. In a Settings test it also writes every request and its
+  answer to the test's log (`progress.note`).
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, WrapperToolset
 
+from .. import progress
 from .settings import McpServerSettings, McpSettings
 
 if TYPE_CHECKING:
@@ -111,21 +113,43 @@ class _SeenClient(httpx2.AsyncClient):
 
     async def send(self, request: httpx2.Request, **kwargs: Any) -> httpx2.Response:
         to = f"{request.method} {request.url.path}"
+        said = f"{to}{_rpc_method(request)}"
+        progress.note(f"{said}: sent, waiting for the answer")
+        started = time.monotonic()
         try:
             response = await super().send(request, **kwargs)
         except httpx2.TransportError as exc:
             self.seen.last = _transport_failure(exc, request)
+            progress.note(f"{said}: {self.seen.last}")
             raise
         except asyncio.CancelledError:
             self.seen.last = f"no answer from {_host(request)} to {to} before the timeout"
+            progress.note(f"{said}: no answer after {_ms(started)}, given up")
             raise
         code = response.status_code
+        progress.note(f"{said}: HTTP {code} {response.reason_phrase} in {_ms(started)}")
         # (the MCP spec lets a server answer 405 to the optional GET stream and to DELETE)
         if code >= 400 and not (code == 405 and request.method in ("GET", "DELETE")):
             self.seen.last = f"the server answered HTTP {code} {response.reason_phrase} to {to}"
         elif code < 400:
             self.seen.last = None
         return response
+
+
+def _ms(started: float) -> str:
+    return f"{(time.monotonic() - started) * 1000:.0f} ms"
+
+
+def _rpc_method(request: httpx2.Request) -> str:
+    """The JSON-RPC method a POST to the server carries (" (tools/list)"), else ""."""
+    if request.method != "POST":
+        return ""
+    try:
+        body = json.loads(request.content)
+    except Exception:  # not read yet (a streamed body), or not JSON
+        return ""
+    method = body.get("method") if isinstance(body, dict) else None
+    return f" ({method})" if isinstance(method, str) else ""
 
 
 def _host(request: httpx2.Request) -> str:

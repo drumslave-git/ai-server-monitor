@@ -25,9 +25,11 @@ from urllib.parse import urlsplit
 import httpx
 from pydantic import BaseModel, ValidationError
 
+from . import progress
 from .config import McpServerSettings, OptionalHttpUrl, Secret, Settings, pattern_problem
 from .mcp_client.discovery import check_mcp_server
 from .mcp_client.oauth import McpOAuth
+from .progress import scrub
 from .settings_store import merge_secrets
 
 TEST_TIMEOUT = 10.0
@@ -133,13 +135,6 @@ def describe_error(exc: BaseException, url: str, timeout: float = TEST_TIMEOUT) 
     return f"Could not connect to {where} ({type(exc).__name__})."
 
 
-def scrub(text: str, secrets: list[str]) -> str:
-    for secret in secrets:
-        if len(secret) >= 8:
-            text = text.replace(secret, "***")
-    return text
-
-
 def _scrub_any(value: Any, secrets: list[str]) -> Any:
     if isinstance(value, str):
         return scrub(value, secrets)
@@ -214,8 +209,12 @@ async def _telegram_call(
     client: httpx.AsyncClient, base: str, method: str, **params: Any
 ) -> tuple[Any, dict[str, Any] | None]:
     """(result, error): error = {"code", "description"} for an answer from Telegram;
-    a failure to reach it raises ConnFailure."""
-    response, _ = await _request(client, "POST", f"{base}{method}", json=params)
+    a failure to reach it raises ConnFailure. The test's log names the method, never the URL
+    (it holds the bot token)."""
+    said = f"Telegram {method}" + (f" to chat {params['chat_id']}" if "chat_id" in params else "")
+    progress.note(f"{said}: sent, waiting for the answer")
+    response, ms = await _request(client, "POST", f"{base}{method}", json=params)
+    progress.note(f"{said}: HTTP {response.status_code} in {ms:.0f} ms")
     body = _json(response)
     if isinstance(body, dict) and body.get("ok"):
         return body.get("result"), None
@@ -339,6 +338,7 @@ async def run_test(
         for k, v in _walk_strings(merged)
         if k in ("api_key", "token", "password", "bearer_token", "value") and v
     ]
+    progress.secret(*secrets)
     run: Awaitable[ConnResult]
     try:
         if kind == "mcp":

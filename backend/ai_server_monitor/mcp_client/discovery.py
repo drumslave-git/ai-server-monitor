@@ -10,7 +10,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
+from .. import progress
 from .settings import McpServerSettings
 from .toolsets import HttpSeen, failure_text, kind_of, server_toolset, transport_label
 
@@ -28,12 +30,17 @@ class McpCheck:
 async def check_mcp_server(cfg: McpServerSettings, oauth: McpOAuth | None = None) -> McpCheck:
     seen = HttpSeen()
     toolset = server_toolset(cfg, seen=seen, auth=oauth.auth_for(cfg) if oauth else None)
+    url = urlsplit(str(cfg.url))
+    where = f"{url.hostname}:{url.port}" if url.port else url.hostname
+    progress.note(f"Connecting to {where} over {transport_label(cfg)}")
     try:
         async with toolset:
+            progress.note("Connected: asking for its tools")
             tools = await toolset.list_tools()
             info = toolset.server_info
     except Exception as exc:
         return McpCheck(False, f"The server could not be used: {failure_text(exc, cfg, seen)}")
+    progress.note(f"It listed {len(tools)} tool{'s' if len(tools) != 1 else ''}")
     rows = []
     for tool in tools:
         annotations = tool.annotations.model_dump(by_alias=True) if tool.annotations else {}

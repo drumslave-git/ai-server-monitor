@@ -26,6 +26,23 @@ export function mcpTools(result: ConnectionTestResult | null): ToolRow[] | null 
   return Array.isArray(tools) ? tools : null;
 }
 
+/** The tools chosen for a server before its tools are loaded: how many are on, and how many have a setting of their own. */
+export function McpToolSummary({ value }: { value: JsonObject }) {
+  const on = Array.isArray(value.tool_filter) ? value.tool_filter.length : 0;
+  const own = Array.isArray(value.tool_overrides) ? value.tool_overrides.length : 0;
+  return (
+    <Inline gap={2}>
+      <Status tone={on ? "ok" : "off"} hollow={!on}>
+        {on ? `${on} ${on === 1 ? "tool" : "tools"} on` : "no tool on"}
+      </Status>
+      <Meta>
+        {own ? `${own} with a setting of ${own === 1 ? "its" : "their"} own. ` : ""}
+        {on ? "Load tools to see and change them." : "Load tools to choose them."}
+      </Meta>
+    </Inline>
+  );
+}
+
 export function McpToolPicker({ tools, value, onChange }: {
   tools: ToolRow[]; value: JsonObject; onChange: (v: JsonObject) => void;
 }) {

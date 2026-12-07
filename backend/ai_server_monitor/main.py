@@ -47,6 +47,7 @@ from .mcp_client.api import sort_tested
 from .mcp_client.oauth_api import router as mcp_oauth_router
 from .memory.api import router as memory_router
 from .outputs.sse import SSE_HEADERS, event_stream, parse_types
+from .progress import STREAMED, respond
 from .settings_store import SettingsStore, merge_secrets
 from .tracing.api import router as logs_router
 
@@ -296,10 +297,8 @@ def create_app(
         await ctx.mcp_settings_saved()
         return api_models.SettingsValues.model_validate({"values": ctx.settings.public_dict()})
 
-    @app.post("/api/settings/test-llm")
-    async def test_llm(
-        request: Request, body: JsonBody, profile: TestProfile = "main"
-    ) -> dict[str, Any]:
+    @app.post("/api/settings/test-llm", response_model=dict[str, Any], responses=STREAMED)
+    async def test_llm(request: Request, body: JsonBody, profile: TestProfile = "main") -> Any:
         """Try the given (possibly unsaved) model settings: endpoint reachable, model listed,
         one native tool-call round trip, one structured answer (the decision model: only the
         structured answer, which is all it is asked for).
@@ -307,8 +306,11 @@ def create_app(
         of the main model when its own base URL is empty); `profile=decision` the decision
         model (endpoint and key of the worker model when its own base URL is empty);
         `profile=judge` the benchmark judge (body: its base URL, key and model; the main
-        model's URL and key where they are empty), which makes only structured answers."""
-        ctx = get_ctx(request)
+        model's URL and key where they are empty), which makes only structured answers.
+        With `Accept: text/event-stream` the steps come as they happen, then the result."""
+        return await respond(request, lambda: _test_llm(get_ctx(request), body, profile))
+
+    async def _test_llm(ctx: AppContext, body: Any, profile: TestProfile) -> dict[str, Any]:
         if profile == "judge":
             return await _test_judge(ctx, body)
         stored = getattr(ctx.settings, MODEL_SECTIONS[profile])
@@ -343,27 +345,38 @@ def create_app(
         # the judge only gives structured ratings: the decision model's test (no tool call)
         return await check_model(cfg, ctx, profile="decision", transport=llm_transport)
 
-    @app.post("/api/settings/test/{kind}")
+    @app.post(
+        "/api/settings/test/{kind}",
+        response_model=api_models.ConnectionTestResult,
+        responses=STREAMED,
+    )
     async def test_connection(
         kind: str,
         request: Request,
         body: JsonBody,
         mode: Annotated[str | None, Query(max_length=20)] = None,
         index: Annotated[int | None, Query(ge=0)] = None,
-    ) -> api_models.ConnectionTestResult:
+    ) -> Any:
         """Try one connection with the given (possibly unsaved) form values: Telegram or an
         MCP server. Masked secrets are replaced by the stored ones. `mode=send`
         (Telegram) sends a test message to every allowed chat; `index` is the position of a
-        list item in the form."""
+        list item in the form. With `Accept: text/event-stream` the steps come as they
+        happen (each request to the server, the sorting of new MCP tools), then the result."""
         if kind not in TEST_KINDS:
             raise HTTPException(status_code=404, detail=f"no connection test {kind!r}")
         ctx = get_ctx(request)
-        result = await run_test(kind, body, ctx.settings, mode=mode, index=index, oauth=ctx.oauth)
-        if kind == "mcp" and result.ok:
-            result.message += " " + await sort_tested(ctx, body, result.details)
-        return api_models.ConnectionTestResult(
-            ok=result.ok, message=result.message, details=result.details
-        )
+
+        async def work() -> api_models.ConnectionTestResult:
+            result = await run_test(
+                kind, body, ctx.settings, mode=mode, index=index, oauth=ctx.oauth
+            )
+            if kind == "mcp" and result.ok:
+                result.message += " " + await sort_tested(ctx, body, result.details)
+            return api_models.ConnectionTestResult(
+                ok=result.ok, message=result.message, details=result.details
+            )
+
+        return await respond(request, work)
 
     static_dir = bootstrap.static_dir
     if static_dir is not None and static_dir.is_dir():

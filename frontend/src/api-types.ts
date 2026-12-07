@@ -1440,6 +1440,7 @@ export interface paths {
          *     model (endpoint and key of the worker model when its own base URL is empty);
          *     `profile=judge` the benchmark judge (body: its base URL, key and model; the main
          *     model's URL and key where they are empty), which makes only structured answers.
+         *     With `Accept: text/event-stream` the steps come as they happen, then the result.
          */
         post: operations["test_llm_api_settings_test_llm_post"];
         delete?: never;
@@ -1462,7 +1463,8 @@ export interface paths {
          * @description Try one connection with the given (possibly unsaved) form values: Telegram or an
          *     MCP server. Masked secrets are replaced by the stored ones. `mode=send`
          *     (Telegram) sends a test message to every allowed chat; `index` is the position of a
-         *     list item in the form.
+         *     list item in the form. With `Accept: text/event-stream` the steps come as they
+         *     happen (each request to the server, the sorting of new MCP tools), then the result.
          */
         post: operations["test_connection_api_settings_test__kind__post"];
         delete?: never;
@@ -7274,7 +7276,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description The result; with `Accept: text/event-stream`, the test's steps as they happen (`log` events), then the result (`done`) or the error (`failed`). */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7283,6 +7285,7 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                    "text/event-stream": unknown;
                 };
             };
             /** @description Validation Error */
@@ -7316,13 +7319,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description The result; with `Accept: text/event-stream`, the test's steps as they happen (`log` events), then the result (`done`) or the error (`failed`). */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["ConnectionTestResult"];
+                    "text/event-stream": unknown;
                 };
             };
             /** @description Validation Error */

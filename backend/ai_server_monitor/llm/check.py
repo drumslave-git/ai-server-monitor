@@ -21,6 +21,7 @@ import secrets
 import time
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import urlsplit
 
 import httpx
 import openai
@@ -28,6 +29,7 @@ from pydantic import BaseModel
 from pydantic_ai import Agent
 from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError, UnexpectedModelBehavior
 
+from .. import progress
 from ..agent.models import ModelHub, Profile, helper_output
 from ..agent.runtime import AgentConfig, AgentTool, run_agent
 from ..config import LLMSettings, Settings
@@ -145,14 +147,20 @@ async def check_model(
     )
     model = hub.model("main")
     models: list[str] | None = None
+    progress.secret(cfg.api_key.get_secret_value())
     try:
+        progress.note(f"Asking {urlsplit(cfg.base_url).netloc or cfg.base_url} for its models")
         try:
             models = [m.id async for m in model.client.models.list()]
         except openai.APIConnectionError as exc:
             return {"ok": False, "error": f"Could not reach {cfg.base_url}: {exc}"}
-        except openai.APIError:
+        except openai.APIError as exc:
             models = None  # not every server lists its models
+            progress.note(f"It does not list them ({type(exc).__name__}): going on without")
         listed = (cfg.model in models) if models else None
+        if models:
+            among = "among them" if listed else "not among them"
+            progress.note(f"It lists {len(models)} models, {cfg.model} {among}")
         if listed is False:
             return {
                 "ok": False,
@@ -172,14 +180,35 @@ async def check_model(
         output: Any = None
         stopped: str | None = None
         started = time.monotonic()
+        progress.note(
+            f"Asking {cfg.model} to run `echo {word}` with the bash tool, as a real "
+            f"{'chat' if profile == 'main' else 'worker'} run asks"
+        )
+        said: set[str] = set()  # the model began to think / to write: said once per step
         try:
             async for event in run_agent(agent_cfg, prompt):
-                if event["type"] == "tool_call" and event["name"] == "bash":
+                kind = event["type"]
+                if kind in ("thinking", "token") and f"{kind}{event['step']}" not in said:
+                    said.add(f"{kind}{event['step']}")
+                    progress.note(
+                        "The model is thinking" if kind == "thinking" else "The model is writing"
+                    )
+                elif kind == "retry":
+                    progress.note(
+                        f"The answer broke off: asking again ({event['attempt']} of {event['of']})"
+                    )
+                elif kind == "tool_call":
+                    progress.note(f"The model called {event['name']}")
+                elif kind == "tool_result" and event["name"] == "bash":
+                    first = (event["text"] or "").strip().splitlines()
+                    progress.note(f"bash printed: {first[0][:120] if first else '(nothing)'}")
+                if kind == "tool_call" and event["name"] == "bash":
                     called = True
-                elif event["type"] == "tool_result" and event["name"] == "bash":
+                elif kind == "tool_result" and event["name"] == "bash":
                     printed = event["text"]
-                elif event["type"] == "end":
+                elif kind == "end":
                     output, stopped = event["output"], event["stopped"]
+                    progress.note(f"The model finished after {time.monotonic() - started:.1f} s")
         except ModelHTTPError as exc:
             body = str(exc.body or "")[:300]
             if "tool" in body.lower():
@@ -245,6 +274,8 @@ async def _structured(model: Any, cfg: LLMSettings, word: str) -> tuple[dict[str
         instructions="This is a connection test. Answer with the word you are given.",
         output_type=helper_output(model, Echo),
     )
+    progress.note(f"Asking {cfg.model} for one structured answer ({mode})")
+    started = time.monotonic()
     try:
         with trace_scope("test"):
             result = await agent.run(f"The word is {word}.")
@@ -252,7 +283,9 @@ async def _structured(model: Any, cfg: LLMSettings, word: str) -> tuple[dict[str
         text = f"structured output failed ({mode}): {type(exc).__name__}: {str(exc)[:300]}"
         if cfg.structured_output == "json_schema":
             text += '. Set "Structured output" to tool_call if this endpoint does not support it.'
+        progress.note(f"No structured answer after {time.monotonic() - started:.1f} s")
         return {"ok": False, "text": text}, ""
+    progress.note(f"Structured answer after {time.monotonic() - started:.1f} s")
     return {"ok": True, "text": f"structured output OK ({mode})"}, result.output.word
 
 

@@ -1,3 +1,5 @@
+import { EventSourceParserStream } from "eventsource-parser/stream";
+
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type JsonObject = { [key: string]: Json };
 
@@ -33,10 +35,43 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  return answer<T>(response);
+}
+
+async function answer<T>(response: Response): Promise<T> {
   const text = await response.text();
   const data = text ? JSON.parse(text) : null;
   if (!response.ok) throw new ApiError(response.status, data?.detail ?? data);
   return data as T;
+}
+
+/** One step of a Settings test: the seconds since it started, and what it did. */
+export type TestStep = { t: number; text: string };
+
+/** A Settings test (a POST) followed as it runs: `onStep` hears each of its steps as it happens. The promise is the result the
+ *  plain answer would be, or the ApiError its error answer would be. */
+async function test<T>(path: string, body: unknown, onStep: (step: TestStep) => void): Promise<T> {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+    body: JSON.stringify(body),
+  });
+  // (an error before the test starts, such as an unknown test, is a plain answer)
+  if (!response.body || !response.headers.get("content-type")?.startsWith("text/event-stream")) return answer<T>(response);
+  // (the server ends the stream right after `done` or `failed`: it is read to its end)
+  let end: { result: T } | { error: ApiError } | null = null;
+  const reader = response.body.pipeThrough(new TextDecoderStream()).pipeThrough(new EventSourceParserStream()).getReader();
+  for (;;) {
+    const { done, value: event } = await reader.read();
+    if (done) break;
+    const data = JSON.parse(event.data);
+    if (event.event === "log") onStep(data as TestStep);
+    else if (event.event === "done") end = { result: data as T };
+    else if (event.event === "failed") end = { error: new ApiError(data.status, data.detail) };
+  }
+  if (end === null) throw new Error("The connection to the server ended before the test did.");
+  if ("error" in end) throw end.error;
+  return end.result;
 }
 
 /** A file the server builds for a request (a PDF), with the name it gives it in Content-Disposition. */
@@ -63,6 +98,7 @@ export const api = {
   post: <T>(path: string, body: unknown) => request<T>("POST", path, body),
   patch: <T>(path: string, body: unknown) => request<T>("PATCH", path, body),
   del: (path: string) => request<null>("DELETE", path),
+  test,
 };
 
 export type FieldError = { loc: string[]; msg: string };

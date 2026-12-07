@@ -1,8 +1,9 @@
 // The settings document the Settings page renders: values, the JSON schema the backend's pydantic models
 // produce (same shapes: $defs and $ref, anyOf with a "auto" constant, duration and password formats, an
 // array of objects with a `test` extra...), and the section titles. Everything is invented.
-import type { JsonObject, JsonSchema, LlmTestResult, Schemas, SettingsDoc } from "../../../src/api";
+import type { JsonObject, JsonSchema, LlmTestResult, Schemas, SettingsDoc, TestStep } from "../../../src/api";
 import type { ApiResponse } from "../types";
+import { sseResponse, type ChatEvent } from "./chat";
 
 /** The values as the API answers them: secrets that are set come back as the mask. */
 export const settingsValues: Schemas["Settings"] = {
@@ -400,3 +401,35 @@ export const connectionTestOk: ApiResponse<"/api/settings/test/{kind}", "post"> 
     ],
   },
 };
+
+// ---- a test followed as it runs: the steps it reports, then its result (Accept: text/event-stream)
+
+/** The steps of a model test, as the backend words them. */
+export const llmTestSteps: TestStep[] = [
+  { t: 0, text: "Asking http://llm.example:8080/v1 for its models" },
+  { t: 0.2, text: "Asking test-model to run `echo check-ab12cd` with the bash tool, as a real chat run asks" },
+  { t: 1.4, text: "The model called bash" },
+  { t: 1.5, text: "bash printed: check-ab12cd" },
+  { t: 2.1, text: "The model finished after 2.1 s" },
+];
+
+/** The steps of loading the tools of an MCP server. */
+export const mcpTestSteps: TestStep[] = [
+  { t: 0, text: "Connecting to mcp.example:8080 over Streamable HTTP" },
+  { t: 0, text: "POST /mcp (initialize): sent, waiting for the answer" },
+  { t: 0.3, text: "POST /mcp (initialize): HTTP 200 OK in 300 ms" },
+  { t: 0.3, text: "Connected: asking for its tools" },
+  { t: 0.3, text: "POST /mcp (tools/list): sent, waiting for the answer" },
+  { t: 0.6, text: "POST /mcp (tools/list): HTTP 200 OK in 280 ms" },
+  { t: 0.6, text: "It listed 2 tools" },
+];
+
+/** A test's stream: a `log` event per step, then `done` with the result, or `failed` with what the error answer says. */
+export function testStream(steps: TestStep[], end: { done: unknown } | { failed: { status: number; detail: unknown } }): Response {
+  const events: ChatEvent[] = steps.map((step) => ["log", step]);
+  events.push("done" in end ? ["done", end.done as Record<string, unknown>] : ["failed", end.failed]);
+  return sseResponse(events);
+}
+
+/** The request follows the test as it runs (what the Settings page asks for). */
+export const streamed = (request: Request) => request.headers.get("accept")?.includes("text/event-stream") ?? false;
