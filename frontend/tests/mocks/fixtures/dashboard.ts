@@ -90,7 +90,7 @@ export function dashboardJobs(now = nowSeconds()): JobsAnswer {
     interval_s: 1800,
     summaries: ["daily"],
     next_run: now + 600,
-    last_run: makeRun({ id: 31, job_slug: "test:disk", status: "warn", started: now - 1300, finished: now - 1200, summary: "Disk at 91 % on host-a." }, now),
+    last_run: makeRun({ id: 31, job_slug: "test:disk", status: "warn", started: now - 1300, finished: now - 1200, summary: "DISK WARNING - /data on host-a at 91% (448 of 492 GiB), up 2% a day; 3 other filesystems below 60%" }, now),
   });
   const services = makeJob({
     slug: "test:services",
@@ -98,9 +98,9 @@ export function dashboardJobs(now = nowSeconds()): JobsAnswer {
     interval_s: 3600,
     summaries: ["daily"],
     next_run: now + 1800,
-    last_run: makeRun({ id: 32, job_slug: "test:services", status: "ok", started: now - 1900, finished: now - 1800, summary: "All services are up." }, now),
+    last_run: makeRun({ id: 32, job_slug: "test:services", status: "ok", started: now - 1900, finished: now - 1800, summary: "SERVICES OK - 38 of 38 units active, 0 failed, 2 restarted in the last 24h" }, now),
   });
-  const solo = makeJob({ slug: "test:solo", name: "Solo check", enabled: false, interval_s: 7200, last_run: makeRun({ id: 33, job_slug: "test:solo", status: "ok", summary: "Fine." }, now) });
+  const solo = makeJob({ slug: "test:solo", name: "Solo check", enabled: false, interval_s: 7200, last_run: makeRun({ id: 33, job_slug: "test:solo", status: "ok", summary: "SOLO OK - 3 endpoints answered within 250 ms, certificate valid for 61 more days" }, now) });
   const fresh = makeJob({ slug: "test:fresh", name: "Fresh check", interval_s: 900, next_run: now + 600 });
   return { jobs: [daily, disk, services, solo, fresh] };
 }

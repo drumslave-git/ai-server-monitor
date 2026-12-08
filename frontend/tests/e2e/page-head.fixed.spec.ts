@@ -7,7 +7,10 @@ import { expect, test } from "./fixtures";
 const WIDTHS = [320, 390];
 const PAGES = ["#/jobs", "#/jobs?kind=check", "#/benchmarks", "#/memory", "#/approvals", "#/mcp", "#/settings", "#/chat"];
 const MIN_NOTE_SHARE = 0.8; // the description's width as a share of the head's
-const MAX_HEAD = 240; // the tallest a head may be, px (Jobs at 320 px, its description the longest and three labelled buttons, measures 209)
+// the tallest a head may be, px: Jobs at 320 px measures 254, its title, its three labelled buttons as one group on two rows
+// of their own (the buttons stay together rather than one of them standing beside the title) and its description, the
+// longest, on three lines. Scrolling, it turns compact: the description goes and the padding tightens
+const MAX_HEAD = 260;
 
 for (const width of WIDTHS) {
   for (const hash of PAGES) {

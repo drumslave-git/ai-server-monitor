@@ -97,6 +97,9 @@ async function renderPage(params: string[] = []) {
 
 const list = () => within(screen.getByRole("region", { name: "Runs" }));
 const runPane = () => within(screen.getByRole("region", { name: "Run" }));
+/** The innermost element whose whole text is `text` (a line of Parts is split into one span per part). */
+const lineOf = (text: string | RegExp) => (_: string, el: Element | null) =>
+  Boolean(el) && (typeof text === "string" ? el!.textContent === text : text.test(el!.textContent ?? "")) && ![...el!.children].some((c) => (typeof text === "string" ? c.textContent === text : text.test(c.textContent ?? "")));
 const modelPane = () => within(screen.getByRole("region", { name: "Model" }));
 
 describe("the list of runs", () => {
@@ -120,6 +123,8 @@ describe("the list of runs", () => {
     const cols = document.querySelector(".fd-cols.fd-cols-l.fd-cols-records")!;
     expect(cols).toContainElement(screen.getByRole("region", { name: "Runs" }));
     expect(cols.firstElementChild).toBe(screen.getByRole("region", { name: "Runs" }));
+    // the count in the head says what it counts
+    expect(screen.getByRole("region", { name: "Runs" }).querySelector(".fd-meta")).toHaveTextContent(/^\d+ runs?$/);
     const heads = list().getAllByRole("columnheader");
     expect(heads.map((h) => h.textContent)).toEqual(["run", "status", "models", "started"]);
     expect(heads[1]).toHaveClass("fd-th-status");
@@ -173,11 +178,13 @@ describe("a new run", () => {
   it("lists the models of every backend, with who uses the backend", async () => {
     mockApi();
     await renderPage(["new"]);
-    expect(await screen.findByText("http://llm.test:11434/v1 · Main model, Worker model")).toBeInTheDocument();
+    expect(await screen.findByText(lineOf("http://llm.test:11434/v1 · Main model, Worker model"))).toBeInTheDocument();
     for (const name of ["test-small", "test-large", "test-judge"]) expect(screen.getByRole("checkbox", { name })).not.toBeChecked();
     expect(screen.getByRole("link", { name: "test-judge" })).toHaveAttribute("href", "#/settings/benchmark");
-    expect(screen.getByText("80 of 100 (set in Settings → Benchmarks)")).toBeInTheDocument();
+    expect(screen.getByText(lineOf("80 of 100 (set in Settings → Benchmarks)"))).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "start run" })).toBeDisabled();
+    // once the models are listed no empty row stands between the group's title and the first backend (an even gap)
+    for (const wide of document.querySelectorAll(".fd-form-wide")) expect(wide).not.toBeEmptyDOMElement();
   });
 
   it("shows the models in the order they were picked, and starts the run with that order", async () => {
@@ -381,6 +388,13 @@ describe("a run", () => {
     expect(within(verdict).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["model", "status", "level", "worker", "main", "change filing"]);
     expect(within(verdict).getByText("queued")).toBeInTheDocument();
     expect(within(verdict).getAllByText("fits").length).toBeGreaterThan(0);
+  });
+
+  it("says the run's status once: the Status under its head, not its meta as well", async () => {
+    mockApi();
+    await renderPage(["1"]);
+    const head = (await screen.findByRole("heading", { name: "Run #1" })).closest(".fd-panel-head")!;
+    expect(head.querySelector(".fd-meta")!.textContent).toMatch(/^started .+ ago$/);
   });
 
   it("saves a finished run as JSON or PDF", async () => {
@@ -595,9 +609,27 @@ describe("a model", () => {
     expect(screen.getByText("mentions the server")).toBeInTheDocument();
     expect(screen.getByText(/does not invent a number/)).toBeInTheDocument();
     expect(screen.getByText(/said 99 %, the output had no such number/)).toBeInTheDocument();
-    expect(screen.getByText("40 of 100 · Correct tone, but one figure was made up.")).toBeInTheDocument();
+    expect(screen.getByText(lineOf("40 of 100 · Correct tone, but one figure was made up."))).toBeInTheDocument();
     expect(screen.getByText(/Yes, disks are at 99 %\./)).toBeInTheDocument();
-    expect(screen.getByText("1 min 15 s · 210 tokens out · 0 chars of reasoning")).toBeInTheDocument();
+    expect(screen.getByText(lineOf("1 min 15 s · 210 tokens out · 0 chars of reasoning"))).toBeInTheDocument();
+  });
+
+  it("says the model's status once, as a fact: the head's meta is only the link back to its run", async () => {
+    await open();
+    const head = screen.getByRole("heading", { name: "test-large" }).closest(".fd-panel-head")!;
+    expect(head.querySelector(".fd-meta")!.textContent).toBe("run #1");
+    expect(screen.getByText("status", { selector: "dt" })).toBeInTheDocument();
+  });
+
+  it("gives the facts of a played scenario as a KeyValue, as the run's facts are; only the transcript has a label over it", async () => {
+    await open();
+    const user = userEvent.setup();
+    await user.click(screen.getByText("Answers a short question"));
+    const fold = screen.getByText("mentions the server").closest("details")!;
+    const keys = [...fold.querySelectorAll(".fd-kv dt")].map((dt) => dt.textContent);
+    expect(keys).toEqual(["category", "scenario", "judge"]);
+    expect(fold.querySelector(".fd-kv dd")).toHaveTextContent("Short dialogs");
+    expect([...fold.querySelectorAll(".fd-labeled .fd-sub")].map((l) => l.textContent)).toEqual(["what happened"]);
   });
 
   it("shows the backend, the status and the levels of the model", async () => {
@@ -765,7 +797,7 @@ describe("thinking levels", () => {
     const high = within(screen.getByRole("region", { name: "played at high" }));
     await user.click(high.getByText("Looks at the disk usage"));
     expect(high.getByText("The answer was cut off by the output limit.")).toBeInTheDocument();
-    expect(high.getByText(/8,192 tokens out · 90,000 chars of reasoning/)).toBeInTheDocument();
+    expect(high.getByText(lineOf(/8,192 tokens out · 90,000 chars of reasoning/))).toBeInTheDocument();
   });
 
   it("names an empty answer, and shows the invalid replies of a level", async () => {
@@ -866,6 +898,16 @@ describe("compare runs", () => {
     expect(location.hash).toBe("#/benchmarks/compare/1,3");
   });
 
+  it("names the runs to tick once: the pane's title, the list's label, no group title between them", async () => {
+    mockApi();
+    const { container } = await renderPage([COMPARE]);
+    const pane = screen.getByRole("region", { name: "Compare runs" });
+    expect(pane.querySelector(".fd-form-group-title")).toBeNull();
+    expect([...pane.querySelectorAll(".fd-field-label")].map((l) => l.textContent)).toEqual(["Runs"]);
+    expect(within(pane).getByRole("group", { name: "Runs" })).toBeInTheDocument();
+    expect(container.querySelector(".fd-actions")).toContainElement(screen.getByRole("button", { name: "compare" }));
+  });
+
   it("puts the runs side by side: setup, verdicts, scores, speed, levels and scenarios", async () => {
     mockApi();
     server.use(http.get("/api/benchmarks/compare", ({ request }) => {
@@ -877,7 +919,14 @@ describe("compare runs", () => {
     const panel = (title: string) => within(screen.getByRole("heading", { name: title }).closest("section")!);
     expect(panel("Runs side by side").getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["", "Run #1", "Run #7"]);
     expect(panel("Runs side by side").getByText("attempts per scenario").closest("tr")).toHaveTextContent("13");
+    // a row's name wraps within its column like the values beside it, so its column is as wide as the other tables'
+    expect(panel("Runs side by side").getByText("attempts per scenario")).toHaveClass("fd-wrap");
     expect(panel("Verdicts").getAllByRole("row")[1]).toHaveTextContent("test-large");
+    // a verdict breaks between the role and the verdict, each whole, so it never widens its run's column past the other tables'
+    const verdict = panel("Verdicts").getAllByText("change filing")[0];
+    expect(verdict).toHaveClass("fd-whole");
+    expect(verdict.nextElementSibling).toHaveClass("fd-whole");
+    expect(verdict.closest("td")?.querySelector(".fd-nowrap")).toBeNull();
     expect(panel("Scores").getAllByRole("row").some((r) => /75 \(55–95\)/.test(r.textContent ?? ""))).toBe(true);
     expect(panel("Speed").getAllByRole("row")[1]).toHaveTextContent("42.5 (38.0–47.1) tok/s");
     expect(panel("Levels").getAllByRole("row")[1]).toHaveTextContent("75 (55–95)");
@@ -885,7 +934,9 @@ describe("compare runs", () => {
     expect(scenario).toHaveTextContent("Looks at the disk usage");
     expect(scenario).toHaveTextContent("100");
     expect(scenario).toHaveTextContent("75 (55–95)");
-    expect(screen.getByRole("link", { name: "pick other runs" })).toHaveAttribute("href", "#/benchmarks/compare");
+    // picking other runs is the page head's back link, not a second button in the panel's head
+    expect(screen.queryByRole("link", { name: "pick other runs" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /pick runs$/ })).toHaveAttribute("href", "#/benchmarks/compare");
   });
 
   it("keeps each number of the compare Levels with its name and unit, so only the dot between them may break", async () => {
@@ -895,9 +946,9 @@ describe("compare runs", () => {
     const levels = within(screen.getByRole("heading", { name: "Levels" }).closest("section")!);
     const text = levels.getAllByRole("row")[1].textContent ?? "";
     // the time with its range and the tokens of a level are each one unbreakable piece: a break may fall at the dot only
-    const pieces = [...levels.getAllByRole("row")[1].querySelectorAll(".fd-nowrap")].map((p) => p.textContent);
+    const pieces = [...levels.getAllByRole("row")[1].querySelectorAll(".fd-whole")].map((p) => p.textContent);
     // (the words of a piece are held by no-break spaces)
-    expect(pieces.some((p) => /^median\s\d+(\.\d+)?\ss\s\(\d+(\.\d+)?\ss–\d+(\.\d+)?\ss\)$/.test(p ?? ""))).toBe(true);
+    expect(pieces.some((p) => /^median\s\d+(\.\d+)?\ss\s\(\d+(\.\d+)?\ss–\d+(\.\d+)?\ss\) ·$/.test(p ?? ""))).toBe(true);
     expect(pieces.some((p) => /^[\d,]+ tokens out$/.test(p ?? ""))).toBe(true);
     expect(text).toMatch(/score 75 \(55–95\) · pass \d+ %/);
   });
@@ -923,7 +974,8 @@ describe("compare runs", () => {
       expect(screen.getByRole("button", { name })).toBeDisabled();
       expect(screen.getByRole("button", { name })).toHaveAttribute("title", "A comparison can be saved once every run in it has finished or been stopped.");
     }
-    expect(screen.getByRole("link", { name: "pick other runs" })).toBeInTheDocument();
+    // the way back to the picker stays open while the saves are not
+    expect(screen.getByRole("link", { name: /pick runs$/ })).toHaveAttribute("href", "#/benchmarks/compare");
   });
 
   it("shows the error when the comparison cannot be loaded", async () => {
@@ -1361,12 +1413,14 @@ describe("links to the model's page", () => {
     }
     expect(panel("Scenarios").getAllByRole("link").filter((a) => !a.closest("th")).every((a) => /scenario=/.test(a.getAttribute("href") ?? ""))).toBe(true);
     expect(panel("Verdicts").getAllByRole("link").length).toBeGreaterThan(0);
-    // a role and its verdict read as one line, never the verdict under its role: the run's column takes their width
+    // a role and its verdict are two whole parts: one line where the run's column holds them, else the verdict under its
+    // role; never a line the column cannot hold, so every table of the comparison keeps the same columns
     const verdicts = panel("Verdicts").getAllByRole("link").filter((a) => !a.closest("th"));
     for (const a of verdicts) {
-      const words = a.querySelector(".fd-nowrap");
-      expect(words, a.textContent ?? "").not.toBeNull();
-      expect(words!.textContent).toMatch(/^\S.* (fits|does not fit|not rated)$/);
+      expect(a.querySelector(".fd-nowrap"), a.textContent ?? "").toBeNull();
+      const parts = [...a.querySelectorAll(".fd-whole")].map((p) => p.textContent);
+      expect(parts, a.textContent ?? "").toHaveLength(2);
+      expect(parts[1]).toMatch(/^(fits|does not fit|not rated)$/);
     }
   });
 });
@@ -1407,12 +1461,15 @@ describe("the layout system", () => {
     expect(screen.getByRole("spinbutton", { name: /Attempts per scenario/ }).getAttribute("style")).toBeNull();
   });
 
-  it("compare pick: the button stands in the form too, with no foot", async () => {
+  it("compare pick: the button stands under the list of runs in the pane, with no foot", async () => {
     mockApi();
     await renderPage([COMPARE]);
     const pane = screen.getByRole("region", { name: "Compare runs" });
     expect(pane.querySelector(".fd-pane-foot")).toBeNull();
-    expect(within(pane).getByRole("button", { name: "compare" }).closest(".fd-form-actions")).not.toBeNull();
+    const button = within(pane).getByRole("button", { name: "compare" });
+    expect(button.closest(".fd-actions")).not.toBeNull();
+    expect(button.closest(".fd-pane-scroll")).not.toBeNull();
+    expect(button.closest(".fd-actions")!.nextElementSibling).toBeNull();
     expect(within(pane).getByText(/The runs are put side by side/)).toHaveClass("fd-dim");
   });
 
@@ -1498,14 +1555,53 @@ describe("the layout system", () => {
       const panel = within(screen.getByRole("heading", { name: title }).closest("section")!);
       const th = heads(panel);
       const widths = th.slice(1).map((h) => (h as HTMLElement).style.width);
-      expect(widths.every((w) => w === "16rem")).toBe(true);
+      // 19rem: the longest verdict ("decision model does not fit") stands on one line
+      expect(widths.every((w) => w === "19rem")).toBe(true);
       expect(th.slice(1).map((h) => (h as HTMLElement).style.minWidth)).toEqual(["11rem", "11rem"]);
     }
     const verdicts = within(screen.getByRole("heading", { name: "Verdicts" }).closest("section")!);
     expect(heads(verdicts)[0]).toHaveClass("fd-th-source");
-    expect(document.querySelector(".fd-cols.fd-cols-l > .fd-pane-bare")).not.toBeNull();
+    // the panels are as wide as the widest table, in a fit pane
+    expect(document.querySelector(".fd-cols.fd-cols-l > .fd-pane-bare.fd-pane-fit")).not.toBeNull();
     // the panels stop at the room of a wide records table, not at the far edge of a wide window
     expect(document.querySelector(".fd-cols.fd-cols-l")).toHaveClass("fd-cols-records", "fd-cols-records-wide");
+  });
+
+  it("the head offers no button to the page it is on: not new run on the new run, not compare runs on the comparison", async () => {
+    mockApi();
+    const header = () => within(screen.getByRole("heading", { name: "Benchmarks" }).closest("header")!);
+    const view = await renderPage(["new"]);
+    expect(header().queryByRole("link", { name: "new run" })).not.toBeInTheDocument();
+    expect(header().getByRole("link", { name: "compare runs" })).toBeInTheDocument();
+    view.unmount();
+    const compare = await renderPage([COMPARE, "1,7"]);
+    expect(header().queryByRole("link", { name: "compare runs" })).not.toBeInTheDocument();
+    expect(header().getByRole("link", { name: "new run" })).toBeInTheDocument();
+    compare.unmount();
+    await renderPage(["1"]);
+    expect(header().getByRole("link", { name: "new run" })).toBeInTheDocument();
+    expect(header().getByRole("link", { name: "compare runs" })).toBeInTheDocument();
+  });
+
+  it("new run: the pass score help stays whole, and a start that is held back for want of a model says so", async () => {
+    mockApi();
+    const user = userEvent.setup();
+    await renderPage(["new"]);
+    expect(screen.getByText("(set in Settings → Benchmarks)")).toHaveClass("fd-whole");
+    const form = within(screen.getByRole("form", { name: "New run" }));
+    expect(form.getByRole("button", { name: "start run" })).toBeDisabled();
+    expect(form.getByText("pick a model first")).toBeInTheDocument();
+    await user.click(await form.findByRole("checkbox", { name: "test-small" }));
+    expect(form.queryByText("pick a model first")).not.toBeInTheDocument();
+    expect(form.getByText("1 model")).toBeInTheDocument();
+  });
+
+  it("the table of runs: the run name heads its row, its age is one piece, and a level of the level table heads its figures", async () => {
+    mockApi();
+    await renderPage();
+    const row = within(list().getAllByRole("row")[1]);
+    expect(row.getAllByRole("cell")[0]).toHaveClass("fd-wrap");
+    expect(row.getAllByRole("cell")[3].querySelector(".fd-nowrap")).not.toBeNull();
   });
 
   it("on a phone a run opens alone, without the table of runs", async () => {

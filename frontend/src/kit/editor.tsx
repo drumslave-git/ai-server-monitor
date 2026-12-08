@@ -7,7 +7,8 @@ import { tags } from "@lezer/highlight";
 import ReactCodeMirror, { EditorState, EditorView, type Extension } from "@uiw/react-codemirror";
 import { unifiedMergeView } from "@codemirror/merge";
 import CodeMirrorMerge from "react-codemirror-merge";
-import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { rootPx } from "./index";
+import { type CSSProperties, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 
 /** What a script is written in, read from its first line: `#!/usr/bin/env python3` is python, `#!/bin/bash` (or sh, dash,
  *  zsh, ksh) is shell, anything else (awk, perl, no shebang) is plain text. */
@@ -68,7 +69,9 @@ const SETUP = { foldGutter: false, autocompletion: false, highlightActiveLine: f
 
 /** A script editor (CodeMirror 6): line numbers, the language of the shebang line, the kit's colours. `label` is its accessible
  *  name. readOnly: shows a script that cannot be changed (the gallery, a stored run). maxHeight scrolls inside that height.
- *  A line longer than the box wraps (its number marks where it starts), so no part of a script is out of sight at the side. */
+ *  A line longer than the box wraps (its number marks where it starts), so no part of a script is out of sight at the side.
+ *  grow: where its column has height to spare (the Workbench's script from XXL, beside the settings), the editor takes the
+ *  height the column leaves free, at least minHeight, and a longer script scrolls inside it; elsewhere maxHeight holds. */
 export function CodeEditor({
   value,
   onChange,
@@ -76,6 +79,7 @@ export function CodeEditor({
   readOnly,
   minHeight = "12rem",
   maxHeight,
+  grow,
 }: {
   value: string;
   onChange?: (value: string) => void;
@@ -84,11 +88,12 @@ export function CodeEditor({
   /** CSS lengths. */
   minHeight?: string;
   maxHeight?: string;
+  grow?: boolean;
 }) {
   const kind = scriptLanguage(value);
   const extensions = useMemo(() => [...BASE, ...language(value), EditorView.lineWrapping, named(label), ...(readOnly ? READ_ONLY : [])], [kind, label, readOnly]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <div className="fd-editor" data-language={kind}>
+    <div className={grow ? "fd-editor fd-editor-grow" : "fd-editor"} data-language={kind} style={grow ? ({ "--fd-editor-min": minHeight } as CSSProperties) : undefined}>
       <ReactCodeMirror
         value={value}
         onChange={onChange}
@@ -104,8 +109,9 @@ export function CodeEditor({
   );
 }
 
-/** Under this width of its box (px) two columns are too narrow to read a line of a script: the diff is one column. */
-const SIDE_BY_SIDE_MIN = 640;
+/** Side by side, each version needs a whole line of code: the prose measure (--measure-prose, 46rem, the width every block of
+ *  code is at least). Under twice that width of its box the diff is one column, so a line is not cut into short pieces. */
+const SIDE_BY_SIDE_MIN_REM = 2 * 46;
 
 /** The width of a box as it changes; 0 until it is measured. */
 function useBoxWidth(ref: RefObject<HTMLElement | null>): number {
@@ -120,13 +126,13 @@ function useBoxWidth(ref: RefObject<HTMLElement | null>): number {
   return width;
 }
 
-/** Two versions of a script, the changes marked, read-only. Side by side (the old one at the left) where the box is wide
- *  enough; in a narrower box (a phone) one column: the new script, each removed part over the lines that replaced it.
+/** Two versions of a script, the changes marked, read-only. Side by side (the old one at the left) where the box holds two
+ *  whole lines of code (92rem); in a narrower box one column: the new script, each removed part over the lines that replaced it.
  *  Long lines wrap in both, so no change is out of sight at the side. */
 export function DiffView({ before, after, labels }: { before: string; after: string; labels: [string, string] }) {
   const box = useRef<HTMLDivElement>(null);
   const width = useBoxWidth(box);
-  const narrow = width > 0 && width < SIDE_BY_SIDE_MIN;
+  const narrow = width > 0 && width < SIDE_BY_SIDE_MIN_REM * rootPx();
   const kind = scriptLanguage(after || before);
   const lang = useMemo(() => language(after || before), [kind]); // eslint-disable-line react-hooks/exhaustive-deps
   const setup = { ...SETUP, lineNumbers: true };

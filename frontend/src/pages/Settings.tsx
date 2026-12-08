@@ -30,12 +30,11 @@ const MODEL_SECTION: Record<ModelProfile, string> = { main: "llm", worker: "work
     the decision model are off by default; their other fields stay editable, and are used once the switch is on). */
 const inheritsNote = (profile: ModelProfile, enabled: boolean, model: string): string[] => {
   if (profile === "main") return [];
+  // one sentence a line, so a line never ends in the first half of another sentence ("… API key = the main model's. Empty")
   if (profile === "worker") {
-    return [
-      enabled
-        ? "Empty base URL and API key = the main model's. Empty model = the main model does the sub-tasks too."
-        : "Off: the main model does the sub-tasks.",
-    ];
+    return enabled
+      ? ["Empty base URL and API key = the main model's.", "Empty model = the main model does the sub-tasks too."]
+      : ["Off: the main model does the sub-tasks."];
   }
   // the decision model's note says only what applies: with no model the worker makes the calls (its endpoint and key are
   // not used); with one, an empty base URL and API key are the worker's
@@ -48,6 +47,14 @@ const inheritsNote = (profile: ModelProfile, enabled: boolean, model: string): s
 };
 const BASE_URL_PLACEHOLDER: Partial<Record<ModelProfile, string>> = { worker: "main model's endpoint", decision: "worker model's endpoint" };
 const MODEL_PLACEHOLDER: Partial<Record<ModelProfile, string>> = { decision: "worker model" };
+/** What an empty URL field of the other sections means, in the field (the field's own help says it too). */
+const URL_PLACEHOLDERS: Record<string, string> = {
+  "benchmark.judge_base_url": "main model's endpoint",
+  "outputs.telegram.api_url": "https://api.telegram.org",
+  "outputs.telegram.web_url": "no Review button",
+};
+/** The decision model's Context size stays empty: nothing it does needs a window (the field's own help says so). */
+const CONTEXT_PLACEHOLDER: Partial<Record<ModelProfile, string>> = { decision: "not needed" };
 /** Said under Context size while the model needs it and the field is empty: the same words as the server's refusal. */
 const CONTEXT_REQUIRED = "Required: the context size configured on your server.";
 
@@ -130,6 +137,7 @@ function ModelForm({ profile, schema, value, onChange, ctx, onModels, frame }: {
     placeholders: {
       ...(BASE_URL_PLACEHOLDER[profile] && { [`${section}.base_url`]: BASE_URL_PLACEHOLDER[profile]! }),
       ...(MODEL_PLACEHOLDER[profile] && { [`${section}.model`]: MODEL_PLACEHOLDER[profile]! }),
+      ...(CONTEXT_PLACEHOLDER[profile] && { [`${section}.context_size`]: CONTEXT_PLACEHOLDER[profile]! }),
     },
     labels: { [`${section}.no_progress_minutes`]: "no progress for (minutes)" },
     // the context size is typed, never read from the server: a model without one is not configured (the decision model needs none)
@@ -185,22 +193,27 @@ function BenchmarkForm({ schema, value, onChange, ctx, onModels, frame }: {
   );
 }
 
+/** The bot's part of the Outputs section's schema. */
+const telegramSpec = (schema: JsonSchema, defs: Record<string, JsonSchema>) => resolve(resolve(schema, defs).properties?.telegram ?? {}, defs);
+
+/** The line over a section's form and its assist: what the section is (its schema's description). The Outputs form is the
+    bot's fields (see OutputsForm), so what the bot is, is what that section is: the line over the form, as every section's,
+    not a note inside its first group. */
+function sectionLead(section: string, schema: JsonSchema, defs: Record<string, JsonSchema>): string | undefined {
+  return schema.description ?? (section === "outputs" ? telegramSpec(schema, defs).description : undefined);
+}
+
 /** The Outputs form: the Telegram bot is a connection, so its tests (test connection, send test message) are the assist
     column of a connection, as a model's are. Its fields are the groups of the form itself (Telegram, Messages), not a
     panel inside it: a panel has no place for the assist column while the columns stack, the form does (after the
-    Telegram group). What the bot is (its schema's description) is the note of that group, under its title. */
+    Telegram group). What the bot is (its schema's description) is the section's line over the form (sectionLead). */
 function OutputsForm({ schema, value, onChange, ctx, frame }: { schema: JsonSchema; value: JsonObject; onChange: (v: Json) => void; ctx: FormContext; frame: Frame }) {
-  const spec = resolve(resolve(schema, ctx.defs).properties?.telegram ?? {}, ctx.defs);
+  const spec = telegramSpec(schema, ctx.defs);
   const telegram = (value.telegram ?? {}) as JsonObject;
   const slots = useConnectionTest(spec, telegram);
-  const [bot, ...rest] = GROUPS["outputs.telegram"];
-  const form: FormContext = {
-    ...ctx,
-    groups: { ...ctx.groups, "outputs.telegram": [{ ...bot, notes: spec.description ? [spec.description] : undefined }, ...rest] },
-  };
   return frame(
     <>
-      <ObjectFields schema={spec} value={telegram} onChange={(v) => onChange({ ...value, telegram: v })} path="outputs.telegram" ctx={form} />
+      <ObjectFields schema={spec} value={telegram} onChange={(v) => onChange({ ...value, telegram: v })} path="outputs.telegram" ctx={ctx} />
       {/* any other output stays a field of the section as before */}
       <ObjectFields schema={schema} value={value} onChange={onChange} path="outputs" ctx={{ ...ctx, hidden: [...(ctx.hidden ?? []), "outputs.telegram"] }} />
     </>,
@@ -299,6 +312,7 @@ export function SettingsPage() {
     errors,
     suggestions: { "llm.model": models, "worker.model": models, "decision.model": models, "benchmark.judge_model": models },
     groups: GROUPS,
+    placeholders: URL_PLACEHOLDERS,
     focusEntry,
     // a server that signs in with OAuth has no bearer token (its headers stay: a server may want both);
     // the tools of a server are chosen in its tool picker, not typed as names and JSON
@@ -349,11 +363,13 @@ export function SettingsPage() {
     </>
   );
 
+  // the form's groups are panels that flow side by side where there is room (what the section is, its schema's
+  // description, is the line over the form and its assist: Cols lead)
   const frame: Frame = (form, assist) => (
     <>
       <Pane
         bare
-        narrow
+        flow
         label={doc.sections[section]}
         id={formId}
         resetOn={section}
@@ -368,8 +384,9 @@ export function SettingsPage() {
   return (
     <>
       <PageHeader title="Settings">{buttons}</PageHeader>
-      {/* the section's title and note stand over the list, the form and its assist, so the three start at one line */}
-      <SectionHead title={doc.sections[section]} note={sectionSchema.description} />
+      {/* the section's title stands over the list, the form and its assist (one line whatever the section: its note is the
+          line over the form and its assist, which start at one line under it) */}
+      <SectionHead title={doc.sections[section]} />
       <Panes>
         <Pane side label="Settings sections">
           <ListPicker
@@ -400,8 +417,8 @@ export function SettingsPage() {
           </ListPicker>
         </Pane>
 
-        {/* the Section form template: the form at most 60rem; a connection to test is the assist column beside it from XL */}
-        <Cols from="xl">
+        {/* the Section form template: the groups flow side by side where there is room; a connection to test is the assist column beside the form from XL */}
+        <Cols from="xl" lead={sectionLead(section, sectionSchema, defs)}>
           {modelProfile ? (
             <ModelForm
               key={section}

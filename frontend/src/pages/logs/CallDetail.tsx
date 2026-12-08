@@ -3,8 +3,8 @@ import { api } from "../../api";
 import { OwnerRef, callsOfHref, llmCallsHref, mcpToolsHref } from "../../components/EntityRefs";
 import { attachmentUrl, type CallImage } from "../../chat/attachments";
 import { bytes } from "../../fmt";
-import { Actions, AssistSlot, AttachmentChip, AttachmentImage, AttachmentRow, Bar, Button, Code, Cols, Empty, ErrorText, Fold, IconButton, IconLink, KeyValue, Labeled, Legend, Link, Meta, Notice, PageHeader, Pad, Pane, Panel, Row, Status, Text } from "../../kit";
-import { approxTokens, messageText, ms, prettyJson, purposeLabel, stamp, tokens } from "./format";
+import { Actions, AssistSlot, AttachmentChip, AttachmentImage, AttachmentRow, Bar, Button, Code, Cols, Empty, ErrorText, Fold, IconButton, IconLink, KeyValue, Labeled, Legend, Link, Meta, Notice, PageHeader, Pad, Pane, Panel, Parts, Row, Status, Text } from "../../kit";
+import { approxTokensText, messageText, ms, prettyJson, purposeLabel, stamp, tokens } from "./format";
 import { CallStatus } from "./parts";
 import { TimelinePanel } from "./Timeline";
 import type { ChatMessage, LlmCall, MessagePart, ResponseToolCall, ToolSpec } from "./types";
@@ -60,17 +60,20 @@ function Loaded({ call }: { call: LlmCall }) {
   const facts: [ReactNode, ReactNode][] = [
     ["when", stamp(call.ts)],
     ["model", call.model ? <Link href={llmCallsHref({ model: call.model })}>{call.model}</Link> : "—"],
-    ["endpoint", `${call.base_url ?? "—"}${call.stream ? " · streamed" : ""}`],
+    ["endpoint", <Parts>{call.base_url ?? "—"}{call.stream && "streamed"}</Parts>],
     [
       "tokens",
-      <>
+      <Parts>
         {tokens(call)}
-        {call.tokens_per_s ? <Text dim> · {call.tokens_per_s} tokens/s</Text> : null}
-      </>,
+        {call.tokens_per_s ? <Text dim>{call.tokens_per_s} tokens/s</Text> : null}
+      </Parts>,
     ],
     ["finish", call.finish_reason ?? "—"],
     ["request", `${bytes(call.request_bytes)}, ${call.messages_count ?? 0} ${call.messages_count === 1 ? "message" : "messages"}${call.tools_count ? `, ${call.tools_count} ${call.tools_count === 1 ? "tool" : "tools"}` : ""}`],
   ];
+  // the parameters it was sent with are a fact like the others: their name beside them, the list wrapping by whole parameters
+  const params = Object.entries(call.params).filter(([k]) => k !== "response_model");
+  if (params.length > 0) facts.push(["parameters", <Params params={params} />]);
   if (call.attempt > 1) facts.push(["attempt", `${call.attempt} (earlier ones failed)`]);
   if (call.link_kind) facts.push(["belongs to", <OwnerRef kind={call.link_kind} id={call.link_id} step={call.link_step} />]);
   if (call.turn && call.link_id && (call.link_kind === "chat" || call.link_kind === "job"))
@@ -121,7 +124,6 @@ function Loaded({ call }: { call: LlmCall }) {
               <KeyValue items={facts} />
             </Pad>
             <Timing call={call} />
-            <Params params={call.params} />
           </Panel>
 
           <TimelinePanel callId={call.id} />
@@ -171,18 +173,18 @@ function Timing({ call }: { call: LlmCall }) {
   );
 }
 
-function Params({ params }: { params: Record<string, unknown> }) {
-  const entries = Object.entries(params).filter(([k]) => k !== "response_model");
-  if (entries.length === 0) return null;
+/** The parameters a call was sent with (each its name, dim, and its value; a value that is not text as JSON), as one line of
+ *  parts. */
+function Params({ params }: { params: [string, unknown][] }) {
   const shown = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
   return (
-    <Row>
-      {entries.map(([k, v]) => (
+    <Parts>
+      {params.map(([k, v]) => (
         <Text key={k} kind="data" wrap>
           <Text dim>{k}</Text> {shown(v)}
         </Text>
       ))}
-    </Row>
+    </Parts>
   );
 }
 
@@ -207,7 +209,8 @@ function Folded({
 }: {
   tag: string;
   title: ReactNode;
-  stats: string;
+  /** the parts of its size line, kept whole: a narrow fold breaks the line between them */
+  stats: (string | null | undefined)[];
   peek?: string;
   initial?: boolean;
   fold: FoldAll;
@@ -215,7 +218,7 @@ function Folded({
 }) {
   const [open, setOpen] = useFold(fold, initial);
   return (
-    <Fold tag={tag} title={title} meta={open || !peek ? stats : `${stats} · ${peek}`} open={open} onToggle={setOpen}>
+    <Fold tag={tag} title={title} meta={<Parts>{stats}</Parts>} peek={open ? undefined : peek} open={open} onToggle={setOpen}>
       {open && children}
     </Fold>
   );
@@ -248,14 +251,16 @@ function Message({ message, index, last, fold, images }: { message: ChatMessage;
   const calls = message.tool_calls ?? [];
   const pictures = Array.isArray(message.content) ? message.content.filter((p) => p.type === "image_url") : [];
   const lastUser = role === "user" && last;
-  const stats = `${text.length.toLocaleString()} chars · ~${approxTokens(text.length).toLocaleString()} tokens`;
+  // a message that only asks for tools has no text to count: it names the tools instead
+  const asked = calls.map((c) => c.function?.name).filter(Boolean).join(", ");
+  const size = !text && calls.length > 0 ? [] : [`${text.length.toLocaleString()} chars`, approxTokensText(text.length)];
   return (
     <Folded
       fold={fold}
       initial={lastUser || (role === "tool" && last)}
       tag={role}
       title={`#${index + 1}`}
-      stats={message.name ? `${message.name} · ${stats}` : stats}
+      stats={[message.name, ...size, asked && `asked for ${asked}`]}
       peek={text.replace(/\s+/g, " ").slice(0, 90)}
     >
       {text && <Body text={text} />}
@@ -304,7 +309,7 @@ function ToolsSent({ tools, tokensEstimate, fold }: { tools: ToolSpec[]; tokensE
       fold={fold}
       tag="tools"
       title={`${tools.length} defined`}
-      stats={`${json.length.toLocaleString()} chars · ~${(tokensEstimate ?? approxTokens(json.length)).toLocaleString()} tokens`}
+      stats={[`${json.length.toLocaleString()} chars`, tokensEstimate === null ? approxTokensText(json.length) : `~${tokensEstimate.toLocaleString()} ${tokensEstimate === 1 ? "token" : "tokens"}`]}
       peek={tools.map((t) => t.function?.name).filter(Boolean).join(", ")}
     >
       <KeyValue
@@ -329,7 +334,7 @@ function Response({ call, fold }: { call: LlmCall; fold: FoldAll }) {
           fold={fold}
           tag="reasoning"
           title={`${call.reasoning.length.toLocaleString()} chars`}
-          stats={`~${approxTokens(call.reasoning.length).toLocaleString()} tokens`}
+          stats={[approxTokensText(call.reasoning.length)]}
         >
           <Body text={call.reasoning} />
         </Folded>
@@ -337,12 +342,12 @@ function Response({ call, fold }: { call: LlmCall; fold: FoldAll }) {
       {(call.content || calls.length > 0) && (
         <Pad>
           {call.content && (
-            <Labeled label={`answer · ${call.content.length.toLocaleString()} chars`}>
+            <Labeled label={<Parts>{"answer"}{`${call.content.length.toLocaleString()} chars`}</Parts>}>
               <Body text={call.content} />
             </Labeled>
           )}
           {calls.length > 0 && (
-            <Labeled label={`tool calls · ${calls.length}`}>
+            <Labeled label={<Parts>{"tool calls"}{String(calls.length)}</Parts>}>
               {calls.map((c) => (
                 <Body key={c.id} json text={JSON.stringify({ id: c.id, name: c.name, arguments: parse(c.arguments) }, null, 2)} />
               ))}

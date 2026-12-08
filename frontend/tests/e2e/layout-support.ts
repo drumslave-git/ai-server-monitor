@@ -51,11 +51,16 @@ export async function box(target: Locator) {
 
 /** The page never scrolls sideways. */
 export async function noSideScroll(page: Page) {
-  const { scroll, client } = await page.evaluate(() => ({
+  const { scroll, client, panes } = await page.evaluate(() => ({
     scroll: document.documentElement.scrollWidth,
     client: document.documentElement.clientWidth,
+    // a pane scrolls up and down only: nothing in it is wider than it (a table or a code block that is scrolls inside itself)
+    panes: [...document.querySelectorAll<HTMLElement>("main, .fd-pane-scroll")]
+      .filter((el) => el.scrollWidth > el.clientWidth + 1)
+      .map((el) => `${el.tagName.toLowerCase()}.${el.className}: ${el.scrollWidth} > ${el.clientWidth}`),
   }));
   expect(scroll).toBeLessThanOrEqual(client);
+  expect(panes, "no pane scrolls sideways").toEqual([]);
 }
 
 /** One scroller names the page's scroll timeline, which the page head compacts on (README.md, "Columns"). */
@@ -81,3 +86,28 @@ export async function typeFloor(page: Page) {
   });
   expect(small).toEqual([]);
 }
+
+/** Every column of the page's tables keeps the room it asks for (its `room`, or a time's, a status's or a source's), which a
+ *  table gives where its place holds the rooms of all its columns (README.md, "Records"). Call it where that holds. */
+export async function roomsKept(page: Page) {
+  const short = await page.locator("main table.fd-table thead th").evaluateAll((ths) =>
+    ths.flatMap((th) => {
+      const room = getComputedStyle(th).getPropertyValue("--fd-th-room").trim();
+      if (!room || !th.getClientRects().length) return [];
+      const px = room.endsWith("rem") ? parseFloat(room) * 16 : parseFloat(room);
+      const width = th.getBoundingClientRect().width;
+      return width + 0.5 < px ? [`${th.textContent}: ${Math.round(width)}px of ${px}px`] : [];
+    }),
+  );
+  expect(short, "every column keeps its room").toEqual([]);
+}
+
+/** How many lines each element `selector` finds takes: the tops of its parts (`.fd-whole`) or of its line boxes. */
+export const linesOf = (where: Locator, selector: string) =>
+  where.locator(selector).evaluateAll((els) =>
+    els.map((el) => {
+      const parts = el.querySelectorAll(".fd-whole");
+      const rects = parts.length ? [...parts].map((p) => p.getBoundingClientRect()) : [...el.getClientRects()];
+      return new Set(rects.map((r) => Math.round(r.top))).size;
+    }),
+  );

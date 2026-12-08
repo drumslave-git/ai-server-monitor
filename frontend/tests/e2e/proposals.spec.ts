@@ -83,6 +83,19 @@ test.describe("Proposals", () => {
     await settle(page);
   });
 
+  test("from 1024px the status filter stands on the title's line, at the right end of the page's block", async ({ page }) => {
+    test.skip((page.viewportSize()?.width ?? 0) < 1024, "below 1024px the filters fold behind one button");
+    await page.goto("/#/proposals");
+    const title = await page.getByRole("heading", { level: 1 }).boundingBox();
+    const select = await page.getByRole("combobox", { name: "Status" }).boundingBox();
+    const card = await page.locator("main .fd-card").first().boundingBox();
+    expect(title && select && card).toBeTruthy();
+    expect(select!.y, "the select on the title's line, not on a row under it").toBeLessThan(title!.y + title!.height);
+    expect(select!.y + select!.height).toBeLessThanOrEqual(title!.y + title!.height + 1);
+    expect(Math.abs(select!.x + select!.width - (card!.x + card!.width)), "the select ends where the cards end").toBeLessThanOrEqual(1);
+    await settle(page);
+  });
+
   test("a pending proposal whose check was deleted offers only reject", async ({ page, network }) => {
     network.use(http.get("/api/proposals", () => HttpResponse.json({ proposals: [makeProposal({ id: 9, check_deleted: true, job_name: LONG_NAME })] })));
     await page.goto("/#/proposals");
@@ -115,21 +128,27 @@ test.describe("Proposals", () => {
 });
 
 test.describe("Proposal card head", () => {
-  test("in a narrow card the buttons share the title's line and the status and the time share the line under it", async ({ page }) => {
+  test("in a card under 40rem the buttons share the title's line and the status and the time the line under it", async ({ page }) => {
     await page.goto("/#/proposals");
     await expect(page.getByRole("button", { name: /better script: Disk space/ })).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     const heads = await page.locator(".fd-card").evaluateAll((cards) =>
       cards
-        .filter((card) => card.getBoundingClientRect().width < 480 && card.querySelector(":scope > .fd-card-head > .fd-card-aside"))
+        .filter((card) => card.getBoundingClientRect().width < 640 && card.querySelector(":scope > .fd-card-head > .fd-card-aside"))
         .map((card) => {
-          const box = (sel: string) => card.querySelector(`:scope > .fd-card-head ${sel}`)!.getBoundingClientRect();
-          const [title, aside, sub, status, meta] = [".fd-card-toggle", ".fd-card-aside", ".fd-card-sub", ".fd-card-sub .fd-status", ".fd-card-meta"].map(box);
-          return { title, aside, sub, status, meta };
+          const box = (sel: string) => {
+            const el = card.querySelector(`:scope > .fd-card-head ${sel}`)!;
+            const r = el.getBoundingClientRect();
+            // where its content starts
+            return { top: r.top, bottom: r.bottom, left: r.left + parseFloat(getComputedStyle(el).paddingLeft) };
+          };
+          const [title, text, aside, sub, status, meta] = [".fd-card-toggle", ".fd-card-toggle > span", ".fd-card-aside", ".fd-card-sub", ".fd-card-sub .fd-status", ".fd-card-meta"].map(box);
+          return { title, text, aside, sub, status, meta };
         }),
     );
-    test.skip(heads.length === 0, "no card with buttons is narrower than 480 px at this width");
-    for (const { title, aside, sub, status, meta } of heads) {
+    test.skip(heads.length === 0, "no card with buttons is narrower than 40rem at this width");
+    for (const { title, text, aside, sub, status, meta } of heads) {
+      expect(Math.abs(sub.left - text.left), "the line under the title starts where the title's text starts").toBeLessThanOrEqual(1);
       expect(aside.top, "the buttons start on the title's line").toBeLessThan(title.bottom);
       expect(aside.bottom, "the buttons end on the title's line").toBeGreaterThan(title.top);
       expect(sub.top, "the status and the time are under the title").toBeGreaterThanOrEqual(Math.max(title.bottom, aside.bottom) - 1);

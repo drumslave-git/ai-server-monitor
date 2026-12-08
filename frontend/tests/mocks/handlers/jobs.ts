@@ -27,6 +27,9 @@ export const jobsHandlers: RequestHandler[] = [
     const job = jobsList().jobs.find((j) => j.slug === slugOf(request));
     if (!job) return HttpResponse.json({ detail: "Job not found" }, { status: 404 });
     const body = (await request.json()) as JobUpdateBody;
+    // a new slug follows the server's rule: one another job has is refused
+    if (body.slug && body.slug !== job.slug && jobsList().jobs.some((j) => j.slug === body.slug))
+      return HttpResponse.json({ detail: `a job '${body.slug}' exists already` }, { status: 409 });
     const changed = Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined && v !== null));
     return HttpResponse.json({ ...job, ...changed, updated: nowSeconds() });
   }),

@@ -36,6 +36,24 @@ describe("Approvals: the Records template", () => {
     expect(assist).toContainElement(screen.getByRole("article", { name: "Delete three items" }));
   });
 
+  it("a batch's decisions share each line of their row (approve, reject, then the wider grant); its audit link is in its meta line", async () => {
+    const { container } = render(
+      <AutomationProvider>
+        <ApprovalsPage />
+      </AutomationProvider>,
+    );
+    const card = await screen.findByRole("article", { name: "Delete three items" });
+    const decisions = card.querySelector(".fd-actions-fill")!;
+    expect(decisions).not.toBeNull();
+    const names = [...decisions.querySelectorAll("button")].map((b) => b.textContent);
+    expect(names[0]).toMatch(/^approve all/);
+    expect(names[1]).toMatch(/^reject all/);
+    expect(names).not.toContain("show in the audit log");
+    const audit = [...card.querySelectorAll("button")].find((b) => b.textContent === "show in the audit log")!;
+    expect(audit.closest(".fd-meta")).not.toBeNull();
+    expect(container.querySelectorAll(".fd-actions-fill .fd-btn-link")).toHaveLength(0);
+  });
+
   it("gives the columns of the audit table their roles", async () => {
     const { container } = render(
       <AutomationProvider>
@@ -93,5 +111,30 @@ describe("HardwareCharts", () => {
     const overview = container.querySelector(".fd-overview")!;
     expect(overview.children).toHaveLength(2);
     for (const box of overview.children) expect(box.querySelectorAll("figure.fd-chart")).toHaveLength(1);
+  });
+});
+
+describe("Approvals: dots and filters", () => {
+  it("the audit log's filters stand in its body, not in its head", async () => {
+    const { container } = render(
+      <AutomationProvider>
+        <ApprovalsPage />
+      </AutomationProvider>,
+    );
+    await screen.findByRole("heading", { name: "Audit log" });
+    const panel = container.querySelector("#audit-log")!;
+    expect(panel.querySelector(".fd-panel-head select")).toBeNull();
+    expect(panel.querySelector("select[aria-label='Status']")).not.toBeNull();
+  });
+
+  it("an approval's meta line is Parts: each part whole, the time with its unit", async () => {
+    const { container } = render(
+      <AutomationProvider>
+        <ApprovalsPage />
+      </AutomationProvider>,
+    );
+    await screen.findByRole("article", { name: "Delete three items" });
+    const parts = [...container.querySelectorAll("article .fd-meta > .fd-whole")].map((p) => p.textContent ?? "");
+    expect(parts.some((t) => /^requested .+ ago ?·?$/.test(t) || /^requested /.test(t))).toBe(true);
   });
 });

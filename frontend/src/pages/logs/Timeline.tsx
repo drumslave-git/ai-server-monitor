@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../../api";
 import { callHref, llmCallsHref } from "../../components/EntityRefs";
 import { bytes } from "../../fmt";
-import { Axis, Bar, Button, Code, Column, EntityLink, ErrorText, Labeled, Legend, Meta, Panel, Row, Split, Status, Text } from "../../kit";
+import { Axis, Bar, Button, Code, Column, EntityLink, ErrorText, Inline, Labeled, Legend, Meta, Panel, Parts, Row, Split, Status, Text } from "../../kit";
 import { ms, num, prettyJson } from "./format";
 import { CallStatus } from "./parts";
 import type { Timeline, TimelineEntry, ToolCallDetail } from "./types";
@@ -27,7 +27,7 @@ export function TimelineView({ timeline }: { timeline: Timeline }) {
   const llm = entries.filter((e) => e.type === "llm").length;
   const tools = entries.length - llm;
   return (
-    <Panel title="Timeline" meta={`${llm} LLM ${llm === 1 ? "call" : "calls"}, ${tools} tool ${tools === 1 ? "call" : "calls"} · ${ms(span * 1000)}`}>
+    <Panel title="Timeline" meta={<Parts>{`${llm} LLM ${llm === 1 ? "call" : "calls"}, ${tools} tool ${tools === 1 ? "call" : "calls"}`}{ms(span * 1000)}</Parts>}>
       {entries.map((e) => (
         <TimelineRow key={`${e.type}-${e.id}`} entry={e} t0={t0} span={span} selected={e.type === "llm" && e.id === timeline.selected} />
       ))}
@@ -57,28 +57,35 @@ function TimelineRow({ entry: e, t0, span, selected }: { entry: TimelineEntry; t
   const firstToken = llm && !bad && e.ttft_ms !== null && e.ttft_ms !== undefined ? start + e.ttft_ms / 1000 : undefined;
   return (
     <Row current={selected}>
-      <Meta flex="0 0 104px">{llm ? (e.link_step ? `LLM · step ${e.link_step}` : "LLM") : "tool"}</Meta>
-      {llm ? (
-        <>
-          {selected ? (
+      {/* the kind and the name stay on one line, so every name starts at one x; a long tool name is cut where the pane is
+          narrow, what follows goes on the next line */}
+      <Inline gap={5} nowrap flex="0 1 auto">
+        <Meta flex="0 0 104px">{llm ? <Parts>{"LLM"}{e.link_step ? `step ${e.link_step}` : ""}</Parts> : "tool"}</Meta>
+        {llm ? (
+          selected ? (
             <strong>this call</strong>
           ) : (
             <Text kind="data">
               <EntityLink kind="call" href={callHref(e.id)}>call #{e.id}</EntityLink>
             </Text>
-          )}
+          )
+        ) : (
+          <Button variant="link" icon="mcp" cut onClick={() => setOpen(!open)} aria-expanded={open}>
+            {e.tool}
+          </Button>
+        )}
+      </Inline>
+      {llm ? (
+        <>
           <Text dim>
-            {num(e.prompt_tokens)} → {num(e.completion_tokens)} tokens
-            {e.tool_calls_count ? ` · asked for ${e.tool_calls_count} tool${e.tool_calls_count === 1 ? "" : "s"}` : e.finish_reason ? ` · ${e.finish_reason}` : ""}
+            <Parts>
+              {`${num(e.prompt_tokens)} → ${num(e.completion_tokens)} tokens`}
+              {e.tool_calls_count ? `asked for ${e.tool_calls_count} tool${e.tool_calls_count === 1 ? "" : "s"}` : e.finish_reason || ""}
+            </Parts>
           </Text>
         </>
       ) : (
-        <>
-          <Button variant="link" onClick={() => setOpen(!open)} aria-expanded={open}>
-            {e.tool}
-          </Button>
-          {e.result_size !== null && e.result_size !== undefined && <Text dim>{bytes(e.result_size)}</Text>}
-        </>
+        e.result_size !== null && e.result_size !== undefined && <Text dim>{bytes(e.result_size)}</Text>
       )}
       {bad && <CallStatus status={llm ? (e.status ?? "") : "error"} href={llm ? llmCallsHref({ status: e.status ?? "error" }) : undefined} />}
       <Text kind="data" toEnd>

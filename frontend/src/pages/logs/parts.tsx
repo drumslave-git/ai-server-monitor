@@ -1,7 +1,7 @@
 // Compositions of kit parts that the log views share.
 import type { ReactNode } from "react";
 import { OwnerRef } from "../../components/EntityRefs";
-import { PageHeader, Status, Tabs } from "../../kit";
+import { Link, PageHeader, Parts, Status, Tabs } from "../../kit";
 
 /** Which calls a list shows when it was opened from a chat or a job run. */
 export type CallsLink = { kind: string; id: string; turn?: string };
@@ -13,9 +13,12 @@ export function LogsHead({ tab, link, tools, active }: { tab: "llm" | "app"; lin
       title="Logs"
       note={
         link ? (
-          <>
-            Calls belonging to <OwnerRef kind={link.kind} id={link.id} /> · <a href="#/logs/llm">show all</a>
-          </>
+          <Parts>
+            <>
+              Calls belonging to <OwnerRef kind={link.kind} id={link.id} />
+            </>
+            <Link href="#/logs/llm">show all</Link>
+          </Parts>
         ) : undefined
       }
       tools={tools}

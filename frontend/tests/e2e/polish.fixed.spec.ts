@@ -3,6 +3,7 @@
 import { http, HttpResponse } from "msw";
 import { action } from "../mocks/fixtures/approvals";
 import { expect, test } from "./fixtures";
+import { mainWidth } from "./layout-support";
 import { expectNoSidewaysScroll, LONG_DETAIL, withPairs } from "./polish-support";
 
 for (const width of [1100, 1280]) {
@@ -61,16 +62,19 @@ for (const width of [1100, 1280]) {
       );
       expect(cells.length).toBeGreaterThan(0);
       for (const c of cells) expect(c).toEqual({ white: "nowrap", whole: true });
-      const widths = await table.locator("thead th").evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().width)));
-      expect(widths[2], "the prompt column is wider than the time stamp column").toBeGreaterThan(widths[0]);
+      // the prompt column is the last ("prompt or answer · where it ran"): found by its head, not its place
+      const widths = await table.locator("thead th").evaluateAll((all) => all.map((el) => [el.textContent ?? "", Math.round(el.getBoundingClientRect().width)] as const));
+      const prompt = widths.find(([text]) => text.startsWith("prompt"));
+      expect(prompt, "a prompt column").toBeTruthy();
+      expect(prompt![1], "the prompt column is wider than the time stamp column").toBeGreaterThan(widths[0][1]);
       await expectNoSidewaysScroll(page);
     });
   });
 }
 
 test.describe("Settings, panes at set widths", () => {
-  for (const width of [761, 768, 900, 1023, 1100]) {
-    test(`the form has the room for its words at ${width} px (a tablet's select above it, a wide window's list beside it)`, async ({ page }) => {
+  for (const width of [761, 768, 900, 1023, 1100, 1300, 1400]) {
+    test(`the form has the room for its words at ${width} px (a select above it while main is below L, the list beside it from L)`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.goto("/#/settings");
       // the form's pane (the one that holds a choice): it is the whole lead of the section's columns
@@ -78,7 +82,7 @@ test.describe("Settings, panes at set widths", () => {
       await expect(form.getByRole("radiogroup").first()).toBeVisible();
       const formWidth = (await form.boundingBox())!.width;
       const picker = page.locator(".fd-picker-select");
-      if (width < 1024) {
+      if (mainWidth(width) < 1024) {
         // the section select stands above the form and the form has the whole width of the main part
         await expect(picker).toBeVisible();
         await expect(page.getByRole("navigation", { name: "Settings sections" })).toBeHidden();

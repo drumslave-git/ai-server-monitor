@@ -28,7 +28,9 @@ describe("Settings layout", () => {
     const form = screen.getByRole("form", { name: "Main model" });
     const cols = form.closest(".fd-cols");
     expect(cols).toHaveClass("fd-cols-xl");
-    expect(cols!.parentElement).toHaveClass("fd-panes");
+    // the section's note is the line over the columns (Cols lead), which stands beside the side list
+    expect(cols!.parentElement).toHaveClass("fd-cols-led");
+    expect(cols!.parentElement!.parentElement).toHaveClass("fd-panes");
   });
 
   it("has Retention as a group of fields on the scripts and storage pages", async () => {

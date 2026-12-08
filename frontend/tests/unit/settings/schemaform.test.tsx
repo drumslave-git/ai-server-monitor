@@ -816,6 +816,9 @@ describe("list of objects", () => {
     expect(within(panel).getByRole("button", { name: "add" })).toBeInTheDocument();
     expect(within(panel).getByText("The servers.")).toHaveClass("fd-dim");
     expect(within(panel).getByRole("button", { name: "alpha" })).toBeInTheDocument();
+    // the cards are the panel's rows: straight in the panel, not in its padding, so they have no frame in a frame
+    expect(panel.querySelector(":scope > .fd-cards > .fd-card")).not.toBeNull();
+    expect(panel.querySelector(".fd-panel-pad .fd-card")).toBeNull();
   });
 
   describe("inside a group (flat: no panel, no fold)", () => {
@@ -824,15 +827,28 @@ describe("list of objects", () => {
     const outer: JsonSchema = { type: "object", properties: { headers } };
     const rows = [{ name: "X-Tenant", value: "acme" }, { name: "X-Key", value: "********" }];
 
-    it("has its label and add button, its note, and None when it is empty", async () => {
+    it("is a form row: its label in the label column, None and add on the control's line, its note and error under it", async () => {
       const { rig, user } = setup({ outer }, { outer: { headers: [] } }, { errors: { "outer.headers": "Inside is wrong" } });
       expect(screen.queryByRole("heading", { name: "Headers" })).not.toBeInTheDocument();
-      expect(screen.getByText("headers")).toBeInTheDocument();
-      expect(screen.getByText("Extra headers.")).toHaveClass("fd-dim");
-      expect(screen.getByText("None.")).toBeInTheDocument();
-      expect(screen.getByRole("alert")).toHaveTextContent("Inside is wrong");
+      const row = screen.getByRole("group", { name: "headers" });
+      expect(row).toHaveClass("fd-field");
+      expect(row.firstElementChild).toHaveClass("fd-field-label");
+      expect(row.firstElementChild).toHaveTextContent("headers");
+      const none = within(row).getByText("None.");
+      expect(none.parentElement).toBe(within(row).getByRole("button", { name: "add" }).parentElement);
+      expect(within(row).getByText("Extra headers.")).toHaveClass("fd-field-help");
+      expect(within(row).getByText("Inside is wrong")).toHaveClass("fd-field-error");
       await user.click(screen.getByRole("button", { name: "add" }));
       expect(rig.value).toEqual({ outer: { headers: [{ name: "", value: "" }] } });
+    });
+
+    it("puts add after the entries, in the control's column, not at the far end of the label's line", () => {
+      setup({ outer }, { outer: { headers: rows } });
+      const row = screen.getByRole("group", { name: "headers" });
+      const control = row.children[1] as HTMLElement;
+      expect(control).toHaveClass("fd-col");
+      expect(control.lastElementChild).toContainElement(within(row).getByRole("button", { name: "add" }));
+      expect(row.querySelector(".fd-inline-between")).toBeNull();
     });
 
     it("puts each entry on one line of inputs, with no card or panel around it", () => {
@@ -845,13 +861,33 @@ describe("list of objects", () => {
       expect(names[0]).not.toHaveAttribute("placeholder");
       expect(names[0].closest("label")).toHaveClass("fd-field");
       expect(within(names[0].closest("label")!).getByText("name")).toHaveClass("fd-field-label");
-      // fields side by side keep each label over its control (not a form row's label column) and share the line
-      for (const input of [names[0], screen.getAllByLabelText("value")[1]]) {
-        const field = input.closest(".fd-field") as HTMLElement;
-        expect(field).toHaveClass("fd-field-over");
-        expect(field.style.flex).toBe("1 1 var(--measure-number)");
-      }
+      // fields side by side keep each label over its control (not a form row's label column) and share the line: a text
+      // from a number's measure up, a secret from a control's (its placeholder's room and its clear button on one line)
+      const field = (input: HTMLElement) => input.closest(".fd-field") as HTMLElement;
+      for (const input of [names[0], screen.getAllByLabelText("value")[1]]) expect(field(input)).toHaveClass("fd-field-over");
+      expect(field(names[0]).style.flex).toBe("1 1 var(--measure-number)");
+      expect(field(screen.getAllByLabelText("value")[1]).style.flex).toBe("1 1 var(--measure-control)");
       expect(screen.getAllByRole("button", { name: "remove" })).toHaveLength(2); // one per entry
+    });
+
+    it("puts remove at the end of an entry's line: the fields share a box of their own that stacks them; where they need the whole width, remove takes the next line", () => {
+      setup({ outer }, { outer: { headers: rows } });
+      const remove = screen.getAllByRole("button", { name: "remove" })[0];
+      const line = remove.parentElement!;
+      expect(line).toHaveClass("fd-inline");
+      // the line wraps, so remove gives the fields its place on a phone rather than squeezing a secret's clear button
+      expect(line).not.toHaveClass("fd-flex-nowrap");
+      expect(remove.style.marginLeft).toBe("auto");
+      // the line's parts (its button's hint is a popover, out of the flow): the fields' box, then remove
+      const [fields, end, ...more] = [...line.children].filter((c) => !c.hasAttribute("popover")) as HTMLElement[];
+      expect(end).toBe(remove);
+      expect(more).toHaveLength(0);
+      expect(fields).toHaveClass("fd-inline");
+      expect(fields).not.toHaveClass("fd-flex-nowrap");
+      expect(fields.style.flex).toBe("1 1 var(--measure-control)");
+      expect(fields).toContainElement(screen.getAllByLabelText("name")[0]);
+      expect(fields).toContainElement(screen.getAllByLabelText("value")[0]);
+      expect(fields).not.toContainElement(remove);
     });
 
     it("edits and removes an entry; a stored secret is replaced or cleared like any other", async () => {
@@ -905,16 +941,21 @@ describe("rows of a group", () => {
     expect(second.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("ends its panel after the group marked assist, where the assist column stands while the columns stack", () => {
+  it("on the page makes every group a panel of its own, the assist column's slot right after the group marked assist", () => {
     const { container } = setup(properties, values, {
       groups: { "": [{ title: "Connection", fields: ["alpha"], assist: true }, { title: "Output", fields: ["bravo"] }, { title: "Sampling", fields: ["charlie"] }] },
     });
+    const [connection, output, sampling] = ["Connection", "Output", "Sampling"].map((name) => screen.getByRole("region", { name }));
+    for (const group of [connection, output, sampling]) {
+      expect(group).toHaveClass("fd-panel");
+      // its title is on the panel's band, not over a hairline inside another frame
+      expect(group.querySelector(":scope > .fd-panel-head h3")).not.toBeNull();
+      expect(group.parentElement?.closest(".fd-panel")).toBeNull();
+    }
     const slot = container.querySelector(".fd-assist-slot")!;
-    expect(slot.previousElementSibling).toContainElement(screen.getByRole("region", { name: "Connection" }));
-    const after = slot.nextElementSibling!;
-    expect(after).toHaveClass("fd-panel");
-    expect(within(after as HTMLElement).getByRole("region", { name: "Output" })).toBeInTheDocument();
-    expect(within(after as HTMLElement).getByRole("region", { name: "Sampling" })).toBeInTheDocument();
+    expect(slot.previousElementSibling).toBe(connection);
+    expect(slot.nextElementSibling).toBe(output);
+    expect(output.nextElementSibling).toBe(sampling);
   });
 
   it("has no slot when the group marked assist is the last, or the groups are inside a panel", () => {
@@ -1186,7 +1227,7 @@ describe("loading the tools of a list entry (MCP servers)", () => {
     expect(screen.getByText("Connected: 2 tools.")).toBeInTheDocument();
     expect(screen.getByText("1 of 2 tools on")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Select all tools of this server" }));
+    await user.click(screen.getByRole("button", { name: "select all tools of this server" }));
     expect(rig.value).toEqual({ servers: [{ ...server1, tool_filter: ["list_things", "change_thing"] }] });
     expect(screen.getByText("Connected: 2 tools.")).toBeInTheDocument();
   });

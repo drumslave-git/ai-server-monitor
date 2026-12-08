@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { bytes, seconds } from "../fmt";
 import { SEVERITY_LEVEL, STATUS_LEVEL, STATUS_WORD, type Finding, type JobRun } from "../jobs";
-import { Column, Command, ErrorText, IconButton, Inline, Meta, metricText, Status, Table, Td, Text, Tr } from "../kit";
+import { Column, Command, ErrorText, IconButton, Inline, Meta, metricText, Parts, partsText, Status, Table, Td, Text, Tr } from "../kit";
 import type { Schemas } from "../api";
 import { Findings } from "./Findings";
 
@@ -25,15 +25,28 @@ export type CheckOutcome = {
 /** A limit of a metric as the table shows it: the number with its unit, or the range text the script printed ("10:20"). */
 const limit = (raw: string | null | undefined, value: number | null | undefined, uom: string) => (value !== null && value !== undefined ? metricText(value, uom) : raw || "—");
 
-/** The facts of a run in one line: "exit code 1 · 0.2 s · 19 B". */
-export function resultFacts(result: Pick<CheckOutcome, "exit_code" | "duration_s" | "output_bytes">): string {
+/** The facts of a run, one part each: "exit code 1", "0.2 s", "19 B". */
+function factParts(result: Pick<CheckOutcome, "exit_code" | "duration_s" | "output_bytes">): string[] {
   return [
     result.exit_code !== null && result.exit_code !== undefined ? `exit code ${result.exit_code}` : null,
     result.duration_s !== null && result.duration_s !== undefined ? seconds(result.duration_s) : null,
     result.output_bytes !== null && result.output_bytes !== undefined ? bytes(result.output_bytes) : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  ].filter((x): x is string => Boolean(x));
+}
+
+/** The facts of a run in one line: "exit code 1 · 0.2 s · 19 B". */
+export function resultFacts(result: Pick<CheckOutcome, "exit_code" | "duration_s" | "output_bytes">): string {
+  return partsText(...factParts(result));
+}
+
+/** The error without the output it quotes: "exit code 127: df: command not found" over an output that says "df: command not found"
+ *  is "exit code 127", so the words are not on the page twice. Null: nothing is left. */
+function errorBesideOutput(error: string | null | undefined, output: string | null | undefined): string | null {
+  if (!error) return null;
+  const printed = output?.trim();
+  if (!printed || !error.trim().endsWith(printed)) return error;
+  const rest = error.trim().slice(0, -printed.length).replace(/[:\s]+$/, "");
+  return rest || null;
 }
 
 function CopyOutput({ text }: { text: string }) {
@@ -57,7 +70,8 @@ function CopyOutput({ text }: { text: string }) {
 export function CheckResult({ result, compact, titled }: { result: CheckOutcome; compact?: boolean; titled?: boolean }) {
   // An error that opens with the exit code ("exit code 127: …") says it already: the facts under the head leave it out.
   const coded = result.exit_code != null && !!result.error?.startsWith(`exit code ${result.exit_code}`);
-  const facts = resultFacts(coded ? { ...result, exit_code: null } : result);
+  const facts = factParts(coded ? { ...result, exit_code: null } : result);
+  const error = errorBesideOutput(result.error, result.output);
   // An error that quotes the first line ("exit code 127: df: command not found") says it already: the head does not repeat it.
   const quoted = !!result.summary && !!result.error?.endsWith(result.summary);
   const line = result.summary && !quoted ? <Text kind="data">{result.summary}</Text> : null;
@@ -73,21 +87,33 @@ export function CheckResult({ result, compact, titled }: { result: CheckOutcome;
     return (
       <Column gap={1}>
         {head}
-        {facts && <Meta>{facts}</Meta>}
+        {facts.length > 0 && (
+          <Meta>
+            <Parts>{facts}</Parts>
+          </Meta>
+        )}
         {result.error && <ErrorText>{result.error}</ErrorText>}
         {result.findings.map((f, i) => (
           <Text key={i} tone={SEVERITY_LEVEL[f.severity]} block>
             {f.title}
           </Text>
         ))}
-        {result.perf.length > 0 && <Meta>{result.perf.map((p) => `${p.label} ${metricText(p.value, p.uom)}`).join(" · ")}</Meta>}
+        {result.perf.length > 0 && (
+          <Meta>
+            <Parts>{result.perf.map((p) => `${p.label} ${metricText(p.value, p.uom)}`)}</Parts>
+          </Meta>
+        )}
       </Column>
     );
   return (
     <Column gap={3}>
       {head}
-      {facts && <Meta>{facts}</Meta>}
-      {result.error && <ErrorText>{result.error}</ErrorText>}
+      {facts.length > 0 && (
+          <Meta>
+            <Parts>{facts}</Parts>
+          </Meta>
+        )}
+      {error && <ErrorText>{error}</ErrorText>}
       {result.findings.length > 0 && (
         <div>
           <Findings findings={result.findings} />

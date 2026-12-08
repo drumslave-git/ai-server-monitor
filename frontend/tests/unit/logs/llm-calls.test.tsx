@@ -48,11 +48,18 @@ describe("LLM calls list: rows", () => {
     expect(screen.getByRole("tab", { name: "App log" })).toHaveAttribute("href", "#/logs/app");
   });
 
-  it("has the five columns of a call", async () => {
+  it("has the five columns of a call, the text last as in every log", async () => {
     renderList();
     await screen.findByRole("table");
     const heads = screen.getAllByRole("columnheader").map((h) => h.textContent);
-    expect(heads).toEqual(["time", "purpose · model", "prompt or answer · where it ran", "status", "tokens in → out · time"]);
+    expect(heads).toEqual(["time", "purpose · model", "status", "tokens · time", "prompt or answer · where it ran"]);
+    // a row's cells in the same order: its facts, then the text that takes the rest of the row
+    const cells = rowOf("The disk on host-a is 61 percent full.").getAllByRole("cell");
+    expect(cells).toHaveLength(5);
+    expect(cells[2]).toHaveTextContent("OK");
+    expect(cells[3]).toHaveTextContent("total 2.50 s");
+    expect(cells[4]).toHaveTextContent("The disk on host-a is 61 percent full.");
+    expect(cells[4]).toHaveClass("fd-fill");
   });
 
   it("keys the number column's colours in the panel's head, not in the column's", async () => {
@@ -72,18 +79,22 @@ describe("LLM calls list: rows", () => {
     const classes = screen.getAllByRole("columnheader").map((h) => h.className);
     expect(classes[0]).toContain("fd-th-time");
     expect(classes[1]).toContain("fd-th-source");
-    expect(classes[2]).not.toMatch(/fd-th-(time|source|status|number)/);
-    expect(classes[3]).toContain("fd-th-status");
-    expect(classes[4]).toContain("fd-th-number");
-    // no width of its own on any column
-    for (const h of screen.getAllByRole("columnheader")) expect(h).not.toHaveAttribute("style");
+    expect(classes[2]).toContain("fd-th-status");
+    expect(classes[3]).toContain("fd-th-number");
+    expect(classes[4]).not.toMatch(/fd-th-(time|source|status|number)/);
+    // no width of its own on any column; the numbers keep their role's room and a share of the table (the two times on
+    // one line where the table is about 1500 px wide), the text takes the rest
+    const heads = screen.getAllByRole("columnheader");
+    for (const h of [...heads.slice(0, 3), heads[4]]) expect(h).not.toHaveAttribute("style");
+    expect(heads[3].getAttribute("style")).toBe("--fd-th-room: max(10rem, 18cqi);");
+    expect(heads[3]).not.toHaveClass("fd-th-wrap");
   });
 
-  it("stands the table in a records layout: the columns from L, the lead kept to the records measure", async () => {
+  it("stands the table in a wide records layout: a row opens a page of its own, so the table takes the detail's room too", async () => {
     renderList();
     const table = await screen.findByRole("table");
     const cols = table.closest(".fd-cols");
-    expect(cols).toHaveClass("fd-cols-l", "fd-cols-records");
+    expect(cols).toHaveClass("fd-cols-l", "fd-cols-records", "fd-cols-records-wide");
     expect(cols!.querySelector(":scope > .fd-pane")).toContainElement(table);
     expect(document.querySelector(".fd-panes")).toBeNull();
   });
@@ -111,15 +122,21 @@ describe("LLM calls list: rows", () => {
     expect(row.getByText("test-model")).toBeInTheDocument();
     expect(row.getByText("OK")).toBeInTheDocument();
     expect(row.getByText(`${(1200).toLocaleString()} → 300`)).toBeInTheDocument();
-    expect(row.getByText("first 400 ms")).toBeInTheDocument();
+    expect(row.getByText("first 400 ms ·")).toBeInTheDocument();
     expect(row.getByText("total 2.50 s")).toBeInTheDocument();
   });
 
-  it("keeps the time cell (first token, total: one value per line) from wrapping, so its column is as wide as its longest value", async () => {
+  it("keeps each figure of the time cell whole: the two times share a line where it has the room and break only between them", async () => {
     renderList();
     await screen.findByRole("table");
-    const cell = rowOf("The disk on host-a is 61 percent full.").getByText("total 2.50 s").closest("td");
-    expect(cell).toHaveClass("fd-nowrap");
+    const row = rowOf("The disk on host-a is 61 percent full.");
+    const cell = row.getByText("total 2.50 s").closest("td")!;
+    // the cell may wrap (its column is no wider than its room), each part may not
+    expect(cell).not.toHaveClass("fd-nowrap");
+    expect(row.getByText("first 400 ms ·")).toHaveClass("fd-whole", "fd-whole-more");
+    expect(row.getByText("total 2.50 s")).toHaveClass("fd-whole");
+    expect(row.getByText(`${(1200).toLocaleString()} → 300`)).toHaveClass("fd-whole");
+    expect(row.getByText("first 400 ms ·").parentElement).toBe(row.getByText("total 2.50 s").parentElement);
   });
 
   it("shows the time stamp of a call on two lines, the date above the time", async () => {
@@ -152,8 +169,11 @@ describe("LLM calls list: rows", () => {
     const row = rowOf("I will list the folder first.");
     const purpose = row.getByRole("link", { name: "job" });
     const tools = row.getByRole("link", { name: "1 tool call" });
-    expect(purpose.parentElement).toHaveClass("fd-nowrap");
-    expect(tools.parentElement).toHaveClass("fd-nowrap");
+    // each part is a whole (the dot ends the part before it), the line breaks only between them
+    expect(purpose.parentElement).toHaveClass("fd-whole");
+    expect(tools.parentElement).toHaveClass("fd-whole");
+    expect(tools.parentElement).toHaveTextContent("1 tool call");
+    expect(purpose.parentElement).toHaveTextContent("job ·");
     // the line itself may break (one unbreakable line widened the table past its pane at 1100 px)
     expect(purpose.parentElement!.parentElement).toHaveClass("fd-label");
     expect(purpose.parentElement!.parentElement).not.toHaveClass("fd-nowrap");
@@ -173,8 +193,8 @@ describe("LLM calls list: rows", () => {
     expect(row.getByText("failed")).toBeInTheDocument();
     expect(row.getByText(/retry 2/)).toBeInTheDocument();
     // no tokens were counted: a dash, and no first token
-    expect(row.getByText("—", { selector: ".fd-meta" })).toBeInTheDocument();
-    expect(row.getByText("first —")).toBeInTheDocument();
+    expect(row.getByText("—", { selector: ".fd-meta > .fd-whole" })).toBeInTheDocument();
+    expect(row.getByText("first — ·")).toBeInTheDocument();
     expect(row.getByText("total 90 ms")).toBeInTheDocument();
   });
 

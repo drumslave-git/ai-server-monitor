@@ -7,7 +7,7 @@ import { submitOnEnter, ThreadTurns } from "../chat/thread";
 import { ago, bytes } from "../fmt";
 import { takeExplain, type ExplainRequest } from "../components/Explain";
 import { openInEditor } from "../components/Author";
-import { AttachmentChip, AttachmentRow, Cols, Composer, Empty, ErrorText, IconButton, KeyValue, LinkButton, List, ListItem, PageHeader, Pad, Pane, Panes, Select, Text } from "../kit";
+import { AttachmentChip, AttachmentRow, Cols, Composer, Empty, ErrorText, IconButton, KeyValue, LinkButton, List, ListItem, PageHeader, Pad, Parts, Pane, Panes, Select, Text } from "../kit";
 import { useMatchMedia, useNow, usePoll } from "../ui";
 import { parseHash, useUrlFilters } from "../route";
 
@@ -125,6 +125,8 @@ export function ChatPage() {
   const thread = (
     <Pane
       label="Conversation"
+      // its head names the conversation open in it, as the panes beside it name theirs
+      title={current ? current.title || "Untitled" : routeId ? "Conversation" : "New conversation"}
       endOn={turns}
       drop={{ root: dz.getRootProps(), over: dz.isDragActive, label: "Drop files to attach" }}
       foot={
@@ -150,7 +152,7 @@ export function ChatPage() {
                         name={p.file.name}
                         kind={p.image ? "image" : "text"}
                         thumb={p.url}
-                        detail={attach.refused && p.image ? `${bytes(p.file.size)} · refused` : bytes(p.file.size)}
+                        detail={<Parts>{bytes(p.file.size)}{attach.refused && p.image && "refused"}</Parts>}
                         error={!!attach.refused && p.image}
                         onRemove={() => attach.remove(p.key)}
                       />
@@ -226,14 +228,15 @@ export function ChatPage() {
             side
             label="Conversations"
             title="Conversations"
-            aside={
+          >
+            {/* the channel filter stands at the top of the list, so the head is one band: the title */}
+            <Pad>
               <Select aria-label="Channel" value={channel} onChange={(e) => setChannel({ channel: e.target.value })}>
                 <option value="">all channels</option>
                 <option value="web">web</option>
                 <option value="telegram">Telegram</option>
               </Select>
-            }
-          >
+            </Pad>
             {sessions.data && items.length === 0 && <Empty>{channel ? "No conversation in this channel." : "No conversations yet."}</Empty>}
             <List label="Conversations">
               {items.map((s) => (
@@ -242,7 +245,13 @@ export function ChatPage() {
                   href={`#/chat/${s.id}`}
                   selected={s.id === routeId}
                   title={s.title || "Untitled"}
-                  meta={`${s.channel === "telegram" ? "Telegram · " : ""}${ago(s.updated, now)} · ${s.messages} ${s.messages === 1 ? "message" : "messages"}`}
+                  meta={
+                    <Parts>
+                      {s.channel === "telegram" && "Telegram"}
+                      {ago(s.updated, now)}
+                      {`${s.messages} ${s.messages === 1 ? "message" : "messages"}`}
+                    </Parts>
+                  }
                   action={<IconButton small icon="remove" label={`Delete conversation: ${s.title || "Untitled"}`} onClick={() => void remove(s.id)} />}
                 />
               ))}

@@ -70,7 +70,7 @@ describe("the checks", () => {
     serve();
     renderJobs();
     await loaded();
-    expect(within(checksTable()).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["on", "check", "last result", "schedule", "next run", "notify", ""]);
+    expect(within(checksTable()).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["on", "check", "schedule · next run", "notify", "last result", ""]);
     const groups = within(checksTable()).getAllByRole("link").filter((a) => a.getAttribute("href")?.includes("group="));
     expect(groups.map((a) => a.textContent)).toEqual(["other", "script", "test", "no prefix"]);
   });
@@ -93,6 +93,27 @@ describe("the checks", () => {
     const row = rowOf(checksTable(), /Disk usage/);
     expect(within(row).getByRole("link", { name: "Example daily" })).toBeInTheDocument();
     expect(row).toHaveTextContent("its summary reports");
+  });
+
+  it("give a check without its own schedule its summary's next run, naming the summary only when it is in more than one", async () => {
+    serve((list) => {
+      const other = { ...list.jobs.find((j) => j.slug === "daily")!, slug: "weekly", name: "Weekly sum", next_run: nowSeconds() + 600 };
+      const jobs = list.jobs.map((j) =>
+        j.slug === "test:disk" ? { ...j, next_run: null, summaries: ["daily", "weekly"] } : j.slug === "test:services" ? { ...j, next_run: null } : j,
+      );
+      return { ...list, jobs: [...jobs, other] };
+    });
+    renderJobs();
+    await loaded();
+    // the schedule above the next run names the summaries ("with Example daily"); the next run names the one it is
+    // the next run of only when there are more
+    const one = rowOf(checksTable(), /Services/);
+    expect(one).toHaveTextContent("with Example dailyin 3h");
+    expect(one.textContent?.match(/with/g), "one summary: named once").toHaveLength(1);
+    const two = rowOf(checksTable(), /Disk usage/);
+    expect(two).toHaveTextContent("in 10m");
+    expect(two.textContent?.match(/with/g), "two summaries: the schedule names both, the next run its own").toHaveLength(2);
+    expect(two).toHaveTextContent("in 10mwith Weekly sum");
   });
 
   it("mark a check that has a newer example and one with proposals waiting", async () => {
@@ -164,7 +185,7 @@ describe("the summaries", () => {
     serve();
     renderJobs();
     await loaded();
-    expect(within(summariesTable()).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["on", "summary", "schedule", "checks", "notify", "last result", "next run", ""]);
+    expect(within(summariesTable()).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["on", "summary", "schedule · next run", "notify", "last result", ""]);
     const row = rowOf(summariesTable(), /Example daily/);
     expect(row).toHaveTextContent("2 checks");
     expect(within(row).getByRole("link", { name: "Disk usage" })).toBeInTheDocument();

@@ -16,6 +16,7 @@ import {
   Legend,
   Live,
   Main,
+  Message,
   Notice,
   Pad,
   Pane,
@@ -167,6 +168,92 @@ describe("Panes and Pane", () => {
     // the call goes to document.scrollingElement (the root element), with the end of the page as y
     expect(docScrollTo).toHaveBeenCalledTimes(1);
     expect(docScrollTo.mock.contexts[0]).toBe(document.scrollingElement);
+  });
+
+  describe("a thread never scrolls past the owner's last question", () => {
+    /** The layout jsdom does not do: what scrolls is `height` tall in a view of `client`; `top` places an element
+     *  (by its text, or by a class) in the window, `tall` gives its height. */
+    const layout = (height: number, client: number, top: (el: Element) => number, tall: (el: Element) => number = () => 0) => {
+      vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(height);
+      vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(client);
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        return { top: top(this), height: tall(this) } as DOMRect;
+      });
+    };
+    const ownScroll = () => vi.spyOn(window, "getComputedStyle").mockReturnValue({ overflowY: "auto" } as CSSStyleDeclaration);
+    const thread = (...asks: string[]) =>
+      asks.flatMap((ask) => [
+        <Message key={ask} who="you">{ask}</Message>,
+        <Message key={`${ask}-answer`} who="assistant">{`answer to ${ask}`}</Message>,
+      ]);
+    // the pane's body starts 50px down the window; the second question 350px down, the third 700px down
+    const at = (el: Element) =>
+      el.classList.contains("fd-pane-scroll") ? 50 : el.classList.contains("fd-msg-you") ? ({ second: 350, third: 700 }[el.textContent?.replace(/^you/, "") ?? ""] ?? 0) : 0;
+
+    it("rests the last question at the top of the pane (with the scroll padding over it) when the answer is taller than the view", () => {
+      const scrollTo = vi.spyOn(HTMLElement.prototype, "scrollTo").mockImplementation(() => {});
+      ownScroll();
+      layout(1000, 400, at);
+      const { rerender } = render(<Pane endOn={1}>{thread("first")}</Pane>);
+      scrollTo.mockClear();
+      rerender(<Pane endOn={2}>{thread("first", "second")}</Pane>);
+      expect(scrollTo).toHaveBeenCalledWith(0, 350 - 50 - 12);
+    });
+
+    it("goes to the end while the answer still fits under its question", () => {
+      const scrollTo = vi.spyOn(HTMLElement.prototype, "scrollTo").mockImplementation(() => {});
+      ownScroll();
+      layout(500, 400, at);
+      render(<Pane endOn={1}>{thread("first", "second")}</Pane>);
+      expect(scrollTo).toHaveBeenLastCalledWith(0, 100);
+    });
+
+    it("opens a conversation of one question at its top", () => {
+      const scrollTo = vi.spyOn(HTMLElement.prototype, "scrollTo").mockImplementation(() => {});
+      ownScroll();
+      layout(1000, 400, at);
+      render(<Pane endOn={1}>{thread("first")}</Pane>);
+      expect(scrollTo).toHaveBeenLastCalledWith(0, 0);
+    });
+
+    it("does not scroll again while the answer to a held question streams on, and does for a new question", () => {
+      const scrollTo = vi.spyOn(HTMLElement.prototype, "scrollTo").mockImplementation(() => {});
+      ownScroll();
+      layout(1400, 400, at);
+      const { rerender } = render(<Pane endOn={1}>{thread("first", "second")}</Pane>);
+      expect(scrollTo).toHaveBeenLastCalledWith(0, 288);
+      scrollTo.mockClear();
+      // the answer grows: someone who scrolled down to read on stays where they are
+      rerender(<Pane endOn={2}>{thread("first", "second")}</Pane>);
+      rerender(<Pane endOn={3}>{thread("first", "second")}</Pane>);
+      expect(scrollTo).not.toHaveBeenCalled();
+      rerender(<Pane endOn={4}>{thread("first", "second", "third")}</Pane>);
+      expect(scrollTo).toHaveBeenCalledWith(0, 700 - 50 - 12);
+    });
+
+    it("keeps following the end while the answer is short, the question not yet held", () => {
+      const scrollTo = vi.spyOn(HTMLElement.prototype, "scrollTo").mockImplementation(() => {});
+      ownScroll();
+      layout(500, 400, at);
+      const { rerender } = render(<Pane endOn={1}>{thread("first", "second")}</Pane>);
+      scrollTo.mockClear();
+      rerender(<Pane endOn={2}>{thread("first", "second")}</Pane>);
+      expect(scrollTo).toHaveBeenCalledWith(0, 100);
+    });
+
+    it("on a phone, where the page scrolls, stands the question under the page's sticky head", () => {
+      const scrollTo = vi.spyOn(HTMLElement.prototype, "scrollTo").mockImplementation(() => {});
+      vi.spyOn(window, "getComputedStyle").mockReturnValue({ overflowY: "visible" } as CSSStyleDeclaration);
+      layout(2000, 844, (el) => (el.classList.contains("fd-msg-you") && el.textContent === "yousecond" ? 500 : 0), (el) => (el.classList.contains("fd-head-sticky") ? 100 : 0));
+      render(
+        <main className="fd-main">
+          <header className="fd-head fd-head-sticky">head</header>
+          <Pane endOn={1}>{thread("first", "second")}</Pane>
+        </main>,
+      );
+      expect(scrollTo.mock.contexts.at(-1)).toBe(document.scrollingElement);
+      expect(scrollTo).toHaveBeenLastCalledWith(0, 500 - 100 - 12);
+    });
   });
 
   it("does not scroll to the end when endOn is not given", () => {

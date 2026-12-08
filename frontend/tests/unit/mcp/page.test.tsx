@@ -57,8 +57,9 @@ describe("McpToolsPage: summary", () => {
   it("counts the tools, servers, domains, tools on and write tools", async () => {
     mockApi();
     await renderLoaded();
-    const counters = screen.getByText("tools on 3 servers").closest(".fd-counters");
-    expect(counters).toHaveTextContent("6tools on 3 servers3domains3on3write");
+    const counters = screen.getByText("tools").closest(".fd-counters");
+    expect(counters).toHaveTextContent("6tools3domains3on3write");
+    expect(screen.getByText("from 3 servers")).toBeInTheDocument();
   });
 
   it("says tool, server and domain in the singular for one of each", async () => {
@@ -70,8 +71,9 @@ describe("McpToolsPage: summary", () => {
       }),
     );
     await renderLoaded();
-    const counters = screen.getByText("tool on 1 server").closest(".fd-counters");
-    expect(counters).toHaveTextContent("1tool on 1 server1domain1on0write");
+    const counters = screen.getAllByText("tool")[0].closest(".fd-counters");
+    expect(counters).toHaveTextContent("1tool1domain1on0write");
+    expect(screen.getByText("from 1 server")).toBeInTheDocument();
   });
 
   it("describes the strip of cells: read and on, write and on, off", async () => {
@@ -222,7 +224,7 @@ describe("McpToolsPage: switching tools", () => {
     await userEvent.setup().click(screen.getByRole("switch", { name: "test-main_read_disk on" }));
     await waitFor(() => expect(screen.getByRole("switch", { name: "test-main_read_disk on" })).toBeChecked());
     expect(screen.getByRole("img", { name: "6 tools: 3 read and on, 1 write and on, 2 off" })).toBeInTheDocument();
-    expect(screen.getByText("tools on 3 servers").closest(".fd-counters")).toHaveTextContent("3domains4on");
+    expect(screen.getAllByText("tools")[0].closest(".fd-counters")).toHaveTextContent("3domains4on");
   });
 
   it("encodes server and tool names in the path", async () => {
@@ -260,14 +262,14 @@ describe("McpToolsPage: select and deselect all", () => {
   it("counts the tools each bulk button would change", async () => {
     mockApi();
     await renderLoaded();
-    expect(screen.getByRole("button", { name: "select all (3)" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "deselect all (3)" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "switch on 3 tools" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "switch off 3 tools" })).toBeEnabled();
   });
 
   it("switches every tool that is off on in one request", async () => {
     const api = mockApi();
     await renderLoaded();
-    await userEvent.setup().click(screen.getByRole("button", { name: "select all (3)" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: "switch on 3 tools" }));
     await waitFor(() => expect(api.seen).toHaveLength(1));
     expect(api.seen[0]).toEqual({
       method: "POST",
@@ -287,7 +289,7 @@ describe("McpToolsPage: select and deselect all", () => {
   it("switches every tool that is on off in one request", async () => {
     const api = mockApi();
     await renderLoaded();
-    await userEvent.setup().click(screen.getByRole("button", { name: "deselect all (3)" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: "switch off 3 tools" }));
     await waitFor(() => expect(api.seen).toHaveLength(1));
     expect(api.seen[0].body).toEqual({
       enabled: false,
@@ -302,20 +304,20 @@ describe("McpToolsPage: select and deselect all", () => {
   it("disables select all when every tool is on, and deselect all when every tool is off", async () => {
     mockApi(mcpPage({ tools: mcpPage().tools.map((t) => ({ ...t, enabled: true })) }));
     const { unmount } = await renderLoaded();
-    expect(screen.getByRole("button", { name: "select all (0)" })).toHaveAttribute("aria-disabled", "true");
-    expect(screen.getByRole("button", { name: "deselect all (6)" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "switch on 0 tools" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "switch off 6 tools" })).toBeEnabled();
     unmount();
     mockApi(mcpPage({ tools: mcpPage().tools.map((t) => ({ ...t, enabled: false })) }));
     openAll();
     render(<McpToolsPage />);
-    expect(await screen.findByRole("button", { name: "deselect all (0)" })).toHaveAttribute("aria-disabled", "true");
-    expect(screen.getByRole("button", { name: "select all (6)" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "switch off 0 tools" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "switch on 6 tools" })).toBeEnabled();
   });
 
   it("does nothing when a disabled bulk button is pressed", async () => {
     const api = mockApi(mcpPage({ tools: mcpPage().tools.map((t) => ({ ...t, enabled: true })) }));
     await renderLoaded();
-    await userEvent.setup().click(screen.getByRole("button", { name: "select all (0)" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: "switch on 0 tools" }));
     expect(api.seen).toEqual([]);
   });
 
@@ -360,7 +362,7 @@ describe("McpToolsPage: select and deselect all", () => {
     mockApi();
     server.use(http.post("/api/mcp/tools/switch", () => HttpResponse.json({ detail: "No such tool" }, { status: 404 })));
     await renderLoaded();
-    await userEvent.setup().click(screen.getByRole("button", { name: "select all (3)" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: "switch on 3 tools" }));
     expect(await screen.findByText("No such tool")).toBeInTheDocument();
   });
 });
@@ -468,9 +470,9 @@ describe("McpToolsPage: search and filters", () => {
     await renderLoaded();
     const user = userEvent.setup();
     await user.type(screen.getByRole("searchbox", { name: "Search tools and descriptions" }), "disk");
-    expect(screen.getByRole("button", { name: "select shown (1)" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "deselect shown (0)" })).toHaveAttribute("aria-disabled", "true");
-    await user.click(screen.getByRole("button", { name: "select shown (1)" }));
+    expect(screen.getByRole("button", { name: "switch on 1 shown tool" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "switch off 0 shown tools" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "switch on 1 shown tool" }));
     await waitFor(() => expect(api.seen).toHaveLength(1));
     expect(api.seen[0].body).toEqual({ enabled: true, tools: [{ server: "test-main", tool: "read_disk" }] });
   });

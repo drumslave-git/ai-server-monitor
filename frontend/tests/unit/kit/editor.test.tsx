@@ -32,6 +32,20 @@ describe("CodeEditor", () => {
     expect(box).toHaveClass("cm-lineWrapping");
   });
 
+  it("grow marks the editor that takes its column's free height, at least its min height", async () => {
+    const { container } = render(<CodeEditor value="echo hi" label="Script" minHeight="14rem" maxHeight="32rem" grow />);
+    await screen.findByRole("textbox", { name: "Script" });
+    const box = container.querySelector(".fd-editor")!;
+    expect(box).toHaveClass("fd-editor-grow");
+    expect((box as HTMLElement).style.getPropertyValue("--fd-editor-min")).toBe("14rem");
+  });
+
+  it("without grow the editor keeps its max height and no grow class", async () => {
+    const { container } = render(<CodeEditor value="echo hi" label="Script" />);
+    await screen.findByRole("textbox", { name: "Script" });
+    expect(container.querySelector(".fd-editor")).not.toHaveClass("fd-editor-grow");
+  });
+
   it("read-only is not editable", async () => {
     render(<CodeEditor value={"#!/usr/bin/env python3\nprint(1)"} label="Example" readOnly />);
     const box = await screen.findByRole("textbox", { name: "Example" });
@@ -54,17 +68,40 @@ describe("DiffView", () => {
     expect(b).toHaveClass("cm-lineWrapping");
   });
 
-  it("in a box narrower than two readable columns shows one column: the new script with the removed lines in it", async () => {
-    // the diff's box measures 390 px (a phone); other boxes (CodeMirror's own) are left unmeasured
-    class Narrow {
+  /** A ResizeObserver that reports `width` for the diff's box and leaves CodeMirror's own boxes unmeasured. */
+  const boxOf = (width: number) =>
+    class {
       constructor(private readonly report: ResizeObserverCallback) {}
       observe(el: Element) {
-        if (el.classList.contains("fd-diff")) setTimeout(() => this.report([{ contentRect: { width: 390 } } as ResizeObserverEntry], this as never));
+        if (el.classList.contains("fd-diff")) setTimeout(() => this.report([{ contentRect: { width } } as ResizeObserverEntry], this as never));
       }
       unobserve() {}
       disconnect() {}
+    };
+
+  it.each([390, 1100, 1471])("in a %i px box (under two whole lines of code, 92rem) shows one column", async (width) => {
+    vi.stubGlobal("ResizeObserver", boxOf(width));
+    try {
+      const { container } = render(<DiffView before={"#!/bin/bash\necho old"} after={"#!/bin/bash\necho new"} labels={["Old", "New"]} />);
+      await waitFor(() => expect(container.querySelector(".fd-diff")).toHaveAttribute("data-layout", "column"));
+    } finally {
+      vi.unstubAllGlobals();
     }
-    vi.stubGlobal("ResizeObserver", Narrow);
+  });
+
+  it("in a box that holds two whole lines of code (92rem, 1472 px) stands side by side", async () => {
+    vi.stubGlobal("ResizeObserver", boxOf(1472));
+    try {
+      const { container } = render(<DiffView before={"#!/bin/bash\necho old"} after={"#!/bin/bash\necho new"} labels={["Old", "New"]} />);
+      await waitFor(() => expect(container.querySelectorAll(".cm-editor")).toHaveLength(2));
+      expect(container.querySelector(".fd-diff")).toHaveAttribute("data-layout", "sides");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("in a narrow box shows one column: the new script with the removed lines in it", async () => {
+    vi.stubGlobal("ResizeObserver", boxOf(390));
     try {
       const { container } = render(<DiffView before={"#!/bin/bash\necho old"} after={"#!/bin/bash\necho new"} labels={["Old", "New"]} />);
       await waitFor(() => expect(container.querySelector(".fd-diff")).toHaveAttribute("data-layout", "column"));

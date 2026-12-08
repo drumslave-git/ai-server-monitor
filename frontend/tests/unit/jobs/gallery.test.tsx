@@ -46,7 +46,8 @@ describe("the gallery", () => {
     expect(cardOf("Disk space")).toHaveTextContent("added once");
     expect(within(cardOf("Disk space")).getAllByRole("link", { hidden: true }).map((a) => a.getAttribute("href"))).toContain("#/jobs/script%3Adisk");
     expect(cardOf("Daily summary")).toHaveTextContent("added 2 times");
-    expect(cardOf("Ping")).not.toHaveTextContent("added");
+    expect(cardOf("Ping")).toHaveTextContent("not added");
+    expect(cardOf("Ping")).not.toHaveTextContent(/added (once|\d+ times)/);
   });
 
   it("a summary shows the checks it reads and no script", async () => {

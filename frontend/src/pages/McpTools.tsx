@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "../api";
 import type { components } from "../api-types";
-import { ago } from "../fmt";
+import { ago, plural } from "../fmt";
 import { ActiveFilters, type ActiveFilter } from "../components/ActiveFilters";
 import { JobRef, ServerRef, appLogHref, mcpToolsHref } from "../components/EntityRefs";
 import { useSearchBox, useUrlFilters } from "../route";
@@ -14,10 +14,11 @@ import {
   Cells,
   Checkbox,
   Clamp,
-  Column,
+  Cols,
   Counter,
   Counters,
   Dialog,
+  DialogActions,
   Empty,
   EntityList,
   ErrorText,
@@ -31,9 +32,10 @@ import {
   Notice,
   PageHeader,
   Pane,
-  Panes,
   Pad,
   Panel,
+  Parts,
+  partsText,
   Select,
   Stack,
   Status,
@@ -86,7 +88,6 @@ function writeOpened(names: Set<string>) {
   }
 }
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** The jobs that have a domain, as links to them. */
 function UsedBy({ jobs }: { jobs: Domain["used_by"] }) {
@@ -190,7 +191,7 @@ export function McpToolsPage() {
     <Toolbar
       side={
         <Field label="search">
-          <Input type="search" placeholder="Search tools and descriptions" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search tools and descriptions" />
+          <Input type="search" placeholder="Search tools" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search tools and descriptions" />
         </Field>
       }
     >
@@ -215,7 +216,8 @@ export function McpToolsPage() {
         </Select>
       </Field>
       <ActiveFilters items={active} />
-      <Actions toEnd>
+      {/* the buttons follow the filters: on a wide screen they stay near them, not at the far edge */}
+      <Actions>
         <IconButton
           icon={anyClosed ? "expandAll" : "collapseAll"}
           label={anyClosed ? "expand all" : "collapse all"}
@@ -223,22 +225,13 @@ export function McpToolsPage() {
           disabled={filtering}
           onClick={() => setOpened(anyClosed ? new Set(entries.map((e) => e.name)) : new Set())}
         />
-        <IconButton
-          icon="selectAll"
-          label={filtering ? "select shown" : "select all"}
-          count={toOn.length}
-          hint={filtering ? "Switch on the shown tools" : "Switch on all tools"}
-          disabled={toOn.length === 0}
-          onClick={() => switchAll(toOn, true)}
-        />
-        <IconButton
-          icon="deselectAll"
-          label={filtering ? "deselect shown" : "deselect all"}
-          count={toOff.length}
-          hint={filtering ? "Switch off the shown tools" : "Switch off all tools"}
-          disabled={toOff.length === 0}
-          onClick={() => switchAll(toOff, false)}
-        />
+        {/* the number says what it counts: the tools (shown, under a filter) that the button switches */}
+        <Button icon="selectAll" disabled={toOn.length === 0} onClick={() => switchAll(toOn, true)}>
+          switch on {plural(toOn.length, filtering ? "shown tool" : "tool")}
+        </Button>
+        <Button icon="deselectAll" disabled={toOff.length === 0} onClick={() => switchAll(toOff, false)}>
+          switch off {plural(toOff.length, filtering ? "shown tool" : "tool")}
+        </Button>
       </Actions>
     </Toolbar>
   );
@@ -253,24 +246,30 @@ export function McpToolsPage() {
       {servers.length === 0 ? (
         <Notice title="No MCP server is configured.">Add one under Settings → MCP servers.</Notice>
       ) : (
-        <Panes>
+        // a domain opens to a table of its tools: the page is a records list as wide as a wide one (the summary, its notices
+        // and the cards share one edge, and an open domain takes that width), not cards across an ultra-wide window
+        <Cols from="l" records="wide">
           <Pane bare label="Tools">
             <Panel pad>
-              <Counters flush>
-                <Counter size="sm" value={tools.length} label={`tool${tools.length === 1 ? "" : "s"} on ${plural(nServers, "server")}`} />
+              <Counters
+                flush
+                beside={
+                  <>
+                    <Cells cells={cells} label={`${plural(tools.length, "tool")}: ${on - writesOn} read and on, ${writesOn} write and on, ${tools.length - on} off`} />
+                    <Meta><Parts>{"one cell = one tool"}{`from ${plural(nServers, "server")}`}</Parts></Meta>
+                    <Legend>
+                      <Status tone="ok" plain>read, on</Status>
+                      <Status tone="warn" plain>write, on</Status>
+                      <Status tone="off" hollow plain>off</Status>
+                    </Legend>
+                  </>
+                }
+              >
+                <Counter size="sm" value={tools.length} label={`tool${tools.length === 1 ? "" : "s"}`} />
                 <Counter size="sm" value={page.domains.length} label={`domain${page.domains.length === 1 ? "" : "s"}`} />
                 <Counter size="sm" value={on} label="on" tone={on ? "ok" : "off"} href={mcpToolsHref({ state: "on" })} />
                 <Counter size="sm" value={writes} label="write" tone={writes ? "warn" : "off"} href={mcpToolsHref({ kind: "write" })} />
               </Counters>
-              <Column gap={2}>
-                <Cells cells={cells} label={`${plural(tools.length, "tool")}: ${on - writesOn} read and on, ${writesOn} write and on, ${tools.length - on} off`} />
-                <Legend>
-                  <span>one cell = one tool</span>
-                  <Status tone="ok" plain>read, on</Status>
-                  <Status tone="warn" plain>write, on</Status>
-                  <Status tone="off" hollow plain>off</Status>
-                </Legend>
-              </Column>
             </Panel>
             {page.sorting && (
               <Notice title={<Status tone="info" blink>sorting tools into domains…</Status>}>
@@ -315,7 +314,7 @@ export function McpToolsPage() {
               )}
             </Overview>
           </Pane>
-        </Panes>
+        </Cols>
       )}
       {sortOpen && (
         <SortDialog
@@ -358,23 +357,22 @@ function Section({
         onOpenChange={onOpenChange}
         title={title}
         meta={
-          <>
+          <Parts>
             <Meta tone={domain ? (on ? "ok" : "off") : "warn"}>
               {domain ? (
                 <Link href={mcpToolsHref({ domain: domain.name, state: "on" })}>
-                  {part ? `${count.length} shown · ${on} of ${total.length} on in this domain` : `${on} of ${total.length} on`}
+                  {part ? partsText(`${count.length} shown`, `${on} of ${total.length} on in this domain`) : `${on} of ${total.length} on`}
                 </Link>
               ) : part ? (
-                `${count.length} shown · ${on} of ${total.length} on in this group`
+                partsText(`${count.length} shown`, `${on} of ${total.length} on in this group`)
               ) : (
                 `${on} of ${total.length} on`
               )}
             </Meta>
-            {" · "}
-            <Link href={mcpToolsHref({ domain: domain?.name, kind: "read" })}>{total.length - writes} read</Link> ·{" "}
+            <Link href={mcpToolsHref({ domain: domain?.name, kind: "read" })}>{total.length - writes} read</Link>
             <Link href={mcpToolsHref({ domain: domain?.name, kind: "write" })}>{writes} write</Link>
-            {domain && domain.used_by.length > 0 && <> · used by <UsedBy jobs={domain.used_by} /></>}
-          </>
+            {domain && domain.used_by.length > 0 && <>used by <UsedBy jobs={domain.used_by} /></>}
+          </Parts>
         }
         aside={
           <>
@@ -410,7 +408,7 @@ function EmptyDomain({ domain, open, onOpenChange, act }: { domain: Domain; open
         open={open}
         onOpenChange={onOpenChange}
         title={domain.name}
-        meta={<>no tools{domain.used_by.length > 0 && <> · used by <UsedBy jobs={domain.used_by} /></>}</>}
+        meta={<Parts>{"no tools"}{domain.used_by.length > 0 && <>used by <UsedBy jobs={domain.used_by} /></>}</Parts>}
         aside={
           <IconButton small icon="rename" label={`Rename or describe ${domain.name}`} onClick={() => setEditing(true)} />
         }
@@ -463,8 +461,8 @@ function DomainEdit({
     <Dialog title={domain ? `Domain ${domain.name}` : "New domain"} onClose={onClose}>
         <Field
           label="name"
-          help={problem ? undefined : `Lowercase letters, digits and hyphens · ${length}`}
-          error={problem ? `${problem} · ${length}` : undefined}
+          help={problem ? undefined : <Parts>{"Lowercase letters, digits and hyphens"}{length}</Parts>}
+          error={problem ? <Parts>{problem}{length}</Parts> : undefined}
         >
           <Input value={name} maxLength={NAME_MAX} onChange={(e) => setName(e.target.value)} invalid={problem !== null} autoFocus />
         </Field>
@@ -472,17 +470,20 @@ function DomainEdit({
           <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What a person can ask about there" />
         </Field>
         {error && <ErrorText>{error}</ErrorText>}
-        <Actions>
+        <DialogActions
+          start={
+            domain && (
+              <Button variant="danger" onClick={remove} disabled={busy || domain.used_by.length > 0} title={domain.used_by.length ? `Used by ${domain.used_by.map((j) => j.name).join(", ")}` : undefined}>
+                delete domain
+              </Button>
+            )
+          }
+        >
+          <Button onClick={onClose}>cancel</Button>
           <Button variant="primary" onClick={save} disabled={!valid || busy}>
             {domain ? "save" : "create and move"}
           </Button>
-          <Button onClick={onClose}>cancel</Button>
-          {domain && (
-            <Button variant="danger" toEnd onClick={remove} disabled={busy || domain.used_by.length > 0} title={domain.used_by.length ? `Used by ${domain.used_by.map((j) => j.name).join(", ")}` : undefined}>
-              delete domain
-            </Button>
-          )}
-        </Actions>
+        </DialogActions>
     </Dialog>
   );
 }
@@ -572,12 +573,12 @@ function SortDialog({ page, onClose, onDone, onStart }: { page: Page; onClose: (
           {byHand === 0 ? "You placed no tool by hand." : `${byHand} tool${byHand === 1 ? "" : "s"} you placed by hand stay${byHand === 1 ? "s" : ""} where ${byHand === 1 ? "it is" : "they are"}.`}
         </Text>
         <Checkbox checked={mine} onChange={setMine} disabled={byHand === 0} label="Also re-sort the tools I placed by hand" />
-        <Actions>
+        <DialogActions>
+          <Button onClick={onClose}>cancel</Button>
           <Button variant="primary" onClick={start}>
             sort
           </Button>
-          <Button onClick={onClose}>cancel</Button>
-        </Actions>
+        </DialogActions>
     </Dialog>
   );
 }

@@ -23,7 +23,10 @@ import {
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
+  Children,
   Fragment,
+  isValidElement,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -38,6 +41,7 @@ import {
   type MouseEvent,
   type ReactNode,
   type Ref,
+  type RefObject,
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from "react";
@@ -132,7 +136,8 @@ export function Rail({
   active: string;
   /** Live updates connected: the lamp beside the mark. */
   live: boolean;
-  version?: string | null;
+  /** The parts of the version ("v0.8.5", the commit), joined by dots with live or reconnecting. */
+  version?: string[] | null;
   /** Gauges above the foot; at phone width a row of their own in the top bar. */
   meters?: ReactNode;
   children?: ReactNode;
@@ -171,7 +176,12 @@ export function Rail({
             <Lamp tone={live ? "ok" : "warn"} title={live ? "Live updates on" : "Reconnecting"} />
           </div>
           <span className="fd-meta">ai server monitor</span>
-          <span className="fd-meta">{[version, live ? "live" : "reconnecting"].filter(Boolean).join(" · ")}</span>
+          <span className="fd-meta">
+            <Parts>
+              {version ?? []}
+              {live ? "live" : "reconnecting"}
+            </Parts>
+          </span>
         </div>
         <nav ref={list} className="fd-nav" aria-label="Main">
           {items.map((item) => (
@@ -233,10 +243,28 @@ export function Main({ resetOn, children }: { resetOn?: unknown; children: React
   );
 }
 
+/** Whether a page head stays full where its scroller has too little to scroll. Compacting the head gives its scroller back the
+ *  room the head gave up (the notes and padding), so the scroll range shrinks as the head does. Where the range left once the
+ *  head is wholly compact is shorter than the shrink (--head-shrink), the page's end lies inside the shrink: there each step of
+ *  the head moves the end, the scroll position follows it, and the page rocks at its end without being touched. The range
+ *  left once compact is the same whatever the head's state at the moment (the range now, less what the head has still to give
+ *  back), so the answer does not change with the scroll position. scrollHeight and clientHeight are whole pixels: 2px to spare. */
+function headStays(head: HTMLElement, scroller: Element): boolean {
+  const style = getComputedStyle(head);
+  const px = (value: string) => parseFloat(value) || 0;
+  // the compact padding: --space-3, as in @keyframes fd-head-compact
+  const compactPad = px(style.getPropertyValue("--space-3"));
+  const notes = [...head.querySelectorAll(":is(.fd-head-note, .fd-head-over .fd-meta)")].reduce((h, note) => h + note.getBoundingClientRect().height, 0);
+  const toGive = notes + Math.max(0, px(style.paddingTop) - compactPad) + Math.max(0, px(style.paddingBottom) - compactPad);
+  const rangeCompact = scroller.scrollHeight - scroller.clientHeight - toGive;
+  return rangeCompact < px(style.getPropertyValue("--head-shrink")) + 2;
+}
+
 /** The head of a page. Write the title in normal case; actions go in as children.
  *  tools: a row under the title that belongs to the head (the filters of a list): it stays in view with it.
  *  fold: on a phone the tools fold behind one icon button with this name ("filters").
- *  The head stays at the top while the page scrolls and turns compact: no note, no meta, tighter padding (the title keeps its size). */
+ *  The head stays at the top while the page scrolls and turns compact: no note, no meta, tighter padding (the title keeps its size).
+ *  A page that would scroll less than the head's shrink once the head is compact keeps it full (headStays). */
 export function PageHeader({
   title,
   note,
@@ -260,8 +288,24 @@ export function PageHeader({
   const [open, setOpen] = useState(false);
   const toolsId = useId();
   const folds = Boolean(tools && fold);
+  const ref = useRef<HTMLElement>(null);
+  // Each scroll of the page's scroller (the one the head's compaction follows, --fd-page) settles, before that frame is drawn,
+  // whether the head may turn compact there. The class is set on the element itself: React never changes this className.
+  useEffect(() => {
+    const head = ref.current;
+    if (!head) return;
+    const main = head.closest(".fd-main") ?? document.body;
+    const onScroll = (event: Event) => {
+      const scroller = event.target instanceof Element ? event.target : document.documentElement;
+      if (!scroller.contains(head) && !main.contains(scroller)) return;
+      if (getComputedStyle(scroller).scrollTimelineName !== "--fd-page") return;
+      head.classList.toggle("fd-head-still", headStays(head, scroller));
+    };
+    document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    return () => document.removeEventListener("scroll", onScroll, { capture: true });
+  }, []);
   return (
-    <header className="fd-head fd-head-sticky">
+    <header ref={ref} className="fd-head fd-head-sticky">
       <div className="fd-head-text">
         {(back || meta) && (
           <div className="fd-head-over">
@@ -308,9 +352,27 @@ export function Panes({ stack, children }: { stack?: boolean; children: ReactNod
  *  and scroll together. A lead column takes the room, an assist column (Pane or Cols with `assist`) 24 to 40rem beside it.
  *  records: the lead is a table, kept to the records measure (54rem) so its rows read across; the detail stands beside it.
  *  "wide": a list that has no detail of a row (the jobs): its table takes the room of a table and its detail (54 + 1 + 40rem).
- *  assist: this Cols is itself the assist column of the Cols it stands in. */
-export function Cols({ from, records, assist, children }: { from: "m" | "l" | "xl" | "xxl"; records?: boolean | "wide"; assist?: boolean; children: ReactNode }) {
-  return <div className={cx("fd-cols", `fd-cols-${from}`, records && "fd-cols-records", records === "wide" && "fd-cols-records-wide", assist && "fd-col-assist")}>{children}</div>;
+ *  "short": a table of few columns whose detail is the larger read (the benchmark runs): side by side the table starts from the
+ *  narrowest lead (36rem) and the detail from its whole 40rem, so the detail is not left at 24rem beside a table that does not
+ *  need the room.
+ *  assist: this Cols is itself the assist column of the Cols it stands in.
+ *  lead: a line over the columns, at the prose measure (what a Settings section is): the columns start under it side by
+ *  side, so a lead column and its assist start at one line whatever the length of the line. */
+export function Cols({ from, records, assist, lead, children }: { from: "m" | "l" | "xl" | "xxl"; records?: boolean | "wide" | "short"; assist?: boolean; lead?: ReactNode; children: ReactNode }) {
+  const cols = (
+    <div className={cx("fd-cols", `fd-cols-${from}`, records && "fd-cols-records", records === "wide" && "fd-cols-records-wide", records === "short" && "fd-cols-records-short", assist && "fd-col-assist")}>
+      {children}
+    </div>
+  );
+  if (!lead) return cols;
+  return (
+    <div className="fd-cols-led">
+      <Text block dim>
+        {lead}
+      </Text>
+      {cols}
+    </div>
+  );
 }
 
 /** Put in the lead column of Cols, or in the body of a lead Pane: where the assist column stands while the columns stack
@@ -320,13 +382,57 @@ export function AssistSlot() {
   return <div className="fd-assist-slot" aria-hidden="true" />;
 }
 
+/** The root font size in px (16 where the page sets none, as in a test). */
+export const rootPx = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+
+/** The least width of an Overview card, in rem (kit.css .fd-overview: 22rem). */
+const CARD_MIN_REM = 22;
+/** The most columns of an Overview (kit.css .fd-overview: eight). */
+const CARDS_MAX = 8;
+
+/** The columns an Overview's cards stand in where they take more than one row: as many as the rows need, so the rows are
+ *  as even as the count allows (4 cards where 3 fit stand 2 and 2, 5 where 4 fit 3 and 2) and no card stands alone in a
+ *  last row while another split exists. Undefined while they take one row or the box is not measured: then the grid's own
+ *  columns hold. An open card (it takes a whole row) is not counted. */
+function useEvenColumns(ref: RefObject<HTMLElement | null>): number | undefined {
+  const [cols, setCols] = useState<number>();
+  const place = useCallback(() => {
+    const el = ref.current;
+    if (!el || !el.clientWidth) return setCols(undefined);
+    const gap = parseFloat(getComputedStyle(el).columnGap) || 0;
+    const fit = Math.max(1, Math.min(CARDS_MAX, Math.floor((el.clientWidth + gap) / (CARD_MIN_REM * rootPx() + gap))));
+    const n = [...el.children].filter((c) => !c.classList.contains("fd-card-open")).length;
+    setCols(n > fit ? Math.ceil(n / Math.ceil(n / fit)) : undefined);
+  }, [ref]);
+  // the cards may change with any render (one added, one opened); the width with the window
+  useLayoutEffect(() => place());
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(place);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [ref, place]);
+  return cols;
+}
+
 /** Cards in as many columns as fit (each 22rem at least, eight at most); a card never grows to fill a row on its own.
+ *  Where they take more than one row the rows are even: 4 cards where 3 fit stand 2 and 2, each an even share of the row.
  *  wide: a panel that reads across after the cards (the Dashboard's clock): under them, the cards sharing their row,
  *  while the place is narrower than 85rem (a card, the gap and a lane of the clock on one line); from there beside them,
  *  the cards a column of a quarter of the place. */
 export function Overview({ label, wide, children }: { label?: string; wide?: ReactNode; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const cols = useEvenColumns(box);
   const cards = (
-    <div className="fd-overview" role={label ? "group" : undefined} aria-label={label}>
+    <div
+      ref={box}
+      className="fd-overview"
+      role={label ? "group" : undefined}
+      aria-label={label}
+      data-cols={cols}
+      style={cols ? ({ "--overview-cols": cols } as CSSProperties) : undefined}
+    >
       {children}
     </div>
   );
@@ -345,14 +451,20 @@ export function Overview({ label, wide, children }: { label?: string; wide?: Rea
  *  lead (from the width class of its Cols up), for an assist that repeats what the page shows elsewhere too (the context
  *  of a conversation beside its thread).
  *  bare: no box of its own, for panels under each other. narrow: what stands in it keeps the form's reading width
- *  (a wide window does not stretch a panel's border past its fields). foot: stays at its foot (a composer, a save bar).
- *  resetOn: when it changes, the pane scrolls back to the top. endOn: when it changes, it scrolls to its end
- *  (a conversation that grows); on a phone, where the page scrolls instead, the page does. With onSubmit it is a form. */
+ *  (a wide window does not stretch a panel's border past its fields). flow (with bare): its panels (the groups of a
+ *  Section form, each a `FormGroup panel`) flow side by side in columns of `--form-col` or more, as many as fit, each at
+ *  most `--form-max`; a part that is no panel (the section's note) takes the whole row. foot: stays at its foot (a composer, a save bar).
+ *  resetOn: when it changes, the pane scrolls back to the top (another conversation, another record). endOn: when it
+ *  changes, it scrolls to its end (a conversation that grows), but never past the owner's last question standing at its
+ *  top, which stays there while the answer streams on; on a phone, where the page scrolls instead, the page does, the
+ *  question standing under the page's sticky head. With onSubmit it is a form. */
 export function Pane({
   side,
   assist,
   bare,
   narrow,
+  flow,
+  fit,
   label,
   title,
   meta,
@@ -369,6 +481,9 @@ export function Pane({
   assist?: boolean | "beside";
   bare?: boolean;
   narrow?: boolean;
+  flow?: boolean;
+  /** As wide as its widest table (a comparison of `Table fit`s), never wider than its place: its panels share that width. */
+  fit?: boolean;
   /** Its name for assistive tech, when it has no title. */
   label?: string;
   title?: ReactNode;
@@ -383,16 +498,17 @@ export function Pane({
   children?: ReactNode;
 } & AsForm) {
   const ref = useRef<HTMLDivElement>(null);
+  /** The question a thread holds at its top while its answer streams on (see toThreadEnd); another conversation (resetOn) lets go. */
+  const held = useRef<string | null>(null);
   useLayoutEffect(() => {
     ref.current?.scrollTo(0, 0);
+    held.current = null;
   }, [resetOn]);
   useEffect(() => {
     const el = ref.current;
-    if (endOn === undefined || !el) return;
-    if (getComputedStyle(el).overflowY === "auto") el.scrollTo(0, el.scrollHeight);
-    else document.scrollingElement?.scrollTo(0, document.scrollingElement.scrollHeight);
+    if (endOn !== undefined && el) held.current = toThreadEnd(el, held.current);
   }, [endOn]);
-  const className = cx("fd-pane", side && "fd-pane-side", side === "wide" && "fd-pane-side-wide", assist && "fd-col-assist", assist === "beside" && "fd-col-beside", bare && "fd-pane-bare", narrow && "fd-pane-narrow", endOn !== undefined && "fd-pane-thread");
+  const className = cx("fd-pane", side && "fd-pane-side", side === "wide" && "fd-pane-side-wide", assist && "fd-col-assist", assist === "beside" && "fd-col-beside", bare && "fd-pane-bare", narrow && "fd-pane-narrow", flow && "fd-pane-flow", fit && "fd-pane-fit", endOn !== undefined && "fd-pane-thread");
   const body = (
     <>
       {(title || aside) && (
@@ -424,6 +540,38 @@ export function Pane({
       {body}
     </section>
   );
+}
+
+/** A thread that grew (or was opened) scrolls to its end, but never past the owner's last message standing at its top: a
+ *  long answer is read from its question down, and a conversation of one question opens at its top, its title in view.
+ *  Once the answer has outgrown the view and the question stands held at the top, the answer streams on below it and the
+ *  thread is not scrolled again (whoever scrolls down to read on is not pulled back) until a new question comes.
+ *  `body` is the pane's scrolling body; on a phone the page scrolls instead, under the page's sticky head. `held` names
+ *  the question held at the top by the last call (its place among the questions and its text: the messages are drawn
+ *  again when the stored thread replaces the streamed one, and another conversation reuses them); it returns the one
+ *  held now (null: it went to the end). */
+function toThreadEnd(body: HTMLElement, held: string | null): string | null {
+  const own = getComputedStyle(body).overflowY === "auto";
+  const scroller = own ? body : document.scrollingElement;
+  if (!scroller) return null;
+  const end = scroller.scrollHeight - scroller.clientHeight;
+  const asks = body.querySelectorAll<HTMLElement>(".fd-msg-you");
+  const last = asks[asks.length - 1];
+  if (!last) {
+    scroller.scrollTo(0, end);
+    return null;
+  }
+  const name = `${asks.length}\n${last.textContent}`;
+  if (name === held) return held;
+  // what must stay in view: the last question, or the whole pane (its title) when that question is the first message
+  const first = body.querySelector(".fd-msg") === last;
+  const mark = first ? (own ? body : (body.closest<HTMLElement>(".fd-pane") ?? body)) : last;
+  const top = own ? mark.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop : mark.getBoundingClientRect().top + scroller.scrollTop;
+  const head = own ? 0 : (document.querySelector(".fd-main > .fd-head-sticky")?.getBoundingClientRect().height ?? 0);
+  // (the gap above it: the thread's scroll padding, --space-3)
+  const at = Math.max(0, first && own ? 0 : top - head - 12);
+  scroller.scrollTo(0, Math.min(end, at));
+  return at < end ? name : null;
 }
 
 /** Covers the pane while files are dragged over it. It takes no pointer, so the drag is not interrupted. */
@@ -482,8 +630,10 @@ export function Panel({
   inset?: boolean;
   children?: ReactNode;
 } & Place) {
+  // a panel whose body is a list of cards (a form's list of entries) takes a whole row of a flow form and is no group of it
+  const cards = Children.toArray(children).some((child) => isValidElement(child) && child.type === Cards);
   return (
-    <section id={id} className={cx("fd-panel", inset && "fd-panel-inset")} style={place(where)}>
+    <section id={id} className={cx("fd-panel", inset && "fd-panel-inset", cards && "fd-panel-cards")} style={place(where)}>
       {hazard && <Hazard tone={hazard} />}
       {(title || aside) && (
         <div className="fd-panel-head">
@@ -580,6 +730,7 @@ export function Notice({ title, children, action, tone }: { title?: ReactNode; c
 }
 
 /** The top of the dashboard: one status word, the sentence under it, its buttons (children), and counters beside (aside).
+ *  meta: a line over all of it, the counters' width included, so it stays one line where it can.
  *  compact: one of several side by side (a smaller word; the headline is a second-level heading). */
 export function Hero({
   meta,
@@ -603,22 +754,25 @@ export function Hero({
 }) {
   return (
     <div className={cx("fd-hero", compact && "fd-hero-compact")}>
-      <div className="fd-hero-text">
-        {meta && <span className="fd-meta">{meta}</span>}
-        {status}
-        {word && <span className={cx("fd-hero-word", toneText(tone))}>{word}</span>}
-        {compact ? <h2 className="fd-hero-headline">{headline}</h2> : <h1 className="fd-hero-headline">{headline}</h1>}
-        {children}
+      {meta && <span className="fd-meta">{meta}</span>}
+      <div className="fd-hero-body">
+        <div className="fd-hero-text">
+          {status}
+          {word && <span className={cx("fd-hero-word", toneText(tone))}>{word}</span>}
+          {compact ? <h2 className="fd-hero-headline">{headline}</h2> : <h1 className="fd-hero-headline">{headline}</h1>}
+          {children}
+        </div>
+        {aside}
       </div>
-      {aside}
     </div>
   );
 }
 
-/** Buttons side by side. */
-export function Actions({ children, ...where }: { children: ReactNode } & Place) {
+/** Buttons side by side. fill: the buttons of each line share its width (a link keeps its own), so a row that wraps in a
+ *  narrow column stands as an even block instead of a ragged one. */
+export function Actions({ children, fill, ...where }: { children: ReactNode; fill?: boolean } & Place) {
   return (
-    <div className="fd-actions" style={place(where)}>
+    <div className={cx("fd-actions", fill && "fd-actions-fill")} style={place(where)}>
       {children}
     </div>
   );
@@ -734,6 +888,17 @@ function useModal() {
 
 /** A question before something that cannot be taken back (delete, reset). The safe answer has the focus;
  *  Esc is the same as "cancel". onConfirm runs only for the confirm button; onClose runs either way. */
+/** A dialog's buttons, at its foot on the right: the safe answer first (cancel, close), the main action last.
+ *  `start`: an action apart from the answer (delete), at the start of the row. */
+export function DialogActions({ start, children }: { start?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="fd-actions fd-dialog-actions">
+      {start && <div className="fd-dialog-start">{start}</div>}
+      <div className="fd-dialog-answer">{children}</div>
+    </div>
+  );
+}
+
 export function Confirm({
   title,
   confirm,
@@ -765,14 +930,14 @@ export function Confirm({
       <form method="dialog" className="fd-dialog-body">
         <h2 id={titleId}>{title}</h2>
         {children && <div id={textId}>{children}</div>}
-        <div className="fd-actions fd-dialog-actions">
+        <DialogActions>
           <button className={buttonClass({})} value="" autoFocus>
             cancel
           </button>
           <button className={buttonClass({ variant })} value="yes">
             {confirm}
           </button>
-        </div>
+        </DialogActions>
       </form>
     </dialog>
   );
@@ -844,11 +1009,11 @@ export function Picker({
             </section>
           ))}
         </div>
-        <div className="fd-actions fd-dialog-actions">
+        <DialogActions>
           <button type="button" className={buttonClass({})} onClick={() => ref.current?.close()}>
             close
           </button>
-        </div>
+        </DialogActions>
       </div>
     </dialog>
   );
@@ -1020,11 +1185,12 @@ export function FormGroups({ children }: { children: ReactNode }) {
 /** notes: what the group is and how to fill it, under its title, read before its fields; actions: buttons that act
  *  on the fields above (test the connection, load the tools), in a row under them; result: what they said
  *  (TestLines), under the row, read out as it appears; log: the steps they took, under the result and not read out
- *  (it changes too often). */
-export function FormGroup({ title, notes, actions, result, log, children }: { title: string; notes?: string[]; actions?: ReactNode; result?: ReactNode; log?: ReactNode; children: ReactNode }) {
-  return (
-    <section className="fd-form-group" aria-label={title}>
-      <h3 className="fd-form-group-title">{title}</h3>
+ *  (it changes too often). panel: the group is a panel of its own, its title on the band (the groups of a form that
+ *  stands on the page, in a `Pane flow`, without FormGroups); without it the group is a section of the panel it stands
+ *  in, its title over a hairline (never a frame in a frame). */
+export function FormGroup({ title, notes, actions, result, log, panel, children }: { title: string; notes?: string[]; actions?: ReactNode; result?: ReactNode; log?: ReactNode; panel?: boolean; children: ReactNode }) {
+  const body = (
+    <>
       {notes?.map((note) => (
         <Text key={note} dim block>
           {note}
@@ -1038,6 +1204,24 @@ export function FormGroup({ title, notes, actions, result, log, children }: { ti
           {log}
         </div>
       )}
+    </>
+  );
+  if (panel) {
+    return (
+      <section className="fd-panel" aria-label={title}>
+        <div className="fd-panel-head">
+          <div className="fd-panel-title">
+            <h3>{title}</h3>
+          </div>
+        </div>
+        <div className="fd-panel-pad">{body}</div>
+      </section>
+    );
+  }
+  return (
+    <section className="fd-form-group" aria-label={title}>
+      <h3 className="fd-form-group-title">{title}</h3>
+      {body}
     </section>
   );
 }
@@ -1061,20 +1245,22 @@ type NoLook<T> = Omit<T, "className" | "style">;
 
 /** Labels are lowercase verbs. Primary at most once per panel; warn is for something that changes the server;
  *  danger deletes something for good. */
-/** icon: an icon before the word, for the one main action of a page (save, new conversation). */
+/** icon: an icon before the word, for the one main action of a page (save, new conversation).
+ *  cut: its word may be cut with an ellipsis where its line is shorter (a long name as a link; the trim tooltip shows it whole). */
 export function Button({
   variant,
   block,
   icon,
+  cut,
   type = "button",
   toEnd,
   children,
   ...rest
-}: ButtonLook & { icon?: IconName } & Pick<Place, "toEnd"> & NoLook<ButtonHTMLAttributes<HTMLButtonElement>>) {
+}: ButtonLook & { icon?: IconName; cut?: boolean } & Pick<Place, "toEnd"> & NoLook<ButtonHTMLAttributes<HTMLButtonElement>>) {
   return (
-    <button {...rest} type={type} className={buttonClass({ variant, block })} style={place({ toEnd })}>
+    <button {...rest} type={type} className={cx(buttonClass({ variant, block }), cut && "fd-btn-cut")} style={place({ toEnd })}>
       {icon && <Icon name={icon} />}
-      {children}
+      {cut ? <span className="fd-btn-text">{children}</span> : children}
     </button>
   );
 }
@@ -1523,7 +1709,7 @@ export function TitleLink({ mono, truncate, ...rest }: { mono?: boolean; truncat
 }
 
 /** What an EntityLink points at, and so which icon it carries (the page's own icon where there is one). */
-export type EntityKind = "chat" | "job" | "summary" | "run" | "approval" | "call" | "server" | "model" | "worker";
+export type EntityKind = "chat" | "job" | "summary" | "run" | "approval" | "proposal" | "call" | "server" | "model" | "worker";
 
 const ENTITY_ICON: Record<EntityKind, IconName> = {
   chat: "chat",
@@ -1531,6 +1717,7 @@ const ENTITY_ICON: Record<EntityKind, IconName> = {
   summary: "jobs",
   run: "run",
   approval: "approvals",
+  proposal: "proposals",
   call: "logs",
   server: "mcp",
   model: "model",
@@ -1557,14 +1744,18 @@ export function EntityLink({
   );
 }
 
-/** Several EntityLinks in one line of text, "a, b, c": each link keeps its comma, so a line never starts with one. */
-export function EntityList({ items }: { items: ReactNode[] }) {
+/** Several EntityLinks in one line of text, "a, b, c": each link keeps its comma, so a line never starts with one.
+ *  lead: a word before the first link ("in"), kept on the first link's line, so it never stands alone at a line's end. */
+export function EntityList({ items, lead }: { items: ReactNode[]; lead?: string }) {
   return (
     <>
       {items.map((item, i) => (
         <Fragment key={i}>
           {i > 0 && " "}
-          <span className={cx("fd-entity-item", i < items.length - 1 && "fd-entity-item-more")}>{item}</span>
+          <span className={cx("fd-entity-item", i < items.length - 1 && "fd-entity-item-more", i === 0 && lead && "fd-entity-lead")}>
+            {i === 0 && lead && <span className="fd-entity-lead-text">{lead} </span>}
+            {item}
+          </span>
         </Fragment>
       ))}
     </>
@@ -1607,11 +1798,21 @@ export function Column({
   );
 }
 
-/** Counters stand in a row; flush drops the first one's rule at a panel's edge. */
-export function Counters({ flush, children, ...where }: { flush?: boolean; children: ReactNode } & Place) {
-  return (
-    <div className={cx("fd-counters", flush && "fd-counters-flush")} style={place(where)}>
+/** Counters stand in a row; flush drops the first one's rule at a panel's edge.
+ *  beside: what the counts add up to (a strip of cells, its key), under each other beside the counters, which keep their
+ *  own width, the rest of the line theirs; under the counters while the two do not fit on a line (the strip's 24rem),
+ *  the counters then sharing the whole line. */
+export function Counters({ flush, beside, children, ...where }: { flush?: boolean; beside?: ReactNode; children: ReactNode } & Place) {
+  const counters = (
+    <div className={cx("fd-counters", flush && "fd-counters-flush")} style={beside ? undefined : place(where)}>
       {children}
+    </div>
+  );
+  if (!beside) return counters;
+  return (
+    <div className="fd-counters-band" style={place(where)}>
+      {counters}
+      <div className="fd-counters-beside">{beside}</div>
     </div>
   );
 }
@@ -1652,13 +1853,16 @@ type StripLook = { size?: "sm" | "lg"; fixed?: boolean; label?: string } & Place
 
 /** A strip of cells. label describes it to assistive tech; without one the strip is decoration for nearby text. */
 export function Cells({ cells, size, fixed, label, ...where }: { cells: Cell[] } & StripLook) {
+  // a strip with planned runs tells its cell count, which the outline of a planned cell is sized by (kit.css, .fd-cell-next)
+  const planned = cells.includes("next");
+  const style = planned ? ({ ...place(where), "--fd-cells-n": cells.length } as CSSProperties) : place(where);
   return (
     <div
-      className={cx("fd-cells", size && `fd-cells-${size}`, fixed && "fd-cells-fixed")}
+      className={cx("fd-cells", size && `fd-cells-${size}`, fixed && "fd-cells-fixed", planned && "fd-cells-planned")}
       role={label ? "img" : undefined}
       aria-label={label}
       aria-hidden={label ? undefined : true}
-      style={place(where)}
+      style={style}
     >
       {cells.map((c, i) => (
         <span key={i} className={cx("fd-cell", c && `fd-cell-${c}`)} />
@@ -1926,16 +2130,17 @@ export function Tail({ lines, children }: { lines: number; children: ReactNode }
   );
 }
 
-/** A shell command with its buttons (action: small IconButtons) at the right end of its first line; the
- *  code wraps before them. */
+/** A shell command with its buttons (action: small IconButtons) in a column of their own at the frame's top right corner.
+ *  The command keeps its lines and scrolls sideways where one is longer than the frame; its comment wraps; wrap: every
+ *  line wraps (a command's output). */
 export function Command({ comment, wrap, action, children, ...where }: { comment?: ReactNode; wrap?: boolean; action?: ReactNode; children: ReactNode } & Place) {
   return (
     <div className="fd-command" style={place(where)}>
-      <pre className={cx("fd-code", (wrap || Boolean(action)) && "fd-code-wrap")}>
-        {action && <span className="fd-command-actions">{action}</span>}
+      <pre className={cx("fd-code", wrap && "fd-code-wrap")}>
         {comment && <span className="fd-dim">{comment}{"\n"}</span>}
         {children}
       </pre>
+      {action && <span className="fd-command-actions">{action}</span>}
     </div>
   );
 }
@@ -1958,7 +2163,7 @@ export function iconButtonHtml({ icon, label, hint, warn, data }: { icon: IconNa
 
 /** A Command written as HTML: the inside of its pre (already escaped) and its buttons (iconButtonHtml). */
 export function commandHtml(code: string, actions: string): string {
-  return `<div class="fd-command"><pre class="fd-code fd-code-wrap"><span class="fd-command-actions">${actions}</span>${code}</pre></div>`;
+  return `<div class="fd-command"><pre class="fd-code">${code}</pre><span class="fd-command-actions">${actions}</span></div>`;
 }
 
 const iconSvg = (icon: string) => `<svg class="fd-icon" width="16" height="16" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><use href="#fd-icon-${icon}"></use></svg>`;
@@ -1971,13 +2176,17 @@ export function setIconButton(button: HTMLElement, icon: IconName, label: string
 }
 
 /** A section that opens. inline: a small one inside running text. Leave open undefined to let the reader toggle it.
- *  Its head is one line: a long title or meta is cut with an ellipsis.
+ *  Its head is one line where it has the room: a long title is cut with an ellipsis; the meta is never cut, it breaks
+ *  between its parts. peek: a quote of what the fold holds, shown while it is closed: after the meta, dim, cut with an
+ *  ellipsis where its line ends. In a fold under 40rem the meta and the peek have lines of their own under the title,
+ *  where the tag starts (the folds of a list keep one form).
  *  nested: stands in the body of another Fold, indented under its title (head and body both). keepMeta: the meta is a short fact
- *  that must stay readable ("3 attempts"): it is never cut, the title gives way instead.
+ *  ("3 attempts") that stays on the title's line at any width: the title gives way instead.
  *  wrap: the title is the row's main text (a scenario's name): a long one wraps onto more lines instead of being cut. */
 export function Fold({
   title,
   meta,
+  peek,
   tag,
   tagTone,
   open,
@@ -1990,6 +2199,7 @@ export function Fold({
 }: {
   title: ReactNode;
   meta?: ReactNode;
+  peek?: string;
   tag?: ReactNode;
   tagTone?: Exclude<Tone, "off">;
   open?: boolean;
@@ -2008,8 +2218,9 @@ export function Fold({
     >
       <summary>
         {tag && <Tag tone={tagTone}>{tag}</Tag>}
-        <span>{title}</span>
+        <span className="fd-fold-title">{title}</span>
         {meta && <span className="fd-meta">{meta}</span>}
+        {peek && <span className="fd-fold-peek">{peek}</span>}
       </summary>
       <div className="fd-fold-body">{children}</div>
     </details>
@@ -2177,13 +2388,10 @@ export function Message({
   return (
     <div className={cx("fd-msg", you && "fd-msg-you", wide && "fd-msg-wide")}>
       <div className="fd-msg-who">
-        {you && !says && !running ? (
-          <span className="fd-meta">you</span>
-        ) : (
-          <Status tone={running || you ? "info" : "ok"} blink={running}>
-            {says ?? who}
-          </Status>
-        )}
+        {/* the owner's name is the same kind of chip as the assistant's, in its own colour */}
+        <Status tone={running || you ? "info" : "ok"} blink={running}>
+          {says ?? who}
+        </Status>
         {meta && <span className="fd-meta">{meta}</span>}
       </div>
       <div className={cx("fd-msg-body", typed && "fd-keep")}>{children}</div>
@@ -2229,15 +2437,44 @@ export function Approval({
 /** A column of a Table: its heading (head, when the heading is more than the label), and its width.
  *  wrap: a long heading may break into lines instead of widening its column.
  *  role: what the column holds, which gives it the one width that kind of column has on every table (README.md, "Records"):
- *  a time, a status, a source (a job, a model, a tool: it asks for that room), a number (it stands right; its cells take Td right). */
+ *  a time, a status, a source (a job, a model, a tool: it asks for that room), a number (it stands right; its cells take Td right).
+ *  share: on a wide table the column keeps this share of the table's width (0.22: 22 %) where that is more than its room, so the
+ *  text column that takes the rest does not leave it at its least width (a job's name, its maker and its checks a line each).
+ *  line: in a stacked row the column's cell takes two tracks, where one track of 8rem would break what it holds into many
+ *  short lines (a job's name with the lines under it; a schedule that names a summary): on a phone, two tracks are the whole
+ *  line; where the row has more, the cells beside it keep their tracks. A row of one track stands every cell on its own line. */
 export type TableColumn =
   | string
-  | { label: string; head?: ReactNode; width?: string; minWidth?: string; room?: string; wrap?: boolean; role?: "time" | "status" | "source" | "number" };
+  | { label: string; head?: ReactNode; width?: string; minWidth?: string; room?: string; share?: number; wrap?: boolean; line?: boolean; role?: "time" | "status" | "source" | "number" };
+
+/** The room each role asks for, in rem (a number's is its width), and the room counted for a column that names none: its
+ *  values, a switch or buttons, or the text that takes the rest of the table. */
+const ROLE_ROOM = { time: 8.5, status: 8, source: 14, number: 10 } as const;
+const OTHER_ROOM = 8;
+const remOf = (v: string | undefined) => (v?.endsWith("rem") ? parseFloat(v) : v?.endsWith("px") ? parseFloat(v) / 16 : undefined);
+
+/** The width a table's place needs for every column to keep its room, in rem: each column's room, least width or role's
+ *  room, `OTHER_ROOM` for the rest. kit.css gives the rooms where the place is at least this wide. */
+export function roomsOf(head: TableColumn[]): number {
+  return head.reduce<number>((sum, c) => {
+    if (typeof c === "string") return sum + OTHER_ROOM;
+    return sum + (remOf(c.room) ?? remOf(c.minWidth) ?? (c.role ? ROLE_ROOM[c.role] : OTHER_ROOM));
+  }, 0);
+}
+
+/** The room a column's head asks for (kit.css reads it as --fd-th-room): its room, and with a share the larger of that room
+ *  and its share of the table's width (100cqi is the table's place). Undefined: the column's role gives its room, or none. */
+function roomOf(c: Exclude<TableColumn, string>): string | undefined {
+  if (!c.share) return c.room;
+  const least = c.room ?? `${c.role ? ROLE_ROOM[c.role] : OTHER_ROOM}rem`;
+  return `max(${least}, ${Math.round(c.share * 100)}cqi)`;
+}
 
 /** A table. head names its columns; the body is tbody elements of Tr and Td.
  *  On a narrow screen it scrolls inside itself; with stack each row becomes a block there instead,
  *  every cell under the name of its column. minWidth keeps the scrolling kind from squeezing its columns; a column's `room`
- *  is a minimum width it keeps only where its container is 900px or wider (a wrapping column name stays short there).
+ *  (and the width of a time or status) is a minimum width it keeps only where its container holds the rooms of all the
+ *  columns (`roomsOf`); narrower, every column squeezes (a wrapping column name stays short there).
  *  fit: as wide as its columns, not its place: a comparison, whose columns are the things compared, keeps each name beside its
  *  values on a wide screen instead of a row's name at one end and its values at the other. */
 export function Table({
@@ -2262,14 +2499,18 @@ export function Table({
   const columns = (head ?? []).map((c) => (typeof c === "string" ? { label: c } : c));
   // the names of the columns for the stacked rows (kit.css reads --fd-l1 … --fd-l12)
   const labels = Object.fromEntries(columns.map((c, i) => [`--fd-l${i + 1}`, JSON.stringify(c.label)]));
+  // the columns whose cells take two tracks in a stacked row (kit.css reads --fd-w1 … --fd-w12)
+  const lines = Object.fromEntries(columns.flatMap((c, i) => ("line" in c && c.line ? [[`--fd-w${i + 1}`, "span 2"]] : [])));
+  // a last column with no name holds the row's buttons: stacked, they stand at the end of the row
+  const acts = columns.length > 1 && columns[columns.length - 1].label === "";
   return (
     <div className={cx("fd-table-wrap", stickyHead && "fd-table-wrap-sticky")}>
-      <table className={cx("fd-table", dense && "fd-table-dense", fit && "fd-table-fit", stack && "fd-table-stack")} style={{ minWidth, ...labels }}>
+      <table className={cx("fd-table", dense && "fd-table-dense", fit && "fd-table-fit", stack && "fd-table-stack", acts && "fd-table-act")} style={{ minWidth, "--fd-rooms": `${roomsOf(head ?? [])}rem`, ...labels, ...lines } as CSSProperties}>
         {columns.length > 0 && (
           <thead>
             <tr>
               {columns.map((c, i) => (
-                <th key={i} scope="col" className={cx(c.wrap && "fd-th-wrap", c.role && `fd-th-${c.role}`) || undefined} style={c.width || c.minWidth || c.room ? ({ width: c.width, minWidth: c.minWidth, "--fd-th-room": c.room } as CSSProperties) : undefined}>
+                <th key={i} scope="col" className={cx(c.wrap && "fd-th-wrap", c.role && `fd-th-${c.role}`) || undefined} style={c.width || c.minWidth || c.room || c.share ? ({ width: c.width, minWidth: c.minWidth, "--fd-th-room": roomOf(c) } as CSSProperties) : undefined}>
                   {c.head ?? c.label}
                 </th>
               ))}
@@ -2335,6 +2576,17 @@ export function Stack({ gap, children, ...where }: { gap?: 1 | 2; children: Reac
   );
 }
 
+/** When something happened, in a table's time column: its day over its time, so the column stays narrow; where the table
+ *  stands as blocks (under 640px) the two share one line, each whole. day may be a link (the calls of that day). */
+export function Stamp({ day, time }: { day: ReactNode; time: ReactNode }) {
+  return (
+    <span className="fd-stamp">
+      <span className="fd-meta">{day}</span>
+      <span className="fd-meta">{time}</span>
+    </span>
+  );
+}
+
 /** Facts as name and value pairs. The list sits in a box of its own that is its size container: a narrow list (under
  *  26rem) stands each name over its value, whatever the width of the page around it. */
 export function KeyValue({ items }: { items: [ReactNode, ReactNode][] }) {
@@ -2362,8 +2614,10 @@ export function SaveBar({ children }: { children: ReactNode }) {
   return <div className="fd-savebar">{children}</div>;
 }
 
-/** One line of an outcome: ok or failed, and what was said. running: the line shown while it is awaited (its children, or testing…),
- *  with `step`, what it is doing now, beside them where it fits and on a line of its own under them where it does not. */
+/** One line of an outcome: ok or failed, and what was said. The mark is as wide as "failed" whatever it says, and stands on
+ *  the words' first line, so the words of the lines one under another start at one x. running: the line shown while it is
+ *  awaited (its children, or testing…), with `step`, what it is doing now, beside them where it fits and on a line of its own
+ *  under them where it does not. */
 export function TestLine({ ok, running, step, children }: { ok?: boolean; running?: boolean; step?: ReactNode; children?: ReactNode }) {
   if (running)
     return (
@@ -2375,8 +2629,15 @@ export function TestLine({ ok, running, step, children }: { ok?: boolean; runnin
       </Row>
     );
   return (
-    <Row>
-      <Status tone={ok ? "ok" : "crit"}>{ok ? "ok" : "failed"}</Status>
+    <Row align="baseline">
+      {/* a hidden twin of "failed" in the same cell gives the mark its width (its word is written by the style: no text of the page) */}
+      <span className="fd-testline-mark">
+        <Status tone={ok ? "ok" : "crit"}>{ok ? "ok" : "failed"}</Status>
+        <span className="fd-testline-twin" aria-hidden="true">
+          <Lamp tone="crit" />
+          <span />
+        </span>
+      </span>
       <span className="fd-testline-text">{children}</span>
     </Row>
   );
@@ -2421,6 +2682,22 @@ export function Rich({ html }: { html: string }) {
 }
 
 /** Cards under each other, with room between them so each stands apart. */
+/** Whether the head of a card (its first part) is wholly in view: inside every box that scrolls it, below the room its
+ *  scroll margin keeps for a sticky head, and inside the window. A box with no size (not laid out) is not in view. */
+function headInView(card: HTMLElement): boolean {
+  const head = (card.firstElementChild as HTMLElement | null) ?? card;
+  const box = head.getBoundingClientRect();
+  if (box.height === 0) return false;
+  const margin = parseFloat(getComputedStyle(card).scrollMarginTop) || 0;
+  for (let p = card.parentElement; p; p = p.parentElement) {
+    const overflow = getComputedStyle(p).overflowY;
+    if (overflow !== "auto" && overflow !== "scroll") continue;
+    const room = p.getBoundingClientRect();
+    if (box.top - margin < room.top || box.bottom > room.bottom) return false;
+  }
+  return box.top - margin >= 0 && box.bottom <= window.innerHeight;
+}
+
 export function Cards({ children }: { children: ReactNode }) {
   return <div className="fd-cards">{children}</div>;
 }
@@ -2430,8 +2707,10 @@ export function Cards({ children }: { children: ReactNode }) {
  *  it was just added; when reveal turns true the card opens). Searching the page for text inside opens it too.
  *  open (with onOpenChange): the page keeps the state itself (remembers it, forces it open); the card then follows it.
  *  status: on or off; meta: a line beside the name (cut with an ellipsis where it does not fit; keepMeta: wrapped on the line under
- *  the name instead, for counts and the like); aside: its buttons (always reachable). In a narrow card the buttons
- *  stay on the title's line and the status and meta go on the line under it;
+ *  the name instead, for counts and the like); aside: its buttons (always reachable), at the end of the title's line at
+ *  every width. The status and meta stand beside the title where they fit whole, else on the line under it, where the
+ *  title's text starts; in a card under 40rem (and with keepMeta) always under it, so the cards of a list have one form,
+ *  and then that line takes the head's whole width, under the buttons too;
  *  below: under the head whether open or not (the outcome of a test). flush: the body has no padding of its own
  *  (a Table or ruled lines reach the card's edges; wrap prose in a Pad). */
 export function Card({
@@ -2480,7 +2759,9 @@ export function Card({
   useEffect(() => {
     if (!focus) return;
     setOpen(true); // a card that was already on the page (shut) when the link came
-    card.current?.scrollIntoView({ block: "start" });
+    // a card whose head is in view stays where it is (the head of its list above it stays in view too)
+    const el = card.current;
+    if (el && !headInView(el)) el.scrollIntoView({ block: "start" });
   }, [focus]);
   // hidden="until-found": closed, yet the browser's find in page still reaches the fields and opens the card
   useLayoutEffect(() => {
@@ -2499,18 +2780,21 @@ export function Card({
   return (
     <section ref={card} className={cx("fd-card", open && "fd-card-open", focus && "fd-card-focus", keepMeta && "fd-card-keep-meta")}>
       <div className="fd-card-head">
-        <h3 className="fd-card-title">
-          <button type="button" className="fd-card-toggle" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(!open)}>
-            <Icon name="chevron" />
-            <span>{title}</span>
-          </button>
-        </h3>
-        {(status || meta) && (
-          <span className="fd-card-sub">
-            {status}
-            {meta && <span className="fd-meta fd-card-meta">{meta}</span>}
-          </span>
-        )}
+        {/* the title and its status line; the buttons beside them stay on the title's line */}
+        <div className="fd-card-line">
+          <h3 className="fd-card-title">
+            <button type="button" className="fd-card-toggle" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(!open)}>
+              <Icon name="chevron" />
+              <span>{title}</span>
+            </button>
+          </h3>
+          {(status || meta) && (
+            <span className="fd-card-sub">
+              {status}
+              {meta && <span className="fd-meta fd-card-meta">{meta}</span>}
+            </span>
+          )}
+        </div>
         {aside && <div className="fd-card-aside">{aside}</div>}
       </div>
       {below}
@@ -2701,9 +2985,11 @@ export function Clamp({ children }: { children: string }) {
 
 /** Text helpers: the cases where words need a kit style without a component of their own. */
 
-/** The small dim mono line: when, how many, where from. block: a line of its own. */
-export function Meta({ children, tone, title, block, ...where }: { children: ReactNode; tone?: Tone; title?: string; block?: boolean } & Place) {
-  const className = cx("fd-meta", toneText(tone));
+/** The small dim mono line: when, how many, where from. block: a line of its own. clamp: a text a machine wrote, shown in at
+ *  most three lines and cut with an ellipsis after them (pointing at it shows the whole text); in a table's stacked rows,
+ *  where it has a line of its own and no pointer may rest on it, it shows whole. */
+export function Meta({ children, tone, title, block, clamp, ...where }: { children: ReactNode; tone?: Tone; title?: string; block?: boolean; clamp?: boolean } & Place) {
+  const className = cx("fd-meta", clamp && "fd-meta-clamp", toneText(tone));
   if (block)
     return (
       <p className={className} title={title} style={place(where)}>
@@ -2761,6 +3047,33 @@ export function Text({
       {children}
     </span>
   );
+}
+
+/** Parts of one line joined by dots ("ran 5m ago · next in 3h"). The line breaks only between parts and the dot ends the part
+ *  before it, so no line starts with a dot or ends in a part's first word; a part longer than its place wraps inside itself.
+ *  Empty parts (false, null, "") are left out. Put it inside a Meta or a Text for the style. */
+export function Parts({ children }: { children: ReactNode }) {
+  const parts = Children.toArray(children).filter((part) => part !== "");
+  return (
+    <>
+      {parts.map((part, i) => (
+        <Fragment key={i}>
+          {i > 0 && " "}
+          <span className={cx("fd-whole", i < parts.length - 1 && "fd-whole-more")}>
+            {part}
+            {i < parts.length - 1 && " ·"}
+          </span>
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+/** The parts of one line joined with dots, as text, for a place that takes only text (an attribute, a label, code): the dot
+ *  is glued to the part before it by a no-break space, so no line starts with a dot. Empty parts are left out. Where the
+ *  place takes elements, `Parts` keeps each part whole as well. */
+export function partsText(...parts: (string | null | undefined | false)[]): string {
+  return parts.filter((part): part is string => Boolean(part)).join(`${String.fromCharCode(0xa0)}· `);
 }
 
 /** The title of a thing inside a panel (an approval, a card). */

@@ -67,14 +67,15 @@ test("the run has its save controls beside 'save as' and they download the file"
   expect(download.url()).toContain("/api/benchmarks/runs/7/export?format=json");
 });
 
-test("the comparison has its save links next to 'pick other runs'", async ({ page, network }, info) => {
+test("the comparison has its save links in its head; picking other runs is the page head's back link", async ({ page, network }, info) => {
   network.use(...routes());
   await page.goto("/#/benchmarks/compare/1,7");
   const heading = page.getByRole("heading", { name: "Runs side by side" });
   await expect(heading).toBeVisible();
   const head = heading.locator("xpath=ancestor::div[contains(@class,'fd-panel-head')][1]");
   await checkHead(page, head);
-  await expect(head.getByRole("link", { name: "pick other runs" })).toBeVisible();
+  await expect(head.getByRole("link", { name: "pick other runs" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /pick runs$/ })).toHaveAttribute("href", "#/benchmarks/compare");
   await noSidewaysScroll(page);
   await shot(page, "compare", info.project.name);
   await shotOf(head, "compare-head", info.project.name);
@@ -114,7 +115,6 @@ test("a comparison with a run that goes cannot be saved either", async ({ page, 
   await expect(heading).toBeVisible();
   const head = heading.locator("xpath=ancestor::div[contains(@class,'fd-panel-head')][1]");
   await checkOff(head, "A comparison can be saved once every run in it has finished or been stopped.");
-  await expect(head.getByRole("link", { name: "pick other runs" })).toBeVisible();
   await noSidewaysScroll(page);
   await shotOf(head, "compare-head-off", info.project.name);
 });

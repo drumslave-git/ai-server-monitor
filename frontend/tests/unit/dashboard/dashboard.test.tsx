@@ -324,7 +324,7 @@ describe("findings", () => {
     renderDashboard();
     await card();
     const panel = screen.getByRole("heading", { level: 2, name: "Findings" }).closest("section")!;
-    expect(panel).toHaveTextContent("3 from Example daily");
+    expect(panel).toHaveTextContent("3 findings from Example daily");
     expect(within(panel).getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Disk almost full", "Backup is old", "Kernel update waiting"]);
     expect(within(panel).getByText("The data disk of host-a is at 91 %.")).toBeInTheDocument();
     expect(within(panel).getByText("/dev/sda1 91% /data")).toBeInTheDocument();
@@ -351,7 +351,7 @@ describe("findings", () => {
     renderDashboard();
     await card();
     const panel = screen.getByRole("heading", { level: 2, name: "Findings" }).closest("section")!;
-    expect(panel).toHaveTextContent("4 from 2 summaries");
+    expect(panel).toHaveTextContent("4 findings from 2 summaries");
     expect(within(panel).getByRole("link", { name: "Example weekly" })).toHaveAttribute("href", "#/jobs/weekly/runs/77");
     // each of the three findings of "Example daily" names it
     const daily = within(panel).getAllByRole("link", { name: "Example daily" });

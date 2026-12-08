@@ -23,12 +23,13 @@ afterEach(() => {
 });
 
 describe("Chat layout", () => {
-  it("puts the channel filter in the head of the conversations pane, not in the page head", async () => {
+  it("keeps the head of the conversations pane to its title and puts the channel filter at the top of the list", async () => {
     renderChat("#/chat");
     const pane = await screen.findByRole("region", { name: "Conversations" });
     const head = pane.querySelector(".fd-panel-head") as HTMLElement;
     expect(within(head).getByRole("heading", { name: "Conversations" })).toBeInTheDocument();
-    expect(within(head).getByRole("combobox", { name: "Channel" })).toBeInTheDocument();
+    expect(within(head).queryByRole("combobox")).not.toBeInTheDocument();
+    expect(within(pane).getByRole("combobox", { name: "Channel" })).toBeInTheDocument();
     expect(screen.getAllByRole("combobox", { name: "Channel" })).toHaveLength(1);
   });
 
@@ -62,5 +63,19 @@ describe("Chat layout", () => {
     const context = await screen.findByRole("region", { name: "Conversation context" });
     expect(context).toHaveTextContent("Not among the conversations listed.");
     expect(within(context).queryByText("messages")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["#/chat/s-disk", "Example disk usage"],
+    ["#/chat/new", "New conversation"],
+    ["#/chat/s-author", "Conversation"],
+  ])("the thread's head names the conversation open in it (%s: %s), as the panes beside it name theirs", async (hash, title) => {
+    renderChat(hash);
+    const thread = (await screen.findByRole("textbox", { name: "Message" })).closest(".fd-pane") as HTMLElement;
+    expect(await within(thread.querySelector(".fd-panel-head") as HTMLElement).findByRole("heading", { name: title })).toBeInTheDocument();
+  });
+
+  it("the thread's head starts its title where the messages start (the measure's edge)", () => {
+    expect(kit).toMatch(/\.fd-pane-thread > \.fd-panel-head \{ padding-inline: max\(var\(--space-5\), \(100% - var\(--measure-prose\)\) \/ 2\); \}/);
   });
 });

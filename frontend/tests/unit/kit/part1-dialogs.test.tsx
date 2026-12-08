@@ -1,7 +1,9 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Confirm, Dialog, Picker, type PickerGroup } from "../../../src/kit";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { Confirm, Dialog, DialogActions, Picker, type PickerGroup } from "../../../src/kit";
 import { installDialogBehaviour } from "./part1-support";
 
 // happy-dom's <dialog> does not know showModal's top layer, <form method="dialog"> or Escape; part1-support adds
@@ -66,6 +68,45 @@ describe("Dialog", () => {
     );
     await userEvent.setup().click(screen.getByRole("button", { name: "done" }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("DialogActions", () => {
+  it("puts the buttons in the dialog's foot row in the order given, an action apart at its start", () => {
+    render(
+      <DialogActions start={<button type="button">delete domain</button>}>
+        <button type="button">cancel</button>
+        <button type="button">save</button>
+      </DialogActions>,
+    );
+    const answer = screen.getByRole("button", { name: "save" }).parentElement!;
+    expect(answer).toHaveClass("fd-dialog-answer");
+    expect(answer.parentElement).toHaveClass("fd-actions", "fd-dialog-actions");
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["delete domain", "cancel", "save"]);
+    expect(screen.getByRole("button", { name: "delete domain" }).parentElement).toHaveClass("fd-dialog-start");
+  });
+
+  it("keeps the answer one group, so on a narrow row it is never split over two rows (cancel on one, save on the next)", () => {
+    render(
+      <DialogActions start={<button type="button">delete domain</button>}>
+        <button type="button">cancel</button>
+        <button type="button">create and move</button>
+      </DialogActions>,
+    );
+    const answer = screen.getByRole("button", { name: "cancel" }).parentElement!;
+    expect(answer).toBe(screen.getByRole("button", { name: "create and move" }).parentElement);
+    expect(answer).not.toContainElement(screen.getByRole("button", { name: "delete domain" }));
+    const kit = readFileSync(resolve(process.cwd(), "src/kit/kit.css"), "utf8");
+    expect(kit).toContain(".fd-dialog-answer { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 10px; margin-inline-start: auto; }");
+  });
+
+  it("has no start part without one", () => {
+    const { container } = render(
+      <DialogActions>
+        <button type="button">close</button>
+      </DialogActions>,
+    );
+    expect(container.querySelector(".fd-dialog-start")).toBeNull();
   });
 });
 

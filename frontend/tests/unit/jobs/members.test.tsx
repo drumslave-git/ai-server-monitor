@@ -88,7 +88,8 @@ describe("the list of jobs in a summary", () => {
   it("shows the jobs in the order they run, with their slugs, and how to move them", async () => {
     await openForm(["daily", "edit"], "Edit Example daily");
     const panel = screen.getByRole("heading", { level: 2, name: "Jobs in this summary" }).closest("section")!;
-    expect(panel.querySelector(".fd-meta")).toHaveTextContent("2");
+    // the count says what it counts
+    expect(panel.querySelector(".fd-meta")).toHaveTextContent(/^2 jobs$/);
     expect(within(panel).getByText("They run in this order, then the summary sums them up.")).toHaveClass("fd-dim");
     const rows = within(list(DAILY_LIST)).getAllByRole("listitem");
     expect(rows).toHaveLength(2);
@@ -128,6 +129,31 @@ describe("the list of jobs in a summary", () => {
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({ members: ["test:disk", "test:services"], interval_s: null, cron: "0 6 * * *", notify: "changed" });
     expect(bodies[0]).not.toHaveProperty("summaries");
+    expect(bodies[0]).not.toHaveProperty("slug");
+  });
+
+  it("a new slug renames the summary and opens it under that slug", async () => {
+    const user = userEvent.setup();
+    const bodies = captureSave("patch", "/api/jobs/:slug");
+    await openForm(["daily", "edit"], "Edit Example daily");
+    expect(screen.getByText(/Changing it keeps its runs and history; links to the old slug stop working/)).toBeInTheDocument();
+    await user.clear(screen.getByLabelText(/^slug/));
+    await user.type(screen.getByLabelText(/^slug/), "review:daily");
+    await user.click(screen.getByRole("button", { name: "save" }));
+    await waitFor(() => expect(location.hash).toBe("#/jobs/review:daily"));
+    expect(bodies[0]).toMatchObject({ slug: "review:daily" });
+  });
+
+  it("a refused rename shows the server's reason and stays on the form", async () => {
+    const user = userEvent.setup();
+    server.use(http.patch("/api/jobs/:slug", () => HttpResponse.json({ detail: "the job is running: change its slug when the run has finished" }, { status: 409 })));
+    location.hash = "#/jobs/daily/edit";
+    await openForm(["daily", "edit"], "Edit Example daily");
+    await user.clear(screen.getByLabelText(/^slug/));
+    await user.type(screen.getByLabelText(/^slug/), "review:daily");
+    await user.click(screen.getByRole("button", { name: "save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("the job is running: change its slug when the run has finished");
+    expect(location.hash).toBe("#/jobs/daily/edit");
   });
 
   it("removes a job from the list and counts the rest", async () => {
@@ -150,6 +176,7 @@ describe("the list of jobs in a summary", () => {
     expect(screen.getByText("No jobs yet. Add the jobs this summary runs.")).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: DAILY_LIST })).not.toBeInTheDocument();
     expect(screen.queryByText(/^Drag a row by its number/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^They run in this order/), "the order goes with the list").not.toBeInTheDocument();
   });
 
   it("a member that is not among the jobs is shown by its slug", async () => {
@@ -264,9 +291,12 @@ describe("adding a job to a summary", () => {
 });
 
 describe("a new summary", () => {
-  it("starts with no jobs and says how to add them", async () => {
+  it("starts with no jobs and says how to add them: the empty line is the first and only line under the pane's head", async () => {
     await openForm(["new", "summary"], "New summary");
-    expect(screen.getByText("No jobs yet. Add the jobs this summary runs.")).toBeInTheDocument();
+    const empty = screen.getByText("No jobs yet. Add the jobs this summary runs.");
+    expect(empty).toHaveClass("fd-empty");
+    expect(empty.parentElement?.firstElementChild, "nothing over the empty line").toBe(empty);
+    expect(within(jobsPanel()).queryByText(/^They run in this order/)).not.toBeInTheDocument();
     expect(jobsPanel().querySelector(".fd-meta")).toHaveTextContent("0");
   });
 

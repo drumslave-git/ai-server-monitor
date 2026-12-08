@@ -44,7 +44,7 @@ export function CheckRunPage({ slug, runId }: { slug: string; runId: number }) {
   return (
     <>
       <PageHeader
-        title={`${j.name}, run #${runId}`}
+        title={`Run #${runId}`}
         back={{ label: j.name, href: jobHref(slug) }}
         meta={run && <span title={clock(run.started)}>{ago(run.started, now)}</span>}
       >

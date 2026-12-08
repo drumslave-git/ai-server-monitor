@@ -158,9 +158,18 @@ describe("McpToolPicker: choosing tools", () => {
     expect(screen.getByRole("switch", { name: "Use test_list" })).not.toBeChecked();
   });
 
+  it("has small icon buttons to select and deselect all, as the MCP tools page has, named in full", () => {
+    renderPicker();
+    for (const name of ["select all tools of this server", "deselect all tools of this server", "select all read tools", "deselect all write tools"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button).toHaveClass("fd-btn-icon", "fd-btn-small");
+      expect(button).not.toHaveTextContent(/select/);
+    }
+  });
+
   it("selects every tool of the server with the top button, without listing a tool twice", async () => {
     const { onChange, user } = renderPicker({ tool_filter: ["test_peek"] });
-    await user.click(screen.getByRole("button", { name: "Select all tools of this server" }));
+    await user.click(screen.getByRole("button", { name: "select all tools of this server" }));
     const filter = last(onChange).tool_filter as string[];
     expect([...filter].sort()).toEqual(["test_list", "test_odd", "test_peek", "test_wipe"]);
     expect(screen.getByText("4 of 4 tools on")).toBeInTheDocument();
@@ -168,13 +177,13 @@ describe("McpToolPicker: choosing tools", () => {
 
   it("deselects every tool of the server with the top button, and keeps names of tools that are not listed", async () => {
     const { onChange, user } = renderPicker({ tool_filter: ["test_peek", "test_wipe", "test_gone"] });
-    await user.click(screen.getByRole("button", { name: "Deselect all tools of this server" }));
+    await user.click(screen.getByRole("button", { name: "deselect all tools of this server" }));
     expect(last(onChange)).toEqual({ tool_filter: ["test_gone"] });
   });
 
   it("selects only the tools of one group with the group's button", async () => {
     const { onChange, user } = renderPicker({ tool_filter: ["test_wipe"] });
-    await user.click(group("Read tools").getByRole("button", { name: "Select all read tools" }));
+    await user.click(group("Read tools").getByRole("button", { name: "select all read tools" }));
     expect([...(last(onChange).tool_filter as string[])].sort()).toEqual(["test_list", "test_peek", "test_wipe"]);
     expect(group("Read tools").getByText("2 of 2 on")).toBeInTheDocument();
     expect(group("Write tools").getByText("1 of 2 on")).toBeInTheDocument();
@@ -182,30 +191,30 @@ describe("McpToolPicker: choosing tools", () => {
 
   it("deselects only the tools of one group with the group's button", async () => {
     const { onChange, user } = renderPicker({ tool_filter: ["test_list", "test_wipe", "test_odd"] });
-    await user.click(group("Write tools").getByRole("button", { name: "Deselect all write tools" }));
+    await user.click(group("Write tools").getByRole("button", { name: "deselect all write tools" }));
     expect(last(onChange)).toEqual({ tool_filter: ["test_list"] });
   });
 
   it("keeps select all off when everything is already on, and deselect all off when nothing is", () => {
     renderPicker({ tool_filter: TOOLS.map((t) => t.name) });
-    expect(screen.getByRole("button", { name: "Select all tools of this server" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Deselect all tools of this server" })).toBeEnabled();
-    expect(group("Read tools").getByRole("button", { name: "Select all read tools" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "select all tools of this server" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("button", { name: "deselect all tools of this server" })).toBeEnabled();
+    expect(group("Read tools").getByRole("button", { name: "select all read tools" })).toHaveAttribute("aria-disabled", "true");
   });
 
   it("keeps deselect all off when nothing is on", () => {
     renderPicker();
-    expect(screen.getByRole("button", { name: "Deselect all tools of this server" })).toBeDisabled();
-    expect(group("Read tools").getByRole("button", { name: "Deselect all read tools" })).toBeDisabled();
-    expect(group("Write tools").getByRole("button", { name: "Select all write tools" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "deselect all tools of this server" })).toHaveAttribute("aria-disabled", "true");
+    expect(group("Read tools").getByRole("button", { name: "deselect all read tools" })).toHaveAttribute("aria-disabled", "true");
+    expect(group("Write tools").getByRole("button", { name: "select all write tools" })).toBeEnabled();
   });
 
   it("keeps a group's buttons live while only the other group is on", () => {
     renderPicker({ tool_filter: ["test_list", "test_peek"] });
-    expect(group("Read tools").getByRole("button", { name: "Select all read tools" })).toBeDisabled();
-    expect(group("Read tools").getByRole("button", { name: "Deselect all read tools" })).toBeEnabled();
-    expect(group("Write tools").getByRole("button", { name: "Select all write tools" })).toBeEnabled();
-    expect(group("Write tools").getByRole("button", { name: "Deselect all write tools" })).toBeDisabled();
+    expect(group("Read tools").getByRole("button", { name: "select all read tools" })).toHaveAttribute("aria-disabled", "true");
+    expect(group("Read tools").getByRole("button", { name: "deselect all read tools" })).toBeEnabled();
+    expect(group("Write tools").getByRole("button", { name: "select all write tools" })).toBeEnabled();
+    expect(group("Write tools").getByRole("button", { name: "deselect all write tools" })).toHaveAttribute("aria-disabled", "true");
   });
 });
 

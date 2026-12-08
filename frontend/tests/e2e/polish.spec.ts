@@ -148,17 +148,18 @@ test.describe("Settings, a link followed inside the app", () => {
 });
 
 test.describe("Approvals, links", () => {
-  test("'show in the audit log' starts where the buttons above it start", async ({ page }, testInfo) => {
+  test("'show in the audit log' stands in the card's meta line, above its title and away from the decisions", async ({ page }) => {
     await page.goto("/#/approvals");
     const card = page.getByRole("article", { name: singleBatch.title });
     const link = card.getByRole("button", { name: "show in the audit log" });
+    const title = card.getByRole("heading", { name: singleBatch.title });
     const approve = card.getByRole("button", { name: /^approve all/ });
     await expect(link).toBeVisible();
-    const [l, a] = await Promise.all([link.boundingBox(), approve.boundingBox()]);
-    const ownRow = l!.y >= a!.y + a!.height - 1;
-    // on a phone the buttons stand one under the other, so the link starts a row; on a wide window it may follow them
-    if (testInfo.project.name.startsWith("phone-390")) expect(ownRow, "the link stands on a row of its own").toBe(true);
-    if (ownRow) expect(Math.abs(l!.x - a!.x), "the link is not inset against the button").toBeLessThanOrEqual(1);
+    const [l, t, a, c] = await Promise.all([link.boundingBox(), title.boundingBox(), approve.boundingBox(), card.boundingBox()]);
+    // where to read about the request stands with what the line says of it, not among approve and reject
+    expect(l!.y + l!.height, "the link above the title").toBeLessThanOrEqual(t!.y + 1);
+    expect(l!.y + l!.height, "the link above the decisions").toBeLessThanOrEqual(a!.y);
+    expect(l!.x + l!.width, "the link inside the card").toBeLessThanOrEqual(c!.x + c!.width + 1);
     await expectNoSidewaysScroll(page);
   });
 });

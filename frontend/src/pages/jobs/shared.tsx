@@ -5,12 +5,12 @@ import { api } from "../../api";
 import type { components } from "../../api-types";
 import { ago, clock, until } from "../../fmt";
 import { cronText, errorText, STATUS_LEVEL, STATUS_WORD, UNITS, whereWord, type Job, type JobRun } from "../../jobs";
-import { Axis, Button, Column, EntityList, Field, IconButton, Inline, Input, Link, Meta, Schedule, Segmented, Select, Stack, Status, Text, type Choice, type Tone } from "../../kit";
+import { Axis, Button, Column, EntityList, Field, IconButton, Inline, Input, Link, Meta, Parts, Schedule, Segmented, Select, Stack, Status, Text, type Choice, type Tone } from "../../kit";
 import { useNow } from "../../ui";
 
 export type JobListResponse = components["schemas"]["JobList"];
 
-/** Summary slug → name, for "in Health, Daily". */
+/** Summary slug → name, for "in Health, Daily" and "with Health, Daily". */
 export const summaryNames = (jobs: Job[]) => Object.fromEntries(jobs.filter((j) => j.kind === "summary").map((j) => [j.slug, j.name]));
 
 export const hasSchedule = (job: Pick<Job, "interval_s" | "cron"> | undefined) => Boolean(job && (job.interval_s || job.cron));
@@ -22,46 +22,50 @@ export const setSavedNotice = (notice: { slug: string; text: string } | null) =>
 };
 export const getSavedNotice = () => savedNotice;
 
+/** The slug field of a job's form: the server's rule (`^[a-z0-9][a-z0-9_-]*(:[a-z0-9][a-z0-9_-]*)*$`, 2–40 characters). */
+export const SLUG_PATTERN = "[a-z0-9][a-z0-9_\\-]*(:[a-z0-9][a-z0-9_\\-]*)*";
+export const SLUG_TITLE = "Lower-case letters, digits, - and _; parts joined by a colon";
+export const SLUG_RENAME_HELP = "Its id in links and logs. Changing it keeps its runs and history; links to the old slug stop working.";
+
 /** What whereWord says, with the summaries a job is in as links. */
 export function Where({ job, names }: { job: Pick<Job, "slug" | "kind" | "summaries" | "interval_s" | "cron">; names: Record<string, string> }) {
   if (job.kind === "check" && job.summaries.length)
-    return (
-      <>
-        in{" "}
-        <EntityList items={job.summaries.map((slug) => <JobRef key={slug} summary slug={slug} name={names[slug]} />)} />
-      </>
-    );
+    // "with": it runs with them (the line under it says "in 10m"); the word stays on the line of the first summary's name
+    return <EntityList lead="with" items={job.summaries.map((slug) => <JobRef key={slug} summary slug={slug} name={names[slug]} />)} />;
   // its schedule: the words open the form that sets it
   return job.interval_s || job.cron ? <Link href={jobEditHref(job.slug)}>{whereWord(job, names)}</Link> : <>{whereWord(job, names)}</>;
 }
 
+/** A job's last result, one line: its state (a link to the list of jobs in that state), then when the run finished (a link to
+ *  the run). The line breaks between the two where its column is narrow. */
 export function LastResult({ job, running, now }: { job: Job; running: boolean; now: number }) {
   const run = job.last_run;
+  if (running)
+    return (
+      <Status tone="info" blink href={jobsHref({ status: "running" })}>
+        running
+      </Status>
+    );
+  if (!run)
+    return (
+      <Status tone="off" hollow>
+        never run
+      </Status>
+    );
   return (
-    <Stack>
-      {running ? (
-        <Status tone="info" blink href={jobsHref({ status: "running" })}>
-          running
-        </Status>
-      ) : run ? (
-        <Status tone={STATUS_LEVEL[run.status]} href={jobsHref({ status: run.status })}>
-          {STATUS_WORD[run.status]}
-        </Status>
-      ) : (
-        <Status tone="off" hollow>
-          never run
-        </Status>
-      )}
-      {run && !running && (
+    <Status tone={STATUS_LEVEL[run.status]}>
+      <Parts>
+        <Link href={jobsHref({ status: run.status })}>{STATUS_WORD[run.status]}</Link>
         <Meta title={run.finished ? clock(run.finished) : undefined}>
           <Link href={runHref(job.slug, run.id)}>{ago(run.finished, now)}</Link>
         </Meta>
-      )}
-    </Stack>
+      </Parts>
+    </Status>
   );
 }
 
-/** When it runs next: its own schedule, or (a job in summaries) the soonest of its summaries. */
+/** When it runs next: its own schedule, or (a job in summaries) the soonest of its summaries, named when it is in more than
+ *  one (the schedule above it names its summary). */
 export function NextRun({ job, paused, now, via = [] }: { job: Job; paused: boolean; now: number; via?: Job[] }) {
   if (!job.enabled)
     return (
@@ -88,7 +92,7 @@ export function NextRun({ job, paused, now, via = [] }: { job: Job; paused: bool
       <Text kind="data" title={clock(at)}>
         <Link href={jobEditHref(job.slug)}>{until(at, now)}</Link>
       </Text>
-      {!job.next_run && soonest && (
+      {!job.next_run && soonest && via.length > 1 && (
         <Meta>
           with <JobRef summary slug={soonest.slug} name={soonest.name} />
         </Meta>
@@ -167,7 +171,9 @@ export function IntervalPreview({ every }: { every: number }) {
         label={`When this schedule fires in the next 24 hours: ${runs}`}
       />
       <Axis labels={["now", "+6 h", "+12 h", "+18 h", "+24 h"]} />
-      <Text dim>{runs} in the next 24 h · one cell = 30 minutes</Text>
+      <Text dim>
+        <Parts>{`${runs} in the next 24 h`}{"one cell = 30 minutes"}</Parts>
+      </Text>
     </Column>
   );
 }

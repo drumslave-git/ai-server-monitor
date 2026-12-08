@@ -9,7 +9,7 @@ import { PromptCard, type ChatCard } from "../components/PromptCard";
 import { RunnableMarkdown } from "../components/RunnableMarkdown";
 import { ThinkingFold, ThinkingPreview, ToolArguments } from "../components/Thinking";
 import { bytes } from "../fmt";
-import { AttachmentChip, AttachmentImage, AttachmentRow, Button, Code, Column, Command, EntityLink, ErrorText, Fold, Inline, Link, Message, Status, Text, type Tone } from "../kit";
+import { AttachmentChip, AttachmentImage, AttachmentRow, Button, Code, Column, Command, EntityLink, ErrorText, Fold, Inline, Link, Message, Parts, Status, Text, type Tone } from "../kit";
 import { storedToThread, type ThreadAttachment } from "./attachments";
 import type { Conversation } from "./conversation";
 
@@ -125,16 +125,7 @@ function DomainsText({ d }: { d: McpDomainsLog }) {
   if (d.classify_error) parts.push("classification failed");
   for (const server of Object.keys(d.unreachable ?? {})) parts.push(`server ${server} unreachable`);
   if (d.unsorted?.length) parts.push(`${d.unsorted.length} tool${d.unsorted.length === 1 ? "" : "s"} not sorted`);
-  return (
-    <>
-      {parts.map((p, i) => (
-        <Fragment key={i}>
-          {i > 0 && " · "}
-          {p}
-        </Fragment>
-      ))}
-    </>
-  );
+  return <Parts>{parts}</Parts>;
 }
 
 /** "45 s", "3 min 20 s": how long a tool has been running. */
@@ -283,7 +274,12 @@ function UserMessage({ text, explain, attachments }: { text: string; explain?: E
         {attachments && attachments.length > 0 && (
           <AttachmentRow>
             {attachments.map((a) => {
-              const detail = [bytes(a.size), a.lines !== null ? `${a.lines.toLocaleString()} lines` : null].filter(Boolean).join(" · ");
+              const detail = (
+                <Parts>
+                  {bytes(a.size)}
+                  {a.lines !== null && `${a.lines.toLocaleString()} lines`}
+                </Parts>
+              );
               return a.thumb ? (
                 <AttachmentImage key={a.key} name={a.name} src={a.thumb} href={a.href} detail={detail} hint={a.hint} />
               ) : (
@@ -446,19 +442,11 @@ function AssistantMessage({
       )}
       {!turn.live && turn.trace && turn.session && (
         <Text dim>
-          <EntityLink kind="call" href={`#/logs/llm/for/chat/${turn.session}/${turn.trace}`}>trace</EntityLink>
-          {turn.domains && (
-            <>
-              {" · "}
-              <DomainsText d={turn.domains} />
-            </>
-          )}
-          {turn.unmarked && (
-            <>
-              {" · "}
-              <span title={turn.unmarked.error ? `Labelling failed: ${turn.unmarked.error}` : undefined}>{unmarkedText(turn.unmarked)}</span>
-            </>
-          )}
+          <Parts>
+            <EntityLink kind="call" href={`#/logs/llm/for/chat/${turn.session}/${turn.trace}`}>trace</EntityLink>
+            {turn.domains && <DomainsText d={turn.domains} />}
+            {turn.unmarked && <span title={turn.unmarked.error ? `Labelling failed: ${turn.unmarked.error}` : undefined}>{unmarkedText(turn.unmarked)}</span>}
+          </Parts>
         </Text>
       )}
       {turn.stopped && <Status tone="off">stopped</Status>}

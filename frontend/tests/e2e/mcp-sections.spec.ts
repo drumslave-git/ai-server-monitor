@@ -40,7 +40,7 @@ test.describe("MCP tools: sections", () => {
     await expect(page.getByRole("navigation", { name: "Domains" })).toHaveCount(0);
     const [pane, panes, grid] = await Promise.all([
       page.locator(".fd-pane").first().boundingBox(),
-      page.locator(".fd-panes").boundingBox(),
+      page.locator(".fd-cols").boundingBox(),
       page.getByRole("group", { name: "Domains" }).boundingBox(),
     ]);
     expect(pane!.width, "the pane has the whole row").toBeGreaterThanOrEqual(panes!.width - 1);

@@ -75,8 +75,9 @@ export const NOTIFY_CHOICES: { value: Job["notify"]; label: string }[] = [
 ];
 export const NOTIFY_WORD = Object.fromEntries(NOTIFY_CHOICES.map((c) => [c.value, c.label])) as Record<Job["notify"], string>;
 
-/** Where a job runs, inside a line of lowercase words: "in Health, Daily", its own schedule, or
- *  "no schedule (manual)". `names`: summary slug → name. */
+/** Where a job runs, inside a line of lowercase words: "in Health, Daily" (the summaries it is in; the picker of a summary's
+ *  jobs says it, its rows say "also in"), its own schedule, or "no schedule (manual)". `names`: summary slug → name. The
+ *  schedule column of the jobs list says "with" and the summaries' names as links (Where). */
 export function whereWord(job: Pick<Job, "kind" | "summaries" | "interval_s" | "cron">, names: Record<string, string>): string {
   if (job.kind === "check" && job.summaries.length) return `in ${job.summaries.map((s) => names[s] ?? s).join(", ")}`;
   if (job.interval_s || job.cron) return scheduleWord(job);

@@ -4,9 +4,10 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { checkPlace, placeConversation } from "../../../src/chat/conversation";
 import { makeJob } from "../../mocks/fixtures/dashboard";
 import { openInEditor, setPendingDraft } from "../../../src/components/Author";
-import { sseResponse } from "../../mocks/fixtures/chat";
+import { authorSession, sseResponse } from "../../mocks/fixtures/chat";
 import { jobsList, testResult } from "../../mocks/fixtures/jobs";
 import { server } from "../../mocks/server";
 import { installDialogBehaviour } from "../kit/part1-support";
@@ -22,6 +23,7 @@ beforeEach(() => {
 afterEach(() => {
   dialogs.remove();
   location.hash = "";
+  for (const place of [checkPlace("script:disk"), checkPlace("disk:root")]) placeConversation(place, null);
 });
 
 const open = async (slug = "script:disk") => {
@@ -34,10 +36,13 @@ describe("an existing check", () => {
   it("has the header, the script, the settings with params and secrets, the numbers and the runs", async () => {
     await open();
     expect(screen.getByText(/copy of/)).toBeInTheDocument();
+    // the meta line is dot-joined parts, so no line can start or end with the dot
+    expect(document.querySelector(".fd-head .fd-meta")).toHaveTextContent(/next in .* · copy of disk|off · copy of disk/);
     expect(screen.getAllByRole("link", { name: "disk" })[0]).toHaveAttribute("href", "#/jobs?view=gallery&example=disk");
     expect(await screen.findByRole("textbox", { name: "Script" })).toHaveTextContent("df --output");
     expect(screen.getByLabelText(/^name/)).toHaveValue("Disk of the root volume");
-    expect(screen.getByText("script:disk")).toBeInTheDocument();
+    expect(screen.getByLabelText(/^slug/)).toHaveValue("script:disk");
+    expect(screen.getByText(/Changing it keeps its runs and history; links to the old slug stop working/)).toBeInTheDocument();
     expect(screen.getByLabelText(/^WARN/)).toHaveValue("75");
     expect(screen.getByLabelText(/^CRIT/)).toHaveValue("");
     expect(screen.getByLabelText(/^CRIT/)).toHaveAttribute("placeholder", "95");
@@ -92,6 +97,7 @@ describe("an existing check", () => {
     await user.click(screen.getByRole("button", { name: "save" }));
     expect(await screen.findByText("saved")).toBeInTheDocument();
     expect(seen[0].body).toMatchObject({ name: "Root disk", enabled: true, params: { WARN: "75", CRIT: "97" }, timeout_s: 20, notify: "changed", interval_s: 600 });
+    expect(seen[0].body).not.toHaveProperty("slug");
     expect(screen.getByText("The schedule moved to 10:00.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "dismiss" }));
     expect(screen.queryByText("The schedule moved to 10:00.")).not.toBeInTheDocument();
@@ -103,6 +109,42 @@ describe("an existing check", () => {
     await open();
     await user.click(screen.getByRole("button", { name: "save" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Name taken");
+    expect(screen.queryByText("saved")).not.toBeInTheDocument();
+  });
+
+  it("a new slug renames the check: the page goes to it, and its Write with AI conversation goes along", async () => {
+    const user = userEvent.setup();
+    const job = jobsList().jobs.find((j) => j.slug === "script:disk")!;
+    const seen = capture("patch", "/api/jobs/script%3Adisk", () => HttpResponse.json({ ...job, slug: "disk:root" }));
+    server.use(http.get("/api/chat/sessions/s-author", () => HttpResponse.json(authorSession)));
+    placeConversation(checkPlace("script:disk"), "s-author");
+    const view = await open();
+    expect(await screen.findByText("The script passes.")).toBeInTheDocument();
+    await user.clear(screen.getByLabelText(/^slug/));
+    await user.type(screen.getByLabelText(/^slug/), "disk:root");
+    await user.click(screen.getByRole("button", { name: "save" }));
+    await waitFor(() => expect(location.hash).toBe("#/jobs/disk:root"));
+    expect(seen[0].body).toMatchObject({ slug: "disk:root", name: "Disk of the root volume" });
+    view.unmount();
+    // the check under its new slug shows the conversation; the old slug has none
+    server.use(http.get("/api/jobs/disk%3Aroot", () => HttpResponse.json({ ...job, slug: "disk:root" })));
+    const renamed = renderJobs("disk:root");
+    expect(await screen.findByText("The script passes.")).toBeInTheDocument();
+    renamed.unmount();
+    await open();
+    expect(await screen.findByLabelText(/^what should change/)).toBeInTheDocument();
+    expect(screen.queryByText("The script passes.")).not.toBeInTheDocument();
+  });
+
+  it("a slug another job has is refused with the server's reason, and the page stays", async () => {
+    const user = userEvent.setup();
+    location.hash = "#/jobs/script:disk";
+    await open();
+    await user.clear(screen.getByLabelText(/^slug/));
+    await user.type(screen.getByLabelText(/^slug/), "test:disk");
+    await user.click(screen.getByRole("button", { name: "save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("a job 'test:disk' exists already");
+    expect(location.hash).toBe("#/jobs/script:disk");
     expect(screen.queryByText("saved")).not.toBeInTheDocument();
   });
 
@@ -160,6 +202,13 @@ describe("the update from the gallery", () => {
     await waitFor(() => expect(seen).toHaveLength(1));
   });
 
+  it("puts the button in the notice's own text, under the difference, not in a column of its own", async () => {
+    await open();
+    const button = await screen.findByRole("button", { name: "update from gallery" });
+    expect(button.parentElement).toHaveClass("fd-actions");
+    expect(button.closest(".fd-notice-text")).not.toBeNull();
+  });
+
   it("is not there for a check that is up to date", async () => {
     server.use(http.get("/api/jobs/:slug", () => HttpResponse.json({ ...makeJob({ slug: "script:disk", name: "Disk of the root volume", example: "disk" }) })));
     await open();
@@ -184,6 +233,15 @@ describe("Write with AI", () => {
     expect(screen.getByRole("button", { name: "write with AI" })).toBeDisabled();
     await user.type(screen.getByLabelText(/^what should change/), "   ");
     expect(screen.getByRole("button", { name: "write with AI" })).toBeDisabled();
+  });
+
+  it("says why it is off, and says nothing once there is a request", async () => {
+    const user = userEvent.setup();
+    await open();
+    expect(screen.getByText("write with AI is off until you describe what you want")).toBeInTheDocument();
+    await user.type(screen.getByLabelText(/^what should change/), "Also report unhealthy containers");
+    expect(screen.queryByText("write with AI is off until you describe what you want")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "write with AI" })).toBeEnabled();
   });
 
   it("is the assist column beside the check, whose script and settings are two columns of their own from XXL", async () => {
@@ -226,6 +284,12 @@ describe("a new check", () => {
     await user.click(screen.getByRole("button", { name: "create check" }));
     await waitFor(() => expect(location.hash).toBe("#/jobs/my-disk"));
     expect(seen[0].body).toMatchObject({ name: "My disk!", slug: "my-disk", kind: "check", enabled: true, notify: "warn_crit", timeout_s: null });
+  });
+
+  it("can be given up like a new summary: cancel goes back to the jobs", async () => {
+    renderJobs("new");
+    await screen.findByRole("heading", { level: 1, name: "New check" });
+    expect(screen.getByRole("link", { name: "cancel" })).toHaveAttribute("href", "#/jobs");
   });
 
   it("keeps a slug typed by hand, and asks the AI with the name and without a script", async () => {

@@ -62,9 +62,9 @@ describe("the list", () => {
     const items = list().getAllByRole("link");
     expect(items.map((a) => a.getAttribute("href"))).toEqual(["#/memory/1", "#/memory/2", "#/memory/3", "#/memory/4"]);
     expect(within(items[0]).getByText("Backup window")).toBeInTheDocument();
-    expect(within(items[0]).getByText(/^monitoring · /)).toBeInTheDocument();
-    expect(within(items[1]).getByText(/^docker, monitoring · /)).toBeInTheDocument();
-    expect(within(items[2]).getByText(/^no area · /)).toBeInTheDocument();
+    expect(within(items[0]).getByText(/^monitoring ·$/)).toBeInTheDocument();
+    expect(within(items[1]).getByText(/^docker, monitoring ·$/)).toBeInTheDocument();
+    expect(within(items[2]).getByText(/^no area ·$/)).toBeInTheDocument();
     expect(within(items[2]).getByText("yours")).toBeInTheDocument();
     expect(within(items[0]).queryByText("yours")).not.toBeInTheDocument();
     expect(screen.getByText("Pick a note.")).toBeInTheDocument();
@@ -76,7 +76,7 @@ describe("the list", () => {
     await userEvent.setup().type(screen.getByRole("searchbox", { name: "Search titles and notes" }), "svc-");
     expect(list().getAllByRole("link")).toHaveLength(1);
     expect(list().getByText("Docker host naming")).toBeInTheDocument();
-    expect(screen.getByText("1 of 4")).toBeInTheDocument();
+    expect(screen.getByText("1 of 4 notes")).toBeInTheDocument();
   });
 
   it("filters by area, including the notes without one", async () => {

@@ -37,12 +37,12 @@ const PAGES: { key: string & IconName; title: string; label: string }[] = [
  *  query (the filters of a list) is the page's own business (useUrlFilters). */
 const readRoute = () => parseHash(location.hash).path;
 
-/** "v0.8.5 · c2448e1", once the server has said so. */
-function useVersion(): string | null {
-  const [version, setVersion] = useState<string | null>(null);
+/** ["v0.8.5", "c2448e1"], once the server has said so (the rail joins the parts). */
+function useVersion(): string[] | null {
+  const [version, setVersion] = useState<string[] | null>(null);
   useEffect(() => {
     api.get<{ version: string; commit?: string | null }>("/api/info").then(
-      (i) => setVersion(`v${i.version}${i.commit ? ` · ${i.commit}` : ""}`),
+      (i) => setVersion([`v${i.version}`, i.commit ?? ""]),
       () => undefined,
     );
   }, []);

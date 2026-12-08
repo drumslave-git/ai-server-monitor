@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { api, type Schemas } from "../api";
 import { ChatRef, RunRef } from "../components/EntityRefs";
 import { useSearchBox, useUrlFilters, withQuery } from "../route";
-import { ago } from "../fmt";
+import { ago, plural } from "../fmt";
 import { errorText } from "../jobs";
 import {
   Actions,
@@ -25,6 +25,7 @@ import {
   Pad,
   Pane,
   Panes,
+  Parts,
   SaveBar,
   Select,
   Tag,
@@ -129,7 +130,7 @@ export function MemoryPage({ params }: { params: string[] }) {
       ) : (
         <Cols from="l" records>
           {!detailOnly && (
-            <Pane label="Notes" meta={filtering ? `${shown.length} of ${items!.length}` : String(items!.length)} title="Notes">
+            <Pane label="Notes" meta={filtering ? `${shown.length} of ${plural(items!.length, "note")}` : plural(items!.length, "note")} title="Notes">
               {shown.length === 0 ? (
                 <Empty>No note matches.</Empty>
               ) : (
@@ -140,7 +141,7 @@ export function MemoryPage({ params }: { params: string[] }) {
                       href={withQuery(noteHref(n.id), { q: filter.q, area: filter.area })}
                       selected={n.id === id}
                       title={n.title}
-                      meta={[n.domains.join(", ") || "no area", ago(n.updated, now)].join(" · ")}
+                      meta={<Parts>{n.domains.join(", ") || "no area"}{ago(n.updated, now)}</Parts>}
                       trailing={n.author === "owner" ? "yours" : undefined}
                     />
                   ))}
@@ -156,7 +157,7 @@ export function MemoryPage({ params }: { params: string[] }) {
                 <NoteView key={open.id} note={open} now={now} onDeleted={notes.reload} />
               )
             ) : (
-              <Pane assist label="Note">
+              <Pane assist label="Note" title="Note">
                 <Empty>{id === null ? "Pick a note." : "No such note."}</Empty>
               </Pane>
             ))}
@@ -192,7 +193,6 @@ function NoteView({ note, now, onDeleted }: { note: Note; now: number; onDeleted
       assist
       label="Note"
       title={note.title}
-      meta={`updated ${ago(note.updated, now)}`}
       aside={
         <Actions>
           <IconButton icon="rename" label="edit" onClick={() => (location.hash = noteHref(note.id, "edit"))} />
@@ -207,6 +207,7 @@ function NoteView({ note, now, onDeleted }: { note: Note; now: number; onDeleted
             ["area", note.domains.length ? note.domains.map((d) => <Tag key={d} href={withQuery(noteHref(note.id), { area: d })}>{d}</Tag>) : "none"],
             ["written in", <Writer key="w" note={note} />],
             ["created", ago(note.created, now)],
+            ["updated", ago(note.updated, now)],
             ...(note.author === "owner" ? ([["edited by", "you: the model can read this note but not change it"]] as [string, string][]) : []),
           ]}
         />

@@ -277,7 +277,7 @@ describe("the thread after a reload", () => {
     expect(within(image).getByText("48.2 KB")).toBeInTheDocument();
     const text = within(bubble).getByRole("link", { name: /backup-notes\.txt/ });
     expect(text).toHaveAttribute("href", "/api/chat/sessions/s-files/attachments/att-2");
-    expect(within(text).getByText("1.8 KB · 42 lines")).toBeInTheDocument();
+    expect(text.querySelector(".fd-attach-meta")).toHaveTextContent("1.8 KB · 42 lines");
   });
 
   it("a message of only a file renders without text, and its tooltip names the path the model was given", async () => {
@@ -286,7 +286,7 @@ describe("the thread after a reload", () => {
     const inBubble = (links: HTMLElement[]) => links.find((l) => l.closest(".fd-msg"))!;
     const chip = inBubble(await screen.findAllByRole("link", { name: /nightly-backup/ }));
     expect(chip).toHaveAttribute("href", "/api/chat/sessions/s-files/attachments/att-3");
-    expect(within(chip).getByText("912 KB · 9,120 lines")).toBeInTheDocument();
+    expect(chip.querySelector(".fd-attach-meta")).toHaveTextContent("912 KB · 9,120 lines");
     const bubble = chip.closest(".fd-msg")!;
     expect(bubble.querySelector(".fd-msg-body")!.childNodes).toHaveLength(1);
     const tip = document.getElementById(chip.getAttribute("aria-describedby")!)!;

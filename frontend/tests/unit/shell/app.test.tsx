@@ -236,33 +236,37 @@ describe("pending proposals badge", () => {
   });
 });
 
+/** Matches the element that holds this whole line (the rail joins the version's parts, each in a span of its own). */
+const whole = (text: string) => (_: string, el: Element | null) =>
+  el?.textContent === text && ![...el.children].some((c) => c.textContent === text);
+
 describe("version and live lamp", () => {
   it("shows the version and the commit once the server has told, and 'reconnecting' until the stream is open", async () => {
     renderAt("");
     expect(screen.getByText("reconnecting")).toBeInTheDocument();
-    expect(await screen.findByText(`v${info.version} · ${info.commit} · reconnecting`)).toBeInTheDocument();
+    expect(await screen.findByText(whole(`v${info.version} · ${info.commit} · reconnecting`))).toBeInTheDocument();
   });
 
   it("says live and turns the lamp when the stream opens, and goes back when it breaks", async () => {
     renderAt("");
-    await screen.findByText(`v${info.version} · ${info.commit} · reconnecting`);
+    await screen.findByText(whole(`v${info.version} · ${info.commit} · reconnecting`));
     expect(screen.getByTitle("Reconnecting")).toBeInTheDocument();
     expect(screen.queryByTitle("Live updates on")).not.toBeInTheDocument();
 
     act(() => FakeEventSource.current().open());
-    expect(screen.getByText(`v${info.version} · ${info.commit} · live`)).toBeInTheDocument();
+    expect(screen.getByText(whole(`v${info.version} · ${info.commit} · live`))).toBeInTheDocument();
     expect(screen.getByTitle("Live updates on")).toBeInTheDocument();
     expect(screen.queryByTitle("Reconnecting")).not.toBeInTheDocument();
 
     act(() => FakeEventSource.current().fail());
-    expect(screen.getByText(`v${info.version} · ${info.commit} · reconnecting`)).toBeInTheDocument();
+    expect(screen.getByText(whole(`v${info.version} · ${info.commit} · reconnecting`))).toBeInTheDocument();
     expect(screen.getByTitle("Reconnecting")).toBeInTheDocument();
   });
 
   it("leaves the commit out when the server does not know it", async () => {
     server.use(http.get("/api/info", () => HttpResponse.json({ version: "1.2.3", commit: null })));
     renderAt("");
-    expect(await screen.findByText("v1.2.3 · reconnecting")).toBeInTheDocument();
+    expect(await screen.findByText(whole("v1.2.3 · reconnecting"))).toBeInTheDocument();
   });
 
   it("shows no version when the server does not answer, and the rest of the page still works", async () => {

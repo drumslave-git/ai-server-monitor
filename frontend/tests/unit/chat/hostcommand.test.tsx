@@ -38,11 +38,10 @@ describe("HostCommand", () => {
     it("shows exit code 0, the duration and the output", () => {
       render(<HostCommand item={action({ status: "executed", result: { exit_code: 0, duration_s: 0.46, stopped: "exit", truncated: false, output: "Total reclaimed space: 1.2GB" } })} />);
       expect(screen.getByText("exit code 0")).toBeInTheDocument();
-      expect(screen.getByText("· 0.5 s")).toBeInTheDocument();
+      expect(screen.getByText("exit code 0").closest(".fd-meta")).toHaveTextContent("exit code 0 · 0.5 s");
       expect(screen.getByText("Total reclaimed space: 1.2GB")).toBeInTheDocument();
       // a normal end is not repeated, and the output is not shortened
-      expect(screen.queryByText("· exit")).not.toBeInTheDocument();
-      expect(screen.queryByText("· output shortened")).not.toBeInTheDocument();
+      expect(screen.getByText("exit code 0").closest(".fd-meta")).not.toHaveTextContent(/exit code 0 · 0\.5 s ·|output shortened/);
     });
 
     it("shows a non-zero exit code too", () => {
@@ -52,8 +51,7 @@ describe("HostCommand", () => {
 
     it("says what stopped it when it did not end by itself, and that the output was shortened", () => {
       render(<HostCommand item={action({ status: "executed", result: { exit_code: 124, duration_s: 30, stopped: "timeout", truncated: true, output: "partial" } })} />);
-      expect(screen.getByText("· timeout")).toBeInTheDocument();
-      expect(screen.getByText("· output shortened")).toBeInTheDocument();
+      expect(screen.getByText("exit code 124").closest(".fd-meta")).toHaveTextContent("exit code 124 · 30.0 s · timeout · output shortened");
     });
 
     it("says there was no output", () => {

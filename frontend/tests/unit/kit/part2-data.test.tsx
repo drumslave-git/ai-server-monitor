@@ -1,5 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   Approval,
@@ -207,6 +209,16 @@ describe("Schedule", () => {
     expect(cellClasses(container).slice(25)).toEqual(["", "next", "", "next", "", "next"]);
   });
 
+  it("a strip with planned runs tells its cell count, which sizes their outline; one without stays plain", () => {
+    const { container } = render(<Schedule runs={[]} now={now} next={now + slot} />);
+    const strip = container.querySelector(".fd-cells") as HTMLElement;
+    expect(strip).toHaveClass("fd-cells-planned");
+    expect(strip.style.getPropertyValue("--fd-cells-n")).toBe("31");
+    const plain = render(<Schedule runs={[]} now={now} />).container.querySelector(".fd-cells") as HTMLElement;
+    expect(plain).not.toHaveClass("fd-cells-planned");
+    expect(plain.style.getPropertyValue("--fd-cells-n")).toBe("");
+  });
+
   it("a next run in the past is not drawn", () => {
     const { container } = render(<Schedule runs={[]} now={now} next={now - 10} />);
     expect(cellClasses(container).slice(25)).toEqual(["", "", "", "", "", ""]);
@@ -398,9 +410,12 @@ describe("Code and Command", () => {
     const pre = container.querySelector("pre") as HTMLElement;
     expect(pre).toHaveTextContent("# list files");
     expect(pre).toHaveTextContent("ls -la");
-    // with buttons the code wraps before them
-    expect(pre).toHaveClass("fd-code-wrap");
-    expect(container.querySelector(".fd-command-actions")).toContainElement(screen.getByRole("button", { name: "copy" }));
+    // the buttons stand beside the code, not in it, and the command keeps its lines (it does not wrap unless asked)
+    expect(pre).not.toHaveClass("fd-code-wrap");
+    const actions = container.querySelector(".fd-command-actions") as HTMLElement;
+    expect(actions).toContainElement(screen.getByRole("button", { name: "copy" }));
+    expect(pre).not.toContainElement(actions);
+    expect(pre.nextElementSibling).toBe(actions);
     await user.click(screen.getByRole("button", { name: "copy" }));
     expect(onCopy).toHaveBeenCalledTimes(1);
   });
@@ -494,6 +509,20 @@ describe("Table", () => {
     expect(screen.getByRole("columnheader", { name: "state" })).not.toHaveAttribute("style");
   });
 
+  it("a column's share of a wide table is its room where that is more: the larger of the two, the sum counting the room", () => {
+    const { container } = render(
+      <Table head={[{ label: "name", room: "16rem", share: 0.22 }, { label: "tool", role: "source", share: 0.3 }, { label: "note", share: 0.1 }]}>
+        <tbody />
+      </Table>,
+    );
+    const room = (name: string) => screen.getByRole("columnheader", { name }).style.getPropertyValue("--fd-th-room");
+    expect(room("name")).toBe("max(16rem, 22cqi)");
+    // with no room of its own, the least is its role's room, else the room counted for any column
+    expect(room("tool")).toBe("max(14rem, 30cqi)");
+    expect(room("note")).toBe("max(8rem, 10cqi)");
+    expect((container.querySelector("table") as HTMLElement).style.getPropertyValue("--fd-rooms")).toBe("38rem");
+  });
+
   it("column width, minWidth and wrap are put on its header", () => {
     render(
       <Table head={[{ label: "name", width: "12rem", minWidth: "6rem", wrap: true }, "state"]}>
@@ -519,6 +548,19 @@ describe("Table", () => {
     expect(table.style.getPropertyValue("--fd-l1")).toBe('"name"');
     expect(table.style.getPropertyValue("--fd-l2")).toBe('"state"');
     expect(table.style.minWidth).toBe("40rem");
+  });
+
+  it("a column with line takes two tracks in the stacked rows; the others are left to the grid", () => {
+    const { container } = render(
+      <Table head={["on", { label: "name", line: true }, "state", { label: "schedule", line: true }]} stack>
+        <tbody />
+      </Table>,
+    );
+    const table = container.querySelector("table") as HTMLElement;
+    expect(table.style.getPropertyValue("--fd-w2")).toBe("span 2");
+    expect(table.style.getPropertyValue("--fd-w4")).toBe("span 2");
+    expect(table.style.getPropertyValue("--fd-w1")).toBe("");
+    expect(table.style.getPropertyValue("--fd-w3")).toBe("");
   });
 
   it("a column name with quotes is escaped for the stacked rows", () => {
@@ -645,6 +687,22 @@ describe("TestLine", () => {
     expect(container.querySelector(".fd-status")).toHaveClass("fd-t-crit");
   });
 
+  it("its mark is as wide as failed whatever it says: a hidden twin with no text of its own, on the words' first line", () => {
+    const { container } = render(<TestLine ok>Connected in 20 ms</TestLine>);
+    const mark = container.querySelector(".fd-testline-mark")!;
+    expect(mark.firstElementChild).toHaveClass("fd-status", "fd-t-ok");
+    const twin = mark.querySelector(".fd-testline-twin")!;
+    expect(twin).toHaveAttribute("aria-hidden", "true");
+    expect(twin).toHaveTextContent("");
+    expect(container.querySelectorAll(".fd-status")).toHaveLength(1);
+    expect(mark.closest(".fd-row")).toHaveClass("fd-align-baseline");
+    const kit = readFileSync(resolve(process.cwd(), "src/kit/kit.css"), "utf8");
+    expect(kit).toContain(".fd-testline-mark { display: inline-grid; flex: none; }");
+    expect(kit).toContain(".fd-testline-mark > * { grid-area: 1 / 1; }");
+    expect(kit).toContain('.fd-testline-twin > span::before { content: "failed"; }');
+    expect(kit).toContain(".fd-status, .fd-testline-twin { display: inline-flex;");
+  });
+
   it("running shows the awaiting line, the text of the caller or testing…", () => {
     const { container } = render(<TestLine running />);
     expect(screen.getByText("testing…")).toBeInTheDocument();
@@ -741,6 +799,33 @@ describe("Fold", () => {
     expect(onToggle).toHaveBeenLastCalledWith(false);
   });
 
+  it("a peek follows the meta in a part of its own; the title has its own part", () => {
+    const { container } = render(
+      <Fold title="#2" meta="18 chars" peek="Is host-a healthy?">
+        body
+      </Fold>,
+    );
+    const summary = container.querySelector("summary") as HTMLElement;
+    expect(Array.from(summary.children).map((c) => c.className)).toEqual(["fd-fold-title", "fd-meta", "fd-fold-peek"]);
+    expect(within(summary).getByText("Is host-a healthy?")).toHaveClass("fd-fold-peek");
+    expect(within(summary).getByText("#2")).toHaveClass("fd-fold-title");
+  });
+
+  it("has no peek part without a peek", () => {
+    const { container } = render(<Fold title="Details" meta="3 lines">body</Fold>);
+    expect(container.querySelector(".fd-fold-peek")).toBeNull();
+  });
+
+  it("the CSS: the meta breaks between its parts and is never cut, a narrow fold puts meta and peek under the title", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/kit/kit.css"), "utf8").replace(/\s+/g, " ");
+    expect(css).toContain(".fd-fold > summary > .fd-meta { flex: 0 1 auto; overflow: visible; white-space: normal; }");
+    expect(css).toContain(".fd-fold[open] > summary > .fd-fold-peek { display: none; }");
+    expect(css).toContain(".fd-fold:not(.fd-fold-inline) { container-type: inline-size; }");
+    const narrow = css.slice(css.indexOf("@container (width < 40rem) { .fd-fold:not("));
+    expect(narrow).toMatch(/^@container \(width < 40rem\) \{ \.fd-fold:not\(\.fd-fold-inline, \.fd-fold-keep-meta\) > summary \{ flex-wrap: wrap;/);
+    expect(narrow).toContain("> summary > :is(.fd-meta, .fd-fold-peek) { flex: 1 1 100%; margin-left: calc(14px + var(--space-3)); }");
+  });
+
   it("works without onToggle", () => {
     const { container } = render(<Fold title="Details">body</Fold>);
     const details = container.querySelector("details") as HTMLDetailsElement;
@@ -790,10 +875,10 @@ describe("Finding", () => {
 });
 
 describe("Message", () => {
-  it("the owner's turn is marked 'you' in plain meta, with no status lamp", () => {
+  it("the owner's turn is named 'you' in the same kind of chip as the assistant's, in the info colour", () => {
     const { container } = render(<Message who="you">How is the disk?</Message>);
-    expect(screen.getByText("you")).toHaveClass("fd-meta");
-    expect(container.querySelector(".fd-lamp")).toBeNull();
+    expect(screen.getByText("you").closest(".fd-status")).toHaveClass("fd-t-info");
+    expect(container.querySelector(".fd-msg-who .fd-lamp")).not.toBeNull();
     expect(container.querySelector(".fd-msg")).toHaveClass("fd-msg-you");
     expect(screen.getByText("How is the disk?")).toBeInTheDocument();
   });

@@ -18,7 +18,7 @@ afterEach(() => {
 
 const openRun = async (id: string) => {
   renderJobs("script:disk", "runs", id);
-  await screen.findByRole("heading", { level: 1, name: `Disk of the root volume, run #${id}` });
+  await screen.findByRole("heading", { level: 1, name: `Run #${id}` });
 };
 
 describe("a run that said warning", () => {
@@ -26,7 +26,7 @@ describe("a run that said warning", () => {
     await openRun("51");
     expect(screen.getByRole("link", { name: "← Disk of the root volume" })).toHaveAttribute("href", "#/jobs/script%3Adisk");
     expect(await screen.findByText("DISK WARNING - 91% used", { selector: ".fd-data" })).toBeInTheDocument();
-    expect(screen.getByText("exit code 1 · 1 min 35 s · 40 B")).toBeInTheDocument();
+    expect(document.body).toHaveTextContent("exit code 1 · 1 min 35 s · 40 B");
     expect(screen.getByText("scheduled")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "fix with AI" })).not.toBeInTheDocument();
     // the status is the panel's title and is said once: the result under it does not repeat it

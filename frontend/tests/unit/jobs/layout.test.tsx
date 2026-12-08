@@ -31,21 +31,50 @@ describe("the list of jobs is the Records template", () => {
     expect(container.querySelector(".fd-panes")).toBeNull();
   });
 
-  it("gives the name the source role and the next run the time role, in both tables", async () => {
+  it("gives both tables one order of columns with the same rooms: the name a source, the last result the text column", async () => {
     server.use(http.get("/api/jobs", () => HttpResponse.json(jobsList(nowSeconds()))));
     renderJobs();
     const [checks, summaries] = await screen.findAllByRole("table", {}, { timeout: 3000 });
     expect(th(checks, "check")).toHaveClass("fd-th-source");
     expect(th(summaries, "summary")).toHaveClass("fd-th-source");
-    for (const table of [checks, summaries]) expect(th(table, "next run")).toHaveClass("fd-th-time");
+    const rooms = (table: HTMLElement) => within(table).getAllByRole("columnheader").map((h) => h.style.getPropertyValue("--fd-th-room"));
+    // the name keeps 22 % of a wide table and its 16rem where that is more; the schedule 18 % and its 12rem; whom it
+    // notifies 19 % and its 10rem
+    expect(rooms(checks)).toEqual(["5.5rem", "max(16rem, 22cqi)", "max(12rem, 18cqi)", "max(10rem, 19cqi)", "", "4.5rem"]);
+    expect(rooms(summaries)).toEqual(rooms(checks));
+    // 56rem: the rooms fit the 63rem of a 1280px window's main, and the last result takes the rest (about 15rem there)
+    expect(checks.style.getPropertyValue("--fd-rooms")).toBe("56rem");
+    for (const table of [checks, summaries]) {
+      expect(th(table, "last result").className).not.toMatch(/fd-th-(status|source|time|number)/);
+      // the last result is the cell that takes the rest of the row, just before the buttons
+      const cells = within(table).getAllByRole("row").find((r) => r.querySelector(".fd-fill"))!.querySelectorAll("td");
+      expect(cells[cells.length - 2]).toHaveClass("fd-fill");
+    }
   });
 
-  it("lets a check's last result (its status and the run's first line) take the rest of the row; a summary's is a status", async () => {
+  it("stacked, the name and the schedule each take two tracks (a phone's whole line); the switch and whom it notifies one", async () => {
     server.use(http.get("/api/jobs", () => HttpResponse.json(jobsList(nowSeconds()))));
     renderJobs();
     const [checks, summaries] = await screen.findAllByRole("table", {}, { timeout: 3000 });
-    expect(th(checks, "last result").className).not.toMatch(/fd-th-(status|source|time|number)/);
-    expect(th(summaries, "last result")).toHaveClass("fd-th-status");
+    for (const table of [checks, summaries]) {
+      // the second and third columns: the name, and the schedule with the next run under it
+      expect([1, 2, 3, 4, 5, 6].map((n) => table.style.getPropertyValue(`--fd-w${n}`))).toEqual(["", "span 2", "span 2", "", "", ""]);
+    }
+  });
+
+  it("writes a row's last result as one line, its state then its time, and the run's first line in at most three", async () => {
+    server.use(http.get("/api/jobs", () => HttpResponse.json(jobsList(nowSeconds()))));
+    renderJobs();
+    const [checks] = await screen.findAllByRole("table", {}, { timeout: 3000 });
+    const row = within(checks).getByRole("link", { name: "Disk usage" }).closest("tr")!;
+    const result = row.querySelector("td.fd-fill") as HTMLElement;
+    // one status line holds both links: the state opens the jobs in that state, the time opens the run
+    const status = within(result).getByRole("link", { name: "warning" }).closest(".fd-status")!;
+    expect(within(status as HTMLElement).getByRole("link", { name: /ago$/ })).toHaveAttribute("href", "#/jobs/test%3Adisk/runs/31");
+    expect(within(result).getByRole("link", { name: "warning" })).toHaveAttribute("href", expect.stringContaining("status=warn"));
+    expect(result.querySelectorAll(".fd-status")).toHaveLength(1);
+    // the run's first line is a clamped Meta: three lines at most, the whole text a tooltip
+    expect(within(result).getByText(/^DISK WARNING - \/data on host-a at 91%/)).toHaveClass("fd-meta", "fd-meta-clamp");
   });
 
   it("says what each panel holds as a dim sentence, not as meta", async () => {
@@ -75,6 +104,20 @@ describe("the gallery is an Overview of its examples", () => {
     await screen.findByText("Disk space");
     expect(screen.getByText("Note for the LLM: Look at the trend.")).toHaveClass("fd-dim");
     expect(screen.getByText(/^Needs TOKEN/)).toHaveClass("fd-dim");
+  });
+});
+
+describe("a check's numbers", () => {
+  it("stand as the hardware charts do: an Overview of charts, each in a Pad at the panel's inset, not a list of cards", async () => {
+    renderJobs("script:disk");
+    const chart = await screen.findByRole("img", { name: /^used \(%\)/ }, { timeout: 3000 });
+    const pad = chart.parentElement as HTMLElement;
+    expect(pad).toHaveClass("fd-panel-pad");
+    expect(pad.parentElement).toHaveClass("fd-overview");
+    const panel = screen.getByRole("heading", { name: "Numbers" }).closest("section") as HTMLElement;
+    expect(panel).toContainElement(pad);
+    expect(panel).not.toHaveClass("fd-panel-cards");
+    expect(panel.querySelector(".fd-cards")).toBeNull();
   });
 });
 

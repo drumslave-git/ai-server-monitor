@@ -143,7 +143,7 @@ describe("TitleLink", () => {
 });
 
 describe("EntityLink", () => {
-  const kinds: EntityKind[] = ["chat", "job", "summary", "run", "approval", "call", "server", "model", "worker"];
+  const kinds: EntityKind[] = ["chat", "job", "summary", "run", "approval", "proposal", "call", "server", "model", "worker"];
 
   it.each(kinds)("a %s link goes to its href and is named by its text alone (the icon is decoration)", (kind) => {
     render(
@@ -173,7 +173,8 @@ describe("EntityLink", () => {
     const run = html("run");
     const server = html("server");
     const approval = html("approval");
-    expect(new Set([chat, run, server, approval]).size).toBe(4);
+    const proposal = html("proposal");
+    expect(new Set([chat, run, server, approval, proposal]).size).toBe(5);
     // a job and a summary share the icon of the jobs page
     expect(html("job")).toBe(html("summary"));
   });
@@ -250,6 +251,35 @@ describe("EntityList and EntityTail", () => {
     expect(container.textContent).toBe("");
   });
 
+  it("EntityList lead puts its word in the first link's unit, so the word never stands alone at a line's end", () => {
+    const { container } = render(
+      <EntityList
+        lead="in"
+        items={[
+          <EntityLink key="a" kind="summary" href="#/jobs/a">
+            Example daily
+          </EntityLink>,
+          <EntityLink key="b" kind="summary" href="#/jobs/b">
+            Health
+          </EntityLink>,
+        ]}
+      />,
+    );
+    expect(container.textContent).toBe("in Example daily Health");
+    const units = [...container.querySelectorAll(".fd-entity-item")];
+    // the word and the first link are one unit: a box that keeps them on one line; the second unit has no word
+    expect(units[0]).toHaveClass("fd-entity-lead", "fd-entity-item-more");
+    expect(units[0].querySelector(".fd-entity-lead-text")).toHaveTextContent("in");
+    expect(within(units[0] as HTMLElement).getByRole("link")).toHaveAccessibleName("Example daily");
+    expect(units[1]).not.toHaveClass("fd-entity-lead");
+    expect(units[1].querySelector(".fd-entity-lead-text")).toBeNull();
+  });
+
+  it("EntityList without a lead has no lead box", () => {
+    const { container } = render(<EntityList items={[<span key="a">only</span>]} />);
+    expect(container.querySelector(".fd-entity-lead, .fd-entity-lead-text")).toBeNull();
+  });
+
   it("EntityTail keeps the link and its text as one unit", () => {
     const { container } = render(
       <EntityTail
@@ -307,6 +337,13 @@ describe("Meta, Text, Heading, ErrorText", () => {
     expect(screen.getByText("3 min ago")).toHaveClass("fd-meta");
     rerender(<Meta block>3 min ago</Meta>);
     expect(screen.getByText("3 min ago").tagName).toBe("P");
+  });
+
+  it("Meta clamp marks a text shown in at most three lines; without it a Meta is not clamped", () => {
+    const { rerender } = render(<Meta clamp>DISK WARNING - /data at 91%</Meta>);
+    expect(screen.getByText("DISK WARNING - /data at 91%")).toHaveClass("fd-meta", "fd-meta-clamp");
+    rerender(<Meta>DISK WARNING - /data at 91%</Meta>);
+    expect(screen.getByText("DISK WARNING - /data at 91%")).not.toHaveClass("fd-meta-clamp");
   });
 
   it("Meta takes a tone and a title", () => {

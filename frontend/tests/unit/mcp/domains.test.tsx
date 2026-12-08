@@ -21,7 +21,7 @@ describe("Domain dialog: rename or describe", () => {
     const d = dialog("Domain storage");
     expect(nameBox(d)).toHaveValue("storage");
     expect(descriptionBox(d)).toHaveValue("Disks and caches");
-    expect(d.getByText("Lowercase letters, digits and hyphens · 7 of 24 characters")).toBeInTheDocument();
+    expect(d.getByText((_, el) => el?.className === "fd-field-help" && el.textContent === "Lowercase letters, digits and hyphens · 7 of 24 characters")).toBeInTheDocument();
     expect(d.getByRole("button", { name: "save" })).toBeEnabled();
   });
 
@@ -56,7 +56,7 @@ describe("Domain dialog: rename or describe", () => {
     const d = dialog("Domain storage");
     await user.clear(nameBox(d));
     await user.type(nameBox(d), "Bad Name");
-    expect(d.getByText("Only lowercase letters, digits and hyphens; start with a letter or digit · 8 of 24 characters")).toBeInTheDocument();
+    expect(d.getByText((_, el) => el?.className === "fd-field-error" && el.textContent === "Only lowercase letters, digits and hyphens; start with a letter or digit · 8 of 24 characters")).toBeInTheDocument();
     expect(nameBox(d)).toHaveAttribute("aria-invalid", "true");
     expect(d.getByRole("button", { name: "save" })).toBeDisabled();
     await user.clear(nameBox(d));
@@ -77,7 +77,7 @@ describe("Domain dialog: rename or describe", () => {
     const d = dialog("Domain storage");
     await user.clear(nameBox(d));
     expect(d.getByRole("button", { name: "save" })).toBeDisabled();
-    expect(d.getByText("Lowercase letters, digits and hyphens · 0 of 24 characters")).toBeInTheDocument();
+    expect(d.getByText((_, el) => el?.className === "fd-field-help" && el.textContent === "Lowercase letters, digits and hyphens · 0 of 24 characters")).toBeInTheDocument();
     expect(nameBox(d)).not.toHaveAttribute("aria-invalid");
   });
 
@@ -90,7 +90,7 @@ describe("Domain dialog: rename or describe", () => {
     await user.clear(nameBox(d));
     await user.type(nameBox(d), "a".repeat(30));
     expect(nameBox(d)).toHaveValue("a".repeat(24));
-    expect(d.getByText("Lowercase letters, digits and hyphens · 24 of 24 characters")).toBeInTheDocument();
+    expect(d.getByText((_, el) => el?.className === "fd-field-help" && el.textContent === "Lowercase letters, digits and hyphens · 24 of 24 characters")).toBeInTheDocument();
   });
 
   it("allows an empty description when renaming", async () => {
@@ -186,6 +186,15 @@ describe("Domain dialog: delete", () => {
     expect(button).toBeDisabled();
     expect(button).toHaveAttribute("title", "Used by Example job, Other job");
     expect(api.seen).toEqual([]);
+  });
+
+  it("puts delete apart at the start of the foot row, then cancel and save", async () => {
+    mockApi();
+    await renderLoaded();
+    await userEvent.setup().click(panel("storage").getByRole("button", { name: "Rename or describe storage" }));
+    const d = dialog("Domain storage");
+    expect(d.getByRole("button", { name: "delete domain" }).parentElement).toHaveClass("fd-dialog-start");
+    expect(d.getAllByRole("button").map((b) => b.textContent)).toEqual(["delete domain", "cancel", "save"]);
   });
 
   it("shows the server's message when the delete is refused", async () => {
@@ -307,6 +316,8 @@ describe("Sort into domains", () => {
     const { d } = await openDialog();
     expect(d.getByText("The main model sorts the tools again; domain names and descriptions you wrote stay.")).toBeInTheDocument();
     expect(d.getByRole("button", { name: "sort" })).toBeEnabled();
+    // the dialog's foot row: the safe answer first, the main action last
+    expect(d.getAllByRole("button").map((b) => b.textContent)).toEqual(["cancel", "sort"]);
   });
 
   it("offers all enabled servers, and the enabled servers by name", async () => {

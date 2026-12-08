@@ -74,7 +74,7 @@ describe("the action cell of the audit log with a very long server name", () => 
     expect(cell).toHaveTextContent("list_things");
   });
 
-  it("the source cell keeps each part whole and ends the first with the dot, so a line never starts with it", async () => {
+  it("the time is the date above the time of day; the source stands on a line of its own, who decided and the approval under it", async () => {
     server.use(
       http.get("/api/actions", () =>
         HttpResponse.json({
@@ -91,12 +91,21 @@ describe("the action cell of the audit log with a very long server name", () => 
     const table = await screen.findByRole("table");
     await waitFor(() => expect(within(table).getAllByRole("row")).toHaveLength(2));
     const row = table.querySelectorAll("tbody tr")[0] as HTMLElement;
+    // the time: two Meta lines, as on the LLM calls
+    const time = row.querySelector("td")!;
+    const lines = time.querySelectorAll(".fd-meta");
+    expect(lines).toHaveLength(2);
+    expect(lines[1].textContent).toMatch(/\d{1,2}:\d{2}:\d{2}/);
+    // the source: its link alone in its line
     const chat = within(row).getByRole("link", { name: /^chat / });
-    const first = chat.closest(".fd-nowrap")!;
-    expect(first.textContent).toMatch(/^chat \S+ ·$/);
-    const who = within(row).getByText("user");
-    expect(who).toHaveClass("fd-nowrap");
-    expect(first.contains(who)).toBe(false);
-    expect(within(row).getByRole("link", { name: /approval #46/ })).toBeInTheDocument();
+    const sourceLine = chat.closest(".fd-data")!;
+    expect(sourceLine.textContent).toMatch(/^chat \S+$/);
+    // under it, in one Meta of parts: who decided, then the approval
+    const who = within(row).getByText(/^user/);
+    expect(who).toHaveClass("fd-whole");
+    expect(who.textContent).toBe("user ·");
+    const meta = who.closest(".fd-meta")!;
+    expect(sourceLine.contains(who)).toBe(false);
+    expect(within(meta as HTMLElement).getByRole("link", { name: /approval #46/ })).toBeInTheDocument();
   });
 });

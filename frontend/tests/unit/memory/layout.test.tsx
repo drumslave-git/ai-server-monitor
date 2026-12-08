@@ -62,3 +62,18 @@ describe("Memory layout", () => {
     expect(pane).toHaveTextContent(/No notes yet/);
   });
 });
+
+describe("Memory heads", () => {
+  it("the empty pane has a head of its own", async () => {
+    await open([]);
+    const pane = screen.getByRole("region", { name: "Note" });
+    expect(within(pane).getByRole("heading", { name: "Note" })).toBeInTheDocument();
+  });
+
+  it("the open note's head is its title and buttons only; when it changed is in its list", async () => {
+    await open(["1"]);
+    const pane = screen.getByRole("region", { name: "Note" });
+    expect(pane.querySelector(".fd-panel-head .fd-meta, .fd-pane-head .fd-meta")).toBeNull();
+    expect(within(pane).getByText("updated")).toBeInTheDocument();
+  });
+});

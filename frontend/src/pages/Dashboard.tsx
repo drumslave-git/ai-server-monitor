@@ -4,7 +4,7 @@ import { api, type StatusResponse } from "../api";
 import { callsOfHref, jobEditHref, jobHref, jobsHref, RunRef, runFindingsHref, runHref } from "../components/EntityRefs";
 import { ExplainButton } from "../components/Explain";
 import { Findings } from "../components/Findings";
-import { ago, clock, until } from "../fmt";
+import { ago, clock, plural, until } from "../fmt";
 import { errorText, findingCounts, firstLine, runJob, scheduleWord, STATUS_LEVEL, STATUS_TEXT, useRunning, type Job, type JobRun } from "../jobs";
 import {
   Actions,
@@ -26,6 +26,7 @@ import {
   Panel,
   Schedule,
   Overview,
+  Parts,
   Status,
   Text,
   type ScheduleRun,
@@ -73,7 +74,7 @@ export function DashboardPage() {
   const clock = (
     <Panel
       title="Checks and summaries on the clock"
-      meta="one cell = 30 minutes · the last 12 h, then the next 3 h"
+      meta={<Parts>{"one cell = 30 minutes"}{"the last 12 h, then the next 3 h"}</Parts>}
       aside={
         <Legend>
           <Status tone="ok" plain href={jobsHref({ status: "ok" })}>ok</Status>
@@ -139,10 +140,10 @@ export function DashboardPage() {
               title="Findings"
               meta={
                 withFindings.length === 1 ? (
-                  `${findings} from ${withFindings[0].name}`
+                  `${plural(findings, "finding")} from ${withFindings[0].name}`
                 ) : (
                   <>
-                    {findings} from <Link href={jobsHref({ kind: "summary" })}>{withFindings.length} summaries</Link>
+                    {plural(findings, "finding")} from <Link href={jobsHref({ kind: "summary" })}>{withFindings.length} summaries</Link>
                   </>
                 )
               }
@@ -193,11 +194,10 @@ function JobLane({ job, runs, clause, running, paused, now }: { job: Job; runs: 
     );
   const next = !job.enabled ? null : paused ? "schedule paused" : job.next_run ? `next ${until(job.next_run, now)}` : null;
   const when = (
-    <>
+    <Parts>
       {run?.finished ? <Link href={callsOfHref("job", job.slug)}>ran {ago(run.finished, now)}</Link> : null}
-      {run?.finished && next ? " · " : null}
       {next}
-    </>
+    </Parts>
   );
   return (
     <Lane name={job.name} tone={tone} blink={running} href={`#/jobs/${job.slug}`} line={line} when={when}>
@@ -243,27 +243,19 @@ function SummaryCard({ job, state, running, paused, now }: { job: Job; state: Su
       <Hero
         compact
         meta={
-          <>
-            <Link href={jobHref(job.slug)}>{job.name}</Link> · <Link href={jobEditHref(job.slug)}>{scheduleWord(job)}</Link>
+          <Parts>
+            <Link href={jobHref(job.slug)}>{job.name}</Link>
+            <Link href={jobEditHref(job.slug)}>{scheduleWord(job)}</Link>
             {finished ? (
-              <>
-                {" · "}
-                <span title={clock(finished)}>
-                  <Link href={callsOfHref("job", job.slug)}>ran {ago(finished, now)}</Link>
-                </span>
-              </>
+              <span title={clock(finished)}>
+                <Link href={callsOfHref("job", job.slug)}>ran {ago(finished, now)}</Link>
+              </span>
             ) : null}
-            {next && (
-              <>
-                {" · "}
-                <Link href={jobHref(job.slug)}>{next}</Link>
-              </>
-            )}
-            {" · "}
+            {next ? <Link href={jobHref(job.slug)}>{next}</Link> : null}
             <a href={`#/jobs/${job.slug}`} aria-label={`History of ${job.name}`}>
               history
             </a>
-          </>
+          </Parts>
         }
         status={
           running ? (

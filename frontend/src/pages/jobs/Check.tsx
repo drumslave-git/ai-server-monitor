@@ -7,7 +7,7 @@ import { CheckResult } from "../../components/CheckResult";
 import { jobRunsHref, RunRef } from "../../components/EntityRefs";
 import { CheckProposals } from "../../components/Proposals";
 import { ScriptDiff } from "../../components/ScriptDiff";
-import { ago, clock, bytes, until } from "../../fmt";
+import { ago, clock, bytes, plural, until } from "../../fmt";
 import {
   errorText,
   firstLine,
@@ -28,16 +28,16 @@ import {
   type PerfSeries,
 } from "../../jobs";
 import {
+  Actions,
   AssistSlot,
+  Parts,
   Button,
-  Cards,
   Cols,
   Column,
   Confirm,
   Empty,
   ErrorText,
   Field,
-  FieldValue,
   FormCols,
   FormGroup,
   FormGroups,
@@ -46,8 +46,10 @@ import {
   Inline,
   Input,
   Link,
+  LinkButton,
   Meta,
   Notice,
+  Overview,
   Pad,
   PageHeader,
   Pane,
@@ -72,7 +74,7 @@ import { authorStart, getPendingDraft, setPendingDraft } from "../../components/
 import { checkPlace, placeConversation, usePlacedConversation, type Conversation } from "../../chat/conversation";
 import { InlineChat } from "../../chat/InlineChat";
 import { checkTestScript, lastTestScript } from "../../chat/thread";
-import { getSavedNotice, RunButton, ScheduleField, seconds, setSavedNotice, summaryNames, useAllJobs, useSchedule } from "./shared";
+import { getSavedNotice, RunButton, ScheduleField, seconds, setSavedNotice, SLUG_PATTERN, SLUG_RENAME_HELP, SLUG_TITLE, summaryNames, useAllJobs, useSchedule } from "./shared";
 
 /** What a new check starts with: a script that passes, in the Nagios format. */
 export const STARTER_SCRIPT = `#!/bin/bash
@@ -264,22 +266,22 @@ function CheckEditor({ job, all, reload, conversation }: { job: Job | null; all:
     if (creating) {
       body.slug = slug;
       body.kind = "check";
-    }
+    } else if (slug !== job.slug) body.slug = slug;
     setBusy(true);
     setError(null);
     const req = creating ? api.post<Job>("/api/jobs", body) : api.patch<Job>(`/api/jobs/${encodeURIComponent(job.slug)}`, body);
     req.then(
       (done) => {
         setBusy(false);
-        if (creating) {
-          // the Write with AI conversation goes on with the check on its page
+        if (creating || done.slug !== job.slug) {
+          // the Write with AI conversation goes on with the check on its page, under its new slug
           if (conversation.current) {
             placeConversation(checkPlace(done.slug), conversation.current);
-            placeConversation(checkPlace(null), null);
+            placeConversation(checkPlace(creating ? null : job.slug), null);
           }
+          if (!creating) setSavedNotice(done.notice ? { slug: done.slug, text: done.notice } : null);
           location.hash = `#/jobs/${done.slug}`;
-        }
-        else {
+        } else {
           setSaved(true);
           if (done.notice) setNotice(done.notice);
           setSavedNotice(done.notice ? { slug: done.slug, text: done.notice } : null);
@@ -322,20 +324,21 @@ function CheckEditor({ job, all, reload, conversation }: { job: Job | null; all:
         back={{ label: "jobs", href: "#/jobs" }}
         meta={
           job && (
-            <>
+            <Parts>
               {job.enabled ? (job.next_run ? <span title={clock(job.next_run)}>next {until(job.next_run, now)}</span> : "no schedule") : "off"}
-              {job.example && (
+              {job.example ? (
                 <>
-                  {" · copy of "}
-                  <Link href={galleryHref(job.example)}>{job.example}</Link>
+                  copy of <Link href={galleryHref(job.example)}>{job.example}</Link>
                 </>
-              )}
-            </>
+              ) : null}
+            </Parts>
           )
         }
       >
         {job && <IconButton icon="remove" variant="danger" label="delete" onClick={() => setAsking("delete")} disabled={busy} />}
         {job && <RunButton job={job} names={names} disabled={running} onRun={() => void start()} />}
+        {/* a new check can be given up like a new summary: back to the jobs, nothing made */}
+        {creating && <LinkButton href="#/jobs">cancel</LinkButton>}
         <Button variant="primary" icon={creating ? "add" : "save"} type="submit" form={formId} disabled={busy}>
           {creating ? "create check" : "save"}
         </Button>
@@ -370,27 +373,21 @@ function CheckEditor({ job, all, reload, conversation }: { job: Job | null; all:
                       maxLength={80}
                     />
                   </Field>
-                  {creating ? (
-                    <Field label="slug" help="Its id in links and logs. Cannot be changed later.">
-                      <Input
-                        value={slug}
-                        onChange={(e) => {
-                          setSlug(e.target.value);
-                          setSlugTouched(true);
-                        }}
-                        required
-                        pattern="[a-z0-9][a-z0-9_\-]*(:[a-z0-9][a-z0-9_\-]*)*"
-                        title="Lower-case letters, digits, - and _; parts joined by a colon"
-                      />
-                    </Field>
-                  ) : (
-                    <Field label="slug" group help="Its id in links and logs.">
-                      <FieldValue>{job.slug}</FieldValue>
-                    </Field>
-                  )}
+                  <Field label="slug" help={creating ? "Its id in links and logs." : SLUG_RENAME_HELP}>
+                    <Input
+                      value={slug}
+                      onChange={(e) => {
+                        edit(setSlug)(e.target.value);
+                        setSlugTouched(true);
+                      }}
+                      required
+                      pattern={SLUG_PATTERN}
+                      title={SLUG_TITLE}
+                    />
+                  </Field>
                 </FormCols>
                 <Field label="script" group help="It prints its status and findings in the Nagios format: a first line “LABEL STATUS - text | label=value;warn;crit;min;max”, details under it, and exit code 0, 1, 2 or 3.">
-                  <CodeEditor value={script} onChange={edit(setScript)} label="Script" minHeight="14rem" maxHeight="32rem" />
+                  <CodeEditor value={script} onChange={edit(setScript)} label="Script" minHeight="14rem" maxHeight="32rem" grow />
                 </Field>
                 <Inline gap={3} align="center">
                   <Button icon="test" onClick={test} disabled={testing || runningModelTest || script.trim() === ""}>
@@ -451,7 +448,10 @@ function CheckEditor({ job, all, reload, conversation }: { job: Job | null; all:
               <InlineChat conversation={conversation} placeholder="Ask for a change, or about the script" attach={editorScript} />
             ) : (
               <Column gap={3}>
-                <Field label={creating ? "what should the check look at" : "what should change"}>
+                <Field
+                  label={creating ? "what should the check look at" : "what should change"}
+                  help={request.trim() === "" ? "write with AI is off until you describe what you want" : undefined}
+                >
                   <Textarea
                     value={request}
                     onChange={(e) => setRequest(e.target.value)}
@@ -526,20 +526,17 @@ function ExampleUpdate({ job, onUpdated, onError }: { job: Job; onUpdated: () =>
       (e) => onError(errorText(e)),
     );
   return (
-    <Notice
-      title="A newer version of this example is in the gallery"
-      tone="warn"
-      action={
-        <Button icon="update" onClick={() => setAsking(true)}>
-          update from gallery
-        </Button>
-      }
-    >
+    <Notice title="A newer version of this example is in the gallery" tone="warn">
       <Column gap={2}>
         <Text block>
           This check was copied from <Link href={galleryHref(job.example!)}>{job.example}</Link>. Updating replaces its script and note with the gallery's; its name, schedule and params stay.
         </Text>
         {example && <ScriptDiff before={job.script ?? ""} after={example.text} />}
+        <Actions>
+          <Button icon="update" onClick={() => setAsking(true)}>
+            update from gallery
+          </Button>
+        </Actions>
       </Column>
       {asking && (
         <Confirm title={`Update ${job.name} from the gallery?`} confirm="update" variant="warn" onConfirm={() => void update()} onClose={() => setAsking(false)}>
@@ -550,7 +547,8 @@ function ExampleUpdate({ job, onUpdated, onError }: { job: Job; onUpdated: () =>
   );
 }
 
-/** One chart per number the check printed in the last 24 hours. */
+/** One chart per number the check printed in the last 24 hours: an Overview of padded charts, as the hardware charts of a
+ *  benchmark stand (as many side by side as fit, each at the panel's inset). */
 function Charts({ slug }: { slug: string }) {
   const perf = usePoll(() => api.get<{ series: PerfSeries[] }>(`/api/jobs/${encodeURIComponent(slug)}/perf?hours=24`), 60_000, [slug]);
   useStream(["job.finished"], (e) => {
@@ -560,11 +558,13 @@ function Charts({ slug }: { slug: string }) {
   if (!perf.data || series.length === 0) return null;
   return (
     <Panel title="Numbers" meta="the last 24 hours">
-      <Cards>
+      <Overview>
         {series.map((s) => (
-          <MetricChart key={s.label} label={s.label} unit={s.uom} points={s.points as [number, number][]} warn={s.warn_value} crit={s.crit_value} min={s.min} max={s.max} />
+          <Pad key={s.label}>
+            <MetricChart label={s.label} unit={s.uom} points={s.points as [number, number][]} warn={s.warn_value} crit={s.crit_value} min={s.min} max={s.max} />
+          </Pad>
         ))}
-      </Cards>
+      </Overview>
     </Panel>
   );
 }
@@ -586,7 +586,7 @@ function Runs({ slug }: { slug: string }) {
     filters.trigger && { label: "trigger", value: TRIGGER_WORD[filters.trigger as JobRun["trigger"]] ?? filters.trigger, onClear: () => setFilters({ trigger: "" }) },
   ].filter((x): x is ActiveFilter => Boolean(x));
   return (
-    <Panel title="Runs" meta={runs.data ? `${items.length}` : undefined} aside={active.length > 0 ? <Toolbar><ActiveFilters items={active} /></Toolbar> : undefined}>
+    <Panel title="Runs" meta={runs.data ? plural(items.length, "run") : undefined} aside={active.length > 0 ? <Toolbar><ActiveFilters items={active} /></Toolbar> : undefined}>
       {runs.error && !runs.data && <ErrorText>{runs.error}</ErrorText>}
       {runs.data && items.length === 0 ? (
         <Empty>{active.length ? "No run matches these filters." : "No runs yet. The first comes on schedule, or start one with run now."}</Empty>

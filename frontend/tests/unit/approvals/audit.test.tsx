@@ -73,7 +73,7 @@ describe("ApprovalsPage: audit log", () => {
     await waitFor(() => expect(logRows().length).toBeGreaterThan(0));
     const executed = logRow("approval #46", "executed");
     expect(within(executed).getByRole("link", { name: "chat abc12345" })).toHaveAttribute("href", `#/chat/${CHAT_ID}`);
-    expect(executed).toHaveTextContent("· user");
+    expect(executed).toHaveTextContent("user · approval #46");
     expect(within(executed).getByRole("link", { name: "approval #46" })).toHaveAttribute("href", "#/approvals/46");
     const restart = within(logRow("approval #42"));
     expect(restart.getByRole("link", { name: "example-job" })).toHaveAttribute("href", "#/jobs/example-job");

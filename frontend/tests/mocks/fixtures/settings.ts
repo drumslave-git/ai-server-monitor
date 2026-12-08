@@ -230,7 +230,7 @@ const defs: Record<string, JsonSchema> = {
   },
   DecisionLLMSettings: {
     type: "object",
-    description: "A small, fast model for the short internal calls that answer yes/no or pick one. Empty model = the worker model makes them.",
+    description: "A small, fast model for the short internal calls that answer yes/no or pick one.",
     properties: {
       enabled: flag(false, "Use the decision model. Off = the worker model makes these calls."),
       ...llmProperties("OpenAI-compatible API base URL. Empty = the worker model's endpoint and API key."),

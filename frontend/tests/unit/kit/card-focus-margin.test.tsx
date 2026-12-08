@@ -56,4 +56,53 @@ describe("Card focus", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(scrolled).toEqual([toggle.closest("section")]);
   });
+
+
+  describe("a card the link points at is scrolled to only when its head is not wholly in view", () => {
+    // happy-dom lays nothing out, so the boxes are set by hand: the head of the card (its first part) at `head`, the list
+    // that scrolls it (overflow auto) at `room`; the window is happy-dom's (innerHeight).
+    const rect = (top: number, bottom: number) => ({ top, bottom, height: bottom - top, left: 0, right: 100, width: 100, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+    const List = ({ focus }: { focus: boolean }) => (
+      <div data-testid="room" style={{ overflowY: "auto" }}>
+        <Cards>
+          <Card title="server-a">
+            <p>form a</p>
+          </Card>
+          <Card title="server-b" focus={focus}>
+            <p>form b</p>
+          </Card>
+        </Cards>
+      </div>
+    );
+    const original = Element.prototype.getBoundingClientRect;
+    afterEach(() => {
+      Element.prototype.getBoundingClientRect = original;
+    });
+
+    it.each([
+      ["inside its list and the window", () => [100, 148], () => [0, 800], "0px", false],
+      ["under the room its scroll margin keeps for a sticky head", () => [40, 88], () => [0, 800], "56px", true],
+      ["cut by the bottom of its list", () => [780, 828], () => [0, 800], "0px", true],
+      ["above the top of its list", () => [-20, 28], () => [0, 800], "0px", true],
+      ["below the window", () => [window.innerHeight - 10, window.innerHeight + 38], () => [0, window.innerHeight + 1000], "0px", true],
+      ["not laid out (no height)", () => [0, 0], () => [0, 800], "0px", true],
+    ] as const)("a head %s: scrolled %s", (_, head, room, margin, scrolls) => {
+      const scrolled: Element[] = [];
+      Element.prototype.scrollIntoView = function () {
+        scrolled.push(this);
+      };
+      const { rerender } = render(<List focus={false} />);
+      const list = screen.getByTestId("room");
+      const card = screen.getByRole("button", { name: "server-b" }).closest("section")!;
+      card.style.scrollMarginTop = margin;
+      Element.prototype.getBoundingClientRect = function (this: Element) {
+        if (this === list) return rect(...(room() as [number, number]));
+        if (this === card.firstElementChild) return rect(...(head() as [number, number]));
+        return original.call(this);
+      };
+      rerender(<List focus />);
+      expect(scrolled.length > 0, `scrolled: ${scrolled.length}`).toBe(scrolls);
+      if (scrolls) expect(scrolled).toEqual([card]);
+    });
+  });
 });

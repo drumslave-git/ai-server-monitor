@@ -18,6 +18,45 @@ test.describe("Kit alignment", () => {
     expect(await fold.locator("summary").evaluate((el) => el.getBoundingClientRect().x + parseFloat(getComputedStyle(el).paddingLeft))).toBeCloseTo(above, 0);
   });
 
+  test("the checks of a scenario: the words of every check start at one x, its ok or failed on their first line", async ({ page }) => {
+    await page.goto("/#/benchmarks/1/11");
+    await expect(page.locator("main .fd-testline-text").first()).toBeAttached();
+    // every fold of the page open, nested ones too
+    await page.evaluate(() => document.querySelectorAll("main details").forEach((d) => ((d as HTMLDetailsElement).open = true)));
+    await page.evaluate(() => document.fonts.ready);
+    const lines = await page.locator("main .fd-testline-text").evaluateAll((texts) => {
+      const groups = new Map<Element, number>();
+      return texts
+        .filter((t) => t.getBoundingClientRect().width > 0)
+        .map((t) => {
+          const row = t.closest(".fd-row")!;
+          if (!groups.has(row.parentElement!)) groups.set(row.parentElement!, groups.size);
+          const range = document.createRange();
+          range.selectNodeContents(t);
+          const first = range.getClientRects()[0];
+          const mark = row.querySelector(".fd-testline-mark > .fd-status")!;
+          const m = mark.getBoundingClientRect();
+          return {
+            group: groups.get(row.parentElement!)!,
+            word: mark.textContent,
+            x: t.getBoundingClientRect().left,
+            first: (first.top + first.bottom) / 2,
+            mark: (m.top + m.bottom) / 2,
+          };
+        });
+    });
+    const byGroup = new Map<number, typeof lines>();
+    for (const l of lines) byGroup.set(l.group, [...(byGroup.get(l.group) ?? []), l]);
+    expect([...byGroup.values()].some((g) => new Set(g.map((l) => l.word)).size === 2), "a list of checks with ok and failed ones").toBe(true);
+    for (const group of byGroup.values()) {
+      for (const l of group) {
+        expect(Math.abs(l.x - group[0].x), "the words of every check start at one x, after ok or failed alike").toBeLessThanOrEqual(1);
+        expect(Math.abs(l.mark - l.first), "the ok or failed stands on the first line of the words").toBeLessThan(4);
+      }
+    }
+    await expectNoSidewaysScroll(page);
+  });
+
   test("the checkboxes of a group stand closer than a form's fields do", async ({ page }) => {
     await page.goto("/#/benchmarks/new");
     const rows = page.locator(".fd-field[role=group] > .fd-check");

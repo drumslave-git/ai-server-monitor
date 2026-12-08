@@ -87,7 +87,7 @@ describe("Card, controlled", () => {
 });
 
 describe("Card head", () => {
-  it("the status and the meta share one part of the head, after the title and before the buttons", () => {
+  it("the title and its status line share one part of the head, the buttons another at its end", () => {
     render(
       <Cards>
         <Card title="server-a" status={<Status tone="ok">on</Status>} meta="http://a.test" aside={<IconButton small icon="remove" label="remove" />}>
@@ -97,7 +97,10 @@ describe("Card head", () => {
     );
     const head = screen.getByRole("button", { name: "server-a" }).closest(".fd-card-head")!;
     const parts = [...head.children].map((el) => el.className);
-    expect(parts).toEqual(["fd-card-title", "fd-card-sub", "fd-card-aside"]);
+    expect(parts).toEqual(["fd-card-line", "fd-card-aside"]);
+    // the status and the meta follow the title in its line, so they wrap under it and never push the buttons down
+    const line = head.querySelector(".fd-card-line")!;
+    expect([...line.children].map((el) => el.className)).toEqual(["fd-card-title", "fd-card-sub"]);
     const sub = head.querySelector(".fd-card-sub")!;
     expect(sub).toHaveTextContent("onhttp://a.test");
     expect(sub.querySelector(".fd-card-meta")).toHaveTextContent("http://a.test");

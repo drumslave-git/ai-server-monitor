@@ -78,8 +78,8 @@ export type FormContext = {
 /** A named row of an object's fields: fields by key, flowing; wide: those that take a whole row; optional lines under them.
  *  test: the buttons and the result of the object's connection test go in a row under this group's fields (the form
  *  gets them from `slots`); tools: the picker of an MCP server's tools goes in this group. assist: while the columns of
- *  the page stand under each other, the assist column (a model's connection test) comes right after this group, so the
- *  groups after it are a panel of their own. */
+ *  the page stand under each other, the assist column (a model's connection test) comes right after this group, before the
+ *  groups after it. */
 export type FieldGroup = { title: string; fields: string[]; wide?: string[]; notes?: string[]; test?: boolean; tools?: boolean; assist?: boolean };
 
 /** What an object's form is given to place in its groups: the buttons and the result of its connection test, the tool picker. */
@@ -209,23 +209,25 @@ export function ObjectFields({ schema, value, onChange, path, ctx, inset, slots 
     }
   }
   if (layout) {
+    // on the page (not inset) every group is a panel of its own, a part of the pane that flows beside the others (Pane
+    // flow); inside a panel (an entry's card, a group block) the groups are its sections, titles over a hairline
     const rows = layout.map((g) => {
       const fields = g.fields.filter((f) => named[f]);
       const test = g.test ? slots?.test : undefined;
       const tools = g.tools ? slots?.tools : undefined;
       if (fields.length === 0 && !tools) return false;
       return (
-        <FormGroup key={g.title} title={g.title} notes={g.notes} actions={test?.actions} result={test?.result} log={test?.log}>
+        <FormGroup key={g.title} panel={!inset} title={g.title} notes={g.notes} actions={test?.actions} result={test?.result} log={test?.log}>
           {tools && <FormWide key="tools">{tools}</FormWide>}
           {fields.map((f) => (g.wide?.includes(f) ? <FormWide key={f}>{named[f]}</FormWide> : named[f]))}
         </FormGroup>
       );
     });
-    const panel = (key: string, part: ReactNode[]) => (inset ? <FormGroups key={key}>{part}</FormGroups> : <Panel key={key} pad><FormGroups>{part}</FormGroups></Panel>);
     // the slot is a part of the page's lead pane, so only a form on the page has one (never one inside a panel)
     const cut = inset ? 0 : layout.findIndex((g) => g.assist) + 1;
-    if (cut > 0 && cut < rows.length) blocks.unshift(panel("groups", rows.slice(0, cut)), <AssistSlot key="assist-slot" />, panel("groups-after", rows.slice(cut)));
-    else blocks.unshift(panel("groups", rows));
+    if (inset) blocks.unshift(<FormGroups key="groups">{rows}</FormGroups>);
+    else if (cut > 0 && cut < rows.length) blocks.unshift(...rows.slice(0, cut), <AssistSlot key="assist-slot" />, ...rows.slice(cut));
+    else blocks.unshift(...rows);
   }
   closeGrid();
   return <>{blocks}</>;
@@ -309,6 +311,7 @@ export function Field({ name, schema, value, onChange, path, ctx, inset }: Field
               type="number"
               invalid={invalid}
               value={value === null || value === undefined ? "" : String(value)}
+              placeholder={ctx.placeholders?.[path]}
               min={s.minimum}
               max={s.maximum}
               step={s.type === "integer" ? 1 : "any"}
@@ -535,43 +538,51 @@ function ListOfObjects({ title, spec, item, value, onChange, path, ctx, inset }:
       })}
     </Cards>
   );
-  // Inside a form group the list is flat: a heading with "add", then one line per entry (no panel inside the panel, no fold
-  // for a short list). On the page it is a panel of its own and its entries are the cards.
+  // Inside a form group the list is a form row like any other (a list takes the whole row after the label): its label in
+  // the label column, its entries one line each with "add" after them, its note and its error under them (no panel inside
+  // the panel, no fold for a short list). On the page it is a panel of its own and its entries are the cards, rows of the
+  // panel with no frame of their own.
   if (inset) {
     return (
-      <Column gap={2}>
-        <Inline between gap={2}>
-          <Text kind="label">{title.toLowerCase()}</Text>
-          {add}
-        </Inline>
-        {spec.description && <Text block dim>{spec.description}</Text>}
-        {ctx.errors[path] && <ErrorText>{ctx.errors[path]}</ErrorText>}
-        {none}
-        {list.map((entry, i) => (
-          <EntryLine
-            key={keys.current[i]}
-            item={item}
-            value={entry}
-            onChange={(v) => update(i, v)}
-            onRemove={() => {
-              keys.current.splice(i, 1);
-              onChange(list.filter((_, j) => j !== i));
-            }}
-            path={`${path}.${i}`}
-            ctx={ctx}
-          />
-        ))}
-      </Column>
+      <KitField label={title.toLowerCase()} help={spec.description} error={ctx.errors[path]} group>
+        {list.length === 0 ? (
+          <Inline gap={3}>
+            <Text dim>None.</Text>
+            {add}
+          </Inline>
+        ) : (
+          <Column gap={2}>
+            {list.map((entry, i) => (
+              <EntryLine
+                key={keys.current[i]}
+                item={item}
+                value={entry}
+                onChange={(v) => update(i, v)}
+                onRemove={() => {
+                  keys.current.splice(i, 1);
+                  onChange(list.filter((_, j) => j !== i));
+                }}
+                path={`${path}.${i}`}
+                ctx={ctx}
+              />
+            ))}
+            <Inline>{add}</Inline>
+          </Column>
+        )}
+      </KitField>
     );
   }
+  const note = (spec.description || ctx.errors[path] || none) && (
+    <Pad>
+      {spec.description && <Text block dim>{spec.description}</Text>}
+      {ctx.errors[path] && <ErrorText>{ctx.errors[path]}</ErrorText>}
+      {none}
+    </Pad>
+  );
   return (
     <Panel title={title} aside={add}>
-      <Pad>
-        {spec.description && <Text block dim>{spec.description}</Text>}
-        {ctx.errors[path] && <ErrorText>{ctx.errors[path]}</ErrorText>}
-        {none}
-        {entries}
-      </Pad>
+      {note}
+      {entries}
     </Panel>
   );
 }
@@ -584,31 +595,37 @@ function EntryLine({ item, value, onChange, onRemove, path, ctx }: {
   const obj = (value ?? {}) as JsonObject;
   const fields = Object.entries(s.properties ?? {}).filter(([key]) => !(ctx.hidden?.includes(`${path}.${key}`) || ctx.hide?.(`${path}.${key}`, obj)));
   const errors = fields.map(([key]) => ctx.errors[`${path}.${key}`]).filter((e): e is string => Boolean(e));
+  // the fields share their own box, which stacks them when they do not fit side by side, from a control's measure up;
+  // "remove" stands at the end of the line, and on its own line under the fields where they need the whole width (a
+  // phone), so a stored secret keeps its clear button beside its input
   return (
     <Column gap={1}>
       <Inline gap={2} align="end">
-        {fields.map(([key, prop]) => {
-          const label = ctx.labels?.[`${path}.${key}`] ?? fieldLabel(key);
-          const invalid = Boolean(ctx.errors[`${path}.${key}`]);
-          const set = (v: Json) => onChange({ ...obj, [key]: v });
-          const k = kindOf(prop, ctx.defs);
-          const control =
-            k.kind === "secret" ? (
-              <SecretInput invalid={invalid} value={String(obj[key] ?? "")} onChange={set} />
-            ) : k.kind === "number" ? (
-              <Input type="number" invalid={invalid} value={obj[key] == null ? "" : String(obj[key])} onChange={(e) => set(e.target.value === "" ? null : Number(e.target.value))} />
-            ) : (
-              <Input invalid={invalid} value={String(obj[key] ?? "")} onChange={(e) => set(e.target.value)} />
+        <Inline gap={2} align="end" flex="1 1 var(--measure-control)">
+          {fields.map(([key, prop]) => {
+            const label = ctx.labels?.[`${path}.${key}`] ?? fieldLabel(key);
+            const invalid = Boolean(ctx.errors[`${path}.${key}`]);
+            const set = (v: Json) => onChange({ ...obj, [key]: v });
+            const k = kindOf(prop, ctx.defs);
+            const control =
+              k.kind === "secret" ? (
+                <SecretInput invalid={invalid} value={String(obj[key] ?? "")} onChange={set} />
+              ) : k.kind === "number" ? (
+                <Input type="number" invalid={invalid} value={obj[key] == null ? "" : String(obj[key])} onChange={(e) => set(e.target.value === "" ? null : Number(e.target.value))} />
+              ) : (
+                <Input invalid={invalid} value={String(obj[key] ?? "")} onChange={(e) => set(e.target.value)} />
+              );
+            // fields side by side: each label over its control (never a form row's label column), the fields sharing the
+            // line from a number's measure up; a secret's field from a control's measure, the room of its input's
+            // placeholder (the kit's Joined) and its clear button on one line
+            return (
+              <KitField key={key} label={label} over flex={k.kind === "secret" ? "1 1 var(--measure-control)" : "1 1 var(--measure-number)"}>
+                {control}
+              </KitField>
             );
-          // fields side by side: each label over its control (never a form row's label column), the fields sharing the
-          // line from a number's measure up, so a stored secret's input is as wide as its placeholder
-          return (
-            <KitField key={key} label={label} over flex="1 1 var(--measure-number)">
-              {control}
-            </KitField>
-          );
-        })}
-        <IconButton icon="remove" label="remove" onClick={onRemove} />
+          })}
+        </Inline>
+        <IconButton icon="remove" label="remove" toEnd onClick={onRemove} />
       </Inline>
       {errors.map((e) => <FieldError key={e}>{e}</FieldError>)}
     </Column>

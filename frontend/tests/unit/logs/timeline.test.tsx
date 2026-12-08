@@ -47,24 +47,31 @@ const twoSeconds = (selected = 12): TimelineAnswer => ({
 
 const view = (timeline: TimelineAnswer) => render(<TimelineView timeline={timeline as Timeline} />);
 
+/** A matcher for a line made of `Parts` (its text is split over spans): the deepest element whose whole text is `text`. */
+const whole = (text: string | RegExp) => (_content: string, el: Element | null) => {
+  if (!el) return false;
+  const own = (e: Element) => (typeof text === "string" ? e.textContent === text : text.test(e.textContent ?? ""));
+  return own(el) && !Array.from(el.children).some(own);
+};
+
 /** The row of the timeline that holds `text`. */
-const rowOf = (text: string | RegExp) => within(screen.getByText(text).closest(".fd-row") as HTMLElement);
+const rowOf = (text: string | RegExp) => within(screen.getByText(whole(text)).closest(".fd-row") as HTMLElement);
 
 describe("TimelineView", () => {
   it("is a panel that counts the LLM calls and the tool calls and gives the span", () => {
     view(twoSeconds());
     expect(screen.getByRole("heading", { name: "Timeline" })).toBeInTheDocument();
-    expect(screen.getByText("2 LLM calls, 1 tool call · 2.00 s")).toBeInTheDocument();
+    expect(screen.getByText(whole("2 LLM calls, 1 tool call · 2.00 s"))).toBeInTheDocument();
   });
 
   it("says 'call' in the singular for one of each", () => {
     view({ selected: 11, entries: [llm(), tool()] });
-    expect(screen.getByText(/^1 LLM call, 1 tool call · /)).toBeInTheDocument();
+    expect(screen.getByText(whole(/^1 LLM call, 1 tool call · /))).toBeInTheDocument();
   });
 
   it("says 'calls' for none", () => {
     view({ selected: 0, entries: [tool({ id: 1 }), tool({ id: 2 })] });
-    expect(screen.getByText(/^0 LLM calls, 2 tool calls · /)).toBeInTheDocument();
+    expect(screen.getByText(whole(/^0 LLM calls, 2 tool calls · /))).toBeInTheDocument();
   });
 
   it("ticks the axis at every quarter of the span", () => {
@@ -75,7 +82,7 @@ describe("TimelineView", () => {
 
   it("shows a row for each entry in the order it came, naming the step of an LLM call", () => {
     view(twoSeconds());
-    expect(screen.getAllByText(/^(LLM · step \d|LLM|tool)$/).map((e) => e.textContent)).toEqual(["LLM · step 1", "tool", "LLM · step 2"]);
+    expect(screen.getAllByText(whole(/^(LLM · step \d|LLM|tool)$/)).map((e) => e.textContent)).toEqual(["LLM · step 1", "tool", "LLM · step 2"]);
   });
 
   it("names an LLM call with no step just 'LLM'", () => {
@@ -98,13 +105,13 @@ describe("TimelineView", () => {
 
   it("says what an LLM call used and what it did next", () => {
     view(twoSeconds(12));
-    expect(screen.getByText("900 → 30 tokens · asked for 1 tool")).toBeInTheDocument();
-    expect(screen.getByText("1,200 → 300 tokens · stop".replace("1,200", (1200).toLocaleString()))).toBeInTheDocument();
+    expect(screen.getByText(whole("900 → 30 tokens · asked for 1 tool"))).toBeInTheDocument();
+    expect(screen.getByText(whole("1,200 → 300 tokens · stop".replace("1,200", (1200).toLocaleString())))).toBeInTheDocument();
   });
 
   it("says 'tools' for several tool calls asked for and nothing for no reason given", () => {
     view({ selected: 0, entries: [llm({ tool_calls_count: 3 }), llm({ id: 12, ts: T0 + 1, finish_reason: null })] });
-    expect(screen.getByText("900 → 30 tokens · asked for 3 tools")).toBeInTheDocument();
+    expect(screen.getByText(whole("900 → 30 tokens · asked for 3 tools"))).toBeInTheDocument();
     expect(screen.getByText("900 → 30 tokens")).toBeInTheDocument();
   });
 
@@ -156,9 +163,25 @@ describe("TimelineView", () => {
 
   it("copes with entries that took no time at all", () => {
     view({ selected: 0, entries: [llm({ total_ms: null, ttft_ms: null }), tool({ duration_ms: null, ts: T0 })] });
-    expect(screen.getByText(/^1 LLM call, 1 tool call · /)).toBeInTheDocument();
+    expect(screen.getByText(whole(/^1 LLM call, 1 tool call · /))).toBeInTheDocument();
     expect(rowOf("LLM · step 1").getByText("<1 ms")).toBeInTheDocument();
     expect(rowOf("tool").getByText("<1 ms")).toBeInTheDocument();
+  });
+});
+
+describe("TimelineView: one x for every name", () => {
+  it("keeps each row's kind and name together on one line; a tool's long name may be cut, never pushed under its kind", () => {
+    const { container } = view(twoSeconds(99));
+    const heads = [...container.querySelectorAll(".fd-row > .fd-inline.fd-flex-nowrap")];
+    expect(heads).toHaveLength(3);
+    expect(heads[0]).toHaveTextContent(/^LLM.*step 1.*call #11$/);
+    expect(heads[2]).toHaveTextContent(/^LLM.*step 2.*call #12$/);
+    expect(heads[1]).toHaveTextContent(/^tool.*test-server__check_host$/);
+    const name = within(heads[1] as HTMLElement).getByRole("button", { name: "test-server__check_host" });
+    expect(name).toHaveClass("fd-btn-link", "fd-btn-cut");
+    expect(name.querySelector(":scope > .fd-btn-text")).toHaveTextContent("test-server__check_host");
+    // what the row says of it follows the name, outside the pair
+    expect(heads[1].nextElementSibling).toHaveTextContent("1.2 KB");
   });
 });
 

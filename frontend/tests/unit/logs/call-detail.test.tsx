@@ -40,7 +40,24 @@ const fact = (name: string) => screen.getByText(name, { selector: "dt" }).nextEl
 const fold = (text: string | RegExp) => screen.getByText(text).closest("details") as HTMLDetailsElement;
 
 /** The text of every closed or open fold's summary. */
-const summaries = () => Array.from(document.querySelectorAll("details > summary")).map((s) => s.textContent);
+// (the dots of a summary are glued to the part before them by a no-break space; read as plain spaces here. The dot
+// between the size line and the peek is drawn by the CSS, so it is put in here.)
+const summaries = () =>
+  Array.from(document.querySelectorAll("details > summary")).map((s) =>
+    Array.from(s.childNodes)
+      .map((n) => (n instanceof Element && n.matches(".fd-meta + .fd-fold-peek") ? " · " : "") + n.textContent)
+      .join("")
+      .replace(/\s/g, " "),
+  );
+/** The text of a message's body, not the peek at it in its closed summary. */
+const body = (text: string) => screen.queryByText(text, { ignore: "summary *, script, style" });
+
+/** A matcher for a line made of `Parts` (its text is split over spans): the deepest element whose whole text is `text`. */
+const whole = (text: string | RegExp) => (_content: string, el: Element | null) => {
+  if (!el) return false;
+  const own = (e: Element) => (typeof text === "string" ? e.textContent === text : text.test(e.textContent ?? ""));
+  return own(el) && !Array.from(el.children).some(own);
+};
 
 describe("CallDetail: waiting and failing", () => {
   it("shows the way back, the call's number and Loading… while the call is on its way", () => {
@@ -186,7 +203,7 @@ describe("CallDetail: the facts", () => {
   it("lists what the call was", async () => {
     await open();
     expect(screen.getByRole("heading", { level: 2, name: "Overview" })).toBeInTheDocument();
-    expect(Array.from(document.querySelectorAll("dl.fd-kv dt")).map((d) => d.textContent)).toEqual(["when", "model", "endpoint", "tokens", "finish", "request", "belongs to"]);
+    expect(Array.from(document.querySelectorAll("dl.fd-kv dt")).map((d) => d.textContent)).toEqual(["when", "model", "endpoint", "tokens", "finish", "request", "parameters", "belongs to"]);
     expect(fact("model")).toHaveTextContent("test-model");
     expect(fact("endpoint")).toHaveTextContent("http://host-a:8080/v1 · streamed");
     expect(fact("finish")).toHaveTextContent("stop");
@@ -315,6 +332,14 @@ describe("CallDetail: parameters", () => {
     expect(screen.queryByText(/ignored-model/)).not.toBeInTheDocument();
   });
 
+  it("stands among the facts of the overview, named 'parameters', one part each (they wrap by whole parameters)", async () => {
+    await open();
+    const name = screen.getByText("parameters", { selector: "dt" });
+    const value = name.nextElementSibling as HTMLElement;
+    expect(value.tagName).toBe("DD");
+    expect([...value.querySelectorAll(":scope > .fd-whole")].map((p) => p.textContent?.replace(/ ·$/, ""))).toEqual(["temperature 0.2", "max_tokens 1024", "tool_choice auto"]);
+  });
+
   it("writes a value that is not text as JSON", async () => {
     await open({ params: { stop: ["a", "b"], extra: { x: 1 } }, finish_reason: "length" });
     expect(screen.getByText("stop").parentElement).toHaveTextContent('stop ["a","b"]');
@@ -324,6 +349,7 @@ describe("CallDetail: parameters", () => {
   it("shows nothing for a call with no parameters, or only a response model", async () => {
     await open({ params: { response_model: "m" } });
     expect(screen.queryByText("response_model")).not.toBeInTheDocument();
+    expect(screen.queryByText("parameters", { selector: "dt" })).not.toBeInTheDocument();
     expect(document.querySelectorAll(".fd-text-dim")).toHaveLength(0);
   });
 });
@@ -354,7 +380,11 @@ describe("CallDetail: what was sent", () => {
     expect(fold(/^#2$/).open).toBe(false);
     expect(fold(/^#1$/).open).toBe(false);
     // a closed message builds no body: its text is in its summary, as a taste, and nowhere else
-    expect(screen.queryByText("Is host-a healthy?")).not.toBeInTheDocument();
+    expect(body("Is host-a healthy?")).not.toBeInTheDocument();
+    // the peek is a part of its own after the size line, whose parts are kept whole
+    expect(fold(/^#2$/).querySelector("summary .fd-fold-peek")).toHaveTextContent("Is host-a healthy?");
+    const parts = [...fold(/^#2$/).querySelectorAll("summary .fd-meta .fd-whole")].map((p) => p.textContent?.replace(/\s/g, " "));
+    expect(parts).toEqual(["18 chars ·", "~5 tokens"]);
     expect(screen.getByText("Thanks, and the disk?")).toBeInTheDocument();
   });
 
@@ -362,6 +392,7 @@ describe("CallDetail: what was sent", () => {
     await open();
     const open5 = fold(/^#5$/);
     expect(open5.querySelector("summary")!.textContent).not.toContain("Thanks");
+    expect(open5.querySelector("summary .fd-fold-peek")).toBeNull();
   });
 
   it("starts with the last message open when it is a tool's", async () => {
@@ -391,7 +422,7 @@ describe("CallDetail: what was sent", () => {
     expect(await screen.findByText("Is host-a healthy?")).toBeInTheDocument();
     expect(fold(/^#2$/).open).toBe(true);
     await user.click(fold(/^#2$/).querySelector("summary")!);
-    await waitFor(() => expect(screen.queryByText("Is host-a healthy?")).not.toBeInTheDocument());
+    await waitFor(() => expect(body("Is host-a healthy?")).not.toBeInTheDocument());
   });
 
   it("shows the tool calls an assistant message asked for, with their arguments read as JSON", async () => {
@@ -430,7 +461,14 @@ describe("CallDetail: what was sent", () => {
     await open({ messages: [{ role: "user", content: "" }] } as Partial<CallAnswer>);
     expect(fold(/^#1$/).open).toBe(true);
     expect(screen.queryByText("tool calls requested")).not.toBeInTheDocument();
-    expect(summaries().find((s) => s?.startsWith("user#1"))).toBe(`user#10 chars · ~${approxTokens(0)} tokens`);
+    expect(summaries().find((s) => s?.startsWith("user#1"))).toBe("user#10 chars · ~0 tokens");
+  });
+
+  it("names the tools a message asks for instead of counting the text it does not have", async () => {
+    await open();
+    const asking = summaries().find((s) => s?.startsWith("assistant#3"));
+    expect(asking).toBe("assistant#3asked for test-server__check_host");
+    expect(asking).not.toContain("chars");
   });
 
   it("says 'Not stored.' when the messages were not kept", async () => {
@@ -456,7 +494,7 @@ describe("CallDetail: expand all and collapse all", () => {
     await open();
     await user.click(screen.getByRole("button", { name: "collapse all" }));
     await waitFor(() => expect(Array.from(document.querySelectorAll("details")).every((d) => !d.open)).toBe(true));
-    expect(screen.queryByText("Thanks, and the disk?")).not.toBeInTheDocument();
+    expect(body("Thanks, and the disk?")).not.toBeInTheDocument();
   });
 
   it("acts again when pressed twice, after a fold was closed by hand in between", async () => {
@@ -517,9 +555,9 @@ describe("CallDetail: what came back", () => {
   it("shows the answer with its length and the tool calls it asked for", async () => {
     await open();
     expect(screen.getByRole("heading", { level: 2, name: "Received" })).toBeInTheDocument();
-    const answer = screen.getByText("answer · 38 chars").closest(".fd-labeled") as HTMLElement;
+    const answer = screen.getByText(whole("answer · 38 chars")).closest(".fd-labeled") as HTMLElement;
     expect(within(answer).getByText("The disk on host-a is 61 percent full.")).toBeInTheDocument();
-    const calls = screen.getByText("tool calls · 1").closest(".fd-labeled") as HTMLElement;
+    const calls = screen.getByText(whole("tool calls · 1")).closest(".fd-labeled") as HTMLElement;
     expect(JSON.parse(calls.querySelector("pre")!.textContent!)).toEqual({ id: "call_2", name: "list_disks", arguments: { host: "host-a" } });
   });
 
@@ -541,14 +579,14 @@ describe("CallDetail: what came back", () => {
 
   it("shows only the answer when the model made no tool calls", async () => {
     await open({ tool_calls: [] });
-    expect(screen.getByText("answer · 38 chars")).toBeInTheDocument();
-    expect(screen.queryByText(/^tool calls · /)).not.toBeInTheDocument();
+    expect(screen.getByText(whole("answer · 38 chars"))).toBeInTheDocument();
+    expect(screen.queryByText(whole(/^tool calls · /))).not.toBeInTheDocument();
   });
 
   it("shows only the tool calls when there is no answer text, and says nothing is missing", async () => {
     await open({ content: "" });
-    expect(screen.queryByText(/^answer · /)).not.toBeInTheDocument();
-    expect(screen.getByText("tool calls · 1")).toBeInTheDocument();
+    expect(screen.queryByText(whole(/^answer · /))).not.toBeInTheDocument();
+    expect(screen.getByText(whole("tool calls · 1"))).toBeInTheDocument();
     expect(screen.queryByText(/empty answer|No answer/)).not.toBeInTheDocument();
   });
 
@@ -569,8 +607,8 @@ describe("CallDetail: what came back", () => {
 
   it("shows a missing list of tool calls as none", async () => {
     await open({ tool_calls: null });
-    expect(screen.queryByText(/^tool calls · /)).not.toBeInTheDocument();
-    expect(screen.getByText("answer · 38 chars")).toBeInTheDocument();
+    expect(screen.queryByText(whole(/^tool calls · /))).not.toBeInTheDocument();
+    expect(screen.getByText(whole("answer · 38 chars"))).toBeInTheDocument();
   });
 });
 
@@ -579,7 +617,7 @@ describe("CallDetail: a very long text", () => {
 
   it("cuts the text at 20,000 characters and offers the rest", async () => {
     await open({ content: long });
-    const answer = screen.getByText(`answer · ${long.length.toLocaleString()} chars`).closest(".fd-labeled") as HTMLElement;
+    const answer = screen.getByText(whole(`answer · ${long.length.toLocaleString()} chars`)).closest(".fd-labeled") as HTMLElement;
     expect(answer.querySelector("pre")!.textContent).toHaveLength(20_000);
     expect(within(answer).getByRole("button", { name: `show all ${long.length.toLocaleString()} characters` })).toBeInTheDocument();
   });
@@ -588,7 +626,7 @@ describe("CallDetail: a very long text", () => {
     const user = userEvent.setup();
     await open({ content: long });
     await user.click(screen.getByRole("button", { name: /^show all/ }));
-    const answer = screen.getByText(/^answer · /).closest(".fd-labeled") as HTMLElement;
+    const answer = screen.getByText(whole(/^answer · /)).closest(".fd-labeled") as HTMLElement;
     expect(answer.querySelector("pre")!.textContent).toHaveLength(long.length);
     expect(screen.queryByRole("button", { name: /^show all/ })).not.toBeInTheDocument();
   });

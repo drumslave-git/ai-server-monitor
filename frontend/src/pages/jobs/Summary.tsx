@@ -7,7 +7,7 @@ import { Findings } from "../../components/Findings";
 import { api } from "../../api";
 import type { components } from "../../api-types";
 type McpToolsPage = components["schemas"]["McpToolsPage"];
-import { ago, clock, until } from "../../fmt";
+import { ago, clock, plural, until } from "../../fmt";
 import {
 
   errorText,
@@ -28,14 +28,14 @@ import {
   type JobRun,
 } from "../../jobs";
 import {
-  Button, Chip, Code, Column, Cols, Confirm, Empty, EntityList, ErrorText, Field, FieldValue, FormGroup, FormGroups, FormWide, IconButton, IconLink, Inline, Input, KeyValue, Link, LinkButton, List, ListItem,
-  Meta, Meter, Notice, PageHeader, Pad, Pane, Panel, Picker, Row, Select, SortableList, Status, Switch, Text, Textarea, Toolbar, useFieldId,
+  Button, Chip, Code, Column, Cols, Confirm, Empty, EntityList, ErrorText, Field, FormGroup, FormGroups, FormWide, IconButton, IconLink, Inline, Input, KeyValue, Link, LinkButton, List, ListItem,
+  Meta, Meter, Notice, PageHeader, Pad, Pane, Panel, Parts, Picker, Row, Select, SortableList, Status, Switch, Text, Textarea, Toolbar, useFieldId,
   type PickerGroup,
 } from "../../kit";
 import { useStream } from "../../live";
 import { useUrlFilters } from "../../route";
 import { Markdown, useNow, usePoll } from "../../ui";
-import { getSavedNotice, hasSchedule, RunButton, ScheduleField, setSavedNotice, summaryNames, useSchedule, useAllJobs, useRunDetail, Where, cellTone, tokenSum, seconds } from "./shared";
+import { getSavedNotice, hasSchedule, RunButton, ScheduleField, setSavedNotice, SLUG_PATTERN, SLUG_RENAME_HELP, SLUG_TITLE, summaryNames, useSchedule, useAllJobs, useRunDetail, Where, cellTone, tokenSum, seconds } from "./shared";
 
 
 export function SummaryForm({ job, all }: { job: Job | null; all: Job[] }) {
@@ -71,7 +71,7 @@ export function SummaryForm({ job, all }: { job: Job | null; all: Job[] }) {
     if (creating) {
       body.slug = slug;
       body.kind = "summary";
-    }
+    } else if (slug !== job.slug) body.slug = slug;
     setBusy(true);
     setError(null);
     const req = creating ? api.post<Job>("/api/jobs", body) : api.patch<Job>(`/api/jobs/${encodeURIComponent(job.slug)}`, body);
@@ -113,7 +113,7 @@ export function SummaryForm({ job, all }: { job: Job | null; all: Job[] }) {
     items: g.jobs.map((j) => ({
       value: j.slug,
       title: j.name,
-      meta: `${j.slug} · ${whereWord(j, names)}`,
+      meta: <Parts>{j.slug}{whereWord(j, names)}</Parts>,
       text: `${j.name} ${j.slug}`,
     })),
   }));
@@ -142,25 +142,19 @@ export function SummaryForm({ job, all }: { job: Job | null; all: Job[] }) {
                   <Field label="name">
                     <Input id="job-name" value={name} onChange={(e) => onName(e.target.value)} required maxLength={80} />
                   </Field>
-                  {creating ? (
-                    <Field label="slug" help="Its id in links and logs. Cannot be changed later.">
-                      <Input
-                        id="job-slug"
-                        value={slug}
-                        onChange={(e) => {
-                          setSlug(e.target.value);
-                          setSlugTouched(true);
-                        }}
-                        required
-                        pattern="[a-z0-9][a-z0-9_\-]*(:[a-z0-9][a-z0-9_\-]*)*"
-                        title="Lower-case letters, digits, - and _; parts joined by a colon"
-                      />
-                    </Field>
-                  ) : (
-                    <Field label="slug" group help="Its id in links and logs.">
-                      <FieldValue>{job.slug}</FieldValue>
-                    </Field>
-                  )}
+                  <Field label="slug" help={creating ? "Its id in links and logs." : SLUG_RENAME_HELP}>
+                    <Input
+                      id="job-slug"
+                      value={slug}
+                      onChange={(e) => {
+                        setSlug(e.target.value);
+                        setSlugTouched(true);
+                      }}
+                      required
+                      pattern={SLUG_PATTERN}
+                      title={SLUG_TITLE}
+                    />
+                  </Field>
                   <FormWide>
                     <Field label="prompt" help="How to sum up the runs of its checks: what matters most, what the headline says.">
                       <Textarea id="job-prompt" value={prompt} onChange={(e) => setPrompt(e.target.value)} required rows={16} />
@@ -203,14 +197,18 @@ export function SummaryForm({ job, all }: { job: Job | null; all: Job[] }) {
           assist
           title="Jobs in this summary"
           label="Jobs in this summary"
-          meta={String(members.length)}
+          meta={plural(members.length, "job")}
           aside={<IconButton icon="add" label="add job" onClick={() => setPicking(true)} disabled={busy} />}
         >
-          <Pad>
-            <Text dim block>
-              They run in this order, then the summary sums them up.
-            </Text>
-          </Pad>
+          {/* the order is said over the list it is about: an empty summary says only that it has no jobs yet, so the empty line
+              is never read as a second line of a description */}
+          {members.length > 0 && (
+            <Pad>
+              <Text dim block>
+                They run in this order, then the summary sums them up.
+              </Text>
+            </Pad>
+          )}
           {members.length === 0 ? (
             <Empty>No jobs yet. Add the jobs this summary runs.</Empty>
           ) : (
@@ -224,13 +222,13 @@ export function SummaryForm({ job, all }: { job: Job | null; all: Job[] }) {
                   id: m,
                   name: member?.name ?? m,
                   title: member?.name ?? m,
-                  meta: [
-                    m,
-                    elsewhere.length ? `also in ${elsewhere.join(", ")}` : null,
-                    joins && hasSchedule(member) ? `its schedule (${scheduleWord(member)}) is removed on save` : joins ? "added, not saved yet" : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" · "),
+                  meta: (
+                    <Parts>
+                      {m}
+                      {elsewhere.length ? `also in ${elsewhere.join(", ")}` : null}
+                      {joins && hasSchedule(member) ? `its schedule (${scheduleWord(member)}) is removed on save` : joins ? "added, not saved yet" : null}
+                    </Parts>
+                  ),
                 };
               })}
               onMove={move}
@@ -419,16 +417,12 @@ export function SummaryPage({ slug, runId }: { slug: string; runId: number | nul
         fold="filters"
         active={active.length}
         meta={
-          <>
-            {j.enabled ? <Where job={j} names={names} /> : "off"} · <ModelRef model="main" /> ·{" "}
+          <Parts>
+            {j.enabled ? <Where job={j} names={names} /> : "off"}
+            <ModelRef model="main" />
             <Link href={jobsHref({ origin: originWord(j) })}>{originWord(j)}</Link>
-            {j.enabled && j.next_run && (
-              <>
-                {" · "}
-                <span title={clock(j.next_run)}>next {until(j.next_run, now)}</span>
-              </>
-            )}
-          </>
+            {j.enabled && j.next_run ? <span title={clock(j.next_run)}>next {until(j.next_run, now)}</span> : null}
+          </Parts>
         }
       >
         <IconLink icon="rename" label="edit" href={`#/jobs/${slug}/edit`} />
@@ -490,11 +484,11 @@ export function SummaryPage({ slug, runId }: { slug: string; runId: number | nul
                       </Status>
                     }
                     meta={
-                      <>
+                      <Parts>
                         {STATUS_WORD[r.status]}
-                        {r.duration_s != null && ` · ${seconds(r.duration_s)}`}
-                        {tokenSum(r) > 0 && ` · ${tokenSum(r).toLocaleString()} tokens`}
-                      </>
+                        {r.duration_s != null ? seconds(r.duration_s) : null}
+                        {tokenSum(r) > 0 ? `${tokenSum(r).toLocaleString()} tokens` : null}
+                      </Parts>
                     }
                     trailing={TRIGGER_WORD[r.trigger]}
                   >
@@ -527,19 +521,13 @@ function RunView({
   const facts: [ReactNode, ReactNode][] = [
     [
       "started",
-      // each part whole; the dot ends the part before it, so a narrow place never opens a line with it
-      <>
-        <Text whole>
-          <span title={new Date(run.started * 1000).toLocaleString()}>{clock(run.started)}</span>
-          <Text dim> ·</Text>
-        </Text>{" "}
-        <Text dim whole>
-          {ago(run.started, now)} ·
-        </Text>{" "}
+      <Parts>
+        <span title={new Date(run.started * 1000).toLocaleString()}>{clock(run.started)}</span>
+        <Text dim>{ago(run.started, now)}</Text>
         <Text dim>
           <Link href={jobRunsHref(run.job_slug, { trigger: run.trigger })}>{TRIGGER_WORD[run.trigger]}</Link>
         </Text>
-      </>,
+      </Parts>,
     ],
     ["duration", run.duration_s != null ? <Link href={logsHref(run)}>{seconds(run.duration_s)}</Link> : running ? "still running" : "—"],
   ];
@@ -554,49 +542,30 @@ function RunView({
     ]);
   facts.push([
     "model",
-    // each part whole ("1,200 in, 340 out" is one); the dot ends the part before it
-    <>
-      <Text whole>
-        {run.model ? <Link href={logsHref(run)}>{run.model}</Link> : "—"}
-        {(run.steps != null || tokenSum(run) > 0) && <Text dim> ·</Text>}
-      </Text>
-      {run.steps != null && (
-        <>
-          {" "}
-          <Text dim whole>
-            {run.steps} step{run.steps === 1 ? "" : "s"}
-            {tokenSum(run) > 0 && " ·"}
-          </Text>
-        </>
-      )}
-      {tokenSum(run) > 0 && (
-        <>
-          {" "}
-          <Text dim whole>
-            <Link href={logsHref(run)}>
-              {(run.prompt_tokens ?? 0).toLocaleString()} in, {(run.completion_tokens ?? 0).toLocaleString()} out
-            </Link>
-          </Text>
-        </>
-      )}
-    </>,
+    <Parts>
+      {run.model ? <Link href={logsHref(run)}>{run.model}</Link> : "—"}
+      {run.steps != null ? <Text dim>{run.steps} step{run.steps === 1 ? "" : "s"}</Text> : null}
+      {tokenSum(run) > 0 ? (
+        <Text dim>
+          <Link href={logsHref(run)}>
+            {(run.prompt_tokens ?? 0).toLocaleString()} in, {(run.completion_tokens ?? 0).toLocaleString()} out
+          </Link>
+        </Text>
+      ) : null}
+    </Parts>,
   ]);
   if (run.mcp)
     facts.push([
       "MCP",
-      <>
-        {run.mcp.domains.length ? (
-          <EntityList items={run.mcp.domains.map((d) => <Link key={d} href={mcpToolsHref({ domain: d })}>{d}</Link>)} />
-        ) : (
-          "—"
-        )}
+      <Parts>
+        {run.mcp.domains.length ? <EntityList items={run.mcp.domains.map((d) => <Link key={d} href={mcpToolsHref({ domain: d })}>{d}</Link>)} /> : "—"}
         {Object.entries(run.mcp.unreachable ?? {}).map(([server, why]) => (
           <Text key={server} dim>
-            {" "}· server <ServerRef name={server} /> unreachable: {why}
+            server <ServerRef name={server} /> unreachable: {why}
           </Text>
         ))}
-        {(run.mcp.unsorted ?? []).length > 0 && <Text dim> · not sorted, not given: {(run.mcp.unsorted ?? []).join(", ")}</Text>}
-      </>,
+        {(run.mcp.unsorted ?? []).length > 0 ? <Text dim>not sorted, not given: {(run.mcp.unsorted ?? []).join(", ")}</Text> : null}
+      </Parts>,
     ]);
   return (
     <Panel

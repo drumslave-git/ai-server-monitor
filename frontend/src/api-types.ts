@@ -2022,10 +2022,7 @@ export interface components {
          * DecisionLLMSettings
          * @description A small, fast model for the short internal calls that answer yes/no or pick one: which
          *     MCP domains a request needs, whether a command is read-only or write, and sorting MCP tools
-         *     into domains. It does not answer chat questions, ask you anything or file changes. Off (the
-         *     default), or no model = the worker model makes these calls (the main model when the worker
-         *     model is off or has no model either). Empty base URL = the worker model's endpoint and API
-         *     key with this model name.
+         *     into domains. It does not answer chat questions, ask you anything or file changes.
          */
         DecisionLLMSettings: {
             /**
@@ -4669,9 +4666,7 @@ export interface components {
         /**
          * WorkerLLMSettings
          * @description A smaller, faster model for sub-tasks the main model hands off (looking through the
-         *     host with the shell). Off (the default), or no model = the main model does them too.
-         *     Empty base URL = the main model's endpoint and API key with this model name (e.g. a second
-         *     Ollama model).
+         *     host with the shell).
          */
         WorkerLLMSettings: {
             /**

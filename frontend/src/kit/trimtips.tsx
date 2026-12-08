@@ -1,4 +1,5 @@
-// The tooltip of trimmed text: where a text is cut by its width (text-overflow: ellipsis), pointing at it
+// The tooltip of trimmed text: where a text is cut by its width (text-overflow: ellipsis) or after its last shown line
+// (-webkit-line-clamp), pointing at it
 // (mouse or pen, after a short rest) or moving the keyboard focus onto it shows the whole text.
 // One controller for the whole page, mounted by Shell: a part that trims its text needs nothing but the
 // CSS ellipsis, and nothing is listed here, so a text added later is covered the moment it is cut.
@@ -34,10 +35,14 @@ function fieldCut(el: Element): boolean {
   return ctx.measureText(field.text).width > room;
 }
 
-/** Is this element's text cut at its end? */
+/** Is this element's text cut at its end: one line cut by its width (text-overflow: ellipsis), or lines cut after the last
+ *  one its place shows (-webkit-line-clamp)? A Clamp is left out: its own "show more" opens the rest. */
 function isCut(el: Element): boolean {
   if (fieldCut(el)) return true;
-  return getComputedStyle(el).textOverflow === "ellipsis" && el.scrollWidth > el.clientWidth;
+  const style = getComputedStyle(el);
+  if (style.textOverflow === "ellipsis" && el.scrollWidth > el.clientWidth) return true;
+  const lines = style.getPropertyValue("-webkit-line-clamp");
+  return Boolean(lines) && lines !== "none" && !el.classList.contains("fd-clamp") && el.scrollHeight > el.clientHeight + 1;
 }
 
 /** The whole text of a cut element: the placeholder of an empty field, the chosen option of a select, else its text. */

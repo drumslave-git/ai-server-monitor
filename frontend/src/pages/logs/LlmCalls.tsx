@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api";
 import { ActiveFilters, type ActiveFilter } from "../../components/ActiveFilters";
 import { OwnerRef, callHref, llmCallsHref } from "../../components/EntityRefs";
-import { Actions, Button, Cols, Empty, ErrorText, Field, Input, Legend, Link, Meta, Meter, Notice, Pane, Panel, Row, Select, Stack, Status, Table, Td, Text, TitleLink, Toolbar } from "../../kit";
+import { Actions, Button, Cols, Empty, ErrorText, Field, Input, Legend, Link, Meta, Meter, Notice, Pane, Panel, Parts, Row, Select, Stack, Stamp, Status, Table, Td, Text, TitleLink, Toolbar } from "../../kit";
 import { useStream } from "../../live";
 import { useUrlFilters } from "../../route";
 import { ms, purposeLabel, stampParts, tokens } from "./format";
@@ -146,7 +146,7 @@ export function LlmCallsList({ link: pathLink }: { link: CallsLink | null }) {
       </Toolbar>
         }
       />
-      <Cols from="l" records>
+      <Cols from="l" records="wide">
       <Pane bare label="LLM calls">
       {stats && !stats.enabled && <Notice>LLM call logging is switched off. New calls are not recorded.</Notice>}
       {stats && stats.enabled && !stats.store_bodies && (
@@ -174,10 +174,13 @@ export function LlmCallsList({ link: pathLink }: { link: CallsLink | null }) {
             stickyHead
             head={[
               { label: "time", role: "time" },
-              { label: "purpose · model", role: "source" },
-              "prompt or answer · where it ran",
+              { label: "purpose · model", head: <Parts>{"purpose"}{"model"}</Parts>, role: "source" },
               { label: "status", role: "status" },
-              { label: "tokens in → out · time", role: "number", wrap: true },
+              // its share: the two times on one line ("first 420 ms · total 12.5 s": 28 characters of Meta and the padding,
+              // 17rem) where the table is about 1500px wide; narrower, a line each, and the text keeps the room
+              { label: "tokens · time", role: "number", share: 0.18 },
+              // the text last, as in every log: a row's facts stand together and a short text leaves the row's end empty
+              { label: "prompt or answer · where it ran", head: <Parts>{"prompt or answer"}{"where it ran"}</Parts> },
             ]}
           >
             <tbody>
@@ -214,41 +217,43 @@ function CallRow({ call: c, maxTokens, maxMs }: { call: LlmCallSummary; maxToken
   return (
     <tr>
       <Td nowrap>
-        <Stack gap={1}>
-          <Meta>
-            <Link href={llmCallsHref({ since: day.start, until: day.end })}>{when.day}</Link>
-          </Meta>
-          <Meta>{when.time}</Meta>
-        </Stack>
+        <Stamp day={<Link href={llmCallsHref({ since: day.start, until: day.end })}>{when.day}</Link>} time={when.time} />
       </Td>
       <Td>
         <Stack>
           {/* each part whole ("worker sub-task", "retry 2", "3 tool calls"); the line breaks only between them, so a tight
               table (1100 px beside the rail) still fits its pane */}
           <Text kind="label">
-            <Text nowrap>
+            <Parts>
               <Link href={llmCallsHref({ purpose: c.purpose })}>{purposeLabel(c.purpose).toLowerCase()}</Link>
-            </Text>
-            {c.attempt > 1 && (
-              <>
-                {" · "}
-                <Text nowrap>
-                  {c.link_kind && c.link_id ? <Link href={llmCallsHref({ link_kind: c.link_kind, link_id: c.link_id })}>retry {c.attempt}</Link> : `retry ${c.attempt}`}
-                </Text>
-              </>
-            )}
-            {c.tool_calls_count > 0 && (
-              <>
-                {" · "}
-                <Text nowrap>
-                  <Link href={callHref(c.id)}>
-                    {c.tool_calls_count} tool call{c.tool_calls_count === 1 ? "" : "s"}
-                  </Link>
-                </Text>
-              </>
-            )}
+              {c.attempt > 1 && (c.link_kind && c.link_id ? <Link href={llmCallsHref({ link_kind: c.link_kind, link_id: c.link_id })}>retry {c.attempt}</Link> : `retry ${c.attempt}`)}
+              {c.tool_calls_count > 0 && (
+                <Link href={callHref(c.id)}>
+                  {c.tool_calls_count} tool call{c.tool_calls_count === 1 ? "" : "s"}
+                </Link>
+              )}
+            </Parts>
           </Text>
           <Meta>{c.model ? <Link href={llmCallsHref({ model: c.model })}>{c.model}</Link> : "—"}</Meta>
+        </Stack>
+      </Td>
+      <Td>
+        <CallStatus status={c.status} href={llmCallsHref({ status: c.status })} />
+      </Td>
+      <Td right>
+        <Stack gap={1}>
+          <Meter value={c.prompt_tokens ?? 0} max={maxTokens} count={TOKEN_CELLS} tone="text" fluid />
+          <Meta>
+            <Text whole>{tokens(c)}</Text>
+          </Meta>
+          <Meter value={c.total_ms ?? 0} inner={c.ttft_ms ?? undefined} innerTone="info" max={maxMs} count={TIME_CELLS} tone="ok" fluid />
+          {/* the two times share a line where the column has the room for it */}
+          <Meta>
+            <Parts>
+              {`first ${ms(c.ttft_ms)}`}
+              {`total ${ms(c.total_ms)}`}
+            </Parts>
+          </Meta>
         </Stack>
       </Td>
       <Td fill tone={c.status === "error" ? "crit" : undefined}>
@@ -262,18 +267,6 @@ function CallRow({ call: c, maxTokens, maxMs }: { call: LlmCallSummary; maxToken
               <OwnerRef kind={c.link_kind} id={c.link_id} step={c.link_step} />
             </Meta>
           )}
-        </Stack>
-      </Td>
-      <Td>
-        <CallStatus status={c.status} href={llmCallsHref({ status: c.status })} />
-      </Td>
-      <Td nowrap right>
-        <Stack gap={1}>
-          <Meter value={c.prompt_tokens ?? 0} max={maxTokens} count={TOKEN_CELLS} tone="text" fluid />
-          <Meta>{tokens(c)}</Meta>
-          <Meter value={c.total_ms ?? 0} inner={c.ttft_ms ?? undefined} innerTone="info" max={maxMs} count={TIME_CELLS} tone="ok" fluid />
-          <Meta>first {ms(c.ttft_ms)}</Meta>
-          <Meta>total {ms(c.total_ms)}</Meta>
         </Stack>
       </Td>
     </tr>

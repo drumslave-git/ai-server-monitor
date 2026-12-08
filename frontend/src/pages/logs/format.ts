@@ -22,8 +22,15 @@ export function tokens(call: Pick<LlmCallSummary, "prompt_tokens" | "completion_
   return `${num(call.prompt_tokens)} → ${num(call.completion_tokens)}${call.usage_estimated ? " (est.)" : ""}`;
 }
 
+/** About four characters a token: a text of any length is at least one token, no text none. */
 export function approxTokens(chars: number): number {
-  return Math.max(1, Math.round(chars / 4));
+  return chars === 0 ? 0 : Math.max(1, Math.round(chars / 4));
+}
+
+/** The estimate as a part of a size line: "~5 tokens", "~1 token". */
+export function approxTokensText(chars: number): string {
+  const n = approxTokens(chars);
+  return `~${n.toLocaleString()} ${n === 1 ? "token" : "tokens"}`;
 }
 
 /** The date and the time of a time stamp as two pieces (the Logs table stacks them: date above time). */

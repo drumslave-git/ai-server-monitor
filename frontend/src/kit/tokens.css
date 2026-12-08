@@ -51,6 +51,13 @@
   --measure-prose: 46rem;
   --measure-control: 26rem;
   --measure-number: 10rem;
+  /* a button of a row whose lines it shares with others (Actions fill): the longest decision of an approval ("approve for
+     the whole run") with its padding, so the buttons of a line are equal, none wider for its word */
+  --fill-button: 17rem;
+  /* the label column of a form row: the longest label of the app ("no progress for (minutes)") on one line */
+  --label-col: 15rem;
+  /* the narrowest column of a flowing form (Pane flow): a group panel whose fields are still rows (36rem) with its padding */
+  --form-col: 40rem;
   --assist-min: 24rem;
   --assist-max: 40rem;
   --records-lead: 54rem;
@@ -88,6 +95,7 @@
     --fill-edge: rgba(10, 14, 13, 0.5);
     --grid-dot: rgba(10, 14, 13, 0.11);
     --focus: #111a16;
+    --backdrop: rgba(17, 26, 22, 0.62);
   }
 }
 
@@ -113,6 +121,7 @@
   --fill-edge: rgba(10, 14, 13, 0.5);
   --grid-dot: rgba(10, 14, 13, 0.11);
   --focus: #111a16;
+  --backdrop: rgba(17, 26, 22, 0.62);
 }
 
 /* Every text size is in rem, so the root size (16px; Settings > general > root font size) scales all text.

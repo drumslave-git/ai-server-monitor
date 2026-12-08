@@ -50,7 +50,8 @@ describe("ApprovalsPage: waiting approvals", () => {
   it("shows one card per waiting approval and how many approvals and items wait", async () => {
     renderPage();
     for (const b of pendingBatches) expect(await screen.findByRole("article", { name: b.title })).toBeInTheDocument();
-    expect(screen.getByText("4 approvals · 5 items")).toBeInTheDocument();
+    // the dot is glued to the part before it, so the second line never starts with it
+    expect(screen.getByText("4 approvals · 5 items").textContent).toBe(`4 approvals${String.fromCharCode(0xa0)}· 5 items`);
     expect(screen.getByRole("heading", { name: "Delete three items" })).toBeInTheDocument();
   });
 
@@ -348,12 +349,12 @@ describe("ApprovalsPage: choosing items of an approval", () => {
     renderPage();
     await screen.findByRole("article", { name: multiBatch.title });
     const multi = card(multiBatch.title);
-    expect(multi.getByRole("button", { name: "approve selected" })).toBeDisabled();
-    expect(multi.getByRole("button", { name: "reject selected" })).toBeDisabled();
+    expect(multi.getByRole("button", { name: "approve selected" })).toHaveAttribute("aria-disabled", "true");
+    expect(multi.getByRole("button", { name: "reject selected" })).toHaveAttribute("aria-disabled", "true");
     expect(multi.getByRole("checkbox", { name: "select all 3" })).not.toBeChecked();
     await user.click(multi.getByRole("checkbox", { name: "Select item alpha" }));
-    expect(multi.getByRole("button", { name: "approve selected" })).toBeEnabled();
-    expect(multi.getByRole("button", { name: "reject selected" })).toBeEnabled();
+    expect(multi.getByRole("button", { name: "approve selected" })).not.toHaveAttribute("aria-disabled");
+    expect(multi.getByRole("button", { name: "reject selected" })).not.toHaveAttribute("aria-disabled");
     expect(multi.getByRole("checkbox", { name: "1 of 3 selected" })).toBePartiallyChecked();
   });
 
@@ -485,6 +486,21 @@ describe("ApprovalsPage: opening one approval by its id", () => {
     expect(opened.getByText(/Approved for the whole run: later requests of test-server · delete_item run without asking/)).toBeInTheDocument();
     expect(opened.queryByRole("button", { name: /^(approve|reject)/ })).not.toBeInTheDocument();
     expect(opened.getByRole("button", { name: "show in the audit log" })).toBeInTheDocument();
+  });
+
+  it("puts a decided item's status on a line of its own under what it acts on, with what came of it, not beside it", async () => {
+    renderPage(["46"]);
+    const heading = await screen.findByRole("heading", { name: "Approval #46" });
+    const opened = within(heading.closest("section")!).getByRole("article", { name: decidedBatch.title });
+    const failed = within(opened).getByText("tool timed out");
+    const line = failed.closest(".fd-inline")!;
+    expect(line).toHaveTextContent(/^failedtool timed out$/);
+    // the line is the last of the item's column, under its target; nothing stands beside the column in the item's row
+    const column = line.parentElement!;
+    expect(column).toHaveClass("fd-col");
+    expect(column.lastElementChild).toBe(line);
+    expect(column.firstElementChild).toHaveTextContent(/^test-server · delete_item/);
+    expect(column.parentElement!.lastElementChild).toBe(column);
   });
 
   it("does not ask for an approval when the address carries no number", async () => {

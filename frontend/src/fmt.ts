@@ -1,3 +1,6 @@
+/** A count with its noun: "1 run", "0 runs", "3 tools"; many: the noun's plural where it is not word + "s" ("summaries"). */
+export const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
+
 export function bytes(n: number | null | undefined): string {
   if (n === null || n === undefined || Number.isNaN(n)) return "—";
   const units = ["B", "KB", "MB", "GB", "TB"];

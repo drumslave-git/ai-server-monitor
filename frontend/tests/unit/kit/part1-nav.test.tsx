@@ -9,11 +9,27 @@ const items: NavItem[] = [
   { key: "logs", label: "logs", href: "#/logs" },
 ];
 
+/** The element that holds this whole line (Parts puts each part in a span of its own). */
+const line = (text: string) =>
+  screen.getByText((_, el) => el?.textContent === text && ![...el.children].some((c) => c.textContent === text));
+
 describe("Rail", () => {
   it("renders the brand, a version and the live state", () => {
-    render(<Rail items={items} active="dashboard" live version="0.9.1" />);
+    render(<Rail items={items} active="dashboard" live version={["v0.9.1", "abc1234"]} />);
     expect(screen.getByText("ai server monitor")).toBeInTheDocument();
-    expect(screen.getByText("0.9.1 · live")).toBeInTheDocument();
+    expect(line("v0.9.1 · abc1234 · live")).toBeInTheDocument();
+    expect(screen.getAllByTitle("Live updates on").length).toBeGreaterThan(0);
+  });
+
+  it("keeps each part of the version line whole, the dot ending the part before it (no line starts with a dot)", () => {
+    render(<Rail items={items} active="dashboard" live={false} version={["v0.9.1", "abc1234"]} />);
+    const parts = [...line("v0.9.1 · abc1234 · reconnecting").querySelectorAll(".fd-whole")].map((p) => p.textContent);
+    expect(parts).toEqual(["v0.9.1 ·", "abc1234 ·", "reconnecting"]);
+  });
+
+  it("leaves out an empty commit", () => {
+    render(<Rail items={items} active="dashboard" live version={["v0.9.1", ""]} />);
+    expect(line("v0.9.1 · live")).toBeInTheDocument();
     expect(screen.getAllByTitle("Live updates on").length).toBeGreaterThan(0);
   });
 
@@ -24,7 +40,7 @@ describe("Rail", () => {
     });
     const size = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(400);
     const shown = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(100);
-    render(<Rail items={items} active="dashboard" live version="0.9.1" />);
+    render(<Rail items={items} active="dashboard" live version={["v0.9.1", "abc1234"]} />);
     expect(document.querySelector("nav.fd-nav")!.scrollTop).toBe(30);
     spy.mockRestore();
     size.mockRestore();
@@ -45,7 +61,7 @@ describe("Rail", () => {
       let top = from;
       spies.push(vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(() => top));
       spies.push(vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation((v) => { top = v; }));
-      const view = render(<Rail items={items} active="dashboard" live version="0.9.1" />);
+      const view = render(<Rail items={items} active="dashboard" live version={["v0.9.1", "abc1234"]} />);
       view.unmount();
       spies.forEach((x) => x.mockRestore());
       return top;
@@ -58,8 +74,8 @@ describe("Rail", () => {
   });
 
   it("says it is reconnecting when live updates are off", () => {
-    render(<Rail items={items} active="dashboard" live={false} version="0.9.1" />);
-    expect(screen.getByText("0.9.1 · reconnecting")).toBeInTheDocument();
+    render(<Rail items={items} active="dashboard" live={false} version={["v0.9.1", "abc1234"]} />);
+    expect(line("v0.9.1 · abc1234 · reconnecting")).toBeInTheDocument();
     expect(screen.getByTitle("Reconnecting")).toBeInTheDocument();
     expect(screen.queryByTitle("Live updates on")).not.toBeInTheDocument();
   });

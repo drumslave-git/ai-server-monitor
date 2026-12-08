@@ -1,6 +1,8 @@
-import { render, screen } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PageHeader } from "../../../src/kit";
 
 describe("PageHeader", () => {
@@ -94,5 +96,68 @@ describe("PageHeader", () => {
     const a = screen.getByRole("button", { name: "filters a" }).getAttribute("aria-controls");
     const b = screen.getByRole("button", { name: "filters b" }).getAttribute("aria-controls");
     expect(a).not.toBe(b);
+  });
+});
+
+describe("PageHeader on a page with little to scroll", () => {
+  const real = window.getComputedStyle.bind(window);
+  afterEach(() => vi.restoreAllMocks());
+
+  /** A page in its scroller: the head's note `note` px tall, its padding `top`/`bottom` px, the scroller `range` px to scroll. */
+  function page({ range, note, top = 24, bottom = 16, name = "--fd-page" }: { range: number; note: number; top?: number; bottom?: number; name?: string }) {
+    render(
+      <main className="fd-main">
+        <div data-testid="scroller">
+          <PageHeader title="Jobs" note="Prompts that run on a schedule" />
+        </div>
+      </main>,
+    );
+    const scroller = screen.getByTestId("scroller");
+    const head = screen.getByRole("banner");
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 500 + range });
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 500 });
+    vi.spyOn(screen.getByText("Prompts that run on a schedule"), "getBoundingClientRect").mockReturnValue({ height: note } as DOMRect);
+    const tokens: Record<string, string> = { "--space-3": "12px", "--head-shrink": "64px" };
+    vi.spyOn(window, "getComputedStyle").mockImplementation((el: Element) => {
+      if (el === scroller) return { scrollTimelineName: name } as CSSStyleDeclaration;
+      if (el === head) return { paddingTop: `${top}px`, paddingBottom: `${bottom}px`, getPropertyValue: (n: string) => tokens[n] ?? "" } as unknown as CSSStyleDeclaration;
+      return real(el);
+    });
+    return { scroller, head };
+  }
+
+  it("keeps its head full where the range left once compact is shorter than the shrink", () => {
+    // what compacting gives back: the note (40) and the padding down to 12px (12 + 4): 56px; 100 - 56 = 44, under 64
+    const { scroller, head } = page({ range: 100, note: 40 });
+    fireEvent.scroll(scroller);
+    expect(head).toHaveClass("fd-head-still");
+  });
+
+  it("turns compact where the page scrolls on past the shrink once the head is compact", () => {
+    const { scroller, head } = page({ range: 200, note: 40 });
+    head.classList.add("fd-head-still"); // as left by a short page before
+    fireEvent.scroll(scroller);
+    expect(head).not.toHaveClass("fd-head-still");
+  });
+
+  it("gives the same answer while the head is half compact: the range now less what it has still to give back", () => {
+    // full: 130 to scroll, 56 to give back, 74 left. Half way: the note 20, the padding 18 and 14 (28 still to give back),
+    // so the range is 102 now: 74 left all the same
+    const { scroller, head } = page({ range: 102, note: 20, top: 18, bottom: 14 });
+    head.classList.add("fd-head-still");
+    fireEvent.scroll(scroller);
+    expect(head).not.toHaveClass("fd-head-still");
+  });
+
+  it("listens only to the scroller its compaction follows", () => {
+    const { scroller, head } = page({ range: 100, note: 40, name: "none" });
+    fireEvent.scroll(scroller);
+    expect(head).not.toHaveClass("fd-head-still");
+  });
+
+  it("the still head runs no compaction in the stylesheet", () => {
+    const kit = readFileSync(resolve(process.cwd(), "src/kit/kit.css"), "utf8");
+    const supports = kit.slice(kit.indexOf("@supports ((animation-timeline: scroll())"));
+    expect(supports.slice(0, supports.indexOf("\n}\n"))).toContain(".fd-head-sticky.fd-head-still, .fd-head-sticky.fd-head-still :is(.fd-head-note, .fd-head-over .fd-meta) { animation: none; }");
   });
 });

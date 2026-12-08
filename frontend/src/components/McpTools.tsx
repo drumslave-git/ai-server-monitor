@@ -1,5 +1,5 @@
 import { type ConnectionTestResult, type Json, type JsonObject } from "../api";
-import { Actions, Button, Clamp, Inline, Meta, Pad, Panel, Select, Status, Switch, Table, Td, Text, Tr } from "../kit";
+import { Actions, Clamp, IconButton, Inline, Meta, Pad, Panel, Select, Status, Switch, Table, Td, Text, Tr } from "../kit";
 
 /* Tool picker of one MCP server: shown under the server's Test result. The list comes from the
    test (what the server offers); the choice is stored in the server's `tool_filter`, the
@@ -67,14 +67,11 @@ export function McpToolPicker({ tools, value, onChange }: {
     onChange({ ...value, tool_overrides: (neutral ? rest : [...rest, next]) as Json });
   };
 
+  // the same icon buttons as the MCP tools page has for a domain: two small ones that fit beside the count on a phone
   const bulk = (names: string[], label: string) => (
     <Actions>
-      <Button disabled={names.every((n) => chosen.includes(n))} onClick={() => setChosen(names, true)} aria-label={`Select all ${label}`}>
-        select all
-      </Button>
-      <Button disabled={!names.some((n) => chosen.includes(n))} onClick={() => setChosen(names, false)} aria-label={`Deselect all ${label}`}>
-        deselect all
-      </Button>
+      <IconButton small icon="selectAll" label={`select all ${label}`} disabled={names.every((n) => chosen.includes(n))} onClick={() => setChosen(names, true)} />
+      <IconButton small icon="deselectAll" label={`deselect all ${label}`} disabled={!names.some((n) => chosen.includes(n))} onClick={() => setChosen(names, false)} />
     </Actions>
   );
 

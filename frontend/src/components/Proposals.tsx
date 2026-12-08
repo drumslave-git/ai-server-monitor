@@ -209,12 +209,13 @@ export function CheckProposals({ slug }: { slug: string }) {
     >
       <Pad>
         <Text dim block>The model suggests these changes to this check. Nothing changes until you approve.</Text>
-        <Cards>
-          {mine.map((p) => (
-            <ProposalCard key={p.id} proposal={p} now={now} compact defaultOpen busy={busy === p.id} error={errors[p.id]} onDecide={(id, d) => void decide(id, d)} />
-          ))}
-        </Cards>
       </Pad>
+      {/* the proposals are the panel's rows (a card in a panel has no frame of its own) */}
+      <Cards>
+        {mine.map((p) => (
+          <ProposalCard key={p.id} proposal={p} now={now} compact defaultOpen busy={busy === p.id} error={errors[p.id]} onDecide={(id, d) => void decide(id, d)} />
+        ))}
+      </Cards>
     </Panel>
   );
 }

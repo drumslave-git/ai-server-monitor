@@ -3,7 +3,7 @@
 // the same way. A source that is no entity of its own (the scheduler, an action, a Telegram chat) stays text.
 import type { ReactNode } from "react";
 import { MODEL_WORD } from "../jobs";
-import { EntityLink, EntityTail, Icon, Link } from "../kit";
+import { EntityLink, EntityTail, Link } from "../kit";
 import { withQuery } from "../route";
 
 export const chatHref = (id: string) => `#/chat/${encodeURIComponent(id)}`;
@@ -64,12 +64,12 @@ export function ApprovalRef({ batch }: { batch: number }) {
   );
 }
 
-/** A proposal of the model, by its number. (The kit's EntityLink has no kind for it yet: a link with the proposals icon.) */
+/** A proposal of the model, by its number. */
 export function ProposalRef({ id }: { id: number | string }) {
   return (
-    <Link href={proposalHref(id)}>
-      <Icon name="proposals" /> proposal #{id}
-    </Link>
+    <EntityLink kind="proposal" href={proposalHref(id)}>
+      proposal #{id}
+    </EntityLink>
   );
 }
 

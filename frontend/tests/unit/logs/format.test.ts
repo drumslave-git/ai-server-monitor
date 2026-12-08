@@ -1,6 +1,6 @@
 // The text helpers of the Logs pages: durations, counts, tokens, time stamps, message bodies.
 import { describe, expect, it } from "vitest";
-import { approxTokens, clockTime, messageText, ms, num, prettyJson, purposeLabel, stamp, stampParts, tokens } from "../../../src/pages/logs/format";
+import { approxTokens, approxTokensText, clockTime, messageText, ms, num, prettyJson, purposeLabel, stamp, stampParts, tokens } from "../../../src/pages/logs/format";
 
 describe("ms", () => {
   it("shows a dash for a missing value", () => {
@@ -75,11 +75,20 @@ describe("tokens", () => {
 });
 
 describe("approxTokens", () => {
-  it("counts four characters to a token and never less than one", () => {
+  it("counts four characters to a token: a text is at least one, no text none", () => {
     expect(approxTokens(400)).toBe(100);
     expect(approxTokens(10)).toBe(3);
-    expect(approxTokens(0)).toBe(1);
+    expect(approxTokens(0)).toBe(0);
     expect(approxTokens(1)).toBe(1);
+  });
+});
+
+describe("approxTokensText", () => {
+  it("is the estimate with a tilde, one token in the singular", () => {
+    expect(approxTokensText(0)).toBe("~0 tokens");
+    expect(approxTokensText(4)).toBe("~1 token");
+    expect(approxTokensText(400)).toBe("~100 tokens");
+    expect(approxTokensText(40_000)).toBe(`~${(10_000).toLocaleString()} tokens`);
   });
 });
 

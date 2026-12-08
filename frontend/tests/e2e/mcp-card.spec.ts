@@ -76,4 +76,21 @@ test.describe("MCP card", () => {
     expect(w.y, "the words start on the line of the ok").toBeLessThan(o.y + o.height);
     expect(o.x + o.width, "the ok is before the words").toBeLessThanOrEqual(w.x + 1);
   });
+
+  test("the select-all and deselect-all buttons of every part of the picker stand side by side, on the line of its count", async ({ page, network }) => {
+    network.use(loadTools());
+    await page.goto("/#/settings/mcp/test-server");
+    const card = page.locator(".fd-card-focus");
+    await card.getByRole("button", { name: "load tools" }).click();
+    const tools = card.getByRole("region", { name: "Tools" });
+    await expect(tools.locator("select").first()).toBeVisible();
+    for (const name of ["tools of this server", "read tools", "write tools"]) {
+      const select = (await tools.getByRole("button", { name: `select all ${name}`, exact: true }).boundingBox())!;
+      const deselect = (await tools.getByRole("button", { name: `deselect all ${name}`, exact: true }).boundingBox())!;
+      expect(Math.abs(select.y - deselect.y), `the buttons for the ${name} stand on one line`).toBeLessThanOrEqual(1);
+      const count = (await tools.getByRole("button", { name: `select all ${name}`, exact: true }).evaluate((b) => b.closest(".fd-inline")!.firstElementChild!.getBoundingClientRect().toJSON())) as DOMRect;
+      expect(select.y, `the buttons for the ${name} start above the end of the count's line`).toBeLessThan(count.y + count.height);
+    }
+    await expectNoSidewaysScroll(page);
+  });
 });

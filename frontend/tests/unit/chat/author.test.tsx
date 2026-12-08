@@ -354,7 +354,7 @@ describe("Fix with AI on a failed run's page", () => {
   const openRun = async () => {
     history.replaceState(null, "", "#/jobs/script:disk/runs/53");
     const view = renderJobs("script:disk", "runs", "53");
-    await screen.findByRole("heading", { level: 1, name: "Disk of the root volume, run #53" });
+    await screen.findByRole("heading", { level: 1, name: "Run #53" });
     return view;
   };
 

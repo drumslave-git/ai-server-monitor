@@ -3,7 +3,7 @@ import { useState, type ReactNode } from "react";
 import { api } from "../../api";
 import { JobRef } from "../../components/EntityRefs";
 import { errorText, exampleSummary, firstLine, NOTIFY_WORD, scheduleWord, scriptSettingsHref, type Example, type Job } from "../../jobs";
-import { Card, Column, Empty, ErrorText, IconButton, KeyValue, Link, Meta, Overview, PageHeader, Pane, Panes, Status, Table, Td, Text, Tr, EntityList } from "../../kit";
+import { Card, Column, Empty, ErrorText, IconButton, KeyValue, Link, Meta, Overview, PageHeader, Pane, Panes, Parts, Status, Table, Td, Text, Tr, EntityList } from "../../kit";
 import { CodeEditor } from "../../kit/editor";
 import { useUrlFilters } from "../../route";
 import { usePoll } from "../../ui";
@@ -60,8 +60,19 @@ function ExampleCard({ example: x, focus, busy, onAdd }: { example: Example; foc
     <Card
       title={x.name}
       focus={focus}
-      meta={x.kind === "summary" ? `summary · ${scheduleWord(x)}` : scheduleWord(x)}
-      status={x.copies.length > 0 ? <Status tone="ok" plain>added {x.copies.length > 1 ? `${x.copies.length} times` : "once"}</Status> : undefined}
+      keepMeta
+      meta={<Parts>{x.kind}{scheduleWord(x)}</Parts>}
+      status={
+        x.copies.length > 0 ? (
+          <Status tone="ok" plain>
+            added {x.copies.length > 1 ? `${x.copies.length} times` : "once"}
+          </Status>
+        ) : (
+          <Status tone="off" plain hollow>
+            not added
+          </Status>
+        )
+      }
       aside={<IconButton small icon="add" label={`add ${x.name}`} hint="Add a copy to your checks" disabled={busy} onClick={onAdd} />}
     >
       <Column gap={3}>

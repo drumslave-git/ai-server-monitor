@@ -1,5 +1,5 @@
 import type { ActionRecord } from "../api";
-import { Code, Column, Command, ErrorText, Fold, Inline, Meta, Status, Text } from "../kit";
+import { Code, Column, Command, ErrorText, Fold, Meta, Parts, Status, Text } from "../kit";
 
 /** Output longer than this opens on demand. */
 const LONG_LINES = 12;
@@ -24,12 +24,14 @@ export function HostCommand({ item }: { item: Pick<ActionRecord, "args" | "reaso
       {reason && <Text block>{reason}</Text>}
       {ran && (
         <>
-          <Inline gap={2}>
-            <Status tone={result.exit_code === 0 ? "ok" : "crit"}>exit code {String(result.exit_code ?? "?")}</Status>
-            {typeof result.duration_s === "number" && <Meta>· {result.duration_s.toFixed(1)} s</Meta>}
-            {result.stopped && result.stopped !== "exit" && <Meta>· {String(result.stopped)}</Meta>}
-            {result.truncated && <Meta>· output shortened</Meta>}
-          </Inline>
+          <Meta>
+            <Parts>
+              <Status tone={result.exit_code === 0 ? "ok" : "crit"}>exit code {String(result.exit_code ?? "?")}</Status>
+              {typeof result.duration_s === "number" && `${result.duration_s.toFixed(1)} s`}
+              {result.stopped && result.stopped !== "exit" && String(result.stopped)}
+              {result.truncated && "output shortened"}
+            </Parts>
+          </Meta>
           {output &&
             (long ? (
               <Fold inline title={`output (${lineCount === 1 ? "1 line" : `${lineCount} lines`})`}>

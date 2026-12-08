@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, ApiError, type ActionRecord, type ApprovalBatch } from "../api";
-import { Actions, Approval, Button, Code, Column, EntityLink, ErrorText, Inline, Lamp, Link, Scroll, Stack, Status, Text, type Tone } from "../kit";
+import { Actions, Approval, Button, Code, Column, EntityLink, ErrorText, Inline, Lamp, Link, Parts, partsText, Scroll, Stack, Status, Text, type Tone } from "../kit";
 import { useStream } from "../live";
 import { usePoll } from "../ui";
 import { approvalHref, approvalsHref } from "./EntityRefs";
@@ -41,11 +41,12 @@ const given = (item: Item): Record<string, unknown> => {
 /** "service: qbittorrent · id: c17f… · remove_from_client: true": the arguments of an MCP
  *  call, without the `skip` ones. */
 export function callArguments(item: Item, skip: string[] = []): string {
-  return Object.entries(given(item))
-    .filter(([key]) => !skip.includes(key))
-    // (an empty text is shown as "", so it does not look like a value that went missing)
-    .map(([key, value]) => `${key}: ${typeof value === "string" && value ? value : JSON.stringify(value)}`)
-    .join(" · ");
+  return partsText(
+    ...Object.entries(given(item))
+      .filter(([key]) => !skip.includes(key))
+      // (an empty text is shown as "", so it does not look like a value that went missing)
+      .map(([key, value]) => `${key}: ${typeof value === "string" && value ? value : JSON.stringify(value)}`),
+  );
 }
 
 /** The arguments every one of several calls has with the same value: said once for all, so
@@ -189,16 +190,11 @@ function ApprovalCard({ batch, onChange }: { batch: ApprovalBatch; onChange: () 
             </>
           )}
           <Status tone={tone} blink={tone === "info"}>
-            {many
-              ? (
-                <>
-                  {waiting ? `${waiting} waiting for your approval` : ""}
-                  {waiting && settled.length ? " · " : ""}
-                  {settled}
-                </>
-              )
-              : (STATUS_TEXT[batch.items[0]?.status ?? ""] ?? settled)}{" "}
-            · <EntityLink kind="approval" href={approvalHref(batch.id)}>open in Approvals</EntityLink>
+            <Parts>
+              {many ? (waiting ? `${waiting} waiting for your approval` : "") : (STATUS_TEXT[batch.items[0]?.status ?? ""] ?? settled)}
+              {many && settled.length > 0 && <>{settled}</>}
+              <EntityLink kind="approval" href={approvalHref(batch.id)}>open in Approvals</EntityLink>
+            </Parts>
           </Status>
         </>
       }

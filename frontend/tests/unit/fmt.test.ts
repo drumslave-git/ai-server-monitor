@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ago, bytes, clock, duration, seconds, until } from "../../src/fmt";
+import { ago, bytes, clock, duration, plural, seconds, until } from "../../src/fmt";
 
 describe("bytes", () => {
   it.each([
@@ -76,4 +76,12 @@ describe("seconds", () => {
   ])("%s → %s", (s, text) => expect(seconds(s)).toBe(text));
 
   it.each([null, undefined])("%s → dash", (s) => expect(seconds(s)).toBe("—"));
+});
+
+describe("plural", () => {
+  it.each([
+    [0, "0 runs"],
+    [1, "1 run"],
+    [3, "3 runs"],
+  ])("%s → %s", (n, text) => expect(plural(n, "run")).toBe(text));
 });

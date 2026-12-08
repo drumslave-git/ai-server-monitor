@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api";
 import { appLogHref } from "../../components/EntityRefs";
 import { clock } from "../../fmt";
-import { Axis, Button, Cells, Code, Cols, Column, Counter, Counters, Empty, ErrorText, Field, Inline, Input, Link, Meta, Notice, Pane, Panel, Row, Select, Status, Switch, Table, Td, Text, Toolbar, type Cell } from "../../kit";
+import { Axis, Button, Cells, Code, Cols, Column, Counter, Counters, Empty, ErrorText, Field, Inline, Input, Link, Meta, Notice, Pane, Panel, Parts, Row, Select, Status, Switch, Table, Td, Text, Toolbar, type Cell } from "../../kit";
 import { useSearchBox, useUrlFilters } from "../../route";
 import { clockTime } from "./format";
 import { LogsHead } from "./parts";
@@ -144,6 +144,9 @@ export function AppLogView() {
             {loggers.map((l) => (<option key={l} value={l}>{l.replace(/^ai_server_monitor\./, "")}</option>))}
           </Select>
         </Field>
+        {/* where the records come from and whether new ones stream in stay together: "live" is only for the records since the
+            last start, and never stands alone on a line of the bar */}
+        <Inline gap={4} align="end">
         <Field label="source" flex="1 1 210px">
           <Select value={source} onChange={(e) => setFilters({ source: e.target.value === "stored" ? "stored" : "" })} aria-label="Source">
             <option value="memory">since the last start</option>
@@ -151,19 +154,22 @@ export function AppLogView() {
           </Select>
         </Field>
         {source === "memory" && (
-          <Inline>
-            <Switch checked={live} onChange={setLive} label="Live" text="live" />
-            {live && (
-              <Status tone={connected ? "ok" : "off"} hollow={!connected}>
-                {connected ? "connected" : "not connected"}
-              </Status>
-            )}
-          </Inline>
+          <Field label="live" group>
+            <Inline>
+              <Switch checked={live} onChange={setLive} label="Live" />
+              {live && (
+                <Status tone={connected ? "ok" : "off"} hollow={!connected}>
+                  {connected ? "connected" : "not connected"}
+                </Status>
+              )}
+            </Inline>
+          </Field>
         )}
+        </Inline>
       </Toolbar>
         }
       />
-      <Cols from="l" records>
+      <Cols from="l" records="wide">
       <Pane bare label="App log">
       {skipped > 0 && <Notice>The live view is rate-limited: {skipped.toLocaleString()} records were left out. Reload to see them all.</Notice>}
       {error && <ErrorText>{error}</ErrorText>}
@@ -234,7 +240,10 @@ function LoadedSummary({ rows, debug }: { rows: AppLogRecord[]; debug: boolean }
           <Cells cells={cells} label={`Worst level logged in each stretch of ${cell}, from ${clock(from)} to ${clock(to)}`} />
           <Axis labels={[clock(from), clock(to)]} />
           <Text dim>
-            one cell = {cell} · colour = the worst level logged in it
+            <Parts>
+              {`one cell = ${cell}`}
+              {"colour = the worst level logged in it"}
+            </Parts>
           </Text>
         </Column>
       </Inline>

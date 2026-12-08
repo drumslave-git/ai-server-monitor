@@ -658,6 +658,14 @@ describe("context size", () => {
     const { user } = await open("#/settings/decision", "Decision model");
     await user.type(field("model"), "tiny");
     expect(screen.queryByText(/^Required: the context size/)).not.toBeInTheDocument();
+    // the empty field says what its emptiness means, as the base URL and model fields of this form do
+    expect(field("context size")).toHaveAttribute("placeholder", "not needed");
+  });
+
+  it("has no placeholder for the main model's context size, which is required", async () => {
+    mockApi();
+    await open();
+    expect(field("context size")).not.toHaveAttribute("placeholder");
   });
 
   it("is sent in the save as a number, and as null when emptied", async () => {
@@ -842,7 +850,9 @@ describe("the worker model's form", () => {
   it("says an empty endpoint and key mean the main model's, and has that for the placeholder", async () => {
     mockApi();
     await open("#/settings/worker", "Worker model");
-    expect(screen.getByText("Empty base URL and API key = the main model's. Empty model = the main model does the sub-tasks too.")).toBeInTheDocument();
+    // one sentence a line: a line never ends in the first words of the next sentence
+    expect(screen.getByText("Empty base URL and API key = the main model's.")).toBeInTheDocument();
+    expect(screen.getByText("Empty model = the main model does the sub-tasks too.")).toBeInTheDocument();
     expect(field("base url")).toHaveAttribute("placeholder", "main model's endpoint");
     expect(field("model")).toHaveValue("test-worker");
     expect(field("temperature")).toHaveValue(0.2);
@@ -854,6 +864,21 @@ describe("the worker model's form", () => {
     mockApi();
     await open();
     expect(field("base url")).not.toHaveAttribute("placeholder");
+  });
+});
+
+describe("an empty address field", () => {
+  it("says in its placeholder what empty means: the Telegram API's own address, no Review button", async () => {
+    mockApi();
+    await open("#/settings/outputs", "Outputs");
+    expect(field("api url")).toHaveAttribute("placeholder", "https://api.telegram.org");
+    expect(field("web url")).toHaveAttribute("placeholder", "no Review button");
+  });
+
+  it("says the judge's empty endpoint is the main model's", async () => {
+    mockApi();
+    await open("#/settings/benchmark", "Benchmarks");
+    expect(field("judge base url")).toHaveAttribute("placeholder", "main model's endpoint");
   });
 });
 
@@ -870,7 +895,8 @@ describe("connection test of a model", () => {
     // the form's pane and the assist column are the columns of one Cols from XL; the side list is outside it
     const cols = assist.parentElement!;
     expect(cols).toHaveClass("fd-cols", "fd-cols-xl");
-    expect(cols.parentElement).toHaveClass("fd-panes");
+    expect(cols.parentElement).toHaveClass("fd-cols-led");
+    expect(cols.parentElement!.parentElement).toHaveClass("fd-panes");
     expect(within(cols).getByRole("form", { name: "Main model" })).toBeInTheDocument();
     expect(within(assist).getByRole("button", { name: "test connection" })).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /^test/ })).toHaveLength(1);
@@ -1143,10 +1169,15 @@ describe("other sections", () => {
     for (const name of ["token", "allowed chat ids"]) {
       expect(within(group).getByLabelText(new RegExp(`^${name}`, "i"))).toBeInTheDocument();
     }
-    // what the bot is (its schema's description) is the group's note, under its title and before its fields
-    const note = within(group).getByText("The bot for chatting with the monitor.");
-    expect(note.previousElementSibling?.tagName).toBe("H3");
-    expect(note.compareDocumentPosition(within(group).getByLabelText(/^token/i)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // the group is a panel of its own, its title on the band; what the bot is (its schema's description) is what the
+    // section is: the line over the form and its assist, as every section's description, not a note inside the group
+    expect(group).toHaveClass("fd-panel");
+    expect(group.querySelector(":scope > .fd-panel-head h3")).toHaveTextContent("Telegram");
+    const note = screen.getByText("The bot for chatting with the monitor.");
+    expect(group.contains(note), "the bot's description is no note of its group").toBe(false);
+    expect(note.parentElement).toHaveClass("fd-cols-led");
+    expect(note.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(group).getByLabelText(/^token/i)).toBeInTheDocument();
     expect(within(group).queryByRole("button", { name: /test/ })).not.toBeInTheDocument();
     const assist = screen.getByRole("region", { name: "Test connection" });
     expect(assist).toHaveClass("fd-col-assist");

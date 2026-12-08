@@ -61,7 +61,8 @@ describe("app log: rows", () => {
     recordLog();
     render(<AppLogView />);
     const table = await loaded();
-    expect(table.closest(".fd-cols")).toHaveClass("fd-cols-l", "fd-cols-records");
+    // no detail beside it: the table takes the room of a table and its detail
+    expect(table.closest(".fd-cols")).toHaveClass("fd-cols-l", "fd-cols-records", "fd-cols-records-wide");
     expect(document.querySelector(".fd-panes")).toBeNull();
     const heads = screen.getAllByRole("columnheader");
     expect(heads[0]).toHaveClass("fd-th-time");
@@ -339,7 +340,7 @@ describe("app log: the summary of the loaded records", () => {
     expect(from).toMatch(/\d/);
     expect(to).toMatch(/\d/);
     expect(from).not.toBe(to);
-    expect(screen.getByText("one cell = one minute · colour = the worst level logged in it")).toBeInTheDocument();
+    expect(document.querySelector(".fd-axis")!.parentElement).toHaveTextContent("one cell = one minute · colour = the worst level logged in it");
   });
 });
 
@@ -562,6 +563,20 @@ describe("app log: the live tail", () => {
     await waitForTail();
     act(() => tail().emit("log", { records: manyRecords(1600, 2000), skipped: 0 }));
     expect(screen.getByText(`${(1500).toLocaleString()} on this page, counted by level`)).toBeInTheDocument();
+  });
+
+  it("stands Live under its own label right after the source, the two one group of the bar that never splits", async () => {
+    render(<AppLogView />);
+    await loaded();
+    const live = screen.getByRole("group", { name: "live" });
+    expect(live).toHaveClass("fd-field");
+    expect(within(live).getByText("live")).toHaveClass("fd-field-label");
+    expect(within(live).getByRole("switch", { name: "Live" })).toBeInTheDocument();
+    const source = screen.getByRole("combobox", { name: "Source" }).closest(".fd-field")!;
+    const together = live.parentElement!;
+    expect(together).toHaveClass("fd-inline");
+    expect(source.parentElement).toBe(together);
+    expect(source.nextElementSibling).toBe(live);
   });
 
   it("stops when Live is switched off and starts a new tail when it is switched on", async () => {

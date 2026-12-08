@@ -49,7 +49,7 @@ describe("a stored conversation", () => {
     renderChat("#/chat/s-disk");
     const trace = await screen.findByRole("link", { name: "trace" });
     expect(trace).toHaveAttribute("href", "#/logs/llm/for/chat/s-disk/t-1");
-    expect(trace.parentElement).toHaveTextContent("domains: files (picked), torrents (loaded) · server test-server unreachable");
+    expect(trace.closest("p, span.fd-dim")).toHaveTextContent("trace · domains: files (picked), torrents (loaded) · server test-server unreachable");
   });
 
   it("says when the model did not mark commands read-only or write, and why labelling failed", async () => {
@@ -106,7 +106,7 @@ describe("a stored conversation", () => {
     renderChat("#/chat/s-x");
     expect(await screen.findByText("you ran this command as root (it can change the server)")).toBeInTheDocument();
     expect(screen.getByText("exit code 1")).toBeInTheDocument();
-    expect(screen.getByText("· output shortened")).toBeInTheDocument();
+    expect(screen.getByText("exit code 1").closest(".fd-meta")).toHaveTextContent("exit code 1 · 0.1 s · output shortened");
   });
 
   it("a turn the model failed ends in its error after a reload, under the tools it had run", async () => {

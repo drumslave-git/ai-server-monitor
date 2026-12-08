@@ -24,7 +24,7 @@ describe("CheckResult", () => {
     render(<CheckResult result={result({ findings: [{ severity: "warn", title: "Disk is filling", detail: "d", evidence: [] }] })} />);
     expect(screen.getAllByText("warning").length).toBeGreaterThan(0);
     expect(screen.getByText("Disk 91 %")).toBeInTheDocument();
-    expect(screen.getByText("exit code 1 · 0.2 s · 19 B")).toBeInTheDocument();
+    expect(document.body).toHaveTextContent("exit code 1 · 0.2 s · 19 B");
     expect(screen.getByRole("row", { name: /used 91% 80% 95% 0% 100%/ })).toBeInTheDocument();
     expect(screen.getByText("WARNING - disk 91 %")).toBeInTheDocument();
     expect(screen.getByText("Disk is filling")).toBeInTheDocument();
@@ -44,7 +44,7 @@ describe("CheckResult", () => {
   it.each([false, true])("does not show the first line twice when the error quotes it (compact: %s)", (compact) => {
     const failed = result({ status: "error", summary: "df: command not found", error: "exit code 127: df: command not found", exit_code: 127, perf: [], output: "df: command not found\n" });
     render(<CheckResult compact={compact} result={failed} />);
-    expect(screen.getByRole("alert")).toHaveTextContent("exit code 127: df: command not found");
+    expect(screen.getByRole("alert")).toHaveTextContent(compact ? "exit code 127: df: command not found" : "exit code 127");
     expect(screen.queryByText("df: command not found", { selector: ".fd-data" })).not.toBeInTheDocument();
   });
 
@@ -52,13 +52,13 @@ describe("CheckResult", () => {
     const failed = result({ status: "error", summary: "df: command not found", error: "exit code 127: df: command not found", exit_code: 127, duration_s: 0.1, output_bytes: 22, perf: [] });
     render(<CheckResult compact={compact} result={failed} />);
     expect(screen.getByRole("alert")).toHaveTextContent("exit code 127: df: command not found");
-    expect(screen.getByText("0.1 s · 22 B")).toBeInTheDocument();
+    expect(document.body).toHaveTextContent("0.1 s · 22 B");
     expect(screen.getAllByText(/exit code 127/)).toHaveLength(1);
   });
 
   it("keeps the exit code in the facts when the error says something else", () => {
     render(<CheckResult result={result({ status: "error", error: "timed out after 20s", exit_code: 1, duration_s: 0.2, output_bytes: 19 })} />);
-    expect(screen.getByText("exit code 1 · 0.2 s · 19 B")).toBeInTheDocument();
+    expect(document.body).toHaveTextContent("exit code 1 · 0.2 s · 19 B");
   });
 
   it("keeps the first line in the head when the error says something else", () => {

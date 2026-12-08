@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type ActionRecord, type ApprovalBatch, type StatusResponse } from "../api";
 import { callArguments } from "../components/ApprovalCards";
 import { ApprovalRef, ItemTarget, SourceRef, approvalHref, approvalsHref } from "../components/EntityRefs";
 import { HostCommand } from "../components/HostCommand";
-import { ago, clock, until } from "../fmt";
+import { ago, plural, until } from "../fmt";
 import { useUrlFilters } from "../route";
 import {
   Actions,
@@ -19,6 +19,7 @@ import {
   Field,
   Hazard,
   Heading,
+  IconButton,
   IconLink,
   Inline,
   Link,
@@ -28,10 +29,13 @@ import {
   Pad,
   Pane,
   Panel,
+  Parts,
+  partsText,
   Row,
   Scroll,
   Select,
   Stack,
+  Stamp,
   Status,
   Table,
   Td,
@@ -40,6 +44,7 @@ import {
   type Tone,
 } from "../kit";
 import { useStream } from "../live";
+import { stampParts } from "./logs/format";
 import { useNow, usePoll } from "../ui";
 
 type Listing = { items: ActionRecord[]; total: number };
@@ -70,13 +75,13 @@ function ActionStatus({ status, count, href }: { status: string; count?: number;
   );
 }
 
-function describe(a: ActionRecord): string {
+function describe(a: ActionRecord): ReactNode {
   const result = a.result ?? {};
   if (a.status === "failed") return String(result.error ?? "failed");
   if (a.status === "rejected" || a.status === "deferred") return String(result.detail ?? a.status);
   if (a.status === "queued") return "approved; waiting for the hourly limit, it runs by itself";
   if (a.status === "dry_run") return `dry run: ${String(result.would ?? "nothing was sent")}`;
-  if (a.action === "host_command" && typeof result.exit_code === "number") return `exit code ${result.exit_code}${a.reason ? ` · ${a.reason}` : ""}`;
+  if (a.action === "host_command" && typeof result.exit_code === "number") return <Parts>{`exit code ${result.exit_code}`}{a.reason}</Parts>;
   return a.reason ?? "";
 }
 
@@ -125,7 +130,8 @@ function BatchCard({ batch, now, focused, busy, error, onDecide, onAudit }: Card
             ) : (
               <CheckboxBlank />
             ))}
-          <Column gap={0} flex="1">
+          {/* a decided item's status is a line of its own under what it acts on, so the target keeps the card's width */}
+          <Column gap={2} flex="1">
             {item.action === "host_command" ? (
               <HostCommand item={item} />
             ) : (
@@ -139,11 +145,15 @@ function BatchCard({ batch, now, focused, busy, error, onDecide, onAudit }: Card
                   </Text>
                 )}
                 {item.reason && item.status === "pending" && <Text dim>{item.reason}</Text>}
-                {item.status !== "pending" && <Text dim>{describe(item)}</Text>}
               </Stack>
             )}
+            {item.status !== "pending" && (
+              <Inline gap={2} align="baseline">
+                <ActionStatus status={item.status} />
+                {item.action !== "host_command" && describe(item) && <Text dim>{describe(item)}</Text>}
+              </Inline>
+            )}
           </Column>
-          {item.status !== "pending" && <ActionStatus status={item.status} />}
         </Inline>
       ))}
     </Column>
@@ -152,8 +162,16 @@ function BatchCard({ batch, now, focused, busy, error, onDecide, onAudit }: Card
   return (
     <Row current={focused} column label={batch.title} ref={ref}>
         <Meta>
-          <Link href={approvalHref(batch.id)}>#{batch.id}</Link> · from <SourceRef source={batch.source} /> · requested {ago(batch.ts, now)}
-          {waiting.length > 0 && <> · expires {until(batch.expires_at, now)}</>}
+          <Parts>
+            <Link href={approvalHref(batch.id)}>#{batch.id}</Link>
+            <>from <SourceRef source={batch.source} /></>
+            {`requested ${ago(batch.ts, now)}`}
+            {waiting.length > 0 && `expires ${until(batch.expires_at, now)}`}
+            {/* where to read about it, so it stands with what the line says of it, not among the decisions */}
+            <Button variant="link" onClick={() => onAudit(batch)}>
+              show in the audit log
+            </Button>
+          </Parts>
         </Meta>
         <Heading>{batch.title}</Heading>
         {batch.covered.length > 0 && (
@@ -179,24 +197,24 @@ function BatchCard({ batch, now, focused, busy, error, onDecide, onAudit }: Card
               label={chosen.length ? `${chosen.length} of ${waiting.length} selected` : `select all ${waiting.length}`}
             />
             <Actions>
-              <Button
+              <IconButton
+                icon="approve"
+                label="approve selected"
                 disabled={busy || chosen.length === 0}
                 onClick={() => {
                   onDecide(batch, "approve", chosen);
                   setSelected(new Set());
                 }}
-              >
-                approve selected
-              </Button>
-              <Button
+              />
+              <IconButton
+                icon="close"
+                label="reject selected"
                 disabled={busy || chosen.length === 0}
                 onClick={() => {
                   onDecide(batch, "reject", chosen);
                   setSelected(new Set());
                 }}
-              >
-                reject selected
-              </Button>
+              />
             </Actions>
           </Toolbar>
         )}
@@ -210,35 +228,36 @@ function BatchCard({ batch, now, focused, busy, error, onDecide, onAudit }: Card
           </Actions>
         )}
 
-        <Actions>
-          {waiting.length > 0 && (
-            <>
-              <Button variant="primary" icon="approve" disabled={busy} onClick={() => onDecide(batch, "approve")}>
-                approve all{waiting.length > 1 ? ` (${waiting.length})` : ""}
-              </Button>
-              {batch.rest.length > 0 && (
-                <Button
-                  disabled={busy}
-                  title={`Approves everything waiting here, and every later request of ${batch.rest.join(", ")} from the same run (a chat answer until it is finished). Each one is still recorded in the audit log.`}
-                  onClick={() => onDecide(batch, "approve", undefined, true)}
-                >
-                  approve for the whole run
+        {/* the decisions: approve, reject, then the grant for the whole run; the buttons of each line share it in equal
+            parts (fill): one a line in a phone's card, two in a wider one */}
+        {(waiting.length > 0 || batch.queued > 0) && (
+          <Actions fill>
+            {waiting.length > 0 && (
+              <>
+                <Button variant="primary" icon="approve" disabled={busy} onClick={() => onDecide(batch, "approve")}>
+                  approve all{waiting.length > 1 ? ` (${waiting.length})` : ""}
                 </Button>
-              )}
+                <Button disabled={busy} onClick={() => onDecide(batch, "reject")}>
+                  reject all{waiting.length > 1 ? ` (${waiting.length})` : ""}
+                </Button>
+                {batch.rest.length > 0 && (
+                  <Button
+                    disabled={busy}
+                    title={`Approves everything waiting here, and every later request of ${batch.rest.join(", ")} from the same run (a chat answer until it is finished). Each one is still recorded in the audit log.`}
+                    onClick={() => onDecide(batch, "approve", undefined, true)}
+                  >
+                    approve for the whole run
+                  </Button>
+                )}
+              </>
+            )}
+            {waiting.length === 0 && batch.queued > 0 && (
               <Button disabled={busy} onClick={() => onDecide(batch, "reject")}>
-                reject all{waiting.length > 1 ? ` (${waiting.length})` : ""}
+                cancel the {batch.queued} queued
               </Button>
-            </>
-          )}
-          {waiting.length === 0 && batch.queued > 0 && (
-            <Button disabled={busy} onClick={() => onDecide(batch, "reject")}>
-              cancel the {batch.queued} queued
-            </Button>
-          )}
-          <Button variant="link" onClick={() => onAudit(batch)}>
-            show in the audit log
-          </Button>
-        </Actions>
+            )}
+          </Actions>
+        )}
         {error && <ErrorText>{error}</ErrorText>}
     </Row>
   );
@@ -334,7 +353,8 @@ export function ApprovalsPage({ params = [] }: { params?: string[] }) {
           <Panel
             id="audit-log"
             title="Audit log"
-            aside={
+          >
+            <Row>
               <Toolbar>
                 {batch && (
                   <Button onClick={() => setFilters({ batch: "" })} title="Show all actions again">
@@ -354,8 +374,7 @@ export function ApprovalsPage({ params = [] }: { params?: string[] }) {
                   </Select>
                 </Field>
               </Toolbar>
-            }
-          >
+            </Row>
             {log.error && (
               <Row column>
                 <ErrorText>{log.error}</ErrorText>
@@ -373,7 +392,7 @@ export function ApprovalsPage({ params = [] }: { params?: string[] }) {
                   {(log.data?.items ?? []).map((a) => (
                     <tr key={a.id}>
                       <Td nowrap>
-                        <Text kind="data">{clock(a.ts)}</Text>
+                        <Stamp {...stampParts(a.ts)} />
                       </Td>
                       <Td fill>
                         <Stack>
@@ -391,21 +410,20 @@ export function ApprovalsPage({ params = [] }: { params?: string[] }) {
                         <ActionStatus status={a.status} href={approvalsHref({ status: a.status })} />
                       </Td>
                       <Td>
+                        {/* where it came from on a line of its own (one line, cut where it is longer); who decided and the
+                            approval under it */}
                         <Stack>
-                          {/* each part whole; the dot ends the part before it, so a narrow cell never opens a line with it */}
                           <Text kind="data">
-                            <Text nowrap>
-                              <SourceRef source={a.source} />
-                              {a.decided_by && " ·"}
-                            </Text>
-                            {a.decided_by && (
-                              <>
-                                {" "}
-                                <Text nowrap>{a.decided_by}</Text>
-                              </>
-                            )}
+                            <SourceRef source={a.source} />
                           </Text>
-                          {a.batch_id && <ApprovalRef batch={a.batch_id} />}
+                          {(a.decided_by || a.batch_id) && (
+                            <Meta>
+                              <Parts>
+                                {a.decided_by}
+                                {a.batch_id && <ApprovalRef batch={a.batch_id} />}
+                              </Parts>
+                            </Meta>
+                          )}
                         </Stack>
                       </Td>
                     </tr>
@@ -435,7 +453,7 @@ export function ApprovalsPage({ params = [] }: { params?: string[] }) {
               title="Waiting for you"
               label={
                 batches.length
-                  ? `${batches.length} approval${batches.length === 1 ? "" : "s"} · ${waitingItems} item${waitingItems === 1 ? "" : "s"}`
+                  ? partsText(plural(batches.length, "approval"), plural(waitingItems, "item"))
                   : ""
               }
             />

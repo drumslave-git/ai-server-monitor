@@ -526,3 +526,106 @@ describe("TrimTips: form fields", () => {
         expect(showPopover).not.toHaveBeenCalled();
   });
 });
+
+describe("TrimTips: lines cut after the last one shown", () => {
+  // a text in at most three lines (-webkit-line-clamp): cut when its lines are taller than its box. happy-dom keeps no
+  // -webkit-line-clamp in its computed style, so the style answers it as a browser does, from the element's data-clamp
+  const heights: Record<string, PropertyDescriptor | undefined> = {};
+  beforeEach(() => {
+    const computed = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation((el: Element, pseudo?: string | null) => {
+      const style = computed(el, pseudo);
+      const clamp = el.getAttribute("data-clamp") ?? "none";
+      return new Proxy(style, {
+        get(target, key) {
+          if (key === "getPropertyValue") return (name: string) => (name === "-webkit-line-clamp" ? clamp : target.getPropertyValue(name));
+          const value = Reflect.get(target, key) as unknown;
+          return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+        },
+      });
+    });
+    for (const key of ["scrollHeight", "clientHeight"] as const) {
+      heights[key] = Object.getOwnPropertyDescriptor(HTMLElement.prototype, key);
+      Object.defineProperty(HTMLElement.prototype, key, {
+        configurable: true,
+        get(this: Element) {
+          return Number(this.getAttribute(key === "scrollHeight" ? "data-scroll-h" : "data-client-h") ?? 0);
+        },
+      });
+    }
+  });
+  afterEach(() => {
+    for (const key of ["scrollHeight", "clientHeight"] as const) {
+      if (heights[key]) Object.defineProperty(HTMLElement.prototype, key, heights[key]!);
+      else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key];
+    }
+  });
+
+  /** A text in lines: `lines` of them in a box of three (21px a line). */
+  function Lines({ text, lines, clamp = true, className }: { text: string; lines: number; clamp?: boolean; className?: string }) {
+    return (
+      <span
+        data-testid="lines"
+        className={className}
+        ref={(el) => {
+          if (!el) return;
+          if (clamp) el.setAttribute("data-clamp", "3");
+          el.setAttribute("data-scroll-h", String(lines * 21));
+          el.setAttribute("data-client-h", String(Math.min(lines, 3) * 21));
+        }}
+      >
+        {text}
+      </span>
+    );
+  }
+
+  it("a text of more lines than it shows gets its whole text as the tooltip", () => {
+    const text = "DISK WARNING - /data on host-a at 91% (448 of 492 GiB), up 2% a day; 3 other filesystems below 60%";
+    const { getByTestId } = render(
+      <>
+        <TrimTips />
+        <Lines text={text} lines={5} />
+      </>,
+    );
+    over(getByTestId("lines"));
+    rest();
+    expect(showPopover).toHaveBeenCalledTimes(1);
+    expect(tipBox()).toHaveTextContent(text);
+  });
+
+  it("a text that fits its lines shows nothing", () => {
+    const { getByTestId } = render(
+      <>
+        <TrimTips />
+        <Lines text="DISK OK - 40% used" lines={1} />
+      </>,
+    );
+    over(getByTestId("lines"));
+    rest();
+    expect(showPopover).not.toHaveBeenCalled();
+  });
+
+  it("a taller text that is not clamped (it scrolls or shows whole) shows nothing", () => {
+    const { getByTestId } = render(
+      <>
+        <TrimTips />
+        <Lines text="a long text" lines={5} clamp={false} />
+      </>,
+    );
+    over(getByTestId("lines"));
+    rest();
+    expect(showPopover).not.toHaveBeenCalled();
+  });
+
+  it("a Clamp is left out: its own show more opens the rest", () => {
+    const { getByTestId } = render(
+      <>
+        <TrimTips />
+        <Lines text="a long description" lines={5} className="fd-clamp" />
+      </>,
+    );
+    over(getByTestId("lines"));
+    rest();
+    expect(showPopover).not.toHaveBeenCalled();
+  });
+});

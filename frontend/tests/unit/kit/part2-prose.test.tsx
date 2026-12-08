@@ -113,14 +113,15 @@ describe("iconButtonHtml", () => {
 });
 
 describe("commandHtml", () => {
-  it("is the markup of the kit's Command: a pre with the actions first and then the code", () => {
+  it("is the markup of the kit's Command: the code in a pre that keeps its lines, then the actions beside it", () => {
     const holder = parse(commandHtml("ls -la", iconButtonHtml({ icon: "copy", label: "copy" })));
     const command = holder.firstElementChild as HTMLElement;
     expect(command).toHaveClass("fd-command");
     const pre = command.querySelector("pre")!;
-    expect(pre).toHaveClass("fd-code", "fd-code-wrap");
-    expect(pre.firstElementChild).toHaveClass("fd-command-actions");
-    expect(pre.firstElementChild!.querySelector("button")).toHaveAttribute("aria-label", "copy");
+    expect(pre).toHaveClass("fd-code");
+    expect(pre).not.toHaveClass("fd-code-wrap");
+    expect(pre.nextElementSibling).toHaveClass("fd-command-actions");
+    expect(pre.nextElementSibling!.querySelector("button")).toHaveAttribute("aria-label", "copy");
     expect(pre.textContent).toBe("ls -la");
   });
 
