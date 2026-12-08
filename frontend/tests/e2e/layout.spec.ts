@@ -69,11 +69,11 @@ const shownInHead = (control: Locator) =>
 
 const isPhone =(page: Page) => (page.viewportSize()?.width ?? 0) <= PHONE_MAX;
 
-/** Scroll everything that scrolls on this page to its end: the document on a phone, the main part and the panes beside the rail. */
+/** Scroll everything that scrolls on this page to its end: the document on a phone, the main part, the columns and the panes beside the rail. */
 async function scrollToEnd(page: Page) {
   await page.evaluate(() => {
     window.scrollTo(0, document.documentElement.scrollHeight);
-    for (const el of document.querySelectorAll<HTMLElement>(".fd-main, .fd-pane-scroll")) {
+    for (const el of document.querySelectorAll<HTMLElement>(".fd-main, .fd-pane-scroll, .fd-cols, .fd-cols > *")) {
       if (el.scrollHeight > el.clientHeight) el.scrollTo(0, el.scrollHeight);
     }
   });
@@ -133,6 +133,18 @@ for (const { name, hash, head: hasHead, use } of PAGES) {
       expect(widths.main, "main part scrolls sideways").toBeLessThanOrEqual(0);
     });
 
+    test("no table scrolls its rows on its own, even in a short window: the pane (or the page) scrolls", async ({ page }) => {
+      await open(page, hash);
+      await page.setViewportSize({ width: page.viewportSize()!.width, height: 360 });
+      // a table's wrap scrolls sideways (overflow-x: auto), so it is a scroller: squeezed in height, it would hide its rows
+      const squeezed = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>(".fd-table-wrap")]
+          .filter((el) => el.offsetParent && el.scrollHeight > el.clientHeight + 1)
+          .map((el) => `${el.closest("[aria-label]")?.getAttribute("aria-label") ?? "?"}: ${el.clientHeight} of ${el.scrollHeight}px`),
+      );
+      expect(squeezed, "tables that show only part of their rows").toEqual([]);
+    });
+
     test("the page itself scrolls only on a phone; beside the rail the main part and panes scroll", async ({ page }) => {
       await open(page, hash);
       // a window this short makes every page's content taller than the window
@@ -143,7 +155,7 @@ for (const { name, hash, head: hasHead, use } of PAGES) {
       } else {
         expect(doc.scroll, "the page must not scroll beside the rail").toBeLessThanOrEqual(doc.window);
         const scrolls = await page.evaluate(() =>
-          [...document.querySelectorAll<HTMLElement>(".fd-main, .fd-pane-scroll")].some(
+          [...document.querySelectorAll<HTMLElement>(".fd-main, .fd-pane-scroll, .fd-cols, .fd-cols > *")].some(
             (el) => el.scrollHeight > el.clientHeight && getComputedStyle(el).overflowY !== "visible",
           ),
         );

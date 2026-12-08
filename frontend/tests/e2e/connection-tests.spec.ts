@@ -1,6 +1,7 @@
-// The connection tests sit under the fields they test (Settings → Main model, Benchmarks' judge, MCP servers, Outputs), in real Chromium
-// at the width of each project: the buttons and their result stay inside the Connection group (and the card), under
-// the last field, above the next group, and nothing pushes the page sideways.
+// The connection tests sit by the fields they test (Settings → Main model, Benchmarks' judge, MCP servers, Outputs), in real Chromium
+// at the width of each project: a model's and the Telegram bot's test is the Test connection column, which at these widths
+// stands right under the group it tests and above the next one; an MCP server's tests stay inside its Connection group (and
+// the card), under the last field. Their buttons and result stay inside their place, and nothing pushes the page sideways.
 import { http, HttpResponse } from "msw";
 import { llmTestOk, llmTestSteps, makeSettingsDoc, mcpTestSteps, testStream } from "../mocks/fixtures/settings";
 import { expect, test } from "./fixtures";
@@ -40,67 +41,72 @@ async function expectAbove(upper: Locator, lower: Locator) {
 }
 
 test.describe("Settings, connection tests under their fields", () => {
-  test("model: the test button and its result are in the Connection group, under the model field, no panel below", async ({ page }) => {
+  test("model: the Test connection column stands right under the Connection group, above Output, its result inside it", async ({ page }) => {
     await page.goto("/#/settings/llm");
-    const group = page.getByRole("region", { name: "Connection" });
-    const button = group.getByRole("button", { name: "test connection" });
+    const group = page.getByRole("region", { name: "Connection", exact: true });
+    const assist = page.getByRole("region", { name: "Test connection" });
+    const button = assist.getByRole("button", { name: "test connection" });
     await expect(button).toBeVisible();
-    await expectAbove(group.getByLabel(/^model/i).first(), button);
-    await expect(page.getByText("Connection test", { exact: true })).toHaveCount(0);
+    await expect(group.getByRole("button", { name: "test connection" })).toHaveCount(0);
+    await expectAbove(group, assist);
+    await expectAbove(assist, page.getByRole("region", { name: "Output" }));
     await button.click();
-    const result = group.getByText(/^Model replied/);
+    const result = assist.getByText(/^Model replied/);
     await expect(result).toBeVisible();
     await expectAbove(button, result);
-    await expectInside(page, group, button);
-    await expectInside(page, group, result);
+    await expectInside(page, assist, button);
+    await expectInside(page, assist, result);
     await expectNoSidewaysScroll(page);
   });
 
-  test("judge: the test button and its result are in the Judge group, under the model field, above the Fit group", async ({ page, network }) => {
+  test("judge: the Test connection column stands right under the Judge group, above the Fit group, its result inside it", async ({ page, network }) => {
     network.use(http.post("/api/settings/test-llm", () => HttpResponse.json({ ok: true, reply: "check-ab12cd", latency_s: 0.4, tool_call: false, structured_output: { ok: true, text: "Structured answer OK." } })));
     await page.goto("/#/settings/benchmark");
     const group = page.getByRole("region", { name: "Judge" });
-    const button = group.getByRole("button", { name: "test connection" });
+    const assist = page.getByRole("region", { name: "Test connection" });
+    const button = assist.getByRole("button", { name: "test connection" });
     await expect(button).toBeVisible();
-    await expectAbove(group.getByLabel(/^judge model/i), button);
-    await expectAbove(group, page.getByRole("region", { name: "Fit" }));
+    await expectAbove(group, assist);
+    await expectAbove(assist, page.getByRole("region", { name: "Fit" }));
     await button.click();
-    const result = group.getByText(/^Model replied/);
+    const result = assist.getByText(/^Model replied/);
     await expect(result).toBeVisible();
-    await expect(group.getByText("Structured answer OK.")).toBeVisible();
+    await expect(assist.getByText("Structured answer OK.")).toBeVisible();
     await expectAbove(button, result);
-    await expectInside(page, group, button);
-    await expectInside(page, group, result);
+    await expectInside(page, assist, button);
+    await expectInside(page, assist, result);
     await expectNoSidewaysScroll(page);
   });
 
-  test("judge: a failed test says so inside the Judge group", async ({ page, network }) => {
+  test("judge: a failed test says so inside the Test connection column", async ({ page, network }) => {
     network.use(http.post("/api/settings/test-llm", () => HttpResponse.json({ ok: false, error: "The endpoint has no model named 'test-judge'." })));
     await page.goto("/#/settings/benchmark");
-    const group = page.getByRole("region", { name: "Judge" });
-    await group.getByRole("button", { name: "test connection" }).click();
-    const result = group.getByText("The endpoint has no model named 'test-judge'.");
+    const assist = page.getByRole("region", { name: "Test connection" });
+    await assist.getByRole("button", { name: "test connection" }).click();
+    const result = assist.getByText("The endpoint has no model named 'test-judge'.");
     await expect(result).toBeVisible();
-    await expectInside(page, group, result);
+    await expectInside(page, assist, result);
     await expectNoSidewaysScroll(page);
   });
 
-  test("telegram: the tests are in the Connection group under the token and chat ids, with their result", async ({ page, network }) => {
+  test("telegram: the Test connection column stands right under the Telegram group, above Messages, both tests and the result inside it", async ({ page, network }) => {
     network.use(http.post("/api/settings/test/telegram", () => HttpResponse.json({ ok: true, message: "Bot is reachable.", details: {} })));
     await page.goto("/#/settings/outputs");
-    const group = page.getByRole("region", { name: "Connection" });
-    const test_ = group.getByRole("button", { name: "test connection" });
-    const send = group.getByRole("button", { name: "send test message" });
+    const group = page.getByRole("region", { name: "Telegram", exact: true });
+    const assist = page.getByRole("region", { name: "Test connection" });
+    const test_ = assist.getByRole("button", { name: "test connection" });
+    const send = assist.getByRole("button", { name: "send test message" });
     await expect(test_).toBeVisible();
     await expect(send).toBeVisible();
-    await expectAbove(group.getByLabel(/^allowed chat ids/i), test_);
-    await expectAbove(group.getByLabel(/^token/i).first(), test_);
-    await expectInside(page, group, test_);
-    await expectInside(page, group, send);
+    await expect(group.getByRole("button", { name: /test/ })).toHaveCount(0);
+    await expectAbove(group, assist);
+    await expectAbove(assist, page.getByRole("region", { name: "Messages" }));
+    await expectInside(page, assist, test_);
+    await expectInside(page, assist, send);
     await send.click();
-    const result = group.getByText("Bot is reachable.");
+    const result = assist.getByText("Bot is reachable.");
     await expect(result).toBeVisible();
-    await expectInside(page, group, result);
+    await expectInside(page, assist, result);
     await expectAbove(send, result);
     await expectNoSidewaysScroll(page);
   });
@@ -109,7 +115,7 @@ test.describe("Settings, connection tests under their fields", () => {
     network.use(loadTools());
     await page.goto("/#/settings/mcp/test-server");
     const card = page.locator(".fd-card-focus");
-    const connection = card.getByRole("region", { name: "Connection" });
+    const connection = card.getByRole("region", { name: "Connection", exact: true });
     const tools = card.getByRole("region", { name: "Tools" });
     const load = connection.getByRole("button", { name: "load tools" });
     await expect(load).toBeVisible();
@@ -132,7 +138,7 @@ test.describe("Settings, connection tests under their fields", () => {
       network.use(...oauth(connected), loadTools());
       await page.goto("/#/settings/mcp/second-server");
       const card = page.locator(".fd-card-focus");
-      const connection = card.getByRole("region", { name: "Connection" });
+      const connection = card.getByRole("region", { name: "Connection", exact: true });
       const load = connection.getByRole("button", { name: "load tools" });
       const sign = connection.getByRole("button", { name: connected ? "disconnect" : "connect", exact: true });
       await expect(connection.getByText(connected ? "connected" : "not connected", { exact: true })).toBeVisible();
@@ -163,10 +169,10 @@ async function expectSameLeft(start: Locator, what: Locator) {
 }
 
 test.describe("Settings, the log of a test", () => {
-  test("model: the log is under the result in the Connection group, flush with the buttons, its long lines wrapped", async ({ page, network }) => {
+  test("model: the log is under the result in the Test connection column, flush with the buttons, its long lines wrapped", async ({ page, network }) => {
     network.use(http.post("/api/settings/test-llm", () => testStream([...llmTestSteps, { t: 2.2, text: LONG_STEP }], { done: llmTestOk })));
     await page.goto("/#/settings/llm");
-    const group = page.getByRole("region", { name: "Connection" });
+    const group = page.getByRole("region", { name: "Test connection" });
     const button = group.getByRole("button", { name: "test connection" });
     await button.click();
     const result = group.getByText(/^Model replied/);
@@ -204,7 +210,7 @@ test.describe("Settings, the log of a test", () => {
       };
     }, LONG_STEP);
     await page.goto("/#/settings/llm");
-    const group = page.getByRole("region", { name: "Connection" });
+    const group = page.getByRole("region", { name: "Test connection" });
     await group.getByRole("button", { name: "test connection" }).click();
     const step = group.locator(".fd-testline-step");
     await expect(step).toHaveText(LONG_STEP);
@@ -238,7 +244,7 @@ test.describe("Settings, the log of a test", () => {
   test("mcp: load tools keeps its log under the result, in the Connection group, above the Tools group", async ({ page }) => {
     await page.goto("/#/settings/mcp/test-server");
     const card = page.locator(".fd-card-focus");
-    const connection = card.getByRole("region", { name: "Connection" });
+    const connection = card.getByRole("region", { name: "Connection", exact: true });
     const tools = card.getByRole("region", { name: "Tools" });
     await connection.getByRole("button", { name: "load tools" }).click();
     const result = connection.getByText("Connected: 2 tools.");
@@ -263,7 +269,7 @@ test.describe("Settings, the log of a test", () => {
     );
     await page.goto("/#/settings/mcp/test-server");
     const card = page.locator(".fd-card-focus");
-    const connection = card.getByRole("region", { name: "Connection" });
+    const connection = card.getByRole("region", { name: "Connection", exact: true });
     await connection.getByRole("button", { name: "load tools" }).click();
     const error = connection.getByText("Connection refused: mcp.example:8080.");
     await expect(error).toBeVisible();

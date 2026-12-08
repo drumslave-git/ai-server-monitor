@@ -8,16 +8,19 @@ import {
   Actions,
   Button,
   Checkbox,
+  Cols,
   Confirm,
   Empty,
   ErrorText,
   Field,
+  FormCols,
+  FormGroups,
+  FormWide,
   IconButton,
   Input,
   KeyValue,
   List,
   ListItem,
-  Meta,
   PageHeader,
   Pad,
   Pane,
@@ -25,6 +28,7 @@ import {
   SaveBar,
   Select,
   Tag,
+  Text,
   Textarea,
   Toolbar,
 } from "../kit";
@@ -73,7 +77,7 @@ export function MemoryPage({ params }: { params: string[] }) {
     return (
       <>
         <PageHeader title="Memory" />
-        {notes.error ? <ErrorText>{notes.error}</ErrorText> : <Meta>Loading…</Meta>}
+        {notes.error ? <ErrorText>{notes.error}</ErrorText> : <Text dim>Loading…</Text>}
       </>
     );
   }
@@ -92,7 +96,7 @@ export function MemoryPage({ params }: { params: string[] }) {
         </Field>
       }
     >
-      <Field label="area" flex="1 1 150px">
+      <Field label="area">
         <Select value={area} onChange={(e) => setFilter({ area: e.target.value === "all" ? "" : e.target.value })} aria-label="Area">
           <option value="all">all areas</option>
           <option value="none">no area</option>
@@ -117,11 +121,15 @@ export function MemoryPage({ params }: { params: string[] }) {
       />
       {notes.error && <ErrorText>{notes.error}</ErrorText>}
       {notes.data.items.length === 0 ? (
-        <Empty>No notes yet. The chat model writes one when it learns something worth keeping.</Empty>
+        <Panes>
+          <Pane label="Notes">
+            <Empty>No notes yet. The chat model writes one when it learns something worth keeping.</Empty>
+          </Pane>
+        </Panes>
       ) : (
-        <Panes stack>
+        <Cols from="l" records>
           {!detailOnly && (
-            <Pane side="wide" label="Notes" meta={filtering ? `${shown.length} of ${items!.length}` : String(items!.length)} title="Notes">
+            <Pane label="Notes" meta={filtering ? `${shown.length} of ${items!.length}` : String(items!.length)} title="Notes">
               {shown.length === 0 ? (
                 <Empty>No note matches.</Empty>
               ) : (
@@ -148,11 +156,11 @@ export function MemoryPage({ params }: { params: string[] }) {
                 <NoteView key={open.id} note={open} now={now} onDeleted={notes.reload} />
               )
             ) : (
-              <Pane label="Note" bare>
+              <Pane assist label="Note">
                 <Empty>{id === null ? "Pick a note." : "No such note."}</Empty>
               </Pane>
             ))}
-        </Panes>
+        </Cols>
       )}
     </>
   );
@@ -181,6 +189,7 @@ function NoteView({ note, now, onDeleted }: { note: Note; now: number; onDeleted
   };
   return (
     <Pane
+      assist
       label="Note"
       title={note.title}
       meta={`updated ${ago(note.updated, now)}`}
@@ -235,6 +244,7 @@ function NoteForm({ note, domains, onSaved }: { note: Note; domains: string[]; o
   const toggle = (d: string, on: boolean) => setPicked(domains.filter((x) => (x === d ? on : picked.includes(x))));
   return (
     <Pane
+      assist
       label="Edit note"
       title="Edit note"
       onSubmit={(e) => {
@@ -253,21 +263,27 @@ function NoteForm({ note, domains, onSaved }: { note: Note; domains: string[]; o
       }
     >
       <Pad>
-        <Field label="title">
-          <Input value={title} onChange={(e) => setTitle(e.target.value)} />
-        </Field>
-        <Field label="note">
-          <Textarea rows={12} value={body} onChange={(e) => setBody(e.target.value)} />
-        </Field>
-        <Field
-          label="area"
-          group
-          help={domains.length ? "The jobs of these domains read the note; the chat sees every title." : "There are no MCP domains yet, so a note has no area."}
-        >
-          {domains.map((d) => (
-            <Checkbox key={d} label={d} checked={picked.includes(d)} onChange={(on) => toggle(d, on)} />
-          ))}
-        </Field>
+        <FormGroups>
+          <FormCols>
+            <Field label="title">
+              <Input value={title} onChange={(e) => setTitle(e.target.value)} />
+            </Field>
+            <FormWide>
+              <Field label="note">
+                <Textarea rows={12} value={body} onChange={(e) => setBody(e.target.value)} />
+              </Field>
+            </FormWide>
+            <Field
+              label="area"
+              group
+              help={domains.length ? "The jobs of these domains read the note; the chat sees every title." : "There are no MCP domains yet, so a note has no area."}
+            >
+              {domains.map((d) => (
+                <Checkbox key={d} label={d} checked={picked.includes(d)} onChange={(on) => toggle(d, on)} />
+              ))}
+            </Field>
+          </FormCols>
+        </FormGroups>
         {error && <ErrorText>{error}</ErrorText>}
       </Pad>
     </Pane>

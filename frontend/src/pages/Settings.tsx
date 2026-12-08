@@ -1,9 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { decodeSegment } from "../ui";
 import { api, ApiError, type FieldError, type Json, type JsonObject, type JsonSchema, type LlmTestResult, type SettingsDoc } from "../api";
-import { ObjectFields, resolve, type FieldGroup, type FormContext } from "../components/SchemaForm";
+import { ObjectFields, resolve, useConnectionTest, type FieldGroup, type FormContext } from "../components/SchemaForm";
 import { TestLog, TestRunning, useTestSteps } from "../components/TestSteps";
-import { Button, Count, ErrorText, IconButton, type IconName, List, ListItem, ListPicker, Meta, PageHeader, Pane, Panes, SectionHead, setRootFontSize, Status, TestLine } from "../kit";
+import { Actions, Button, Cols, Count, ErrorText, IconButton, type IconName, List, ListItem, ListPicker, Live, PageHeader, Pad, Pane, Panes, SectionHead, setRootFontSize, Status, TestLine, Text } from "../kit";
 
 /** What each settings section is, as an icon (the sections that are also pages use those pages' icons). */
 const SECTION_ICONS: Record<string, IconName> = {
@@ -58,13 +58,8 @@ function modelGroups(profile: ModelProfile, modelName: string, enabled: boolean)
     {
       title: "Connection",
       fields: [...(profile === "main" ? [] : ["enabled"]), "base_url", "api_key", "model", ...(profile === "main" ? ["reads_images"] : [])],
-      test: true,
-      notes: [
-        ...inherits,
-        profile === "decision"
-          ? "Test connection checks the endpoint and model, then runs one structured answer with the values above (saved or not)."
-          : "Test connection checks the endpoint and model, then runs one tool call and one structured answer with the values above (saved or not).",
-      ],
+      notes: inherits,
+      assist: true,
     },
     { title: "Output", fields: ["max_output_tokens", "context_size", "reasoning_effort"] },
     { title: "Sampling", fields: ["temperature", "top_p", "top_k"] },
@@ -87,23 +82,24 @@ const GROUPS: Record<string, FieldGroup[]> = {
     { title: "Runs", fields: ["max_concurrent_runs"] },
     { title: "Advanced", fields: ["max_steps"] },
   ],
-  // the judge is a model too: its test sits under its fields (see BenchmarkForm)
+  // the judge is a model too: its test is the assist column beside the form, right after the Judge group while they stack (see BenchmarkForm)
   benchmark: [
-    {
-      title: "Judge",
-      fields: ["judge_base_url", "judge_api_key", "judge_model"],
-      test: true,
-      notes: ["Test connection checks the endpoint and model, then runs one structured answer with the values above (saved or not)."],
-    },
+    { title: "Judge", fields: ["judge_base_url", "judge_api_key", "judge_model"], assist: true },
     { title: "Fit", fields: ["pass_score"] },
   ],
+  // the one group of the approvals form says what its fields are about; the heading above it is the section's
+  approvals: [{ title: "Expiry and shell changes", fields: ["approval_ttl", "shell_changes"] }],
+  // a retention is a field of a group like any other
+  scripts: [{ title: "Retention", fields: ["run_retention"] }],
+  storage: [{ title: "Old data", fields: ["retention", "prune_interval"] }],
   logs: [
     { title: "Recording", fields: ["llm_trace", "store_bodies", "keep_app_log"] },
     { title: "Retention", fields: ["retention", "max_total_mb"] },
   ],
-  // the test of the bot goes under the fields it tests
+  // the bot is a connection like a model's: its test is the assist column beside the form, right after the Telegram group
+  // while they stack (see OutputsForm, which shows the bot's fields as the form itself, not as a panel inside it)
   "outputs.telegram": [
-    { title: "Connection", fields: ["enabled", "token", "allowed_chat_ids", "api_url"], test: true },
+    { title: "Telegram", fields: ["enabled", "token", "allowed_chat_ids", "api_url"], assist: true },
     { title: "Messages", fields: ["new_session_after", "web_url"] },
   ],
   // an MCP server: how to reach it (its test, or sign-in and loading the tools, ends the group), then the tools it gave
@@ -116,13 +112,14 @@ const GROUPS: Record<string, FieldGroup[]> = {
 
 /** The form of a model: the main, the worker and the decision model are the same groups of the same fields;
     the worker and the decision model only have their empty values mean those of the model before them. */
-function ModelForm({ profile, schema, value, onChange, ctx, onModels }: {
+function ModelForm({ profile, schema, value, onChange, ctx, onModels, frame }: {
   profile: ModelProfile;
   schema: JsonSchema;
   value: JsonObject;
   onChange: (v: Json) => void;
   ctx: FormContext;
   onModels: (m: string[]) => void;
+  frame: Frame;
 }) {
   const section = MODEL_SECTION[profile];
   const contextMissing = profile !== "decision" && (profile === "main" || value.enabled === true) && String(value.model ?? "").trim() !== "" && (value.context_size ?? "") === "";
@@ -138,25 +135,77 @@ function ModelForm({ profile, schema, value, onChange, ctx, onModels }: {
     // the context size is typed, never read from the server: a model without one is not configured (the decision model needs none)
     notes: contextMissing ? { [`${section}.context_size`]: CONTEXT_REQUIRED } : {},
   };
+  return frame(
+    <ObjectFields schema={schema} value={value} onChange={onChange} path={section} ctx={form} />,
+    <TestAssist note={TEST_NOTE[profile]} test={test} />,
+  );
+}
+
+/** The Section form's frame, which Settings makes: the form's pane, then (for a form with a connection to test) the assist column. */
+type Frame = (form: ReactNode, assist?: ReactNode) => ReactNode;
+
+/** What Test connection does, for the assist column. The decision model makes no tool calls, so its test is one structured answer. */
+const TEST_NOTE: Record<ModelProfile | "judge" | "telegram", string> = {
+  main: "Checks the endpoint and model, then runs one tool call and one structured answer with the values in the form (saved or not).",
+  worker: "Checks the endpoint and model, then runs one tool call and one structured answer with the values in the form (saved or not).",
+  decision: "Checks the endpoint and model, then runs one structured answer with the values in the form (saved or not).",
+  judge: "Checks the endpoint and model, then runs one structured answer with the values in the form (saved or not).",
+  telegram: "Checks the bot token with the values in the form (saved or not); send test message also sends one to every allowed chat.",
+};
+
+/** The connection test of a form, beside it from XL (below, right after the group it tests): what it does, the button, what it said and the steps it took. */
+function TestAssist({ note, test }: { note: string; test: { actions: ReactNode; result: ReactNode; log?: ReactNode } }) {
   return (
-    <>
-      <ObjectFields schema={schema} value={value} onChange={onChange} path={section} ctx={form} slots={{ test }} />
-    </>
+    <Pane assist title="Test connection" label="Test connection">
+      <Pad gap={3}>
+        <Text block dim>{note}</Text>
+        <Actions>{test.actions}</Actions>
+        <Live>{test.result}</Live>
+        {test.log}
+      </Pad>
+    </Pane>
   );
 }
 
 /** The Benchmarks form: the judge is a model, so its connection has the Test connection of a model (the judge's URL and
     key, or the main model's where they are empty), and the models the endpoint lists suggest the Judge model field. */
-function BenchmarkForm({ schema, value, onChange, ctx, onModels }: {
+function BenchmarkForm({ schema, value, onChange, ctx, onModels, frame }: {
   schema: JsonSchema;
   value: JsonObject;
   onChange: (v: Json) => void;
   ctx: FormContext;
   onModels: (m: string[]) => void;
+  frame: Frame;
 }) {
   const judge = { judge_base_url: value.judge_base_url ?? "", judge_api_key: value.judge_api_key ?? "", judge_model: value.judge_model ?? "" };
   const test = useLlmTest("judge", judge, onModels);
-  return <ObjectFields schema={schema} value={value} onChange={onChange} path="benchmark" ctx={ctx} slots={{ test }} />;
+  return frame(
+    <ObjectFields schema={schema} value={value} onChange={onChange} path="benchmark" ctx={ctx} />,
+    <TestAssist note={TEST_NOTE.judge} test={test} />,
+  );
+}
+
+/** The Outputs form: the Telegram bot is a connection, so its tests (test connection, send test message) are the assist
+    column of a connection, as a model's are. Its fields are the groups of the form itself (Telegram, Messages), not a
+    panel inside it: a panel has no place for the assist column while the columns stack, the form does (after the
+    Telegram group). What the bot is (its schema's description) is the note of that group, under its title. */
+function OutputsForm({ schema, value, onChange, ctx, frame }: { schema: JsonSchema; value: JsonObject; onChange: (v: Json) => void; ctx: FormContext; frame: Frame }) {
+  const spec = resolve(resolve(schema, ctx.defs).properties?.telegram ?? {}, ctx.defs);
+  const telegram = (value.telegram ?? {}) as JsonObject;
+  const slots = useConnectionTest(spec, telegram);
+  const [bot, ...rest] = GROUPS["outputs.telegram"];
+  const form: FormContext = {
+    ...ctx,
+    groups: { ...ctx.groups, "outputs.telegram": [{ ...bot, notes: spec.description ? [spec.description] : undefined }, ...rest] },
+  };
+  return frame(
+    <>
+      <ObjectFields schema={spec} value={telegram} onChange={(v) => onChange({ ...value, telegram: v })} path="outputs.telegram" ctx={form} />
+      {/* any other output stays a field of the section as before */}
+      <ObjectFields schema={schema} value={value} onChange={onChange} path="outputs" ctx={{ ...ctx, hidden: [...(ctx.hidden ?? []), "outputs.telegram"] }} />
+    </>,
+    slots.test && <TestAssist note={TEST_NOTE.telegram} test={slots.test} />,
+  );
 }
 
 export function SettingsPage() {
@@ -236,7 +285,7 @@ export function SettingsPage() {
     return (
       <>
         <PageHeader title="Settings" />
-        <Meta>Loading…</Meta>
+        <Text dim>Loading…</Text>
       </>
     );
   }
@@ -300,9 +349,27 @@ export function SettingsPage() {
     </>
   );
 
+  const frame: Frame = (form, assist) => (
+    <>
+      <Pane
+        bare
+        narrow
+        label={doc.sections[section]}
+        id={formId}
+        resetOn={section}
+        onSubmit={(e) => { e.preventDefault(); void save(); }}
+      >
+        {form}
+      </Pane>
+      {assist}
+    </>
+  );
+
   return (
     <>
       <PageHeader title="Settings">{buttons}</PageHeader>
+      {/* the section's title and note stand over the list, the form and its assist, so the three start at one line */}
+      <SectionHead title={doc.sections[section]} note={sectionSchema.description} />
       <Panes>
         <Pane side label="Settings sections">
           <ListPicker
@@ -333,15 +400,8 @@ export function SettingsPage() {
           </ListPicker>
         </Pane>
 
-        <Pane
-          bare
-          narrow
-          label={doc.sections[section]}
-          id={formId}
-          resetOn={section}
-          onSubmit={(e) => { e.preventDefault(); void save(); }}
-        >
-          <SectionHead title={doc.sections[section]} note={sectionSchema.description} />
+        {/* the Section form template: the form at most 60rem; a connection to test is the assist column beside it from XL */}
+        <Cols from="xl">
           {modelProfile ? (
             <ModelForm
               key={section}
@@ -351,13 +411,16 @@ export function SettingsPage() {
               onChange={(v) => update(section, v)}
               ctx={ctx}
               onModels={setModels}
+              frame={frame}
             />
           ) : section === "benchmark" ? (
-            <BenchmarkForm key={section} schema={sectionSchema} value={values[section] as JsonObject} onChange={(v) => update(section, v)} ctx={ctx} onModels={setModels} />
+            <BenchmarkForm key={section} schema={sectionSchema} value={values[section] as JsonObject} onChange={(v) => update(section, v)} ctx={ctx} onModels={setModels} frame={frame} />
+          ) : section === "outputs" ? (
+            <OutputsForm key={section} schema={sectionSchema} value={values[section] as JsonObject} onChange={(v) => update(section, v)} ctx={ctx} frame={frame} />
           ) : (
-            <ObjectFields schema={sectionSchema} value={values[section]} onChange={(v) => update(section, v)} path={section} ctx={ctx} />
+            frame(<ObjectFields schema={sectionSchema} value={values[section]} onChange={(v) => update(section, v)} path={section} ctx={ctx} />)
           )}
-        </Pane>
+        </Cols>
       </Panes>
     </>
   );

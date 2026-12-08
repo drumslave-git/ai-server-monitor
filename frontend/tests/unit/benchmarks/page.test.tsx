@@ -95,24 +95,63 @@ async function renderPage(params: string[] = []) {
   return view;
 }
 
-const list = () => within(screen.getByRole("navigation", { name: "Runs" }));
+const list = () => within(screen.getByRole("region", { name: "Runs" }));
+const runPane = () => within(screen.getByRole("region", { name: "Run" }));
+const modelPane = () => within(screen.getByRole("region", { name: "Model" }));
 
 describe("the list of runs", () => {
-  it("has a new-run entry on top, then every run with its model count and state", async () => {
+  it("has new run and compare runs in the page head, then a table row per run with its state, model count and age", async () => {
     mockApi();
     await renderPage();
-    const items = list().getAllByRole("link");
-    expect(items.map((a) => a.getAttribute("href"))).toEqual(["#/benchmarks/new", "#/benchmarks/compare", "#/benchmarks/2", "#/benchmarks/1", "#/benchmarks/3"]);
-    expect(within(items[2]).getByText("Run #2")).toBeInTheDocument();
-    expect(within(items[2]).getByText(/^3 models · /)).toBeInTheDocument();
-    expect(within(items[2]).getByText("running")).toBeInTheDocument();
-    expect(within(items[4]).getByText("error")).toBeInTheDocument();
+    const head = within(screen.getByRole("heading", { name: "Benchmarks" }).closest("header")!);
+    expect(head.getByRole("link", { name: "new run" })).toHaveAttribute("href", "#/benchmarks/new");
+    expect(head.getByRole("link", { name: "compare runs" })).toHaveAttribute("href", "#/benchmarks/compare");
+    const rows = list().getAllByRole("row").slice(1);
+    expect(rows.map((r) => within(r).getByRole("link").getAttribute("href"))).toEqual(["#/benchmarks/2", "#/benchmarks/1", "#/benchmarks/3"]);
+    expect(within(rows[0]).getByText("Run #2")).toBeInTheDocument();
+    expect(within(rows[0]).getByText("running")).toBeInTheDocument();
+    expect(within(rows[0]).getAllByRole("cell")[2]).toHaveTextContent("3");
+    expect(within(rows[2]).getByText("error")).toBeInTheDocument();
   });
 
-  it("says '1 model' for a run of one", async () => {
+  it("is the Records layout: the table of runs at the start of a Cols records, a role on each column, the model count standing right", async () => {
+    mockApi();
+    await renderPage();
+    const cols = document.querySelector(".fd-cols.fd-cols-l.fd-cols-records")!;
+    expect(cols).toContainElement(screen.getByRole("region", { name: "Runs" }));
+    expect(cols.firstElementChild).toBe(screen.getByRole("region", { name: "Runs" }));
+    const heads = list().getAllByRole("columnheader");
+    expect(heads.map((h) => h.textContent)).toEqual(["run", "status", "models", "started"]);
+    expect(heads[1]).toHaveClass("fd-th-status");
+    expect(heads[2]).toHaveClass("fd-th-number");
+    expect(heads[3]).toHaveClass("fd-th-time");
+    expect(list().getAllByRole("row")[1].querySelectorAll("td")[2]).toHaveClass("fd-right");
+    expect(list().getByRole("link", { name: "Run #2" }).closest(".fd-entity-link")).not.toBeNull();
+  });
+
+  it("marks the open run in the table and stands it beside the table as the assist column", async () => {
+    mockApi();
+    await renderPage(["1"]);
+    const cols = document.querySelector(".fd-cols-records")!;
+    expect(cols.children).toHaveLength(2);
+    expect(cols.children[0]).toBe(screen.getByRole("region", { name: "Runs" }));
+    expect(cols.children[1]).toBe(screen.getByRole("region", { name: "Run" }));
+    expect(cols.children[1]).toHaveClass("fd-col-assist");
+    expect(list().getByRole("link", { name: "Run #1" }).closest("tr")).toHaveAttribute("aria-selected", "true");
+    expect(list().getByRole("link", { name: "Run #2" }).closest("tr")).not.toHaveAttribute("aria-selected", "true");
+  });
+
+  it("says so when there is no run", async () => {
+    mockApi({ runs: [] });
+    await renderPage();
+    expect(list().getByText("No runs yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "compare runs" })).not.toBeInTheDocument();
+  });
+
+  it("counts one model for a run of one", async () => {
     mockApi({ runs: [makeRun({ models: [makeModel()] })] });
     await renderPage();
-    expect(list().getByText(/^1 model · /)).toBeInTheDocument();
+    expect(list().getAllByRole("row")[1].querySelectorAll("td")[2]).toHaveTextContent("1");
   });
 
   it("shows the error while the first load fails", async () => {
@@ -133,7 +172,7 @@ describe("the list of runs", () => {
 describe("a new run", () => {
   it("lists the models of every backend, with who uses the backend", async () => {
     mockApi();
-    await renderPage();
+    await renderPage(["new"]);
     expect(await screen.findByText("http://llm.test:11434/v1 · Main model, Worker model")).toBeInTheDocument();
     for (const name of ["test-small", "test-large", "test-judge"]) expect(screen.getByRole("checkbox", { name })).not.toBeChecked();
     expect(screen.getByRole("link", { name: "test-judge" })).toHaveAttribute("href", "#/settings/benchmark");
@@ -143,7 +182,7 @@ describe("a new run", () => {
 
   it("shows the models in the order they were picked, and starts the run with that order", async () => {
     const state = mockApi();
-    await renderPage();
+    await renderPage(["new"]);
     const user = userEvent.setup();
     await user.click(await screen.findByRole("checkbox", { name: "test-large" }));
     await user.click(screen.getByRole("checkbox", { name: "test-small" }));
@@ -172,7 +211,7 @@ describe("a new run", () => {
 
   it("plays a picked model as a chat model unless it is switched to a decision model, and sends the role", async () => {
     const state = mockApi();
-    await renderPage();
+    await renderPage(["new"]);
     const user = userEvent.setup();
     await user.click(await screen.findByRole("checkbox", { name: "test-large" }));
     await user.click(screen.getByRole("checkbox", { name: "test-small" }));
@@ -198,7 +237,7 @@ describe("a new run", () => {
 
   it("holds the start back until each chat model has a context size, and says Required next to the empty ones", async () => {
     mockApi();
-    await renderPage();
+    await renderPage(["new"]);
     const user = userEvent.setup();
     await user.click(await screen.findByRole("checkbox", { name: "test-large" }));
     await user.click(screen.getByRole("checkbox", { name: "test-small" }));
@@ -220,7 +259,7 @@ describe("a new run", () => {
 
   it("keeps the role of a model when another is picked or taken off", async () => {
     mockApi();
-    await renderPage();
+    await renderPage(["new"]);
     const user = userEvent.setup();
     await user.click(await screen.findByRole("checkbox", { name: "test-large" }));
     await user.click(within(screen.getByRole("radiogroup", { name: "how test-large is played" })).getByRole("radio", { name: "decision model" }));
@@ -231,7 +270,7 @@ describe("a new run", () => {
 
   it("lets a run of decision models alone start with no judge, and holds a chat model back", async () => {
     const state = mockApi({ setup: makeSetup({ judge_model: "" }) });
-    await renderPage();
+    await renderPage(["new"]);
     const user = userEvent.setup();
     await user.click(await screen.findByRole("checkbox", { name: "test-small" }));
     expect(screen.getByRole("button", { name: "start run" })).toBeDisabled();
@@ -243,7 +282,7 @@ describe("a new run", () => {
 
   it("takes a model off the list again, by its chip or its checkbox", async () => {
     mockApi();
-    await renderPage();
+    await renderPage(["new"]);
     const user = userEvent.setup();
     await user.click(await screen.findByRole("checkbox", { name: "test-large" }));
     await user.click(screen.getByRole("checkbox", { name: "test-small" }));
@@ -257,7 +296,7 @@ describe("a new run", () => {
 
   it("shows why the start was refused and stays on the form", async () => {
     mockApi({ startError: "A chat answer or a job run is in progress: wait until it ends, then start the benchmark." });
-    await renderPage();
+    await renderPage(["new"]);
     const user = userEvent.setup();
     await user.click(await screen.findByRole("checkbox", { name: "test-large" }));
     await user.type(screen.getByLabelText("context size of test-large"), "32768");
@@ -268,7 +307,7 @@ describe("a new run", () => {
 
   it("asks for a judge model first, with a link to the settings", async () => {
     mockApi({ setup: makeSetup({ judge_model: "" }) });
-    await renderPage();
+    await renderPage(["new"]);
     const user = userEvent.setup();
     expect(screen.getByText("No judge model")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "open settings" })).toHaveAttribute("href", "#/settings/benchmark");
@@ -278,7 +317,7 @@ describe("a new run", () => {
 
   it("holds the start back while a run is in progress, and links to it", async () => {
     mockApi({ setup: makeSetup({ running_run_id: 2 }) });
-    await renderPage();
+    await renderPage(["new"]);
     const user = userEvent.setup();
     expect(screen.getByText("A run is in progress")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "open it" })).toHaveAttribute("href", "#/benchmarks/2");
@@ -295,7 +334,7 @@ describe("a new run", () => {
         ],
       },
     });
-    await renderPage();
+    await renderPage(["new"]);
     expect(await screen.findByText("Could not list the models: connection refused")).toBeInTheDocument();
     expect(screen.getByText("No models.")).toBeInTheDocument();
   });
@@ -303,15 +342,13 @@ describe("a new run", () => {
   it("shows the error while the backends cannot be listed at all", async () => {
     mockApi();
     server.use(http.get("/api/benchmarks/backends", () => HttpResponse.json({ detail: "no route" }, { status: 500 })));
-    await renderPage();
+    await renderPage(["new"]);
     expect(await screen.findByText(/no route/)).toBeInTheDocument();
   });
 
   it("explains how a model is rated: the roles and the categories", async () => {
     mockApi();
-    await renderPage();
-    const user = userEvent.setup();
-    await user.click(screen.getByText("How a model is rated"));
+    await renderPage(["new"]);
     expect(screen.getByText(/A model fits a role when every category the role needs reaches the pass score/)).toBeInTheDocument();
     const row = screen.getByRole("cell", { name: "main" }).closest("tr")!;
     expect(within(row).getByText("Tool calls, Short dialogs")).toBeInTheDocument();
@@ -327,8 +364,7 @@ describe("a new run", () => {
     const setup = makeSetup();
     setup.categories.push({ id: "topic", label: "Retired checks", scenarios: 0, judged: false, played_as: "chat" });
     mockApi({ setup });
-    await renderPage();
-    await userEvent.setup().click(screen.getByText("How a model is rated"));
+    await renderPage(["new"]);
     expect(screen.getByRole("cell", { name: "Short dialogs" })).toBeInTheDocument();
     expect(screen.queryByRole("cell", { name: "Retired checks" })).not.toBeInTheDocument();
   });
@@ -339,7 +375,7 @@ describe("a run", () => {
     mockApi();
     await renderPage(["2"]);
     expect(screen.getByRole("heading", { name: "Run #2" })).toBeInTheDocument();
-    const verdict = screen.getAllByRole("table")[0];
+    const verdict = runPane().getAllByRole("table")[0];
     expect(within(verdict).getByRole("link", { name: "test-large" })).toHaveAttribute("href", "#/benchmarks/2/21");
     expect(within(verdict).getByText("model 2/3: judge rates the dialogs")).toBeInTheDocument();
     expect(within(verdict).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["model", "status", "level", "worker", "main", "change filing"]);
@@ -371,7 +407,7 @@ describe("a run", () => {
   it("puts the progress under the model name and keeps the status word on one line", async () => {
     mockApi();
     await renderPage(["2"]);
-    const verdict = screen.getAllByRole("table")[0];
+    const verdict = runPane().getAllByRole("table")[0];
     const nameCell = within(verdict).getByRole("link", { name: "test-small" }).closest("td")!;
     expect(within(nameCell).getByText("model 2/3: judge rates the dialogs")).toBeInTheDocument();
     expect(within(verdict).getByText("judging").closest("td")).toHaveClass("fd-nowrap");
@@ -383,6 +419,8 @@ describe("a run", () => {
     await renderPage(["1"]);
     expect(screen.getAllByText("does not fit").length).toBe(2);
     expect(screen.getAllByText("Tool calls score 50, the pass score is 80.").length).toBe(2);
+    // the reason is a sentence of its own under the verdict, so it breaks in balance as every sentence does
+    for (const reason of screen.getAllByText("Tool calls score 50, the pass score is 80.")) expect(reason.tagName).toBe("P");
   });
 
   it("shows 'not rated' for a role without a verdict", async () => {
@@ -491,7 +529,7 @@ describe("a run with a decision model", () => {
     mockApi({ runs: [makeMixedRun()] });
     await renderPage(["4"]);
     expect(screen.getByText("1 chat, 1 decision")).toBeInTheDocument();
-    const [chat, decision] = screen.getAllByRole("table");
+    const [chat, decision] = runPane().getAllByRole("table");
     expect(within(chat).getByRole("link", { name: "test-large" })).toBeInTheDocument();
     expect(within(chat).queryByRole("link", { name: "test-tiny" })).not.toBeInTheDocument();
     expect(within(decision).getByRole("link", { name: "test-tiny" })).toHaveAttribute("href", "#/benchmarks/4/42");
@@ -566,7 +604,7 @@ describe("a model", () => {
     await open();
     expect(screen.getByText("http://llm.test:11434/v1")).toBeInTheDocument();
     expect(screen.getByText("thinking levels")).toBeInTheDocument();
-    const table = within(screen.getByRole("table"));
+    const table = within(modelPane().getByRole("table"));
     expect(table.queryByRole("columnheader", { name: "model" })).not.toBeInTheDocument(); // one model: no name on every row
     const row = table.getByRole("row", { name: /auto/ });
     expect(row).toHaveTextContent("92"); // the score of the level
@@ -616,13 +654,13 @@ describe("on a phone", () => {
     phone();
     mockApi();
     const view = await renderPage();
-    expect(list().getAllByRole("link")).toHaveLength(5);
+    expect(list().getAllByRole("link")).toHaveLength(3);
     expect(screen.queryByRole("button", { name: "start run" })).not.toBeInTheDocument();
     view.unmount();
 
     await renderPage(["new"]);
     expect(screen.getByRole("button", { name: "start run" })).toBeInTheDocument();
-    expect(screen.queryByRole("navigation", { name: "Runs" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Runs" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: /all runs/ })).toHaveAttribute("href", "#/benchmarks");
   });
 
@@ -783,7 +821,10 @@ describe("attempts per scenario", () => {
     expect(levels).toHaveTextContent("75 (55–95)");
     expect(levels).toHaveTextContent("12 s (9.1 s–20 s)");
     expect(panel("Speed").getAllByRole("row")[1]).toHaveTextContent("42.5 (38.0–47.1) tok/s");
-    expect(screen.getAllByText(/the median of 3 attempts, the lowest and highest in brackets/).length).toBeGreaterThan(0);
+    const notes = screen.getAllByText(/the median of 3 attempts, the lowest and highest in brackets/);
+    expect(notes.length).toBeGreaterThan(0);
+    // a sentence on how to read a panel is its note (sans, under the head), never its mono meta
+    for (const note of notes) expect(note).toHaveClass("fd-panel-note");
   });
 
   it("shows no brackets for a run played once, and says an old run was played once", async () => {
@@ -855,7 +896,8 @@ describe("compare runs", () => {
     const text = levels.getAllByRole("row")[1].textContent ?? "";
     // the time with its range and the tokens of a level are each one unbreakable piece: a break may fall at the dot only
     const pieces = [...levels.getAllByRole("row")[1].querySelectorAll(".fd-nowrap")].map((p) => p.textContent);
-    expect(pieces.some((p) => /^median \d+(\.\d+)? s \(\d+(\.\d+)? s–\d+(\.\d+)? s\)$/.test(p ?? ""))).toBe(true);
+    // (the words of a piece are held by no-break spaces)
+    expect(pieces.some((p) => /^median\s\d+(\.\d+)?\ss\s\(\d+(\.\d+)?\ss–\d+(\.\d+)?\ss\)$/.test(p ?? ""))).toBe(true);
     expect(pieces.some((p) => /^[\d,]+ tokens out$/.test(p ?? ""))).toBe(true);
     expect(text).toMatch(/score 75 \(55–95\) · pass \d+ %/);
   });
@@ -940,12 +982,16 @@ describe("hardware and model info", () => {
     expect(rows[3]).toHaveTextContent("test-small");
     expect(rows[3].querySelectorAll("td")[2]).toHaveTextContent("—"); // no GPU: nothing read
     expect(rows[3]).toHaveTextContent("61 % (avg 22 %)"); // the processor was
+    expect(screen.getByText(/the highest reading with the average in brackets/)).toHaveClass("fd-panel-note");
   });
 
-  it("keeps a reading with its unit on one line", async () => {
+  it("keeps each part of a reading on one line, a line breaking only between the value and its context", async () => {
     mockApi({ runs: [makeHardwareRun()] });
     await renderPage(["8"]);
-    expect(panel("Hardware").getAllByRole("row")[1].textContent).toContain("98 % (avg 74 %)");
+    const nb = (text: string) => text.replaceAll(" ", "\u00a0");
+    const row = panel("Hardware").getAllByRole("row")[1].textContent;
+    expect(row).toContain(`${nb("98 %")} ${nb("(avg 74 %)")}`);
+    expect(row).toContain(`${nb("12.0 GB")} ${nb("of 25.8 GB")}`);
   });
 
   it("shows no hardware panel for a run from before it was recorded", async () => {
@@ -1315,5 +1361,159 @@ describe("links to the model's page", () => {
     }
     expect(panel("Scenarios").getAllByRole("link").filter((a) => !a.closest("th")).every((a) => /scenario=/.test(a.getAttribute("href") ?? ""))).toBe(true);
     expect(panel("Verdicts").getAllByRole("link").length).toBeGreaterThan(0);
+    // a role and its verdict read as one line, never the verdict under its role: the run's column takes their width
+    const verdicts = panel("Verdicts").getAllByRole("link").filter((a) => !a.closest("th"));
+    for (const a of verdicts) {
+      const words = a.querySelector(".fd-nowrap");
+      expect(words, a.textContent ?? "").not.toBeNull();
+      expect(words!.textContent).toMatch(/^\S.* (fits|does not fit|not rated)$/);
+    }
+  });
+});
+
+describe("the layout system", () => {
+  const heads = (scope: { getAllByRole: (role: "columnheader") => HTMLElement[] }) => scope.getAllByRole("columnheader");
+
+  it("new run: the form and 'How a model is rated' stand in a Cols, the form narrow and the help as the assist column", async () => {
+    mockApi();
+    await renderPage(["new"]);
+    const form = screen.getByRole("form", { name: "New run" });
+    const assist = screen.getByRole("region", { name: "How a model is rated" });
+    const cols = document.querySelector(".fd-cols.fd-cols-m")!;
+    expect([...cols.children]).toEqual([form, assist]);
+    expect(form).toHaveClass("fd-pane-narrow");
+    expect(assist).toHaveClass("fd-col-assist");
+    expect(form.querySelector(".fd-form-groups")).not.toBeNull();
+    // no table of runs beside it: the way back is in the head
+    expect(screen.queryByRole("region", { name: "Runs" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /all runs/ })).toHaveAttribute("href", "#/benchmarks");
+  });
+
+  it("new run: the start button stands in the form, not in a foot over the pane, so the whole form scrolls into view", async () => {
+    mockApi();
+    await renderPage(["new"]);
+    const form = screen.getByRole("form", { name: "New run" });
+    expect(form.querySelector(".fd-pane-foot")).toBeNull();
+    expect(within(form).getByRole("button", { name: "start run" }).closest(".fd-form-actions")).not.toBeNull();
+    expect(within(form).getByRole("button", { name: "start run" }).closest(".fd-pane-scroll")).not.toBeNull();
+  });
+
+  it("new run: the sentences that help are dim text, not meta, and the fields keep no width of their own", async () => {
+    mockApi();
+    await renderPage(["new"]);
+    const assist = screen.getByRole("region", { name: "How a model is rated" });
+    expect(within(assist).getByText(/Each scenario scores 0–100/)).toHaveClass("fd-dim");
+    expect(within(assist).getByText(/Each scenario scores 0–100/)).not.toHaveClass("fd-meta");
+    expect(screen.getByRole("spinbutton", { name: /Attempts per scenario/ }).getAttribute("style")).toBeNull();
+  });
+
+  it("compare pick: the button stands in the form too, with no foot", async () => {
+    mockApi();
+    await renderPage([COMPARE]);
+    const pane = screen.getByRole("region", { name: "Compare runs" });
+    expect(pane.querySelector(".fd-pane-foot")).toBeNull();
+    expect(within(pane).getByRole("button", { name: "compare" }).closest(".fd-form-actions")).not.toBeNull();
+    expect(within(pane).getByText(/The runs are put side by side/)).toHaveClass("fd-dim");
+  });
+
+  it("a run: the verdict table gives its columns roles, the model and status first and the text columns the rest", async () => {
+    mockApi();
+    await renderPage(["2"]);
+    const verdict = runPane().getAllByRole("table")[0];
+    const th = heads(within(verdict));
+    expect(th[0]).toHaveClass("fd-th-source");
+    expect(th[0].style.minWidth, "the model keeps room for its progress line in a narrower place too").toBe("14rem");
+    expect(th[1]).toHaveClass("fd-th-status");
+    for (const h of th.slice(2)) expect(h.className).not.toMatch(/fd-th-(time|number)/);
+    expect(verdict.querySelector("td[style]")).toBeNull(); // no width of a cell's own
+    expect(verdict.getAttribute("style") ?? "").not.toMatch(/min-width/);
+    expect(verdict).toHaveClass("fd-table-stack");
+  });
+
+  it("a run: the scores stand right under number columns, one per model and level", async () => {
+    mockApi();
+    await renderPage(["2"]);
+    const panel = within(screen.getByRole("heading", { name: "Scores" }).closest("section")!);
+    const th = heads(panel);
+    expect(th[0]).not.toHaveClass("fd-th-number");
+    for (const h of th.slice(1)) expect(h).toHaveClass("fd-th-number");
+    for (const cell of panel.getAllByRole("row")[1].querySelectorAll("td:not(:first-child)")) expect(cell).toHaveClass("fd-right");
+  });
+
+  it("a run: the speed table has a role on every column and its numbers stand right", async () => {
+    mockApi();
+    await renderPage(["2"]);
+    const panel = within(screen.getByRole("heading", { name: "Speed" }).closest("section")!);
+    const th = heads(panel).map((h) => h.className);
+    expect(th[0]).toMatch(/fd-th-source/);
+    for (const c of th.slice(2)) expect(c).toMatch(/fd-th-number/);
+    const cells = panel.getAllByRole("row")[1].querySelectorAll("td");
+    for (const c of [...cells].slice(2)) expect(c).toHaveClass("fd-right");
+  });
+
+  it("a run: the stop or delete button stands in the head of the run's panel beside its title, in Actions", async () => {
+    mockApi();
+    await renderPage(["1"]);
+    const head = screen.getByRole("heading", { name: "Run #1" }).closest(".fd-panel-head")!;
+    expect(within(head as HTMLElement).getByRole("button", { name: "delete run" })).toBeInTheDocument();
+  });
+
+  it("a run: the level table scrolls in its panel (soft edges), its numbers stand right under number roles", async () => {
+    mockApi({ runs: [makeLevelsRun()] });
+    await renderPage(["6"]);
+    const heading = screen.getByRole("heading", { name: "Levels" });
+    const panel = heading.closest("section")!;
+    const table = within(panel);
+    expect(panel.querySelector(":scope > .fd-table-wrap")).not.toBeNull();
+    const th = heads(table);
+    expect(th[0]).toHaveClass("fd-th-source");
+    expect(th[1].className).toBe("");
+    for (const h of th.slice(2)) expect(h).toHaveClass("fd-th-number");
+    expect(th).toHaveLength(10);
+    expect(panel.querySelector("table")!.getAttribute("style") ?? "").not.toMatch(/min-width/);
+  });
+
+  it("a model: the page of a level is a bare assist pane of panels, the level table directly in its own panel", async () => {
+    server.use(http.get("/api/benchmarks/models/:id", () => HttpResponse.json(makeLevelsDetail())));
+    mockApi({ runs: [makeLevelsRun()] });
+    await renderPage(["6", "61"]);
+    const model = await screen.findByRole("region", { name: "Model" });
+    expect(model).toHaveClass("fd-col-assist");
+    expect(model).toHaveClass("fd-pane-bare");
+    expect(model.closest(".fd-cols-records")).not.toBeNull();
+    const levels = within(model).getByRole("heading", { name: "Levels" }).closest("section")!;
+    expect(levels.querySelector(":scope > .fd-table-wrap")).not.toBeNull();
+    const th = [...levels.querySelectorAll("th")];
+    expect(th.map((h) => h.textContent)).not.toContain("model"); // one model: no name on every row
+    for (const h of th.slice(1)) expect(h).toHaveClass("fd-th-number");
+    expect(within(model).getByRole("button", { name: "back to the run" }).closest(".fd-panel-head")).not.toBeNull();
+  });
+
+  it("compare: every compared run has the same column width and the model column a source role", async () => {
+    mockApi();
+    server.use(http.get("/api/benchmarks/compare", () => HttpResponse.json(makeComparison())));
+    await renderPage([COMPARE, "1,7"]);
+    await screen.findByRole("heading", { name: "Runs side by side" });
+    for (const title of ["Runs side by side", "Verdicts", "Scores", "Speed", "Levels", "Scenarios"]) {
+      const panel = within(screen.getByRole("heading", { name: title }).closest("section")!);
+      const th = heads(panel);
+      const widths = th.slice(1).map((h) => (h as HTMLElement).style.width);
+      expect(widths.every((w) => w === "16rem")).toBe(true);
+      expect(th.slice(1).map((h) => (h as HTMLElement).style.minWidth)).toEqual(["11rem", "11rem"]);
+    }
+    const verdicts = within(screen.getByRole("heading", { name: "Verdicts" }).closest("section")!);
+    expect(heads(verdicts)[0]).toHaveClass("fd-th-source");
+    expect(document.querySelector(".fd-cols.fd-cols-l > .fd-pane-bare")).not.toBeNull();
+    // the panels stop at the room of a wide records table, not at the far edge of a wide window
+    expect(document.querySelector(".fd-cols.fd-cols-l")).toHaveClass("fd-cols-records", "fd-cols-records-wide");
+  });
+
+  it("on a phone a run opens alone, without the table of runs", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: true, media: query, addEventListener: () => undefined, removeEventListener: () => undefined, addListener: () => undefined, removeListener: () => undefined, dispatchEvent: () => false, onchange: null }));
+    mockApi();
+    await renderPage(["1"]);
+    expect(screen.queryByRole("region", { name: "Runs" })).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Run" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /all runs/ })).toHaveAttribute("href", "#/benchmarks");
   });
 });

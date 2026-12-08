@@ -1,5 +1,5 @@
 import { type ConnectionTestResult, type Json, type JsonObject } from "../api";
-import { Actions, Button, Clamp, Inline, Meta, Pad, Panel, Select, Status, Switch, Table, Td, Tr } from "../kit";
+import { Actions, Button, Clamp, Inline, Meta, Pad, Panel, Select, Status, Switch, Table, Td, Text, Tr } from "../kit";
 
 /* Tool picker of one MCP server: shown under the server's Test result. The list comes from the
    test (what the server offers); the choice is stored in the server's `tool_filter`, the
@@ -35,10 +35,10 @@ export function McpToolSummary({ value }: { value: JsonObject }) {
       <Status tone={on ? "ok" : "off"} hollow={!on}>
         {on ? `${on} ${on === 1 ? "tool" : "tools"} on` : "no tool on"}
       </Status>
-      <Meta>
+      <Text dim>
         {own ? `${own} with a setting of ${own === 1 ? "its" : "their"} own. ` : ""}
         {on ? "Load tools to see and change them." : "Load tools to choose them."}
-      </Meta>
+      </Text>
     </Inline>
   );
 }
@@ -89,9 +89,9 @@ export function McpToolPicker({ tools, value, onChange }: {
           </Status>
           {bulk(tools.map((t) => t.name), "tools of this server")}
         </Inline>
-        <Meta block>A tool is read only if the server says so (or you set it); anything else is a write and goes through the policy.</Meta>
+        <Text block dim>A tool is read only if the server says so (or you set it); anything else is a write and goes through the policy.</Text>
       </Pad>
-      <Table dense stack head={[{ label: "tool", minWidth: "240px" }, "treat as", "policy"]}>
+      <Table dense stack head={["tool", "treat as", "policy"]}>
         {groups.filter((g) => g.rows.length).map(({ kind, rows }) => (
           <tbody key={kind} aria-label={kind === "read" ? "Read tools" : "Write tools"}>
             <Tr group>

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api";
 import { ActiveFilters, type ActiveFilter } from "../../components/ActiveFilters";
 import { OwnerRef, callHref, llmCallsHref } from "../../components/EntityRefs";
-import { Actions, Button, Empty, ErrorText, Field, Input, Legend, Link, Meta, Meter, Notice, Pane, Panel, Panes, Row, Select, Stack, Status, Table, Td, Text, TitleLink, Toolbar } from "../../kit";
+import { Actions, Button, Cols, Empty, ErrorText, Field, Input, Legend, Link, Meta, Meter, Notice, Pane, Panel, Row, Select, Stack, Status, Table, Td, Text, TitleLink, Toolbar } from "../../kit";
 import { useStream } from "../../live";
 import { useUrlFilters } from "../../route";
 import { ms, purposeLabel, stampParts, tokens } from "./format";
@@ -146,7 +146,7 @@ export function LlmCallsList({ link: pathLink }: { link: CallsLink | null }) {
       </Toolbar>
         }
       />
-      <Panes>
+      <Cols from="l" records>
       <Pane bare label="LLM calls">
       {stats && !stats.enabled && <Notice>LLM call logging is switched off. New calls are not recorded.</Notice>}
       {stats && stats.enabled && !stats.store_bodies && (
@@ -159,30 +159,25 @@ export function LlmCallsList({ link: pathLink }: { link: CallsLink | null }) {
         </Panel>
       )}
       {items.length > 0 && (
-        <Panel>
+        <Panel
+          aside={
+            // the key of the number column's colours, on one line over the table (in the column's head it took five lines)
+            <Legend>
+              <span>tokens in → out</span>
+              <Status tone="info" plain>first token</Status>
+              <Status tone="ok" plain>total</Status>
+            </Legend>
+          }
+        >
           <Table
             stack
             stickyHead
             head={[
-              "time",
-              "purpose · model",
-              { label: "prompt or answer · where it ran", wrap: true },
-              "status",
-              // room for two lines of the name where the list is wide (it was one word to a line)
-              { label: "tokens in → out · bar = in", wrap: true, room: "10rem" },
-              {
-                label: "time: first token, total",
-                wrap: true,
-                // room for "time, first token" on one line and "total" on the next, not one word to a line
-                room: "12rem",
-                head: (
-                  <Legend>
-                    <span>time</span>
-                    <Status tone="info" plain>first token</Status>
-                    <Status tone="ok" plain>total</Status>
-                  </Legend>
-                ),
-              },
+              { label: "time", role: "time" },
+              { label: "purpose · model", role: "source" },
+              "prompt or answer · where it ran",
+              { label: "status", role: "status" },
+              { label: "tokens in → out · time", role: "number", wrap: true },
             ]}
           >
             <tbody>
@@ -192,8 +187,8 @@ export function LlmCallsList({ link: pathLink }: { link: CallsLink | null }) {
           <Row>
             <Meta>
               {offset + 1}–{offset + items.length} of {data?.total}
-              {data && !data.complete && " · search covers the newest 2,000 calls"}
             </Meta>
+            {data && !data.complete && <Text dim>Search covers the newest 2,000 calls.</Text>}
             <Actions toEnd>
               <Button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>newer</Button>
               <Button disabled={!data || offset + PAGE >= data.total} onClick={() => setOffset(offset + PAGE)}>older</Button>
@@ -202,7 +197,7 @@ export function LlmCallsList({ link: pathLink }: { link: CallsLink | null }) {
         </Panel>
       )}
       </Pane>
-      </Panes>
+      </Cols>
     </>
   );
 }
@@ -228,8 +223,12 @@ function CallRow({ call: c, maxTokens, maxMs }: { call: LlmCallSummary; maxToken
       </Td>
       <Td>
         <Stack>
+          {/* each part whole ("worker sub-task", "retry 2", "3 tool calls"); the line breaks only between them, so a tight
+              table (1100 px beside the rail) still fits its pane */}
           <Text kind="label">
-            <Link href={llmCallsHref({ purpose: c.purpose })}>{purposeLabel(c.purpose).toLowerCase()}</Link>
+            <Text nowrap>
+              <Link href={llmCallsHref({ purpose: c.purpose })}>{purposeLabel(c.purpose).toLowerCase()}</Link>
+            </Text>
             {c.attempt > 1 && (
               <>
                 {" · "}
@@ -241,9 +240,11 @@ function CallRow({ call: c, maxTokens, maxMs }: { call: LlmCallSummary; maxToken
             {c.tool_calls_count > 0 && (
               <>
                 {" · "}
-                <Link href={callHref(c.id)}>
-                  {c.tool_calls_count} tool call{c.tool_calls_count === 1 ? "" : "s"}
-                </Link>
+                <Text nowrap>
+                  <Link href={callHref(c.id)}>
+                    {c.tool_calls_count} tool call{c.tool_calls_count === 1 ? "" : "s"}
+                  </Link>
+                </Text>
               </>
             )}
           </Text>
@@ -266,14 +267,10 @@ function CallRow({ call: c, maxTokens, maxMs }: { call: LlmCallSummary; maxToken
       <Td>
         <CallStatus status={c.status} href={llmCallsHref({ status: c.status })} />
       </Td>
-      <Td nowrap>
+      <Td nowrap right>
         <Stack gap={1}>
           <Meter value={c.prompt_tokens ?? 0} max={maxTokens} count={TOKEN_CELLS} tone="text" fluid />
           <Meta>{tokens(c)}</Meta>
-        </Stack>
-      </Td>
-      <Td nowrap>
-        <Stack gap={1}>
           <Meter value={c.total_ms ?? 0} inner={c.ttft_ms ?? undefined} innerTone="info" max={maxMs} count={TIME_CELLS} tone="ok" fluid />
           <Meta>first {ms(c.ttft_ms)}</Meta>
           <Meta>total {ms(c.total_ms)}</Meta>

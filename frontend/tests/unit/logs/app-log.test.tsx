@@ -57,6 +57,20 @@ const info = (seq: number, seconds: number) => at(seconds, { seq, message: `info
 const manyRecords = (n: number, first: number): AppRecord[] => Array.from({ length: n }, (_, i) => makeRecord({ seq: first - i, ts: BASE + first - i, message: `record ${first - i}` }));
 
 describe("app log: rows", () => {
+  it("stands the table in a records layout and gives its columns their roles, the message the rest", async () => {
+    recordLog();
+    render(<AppLogView />);
+    const table = await loaded();
+    expect(table.closest(".fd-cols")).toHaveClass("fd-cols-l", "fd-cols-records");
+    expect(document.querySelector(".fd-panes")).toBeNull();
+    const heads = screen.getAllByRole("columnheader");
+    expect(heads[0]).toHaveClass("fd-th-time");
+    expect(heads[1]).toHaveClass("fd-th-status");
+    expect(heads[2]).toHaveClass("fd-th-source");
+    expect(heads[3].className).toBe("");
+    for (const h of heads) expect(h).not.toHaveAttribute("style");
+  });
+
   it("shows the Logs head with the App log tab selected", async () => {
     render(<AppLogView />);
     await loaded();

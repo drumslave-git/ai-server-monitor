@@ -52,15 +52,21 @@ function CopyOutput({ text }: { text: string }) {
 
 /** The result of a check run: its status and first line, the exit code, duration and size of the output, the findings, the
  *  numbers as a table, the whole raw output (copyable) and the error (when it quotes the first line, it stands for it). `compact` is the short form for a card: the status and
- *  first line, the facts, the titles of the findings and the numbers in one line, with no raw output. */
-export function CheckResult({ result, compact }: { result: CheckOutcome; compact?: boolean }) {
-  const facts = resultFacts(result);
+ *  first line, the facts, the titles of the findings and the numbers in one line, with no raw output.
+ *  titled: the status is the title of the panel around it (a run's page), so the result does not say it again. */
+export function CheckResult({ result, compact, titled }: { result: CheckOutcome; compact?: boolean; titled?: boolean }) {
+  // An error that opens with the exit code ("exit code 127: …") says it already: the facts under the head leave it out.
+  const coded = result.exit_code != null && !!result.error?.startsWith(`exit code ${result.exit_code}`);
+  const facts = resultFacts(coded ? { ...result, exit_code: null } : result);
   // An error that quotes the first line ("exit code 127: df: command not found") says it already: the head does not repeat it.
   const quoted = !!result.summary && !!result.error?.endsWith(result.summary);
-  const head = (
+  const line = result.summary && !quoted ? <Text kind="data">{result.summary}</Text> : null;
+  const head = titled ? (
+    line && <Text block>{line}</Text>
+  ) : (
     <Inline gap={3} align="baseline">
       <Status tone={STATUS_LEVEL[result.status]}>{STATUS_WORD[result.status]}</Status>
-      {result.summary && !quoted && <Text kind="data">{result.summary}</Text>}
+      {line}
     </Inline>
   );
   if (compact)

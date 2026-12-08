@@ -28,22 +28,29 @@ import {
   type PerfSeries,
 } from "../../jobs";
 import {
+  AssistSlot,
   Button,
-  Card,
   Cards,
+  Cols,
   Column,
   Confirm,
   Empty,
   ErrorText,
   Field,
   FieldValue,
+  FormCols,
+  FormGroup,
+  FormGroups,
+  FormWide,
   IconButton,
   Inline,
   Input,
   Link,
   Meta,
   Notice,
+  Pad,
   PageHeader,
+  Pane,
   Panel,
   Select,
   Status,
@@ -74,7 +81,7 @@ echo "CHECK OK - nothing is wrong"
 exit 0
 `;
 
-/** The name of the editor's script when a message from the Write with AI card carries it (the model's instructions name it). */
+/** The name of the editor's script when a message from the Write with AI pane carries it (the model's instructions name it). */
 export const EDITOR_FILE = "script-in-the-editor.sh";
 
 /** The model's test of a script (the text of its `check_test` result), as a Test run shows it; null when it is not one. Lists cut
@@ -169,7 +176,7 @@ function CheckEditor({ job, all, reload, conversation }: { job: Job | null; all:
     setSaved(false);
     set(v);
   };
-  // Write with AI: the conversation the card shows (one started here, or the one a script or the check came from)
+  // Write with AI: the conversation the pane shows (one started here, or the one a script or the check came from)
   const talking = conversation.current !== null || conversation.turns.length > 0 || conversation.busy;
   const writeWithAi = () => {
     // (a new check's script goes along once the owner wrote something in place of the starter)
@@ -344,104 +351,125 @@ function CheckEditor({ job, all, reload, conversation }: { job: Job | null; all:
           {notice}
         </Notice>
       )}
-      <Column gap={4}>
-        {job && <CheckProposals slug={job.slug} />}
-        {job?.example && job.example_update && <ExampleUpdate job={job} onUpdated={reload} onError={setError} />}
-        <Column gap={4} id={formId} onSubmit={submit}>
-          <Panel title="Script" pad>
-            <Inline align="start" gap={4}>
-              <Field label="name" flex="2 1 260px">
-                <Input
-                  value={name}
-                  onChange={(e) => {
-                    edit(setName)(e.target.value);
-                    if (creating && !slugTouched) setSlug(slugOf(e.target.value));
-                  }}
-                  required
-                  maxLength={80}
-                />
-              </Field>
-              {creating ? (
-                <Field label="slug" flex="1 1 180px" help="Its id in links and logs. Cannot be changed later.">
-                  <Input
-                    value={slug}
-                    onChange={(e) => {
-                      setSlug(e.target.value);
-                      setSlugTouched(true);
-                    }}
-                    required
-                    pattern="[a-z0-9][a-z0-9_\-]*(:[a-z0-9][a-z0-9_\-]*)*"
-                    title="Lower-case letters, digits, - and _; parts joined by a colon"
+      <Cols from="m">
+        <Cols from="xxl">
+          <Column gap={4}>
+            {job && <CheckProposals slug={job.slug} />}
+            {job?.example && job.example_update && <ExampleUpdate job={job} onUpdated={reload} onError={setError} />}
+            <Column gap={4} id={formId} onSubmit={submit}>
+              <Panel title="Script" pad>
+                <FormCols>
+                  <Field label="name">
+                    <Input
+                      value={name}
+                      onChange={(e) => {
+                        edit(setName)(e.target.value);
+                        if (creating && !slugTouched) setSlug(slugOf(e.target.value));
+                      }}
+                      required
+                      maxLength={80}
+                    />
+                  </Field>
+                  {creating ? (
+                    <Field label="slug" help="Its id in links and logs. Cannot be changed later.">
+                      <Input
+                        value={slug}
+                        onChange={(e) => {
+                          setSlug(e.target.value);
+                          setSlugTouched(true);
+                        }}
+                        required
+                        pattern="[a-z0-9][a-z0-9_\-]*(:[a-z0-9][a-z0-9_\-]*)*"
+                        title="Lower-case letters, digits, - and _; parts joined by a colon"
+                      />
+                    </Field>
+                  ) : (
+                    <Field label="slug" group help="Its id in links and logs.">
+                      <FieldValue>{job.slug}</FieldValue>
+                    </Field>
+                  )}
+                </FormCols>
+                <Field label="script" group help="It prints its status and findings in the Nagios format: a first line “LABEL STATUS - text | label=value;warn;crit;min;max”, details under it, and exit code 0, 1, 2 or 3.">
+                  <CodeEditor value={script} onChange={edit(setScript)} label="Script" minHeight="14rem" maxHeight="32rem" />
+                </Field>
+                <Inline gap={3} align="center">
+                  <Button icon="test" onClick={test} disabled={testing || runningModelTest || script.trim() === ""}>
+                    {testing || runningModelTest ? "testing…" : "test run"}
+                  </Button>
+                  <Text dim>Runs the script as it is in the editor, nothing is saved.</Text>
+                </Inline>
+                {result && <CheckResult result={result} />}
+              </Panel>
+            </Column>
+          </Column>
+          <AssistSlot />
+          {/* the check's settings, charts and runs: under the script, and beside it as a column of their own at XXL */}
+          <Pane assist bare label="Settings and runs">
+            <Panel title="Settings" pad>
+              {/* the groups of the summary form: what the script reads, when it runs, what is done with its result */}
+              <FormGroups>
+                {(declared.params.length > 0 || declared.secrets.length > 0) && (
+                  <FormGroup title="Inputs" notes={declared.params.length > 0 ? ["The params are the script's own settings. An empty one uses the script's default, shown grey."] : undefined}>
+                    <Params params={declared.params} fields={fields} onChange={(v) => edit(setFields)(v)} />
+                    <Secrets secrets={declared.secrets} />
+                  </FormGroup>
+                )}
+                <FormGroup title="Schedule">
+                  <ScheduleField schedule={schedule} />
+                  <Field label="timeout (seconds)" help="How long a run may take before it is stopped. Empty: the default.">
+                    <Input type="number" min={1} step={1} value={timeout} onChange={(e) => edit(setTimeoutText)(e.target.value)} placeholder="default" />
+                  </Field>
+                </FormGroup>
+                <FormGroup title="Result">
+                  <Field label="notify" help="When the result is sent to Telegram.">
+                    <Select value={notify} onChange={(e) => edit(setNotify)(e.target.value as Job["notify"])}>
+                      {NOTIFY_CHOICES.map((c) => (
+                        <option key={c.value} value={c.value}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  <Field label="enabled" group>
+                    <Switch checked={enabled} onChange={edit(setEnabled)} label="Enabled" />
+                  </Field>
+                  <FormWide>
+                    <Field label="note" help="How the LLM should read this check's output when a summary sums it up (optional).">
+                      <Textarea value={note} onChange={(e) => edit(setNote)(e.target.value)} rows={3} />
+                    </Field>
+                  </FormWide>
+                </FormGroup>
+              </FormGroups>
+            </Panel>
+            {job && <Charts slug={job.slug} />}
+            {job && <Runs slug={job.slug} />}
+          </Pane>
+        </Cols>
+        <Pane assist title="Write with AI" label="Write with AI">
+          <Pad>
+            {talking ? (
+              <InlineChat conversation={conversation} placeholder="Ask for a change, or about the script" attach={editorScript} />
+            ) : (
+              <Column gap={3}>
+                <Field label={creating ? "what should the check look at" : "what should change"}>
+                  <Textarea
+                    value={request}
+                    onChange={(e) => setRequest(e.target.value)}
+                    rows={3}
+                    placeholder={creating ? "Warn when any container has restarted in the last hour" : "Also report containers that are unhealthy"}
                   />
                 </Field>
-              ) : (
-                <Field label="slug" group flex="1 1 180px" help="Its id in links and logs.">
-                  <FieldValue>{job.slug}</FieldValue>
-                </Field>
-              )}
-            </Inline>
-            <Field label="script" group help="It prints its status and findings in the Nagios format: a first line “LABEL STATUS - text | label=value;warn;crit;min;max”, details under it, and exit code 0, 1, 2 or 3.">
-              <CodeEditor value={script} onChange={edit(setScript)} label="Script" minHeight="14rem" maxHeight="32rem" />
-            </Field>
-            <Inline gap={3} align="center">
-              <Button icon="test" onClick={test} disabled={testing || runningModelTest || script.trim() === ""}>
-                {testing || runningModelTest ? "testing…" : "test run"}
-              </Button>
-              <Meta>Runs the script as it is in the editor, nothing is saved.</Meta>
-            </Inline>
-            {result && <CheckResult result={result} />}
-          </Panel>
-        </Column>
-        <Card title="Write with AI" reveal={talking}>
-          {talking ? (
-            <InlineChat conversation={conversation} placeholder="Ask for a change, or about the script" attach={editorScript} />
-          ) : (
-            <Column gap={3}>
-              <Field label={creating ? "what should the check look at" : "what should change"}>
-                <Textarea
-                  value={request}
-                  onChange={(e) => setRequest(e.target.value)}
-                  rows={3}
-                  placeholder={creating ? "Warn when any container has restarted in the last hour" : "Also report containers that are unhealthy"}
-                />
-              </Field>
-              <Inline gap={3} align="center">
-                <Button icon="ai" variant="primary" disabled={request.trim() === ""} onClick={writeWithAi}>
-                  write with AI
-                </Button>
-                <Meta>A chat with the main model, here and listed in Chat. It writes the script in the editor above and tests it; nothing is saved until you save.</Meta>
-              </Inline>
-            </Column>
-          )}
-        </Card>
-        <Panel title="Settings" pad>
-          <Field label="note" help="How the LLM should read this check's output when a summary sums it up (optional).">
-            <Textarea value={note} onChange={(e) => edit(setNote)(e.target.value)} rows={3} />
-          </Field>
-          <Params params={declared.params} fields={fields} onChange={(v) => edit(setFields)(v)} />
-          <Secrets secrets={declared.secrets} />
-          <ScheduleField schedule={schedule} />
-          <Inline align="start" gap={4}>
-            <Field label="timeout (seconds)" flex="1 1 160px" help="How long a run may take before it is stopped. Empty: the default.">
-              <Input type="number" min={1} step={1} value={timeout} onChange={(e) => edit(setTimeoutText)(e.target.value)} placeholder="default" />
-            </Field>
-            <Field label="notify" flex="2 1 260px" help="When the result is sent to Telegram.">
-              <Select value={notify} onChange={(e) => edit(setNotify)(e.target.value as Job["notify"])}>
-                {NOTIFY_CHOICES.map((c) => (
-                  <option key={c.value} value={c.value}>
-                    {c.label}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="enabled" group flex="0 0 76px">
-              <Switch checked={enabled} onChange={edit(setEnabled)} label="Enabled" />
-            </Field>
-          </Inline>
-        </Panel>
-        {job && <Charts slug={job.slug} />}
-        {job && <Runs slug={job.slug} />}
-      </Column>
+                <Inline gap={3} align="center">
+                  <Button icon="ai" variant="primary" disabled={request.trim() === ""} onClick={writeWithAi}>
+                    write with AI
+                  </Button>
+                  <Text dim>A chat with the main model, here and listed in Chat. It writes the script in the editor and tests it; nothing is saved until you save.</Text>
+                </Inline>
+              </Column>
+            )}
+          </Pad>
+        </Pane>
+      </Cols>
       {asking === "delete" && job && (
         <Confirm title={`Delete the check ${job.name}?`} confirm="delete" onConfirm={remove} onClose={() => setAsking(null)}>
           <Text block>
@@ -453,19 +481,17 @@ function CheckEditor({ job, all, reload, conversation }: { job: Job | null; all:
   );
 }
 
-/** One field per param the script declares: the default is the placeholder, an empty field uses it. */
+/** One field per param the script declares, each a row of the form (Inputs): the default is the placeholder, an empty
+ *  field uses it. */
 function Params({ params, fields, onChange }: { params: JobParam[]; fields: Record<string, string>; onChange: (v: Record<string, string>) => void }) {
-  if (params.length === 0) return null;
   return (
-    <Field label="params" group help="The script's own settings. Empty: the script's default (shown grey).">
-      <Column gap={2}>
-        {params.map((p) => (
-          <Field key={p.name} label={p.name} help={p.description || undefined}>
-            <Input value={fields[p.name] ?? ""} placeholder={p.default ?? ""} onChange={(e) => onChange({ ...fields, [p.name]: e.target.value })} />
-          </Field>
-        ))}
-      </Column>
-    </Field>
+    <>
+      {params.map((p) => (
+        <Field key={p.name} label={p.name} help={p.description || undefined}>
+          <Input value={fields[p.name] ?? ""} placeholder={p.default ?? ""} onChange={(e) => onChange({ ...fields, [p.name]: e.target.value })} />
+        </Field>
+      ))}
+    </>
   );
 }
 
@@ -481,7 +507,7 @@ function Secrets({ secrets }: { secrets: Job["secrets"] }) {
             <Status tone={s.configured ? "ok" : "warn"} hollow={!s.configured}>
               {s.configured ? "configured" : "not set"}
             </Status>
-            {s.description && <Meta>{s.description}</Meta>}
+            {s.description && <Text dim>{s.description}</Text>}
           </Inline>
         ))}
       </Column>

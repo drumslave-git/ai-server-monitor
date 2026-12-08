@@ -66,7 +66,7 @@ test.describe("MCP card", () => {
   test("the ok of a test result stands on the line of its words", async ({ page, network }) => {
     network.use(loadTools());
     await page.goto("/#/settings/mcp/test-server");
-    const connection = page.locator(".fd-card-focus").getByRole("region", { name: "Connection" });
+    const connection = page.locator(".fd-card-focus").getByRole("region", { name: "Connection", exact: true });
     await connection.getByRole("button", { name: "load tools" }).click();
     const words = connection.locator(".fd-testline-text", { hasText: "Connected: 2 tools." });
     await expect(words).toBeVisible();

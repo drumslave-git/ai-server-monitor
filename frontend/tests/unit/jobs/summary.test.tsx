@@ -117,7 +117,12 @@ describe("header", () => {
     const meta = screen.getByRole("heading", { level: 1 }).parentElement!;
     expect(meta).toHaveTextContent("at 06:00");
     expect(within(meta).getByRole("link", { name: "main model" })).toHaveAttribute("href", "#/settings/llm");
-    expect(meta).toHaveTextContent("notify when the result changes");
+    // when it notifies is a sentence under the title (sans), not a phrase in the mono meta line
+    const note = screen.getByText(/Sends its result to Telegram:/);
+    expect(note).toHaveClass("fd-head-note");
+    expect(note).toHaveTextContent("Sends its result to Telegram: when the result changes.");
+    expect(within(note).getByRole("link", { name: "when the result changes" })).toHaveAttribute("href", expect.stringContaining("notify=changed"));
+    expect(note.closest(".fd-meta")).toBeNull();
     expect(meta).toHaveTextContent("made by a user");
     expect(meta).toHaveTextContent("next in 3h");
   });
@@ -275,6 +280,10 @@ describe("the run", () => {
     expect(region).toHaveTextContent("duration1m 35s");
     expect(region).toHaveTextContent("modeltest-worker · 4 steps · 1,200 in, 340 out");
     expect(region).toHaveTextContent("MCPdocker");
+    // each part whole, the dot ending the part before it: a narrow place breaks only between parts, never opens a line
+    // with a dot and never splits "1,200 in, 340 out"
+    const wholes = Array.from(region.querySelectorAll(".fd-whole")).map((e) => e.textContent);
+    expect(wholes).toEqual(expect.arrayContaining(["22m ago ·", "test-worker ·", "4 steps ·", "1,200 in, 340 out"]));
   });
 
   it("counts one step in the singular and leaves the tokens out when there are none", async () => {

@@ -302,14 +302,55 @@ export function Panes({ stack, children }: { stack?: boolean; children: ReactNod
   return <div className={cx("fd-panes", stack && "fd-panes-stack")}>{children}</div>;
 }
 
-/** One of the Panes. side: the narrow one at the left (a list of conversations, sections, domains);
- *  "wide" for a list whose rows carry more (the runs of a job).
+/** The columns of a page (README.md, "Layout system"). From the width class `from` up ("m": main 61rem (976px) and wider,
+ *  where the narrowest lead and an assist fit side by side, for a form, an editor or a reading pane and its assist; "l": 1024px,
+ *  for a table and its detail; "xl": 1440; "xxl": 2240) they stand side by side and each scrolls on its own; narrower they stand under each other
+ *  and scroll together. A lead column takes the room, an assist column (Pane or Cols with `assist`) 24 to 40rem beside it.
+ *  records: the lead is a table, kept to the records measure (54rem) so its rows read across; the detail stands beside it.
+ *  "wide": a list that has no detail of a row (the jobs): its table takes the room of a table and its detail (54 + 1 + 40rem).
+ *  assist: this Cols is itself the assist column of the Cols it stands in. */
+export function Cols({ from, records, assist, children }: { from: "m" | "l" | "xl" | "xxl"; records?: boolean | "wide"; assist?: boolean; children: ReactNode }) {
+  return <div className={cx("fd-cols", `fd-cols-${from}`, records && "fd-cols-records", records === "wide" && "fd-cols-records-wide", assist && "fd-col-assist")}>{children}</div>;
+}
+
+/** Put in the lead column of Cols, or in the body of a lead Pane: where the assist column stands while the columns stack
+ *  (Write with AI right under the script and its test run, a model's connection test right after its Connection group, the
+ *  rest of the page after it). Side by side it is nothing. */
+export function AssistSlot() {
+  return <div className="fd-assist-slot" aria-hidden="true" />;
+}
+
+/** Cards in as many columns as fit (each 22rem at least, eight at most); a card never grows to fill a row on its own.
+ *  wide: a panel that reads across after the cards (the Dashboard's clock): under them, the cards sharing their row,
+ *  while the place is narrower than 85rem (a card, the gap and a lane of the clock on one line); from there beside them,
+ *  the cards a column of a quarter of the place. */
+export function Overview({ label, wide, children }: { label?: string; wide?: ReactNode; children: ReactNode }) {
+  const cards = (
+    <div className="fd-overview" role={label ? "group" : undefined} aria-label={label}>
+      {children}
+    </div>
+  );
+  if (!wide) return cards;
+  return (
+    <div className="fd-overview-wide">
+      {cards}
+      {wide}
+    </div>
+  );
+}
+
+/** One of the Panes, or a column of Cols. side: the narrow one at the left (a list of conversations, sections, domains);
+ *  "wide" for a list whose rows carry more (the runs of a job). assist: the assist column of Cols (Write with AI,
+ *  the detail of a row, a conversation's context), 24 to 40rem; "beside": it is shown only while it stands beside the
+ *  lead (from the width class of its Cols up), for an assist that repeats what the page shows elsewhere too (the context
+ *  of a conversation beside its thread).
  *  bare: no box of its own, for panels under each other. narrow: what stands in it keeps the form's reading width
  *  (a wide window does not stretch a panel's border past its fields). foot: stays at its foot (a composer, a save bar).
  *  resetOn: when it changes, the pane scrolls back to the top. endOn: when it changes, it scrolls to its end
  *  (a conversation that grows); on a phone, where the page scrolls instead, the page does. With onSubmit it is a form. */
 export function Pane({
   side,
+  assist,
   bare,
   narrow,
   label,
@@ -325,6 +366,7 @@ export function Pane({
   children,
 }: {
   side?: boolean | "wide";
+  assist?: boolean | "beside";
   bare?: boolean;
   narrow?: boolean;
   /** Its name for assistive tech, when it has no title. */
@@ -350,13 +392,17 @@ export function Pane({
     if (getComputedStyle(el).overflowY === "auto") el.scrollTo(0, el.scrollHeight);
     else document.scrollingElement?.scrollTo(0, document.scrollingElement.scrollHeight);
   }, [endOn]);
-  const className = cx("fd-pane", side && "fd-pane-side", side === "wide" && "fd-pane-side-wide", bare && "fd-pane-bare", narrow && "fd-pane-narrow", endOn !== undefined && "fd-pane-thread");
+  const className = cx("fd-pane", side && "fd-pane-side", side === "wide" && "fd-pane-side-wide", assist && "fd-col-assist", assist === "beside" && "fd-col-beside", bare && "fd-pane-bare", narrow && "fd-pane-narrow", endOn !== undefined && "fd-pane-thread");
   const body = (
     <>
       {(title || aside) && (
         <div className="fd-panel-head">
-          {title && <h2>{title}</h2>}
-          {meta && <span className="fd-meta">{meta}</span>}
+          {(title || meta) && (
+            <div className="fd-panel-title">
+              {title && <h2>{title}</h2>}
+              {meta && <span className="fd-meta">{meta}</span>}
+            </div>
+          )}
           {aside && <div className="fd-panel-aside">{aside}</div>}
         </div>
       )}
@@ -409,6 +455,7 @@ export function SectionHead({ title, note, children }: { title: ReactNode; note?
 export function Panel({
   title,
   meta,
+  note,
   aside,
   hazard,
   pad,
@@ -420,8 +467,11 @@ export function Panel({
   /** An anchor to scroll to. */
   id?: string;
   title?: ReactNode;
-  /** A mono line beside the title. */
+  /** A mono line beside the title: data about the panel's content (a count, a time), never a sentence. */
   meta?: ReactNode;
+  /** A sentence on how to read the panel ("the median of 3 attempts, the lowest and highest in brackets"): sans and dim,
+   *  under the head. */
+  note?: ReactNode;
   /** Controls at the right end of the head. */
   aside?: ReactNode;
   /** The stripe for something that waits on the owner. */
@@ -437,17 +487,22 @@ export function Panel({
       {hazard && <Hazard tone={hazard} />}
       {(title || aside) && (
         <div className="fd-panel-head">
-          {title && <h2>{title}</h2>}
-          {meta && <span className="fd-meta">{meta}</span>}
+          {(title || meta) && (
+            <div className="fd-panel-title">
+              {title && <h2>{title}</h2>}
+              {meta && <span className="fd-meta">{meta}</span>}
+            </div>
+          )}
           {aside && <div className="fd-panel-aside">{aside}</div>}
         </div>
       )}
+      {note && <p className="fd-panel-note">{note}</p>}
       {pad ? <Pad>{children}</Pad> : children}
     </section>
   );
 }
 
-/** A padded part of a panel: its children under each other. Under the panel's head it needs no top padding. */
+/** A padded part of a panel: its children under each other. */
 export function Pad({ gap, children, ...where }: { gap?: Gap; children: ReactNode } & Place) {
   return (
     <div className={cx("fd-panel-pad", gapClass(gap))} style={place(where)}>
@@ -760,7 +815,7 @@ export function Picker({
     <dialog ref={ref} className="fd-dialog fd-dialog-wide" aria-labelledby={titleId} onClose={onClose}>
       <div className="fd-dialog-body">
         <h2 id={titleId}>{title}</h2>
-        <div className="fd-field">
+        <div className="fd-field fd-picker-filter">
           <label className="fd-field-label" htmlFor={filterId}>
             {filterLabel}
           </label>
@@ -956,19 +1011,25 @@ export function FormGrid({ children }: { children: ReactNode }) {
   return <div className="fd-form">{children}</div>;
 }
 
-/** A form of named groups: the title, then the group's fields flowing in rows as wide as the pane allows (a
- *  group with fewer fields leaves no hole), then an optional line or more (notes) under them.
+/** A form of named groups: the title, an optional line or more (notes) under it, then the group's fields flowing
+ *  in rows as wide as the pane allows (a group with fewer fields leaves no hole).
  *  The form keeps a readable width in a wide window. Put FormGroup in FormGroups. */
 export function FormGroups({ children }: { children: ReactNode }) {
   return <div className="fd-form-groups">{children}</div>;
 }
-/** actions: buttons that act on the fields above (test the connection, load the tools), in a row under
- *  them; result: what they said (TestLines), under the row, read out as it appears; log: the steps they took, under
- *  the result and not read out (it changes too often). The notes come last. */
+/** notes: what the group is and how to fill it, under its title, read before its fields; actions: buttons that act
+ *  on the fields above (test the connection, load the tools), in a row under them; result: what they said
+ *  (TestLines), under the row, read out as it appears; log: the steps they took, under the result and not read out
+ *  (it changes too often). */
 export function FormGroup({ title, notes, actions, result, log, children }: { title: string; notes?: string[]; actions?: ReactNode; result?: ReactNode; log?: ReactNode; children: ReactNode }) {
   return (
     <section className="fd-form-group" aria-label={title}>
       <h3 className="fd-form-group-title">{title}</h3>
+      {notes?.map((note) => (
+        <Text key={note} dim block>
+          {note}
+        </Text>
+      ))}
       <div className="fd-form-cols">{children}</div>
       {actions && (
         <div className="fd-form-actions">
@@ -977,9 +1038,13 @@ export function FormGroup({ title, notes, actions, result, log, children }: { ti
           {log}
         </div>
       )}
-      {notes?.map((note) => <Meta key={note} block>{note}</Meta>)}
     </section>
   );
+}
+/** Fields flowing in rows as a FormGroup lays them out, where a group title would repeat the panel's (the name
+ *  and slug over a check's script). */
+export function FormCols({ children }: { children: ReactNode }) {
+  return <div className="fd-form-cols">{children}</div>;
 }
 /** A field of a FormGroup that takes the whole row (a text of several lines, JSON). */
 export function FormWide({ children }: { children: ReactNode }) {
@@ -1209,12 +1274,15 @@ export function FieldError({ children }: { children: ReactNode }) {
   return <span className="fd-field-error">{children}</span>;
 }
 
-/** A labelled control with its help line. group: the control is a set of buttons, not one input. */
+/** A labelled control with its help line. group: the control is a set of buttons, not one input.
+ *  over: the label stands over the control at every width, where it is data longer than a form's label column
+ *  (a backend's address over the models it offers). */
 export function Field({
   label,
   help,
   error,
   group,
+  over,
   htmlFor,
   children,
   ...where
@@ -1223,6 +1291,7 @@ export function Field({
   help?: ReactNode;
   error?: ReactNode;
   group?: boolean;
+  over?: boolean;
   /** Id of the control, when it is not the first input inside. */
   htmlFor?: string;
   children: ReactNode;
@@ -1237,12 +1306,12 @@ export function Field({
   );
   if (group)
     return (
-      <div className="fd-field" role="group" aria-label={typeof label === "string" ? label : undefined} style={place(where)}>
+      <div className={cx("fd-field", over && "fd-field-over")} role="group" aria-label={typeof label === "string" ? label : undefined} style={place(where)}>
         {body}
       </div>
     );
   return (
-    <label className="fd-field" htmlFor={htmlFor} style={place(where)}>
+    <label className={cx("fd-field", over && "fd-field-over")} htmlFor={htmlFor} style={place(where)}>
       {body}
     </label>
   );
@@ -1513,9 +1582,18 @@ export function EntityTail({ link, children }: { link: ReactNode; children: Reac
   );
 }
 
-/** Children under each other with the panel gap, or the gap given. */
-export function Column({ gap, align, id, onSubmit, children, ...where }: { gap?: Gap; align?: "start" | "end"; children: ReactNode } & AsForm & Place) {
-  const className = cx("fd-col", gapClass(gap), alignClass(align));
+/** Children under each other with the panel gap, or the gap given.
+ *  measure "prose": the column is at most a line of prose wide (a conversation inside a wider column). */
+export function Column({
+  gap,
+  align,
+  measure,
+  id,
+  onSubmit,
+  children,
+  ...where
+}: { gap?: Gap; align?: "start" | "end"; measure?: "prose"; children: ReactNode } & AsForm & Place) {
+  const className = cx("fd-col", gapClass(gap), alignClass(align), measure && `fd-measure-${measure}`);
   if (onSubmit)
     return (
       <form id={id} className={className} style={place(where)} onSubmit={onSubmit}>
@@ -2149,15 +2227,22 @@ export function Approval({
 }
 
 /** A column of a Table: its heading (head, when the heading is more than the label), and its width.
- *  wrap: a long heading may break into lines instead of widening its column. */
-export type TableColumn = string | { label: string; head?: ReactNode; width?: string; minWidth?: string; room?: string; wrap?: boolean };
+ *  wrap: a long heading may break into lines instead of widening its column.
+ *  role: what the column holds, which gives it the one width that kind of column has on every table (README.md, "Records"):
+ *  a time, a status, a source (a job, a model, a tool: it asks for that room), a number (it stands right; its cells take Td right). */
+export type TableColumn =
+  | string
+  | { label: string; head?: ReactNode; width?: string; minWidth?: string; room?: string; wrap?: boolean; role?: "time" | "status" | "source" | "number" };
 
 /** A table. head names its columns; the body is tbody elements of Tr and Td.
  *  On a narrow screen it scrolls inside itself; with stack each row becomes a block there instead,
  *  every cell under the name of its column. minWidth keeps the scrolling kind from squeezing its columns; a column's `room`
- *  is a minimum width it keeps only where its container is 900px or wider (a wrapping column name stays short there). */
+ *  is a minimum width it keeps only where its container is 900px or wider (a wrapping column name stays short there).
+ *  fit: as wide as its columns, not its place: a comparison, whose columns are the things compared, keeps each name beside its
+ *  values on a wide screen instead of a row's name at one end and its values at the other. */
 export function Table({
   dense,
+  fit,
   head,
   stack,
   stickyHead,
@@ -2165,6 +2250,7 @@ export function Table({
   children,
 }: {
   dense?: boolean;
+  fit?: boolean;
   head?: TableColumn[];
   stack?: boolean;
   /** The column names stay at the top of the pane that scrolls while the rows go under them.
@@ -2174,16 +2260,16 @@ export function Table({
   children: ReactNode;
 }) {
   const columns = (head ?? []).map((c) => (typeof c === "string" ? { label: c } : c));
-  // the names of the columns for the stacked rows (kit.css reads --fd-l1 … --fd-l8)
+  // the names of the columns for the stacked rows (kit.css reads --fd-l1 … --fd-l12)
   const labels = Object.fromEntries(columns.map((c, i) => [`--fd-l${i + 1}`, JSON.stringify(c.label)]));
   return (
     <div className={cx("fd-table-wrap", stickyHead && "fd-table-wrap-sticky")}>
-      <table className={cx("fd-table", dense && "fd-table-dense", stack && "fd-table-stack")} style={{ minWidth, ...labels }}>
+      <table className={cx("fd-table", dense && "fd-table-dense", fit && "fd-table-fit", stack && "fd-table-stack")} style={{ minWidth, ...labels }}>
         {columns.length > 0 && (
           <thead>
             <tr>
               {columns.map((c, i) => (
-                <th key={i} scope="col" className={c.wrap ? "fd-th-wrap" : undefined} style={c.width || c.minWidth || c.room ? ({ width: c.width, minWidth: c.minWidth, "--fd-th-room": c.room } as CSSProperties) : undefined}>
+                <th key={i} scope="col" className={cx(c.wrap && "fd-th-wrap", c.role && `fd-th-${c.role}`) || undefined} style={c.width || c.minWidth || c.room ? ({ width: c.width, minWidth: c.minWidth, "--fd-th-room": c.room } as CSSProperties) : undefined}>
                   {c.head ?? c.label}
                 </th>
               ))}
@@ -2249,14 +2335,17 @@ export function Stack({ gap, children, ...where }: { gap?: 1 | 2; children: Reac
   );
 }
 
-/** Facts as name and value pairs. */
+/** Facts as name and value pairs. The list sits in a box of its own that is its size container: a narrow list (under
+ *  26rem) stands each name over its value, whatever the width of the page around it. */
 export function KeyValue({ items }: { items: [ReactNode, ReactNode][] }) {
   return (
-    <dl className="fd-kv">
-      {items.map(([k, v], i) => (
-        <KeyValueRow key={i} name={k} value={v} />
-      ))}
-    </dl>
+    <div className="fd-kv-box">
+      <dl className="fd-kv">
+        {items.map(([k, v], i) => (
+          <KeyValueRow key={i} name={k} value={v} />
+        ))}
+      </dl>
+    </div>
   );
 }
 function KeyValueRow({ name, value }: { name: ReactNode; value: ReactNode }) {
@@ -2340,7 +2429,8 @@ export function Cards({ children }: { children: ReactNode }) {
  *  its form opens and closes. Closed unless open is asked for: defaultOpen, or reveal (it has an error,
  *  it was just added; when reveal turns true the card opens). Searching the page for text inside opens it too.
  *  open (with onOpenChange): the page keeps the state itself (remembers it, forces it open); the card then follows it.
- *  status: on or off; meta: a line beside the name; aside: its buttons (always reachable). In a narrow card the buttons
+ *  status: on or off; meta: a line beside the name (cut with an ellipsis where it does not fit; keepMeta: wrapped on the line under
+ *  the name instead, for counts and the like); aside: its buttons (always reachable). In a narrow card the buttons
  *  stay on the title's line and the status and meta go on the line under it;
  *  below: under the head whether open or not (the outcome of a test). flush: the body has no padding of its own
  *  (a Table or ruled lines reach the card's edges; wrap prose in a Pad). */
@@ -2355,12 +2445,15 @@ export function Card({
   reveal,
   focus,
   flush,
+  keepMeta,
   below,
   children,
 }: {
   title: ReactNode;
   status?: ReactNode;
   meta?: ReactNode;
+  /** The meta is facts that must be read whole (counts, who uses it): it goes on the line under the title at every width and wraps, never cut. */
+  keepMeta?: boolean;
   aside?: ReactNode;
   defaultOpen?: boolean;
   open?: boolean;
@@ -2404,7 +2497,7 @@ export function Card({
     return () => el.removeEventListener("beforematch", found);
   }, []);
   return (
-    <section ref={card} className={cx("fd-card", open && "fd-card-open", focus && "fd-card-focus")}>
+    <section ref={card} className={cx("fd-card", open && "fd-card-open", focus && "fd-card-focus", keepMeta && "fd-card-keep-meta")}>
       <div className="fd-card-head">
         <h3 className="fd-card-title">
           <button type="button" className="fd-card-toggle" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(!open)}>
@@ -2627,7 +2720,9 @@ export function Meta({ children, tone, title, block, ...where }: { children: Rea
 /** Words in a kit text style. kind: "data" is something a machine said (mono), "label" a name (mono, heavier).
  *  dim and tone colour it. block: a paragraph of its own. wrap: long words break; nowrap: it stays on one line;
  *  keep: it keeps the line breaks it was written with. whole: a name in a line of text that is never broken at its
- *  hyphens (a line breaks between names); one longer than its place still wraps inside itself. */
+ *  hyphens (a line breaks between names); one longer than its place still wraps inside itself.
+ *  cut: a line of its own, cut with an ellipsis where it is longer than its place (the whole text shows as a tooltip);
+ *  in a table's stacked rows it wraps instead. */
 export function Text({
   kind,
   dim,
@@ -2637,6 +2732,7 @@ export function Text({
   nowrap,
   keep,
   whole,
+  cut,
   title,
   children,
   ...where
@@ -2649,10 +2745,11 @@ export function Text({
   nowrap?: boolean;
   keep?: boolean;
   whole?: boolean;
+  cut?: boolean;
   title?: string;
   children: ReactNode;
 } & Place) {
-  const className = cx(kind && `fd-${kind}`, dim && "fd-dim", toneText(tone), wrap && "fd-wrap", nowrap && "fd-nowrap", keep && "fd-keep", whole && "fd-whole") || undefined;
+  const className = cx(kind && `fd-${kind}`, dim && "fd-dim", toneText(tone), wrap && "fd-wrap", nowrap && "fd-nowrap", keep && "fd-keep", whole && "fd-whole", cut && "fd-text-cut") || undefined;
   if (block)
     return (
       <p className={className} title={title} style={place(where)}>

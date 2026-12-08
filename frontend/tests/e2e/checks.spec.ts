@@ -35,8 +35,8 @@ for (const { name, run } of STATES) {
 test.describe("summary", () => {
   test("where the run and the list of runs stand side by side, they end at one height", async ({ page }) => {
     await STATES.find((s) => s.name === "summary")!.run(page);
-    const run = page.locator(".fd-panes > .fd-pane-bare");
-    const runs = page.locator(".fd-panes > .fd-pane-side");
+    const run = page.getByRole("region", { name: "Run", exact: true });
+    const runs = page.getByRole("region", { name: "Runs", exact: true });
     await expect(runs).toBeVisible();
     const a = (await run.boundingBox())!;
     const b = (await runs.boundingBox())!;
@@ -49,7 +49,7 @@ test.describe("summary", () => {
 
   test("every run in the list has a bar of its duration, and the selected run's empty cells show on its row", async ({ page }) => {
     await STATES.find((s) => s.name === "summary")!.run(page);
-    const rows = page.locator(".fd-pane-side .fd-item");
+    const rows = page.getByRole("region", { name: "Runs", exact: true }).locator(".fd-item");
     await expect(rows.first()).toBeVisible();
     for (const row of await rows.all()) await expect(row.locator(".fd-cell[class*='fd-cell-']").first(), "a run without a filled cell").toBeVisible();
     // the older run, shorter than the longest: its bar has empty cells

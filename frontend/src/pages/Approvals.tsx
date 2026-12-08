@@ -7,14 +7,17 @@ import { ago, clock, until } from "../fmt";
 import { useUrlFilters } from "../route";
 import {
   Actions,
+  AssistSlot,
   Button,
   Checkbox,
   CheckboxBlank,
+  Cols,
   Column,
   Counter,
   Empty,
   ErrorText,
   Field,
+  Hazard,
   Heading,
   IconLink,
   Inline,
@@ -25,7 +28,6 @@ import {
   Pad,
   Pane,
   Panel,
-  Panes,
   Row,
   Scroll,
   Select,
@@ -164,7 +166,7 @@ function BatchCard({ batch, now, focused, busy, error, onDecide, onAudit }: Card
             {done.map(([status, n]) => (
               <ActionStatus key={status} status={status} count={n} href={approvalsHref({ batch: batch.id, status })} />
             ))}
-            {batch.queued > 0 && <Meta>{batch.queue_note.replace(/^, /, "")}</Meta>}
+            {batch.queued > 0 && <Text dim>{batch.queue_note.replace(/^, /, "")}</Text>}
           </Inline>
         )}
 
@@ -314,8 +316,6 @@ export function ApprovalsPage({ params = [] }: { params?: string[] }) {
   return (
     <>
       <PageHeader title="Approvals and actions" />
-      <Panes>
-      <Pane bare label="Approvals and audit log">
       {shell && shell.policy !== "off" && !shell.available && (
         <Notice title="Changing shell commands are not available.">
           The chat cannot ask to run them until this is fixed:
@@ -327,23 +327,109 @@ export function ApprovalsPage({ params = [] }: { params?: string[] }) {
           </Text>
         </Notice>
       )}
-      {extra && (
-        <Panel
-          title={`Approval #${extra.id}`}
-          aside={
-            <IconLink small icon="close" label="close" hint="Close" href="#/approvals" />
-          }
-        >
-          <BatchCard batch={extra} now={now} focused={false} busy={busy === extra.id} error={error?.batch === extra.id ? error.message : undefined} onDecide={decide} onAudit={showAudit} />
-        </Panel>
-      )}
-      <Panel hazard={batches.length ? "warn" : undefined}>
-        <Inline align="start" gap={0}>
+      <Cols from="l" records>
+        {/* the audit log leads; while the columns stand under each other the approvals that wait come first */}
+        <Column gap={4}>
+          <AssistSlot />
+          <Panel
+            id="audit-log"
+            title="Audit log"
+            aside={
+              <Toolbar>
+                {batch && (
+                  <Button onClick={() => setFilters({ batch: "" })} title="Show all actions again">
+                    approval #{batch} · clear
+                  </Button>
+                )}
+                <Field label="status">
+                  <Select aria-label="Status" value={status} onChange={(e) => { setFilters({ status: e.target.value }); setLimit(25); }}>
+                    <option value="">all statuses</option>
+                    {STATUSES.map((s) => <option key={s} value={s}>{label(s)}</option>)}
+                  </Select>
+                </Field>
+                <Field label="action">
+                  <Select aria-label="Action" value={action} onChange={(e) => { setFilters({ action: e.target.value }); setLimit(25); }}>
+                    <option value="">all actions</option>
+                    {actionNames.map((s) => <option key={s} value={s}>{s}</option>)}
+                  </Select>
+                </Field>
+              </Toolbar>
+            }
+          >
+            {log.error && (
+              <Row column>
+                <ErrorText>{log.error}</ErrorText>
+              </Row>
+            )}
+            {log.data && log.data.items.length === 0 ? (
+              <Empty>No actions recorded{status || action || batch ? " for this filter" : ""}.</Empty>
+            ) : (
+              <Table
+                stack
+                stickyHead
+                head={[{ label: "time", role: "time" }, { label: "action", minWidth: "240px" }, { label: "status", role: "status" }, { label: "source", role: "source" }]}
+              >
+                <tbody>
+                  {(log.data?.items ?? []).map((a) => (
+                    <tr key={a.id}>
+                      <Td nowrap>
+                        <Text kind="data">{clock(a.ts)}</Text>
+                      </Td>
+                      <Td fill>
+                        <Stack>
+                          <Meta>
+                            <Link href={approvalsHref({ action: a.action })}>{a.action}</Link>
+                          </Meta>
+                          <Text kind="data">
+                            <ItemTarget item={a} />
+                          </Text>
+                          {/* what came of it, under the action: the whole row's room, one line (ASM-47), the rest as a tooltip */}
+                          {describe(a) && <Text cut>{describe(a)}</Text>}
+                        </Stack>
+                      </Td>
+                      <Td>
+                        <ActionStatus status={a.status} href={approvalsHref({ status: a.status })} />
+                      </Td>
+                      <Td>
+                        <Stack>
+                          {/* each part whole; the dot ends the part before it, so a narrow cell never opens a line with it */}
+                          <Text kind="data">
+                            <Text nowrap>
+                              <SourceRef source={a.source} />
+                              {a.decided_by && " ·"}
+                            </Text>
+                            {a.decided_by && (
+                              <>
+                                {" "}
+                                <Text nowrap>{a.decided_by}</Text>
+                              </>
+                            )}
+                          </Text>
+                          {a.batch_id && <ApprovalRef batch={a.batch_id} />}
+                        </Stack>
+                      </Td>
+                    </tr>
+                  ))}
+                </tbody>
+              </Table>
+            )}
+            {log.data && log.data.total > log.data.items.length && (
+              <Row>
+                <Button variant="link" onClick={() => setLimit(limit + 25)}>
+                  show more ({log.data.total - log.data.items.length} older)
+                </Button>
+              </Row>
+            )}
+          </Panel>
+        </Column>
+
+        <Pane assist title="Approvals">
+          {batches.length > 0 && <Hazard />}
           <Pad>
             <Counter
               value={pending.data ? batches.length : "—"}
               tone={batches.length ? "warn" : "off"}
-              size="xl"
+              size="sm"
               plain
               href={batches.length ? approvalsHref({ status: "pending" }) : undefined}
               title="Waiting for you"
@@ -354,110 +440,38 @@ export function ApprovalsPage({ params = [] }: { params?: string[] }) {
               }
             />
           </Pad>
-          <Column gap={0} flex="1 1 560px">
-            {(pending.error ?? opened.error) && (
-              <Row>
-                <ErrorText>{pending.error ?? opened.error}</ErrorText>
-              </Row>
-            )}
-            {pending.data && batches.length === 0 ? (
-              <Empty>Nothing is waiting. Actions set to “approve” in Settings appear here.</Empty>
-            ) : (
-              batches.map((b) => (
-                <BatchCard
-                  key={b.id}
-                  batch={b}
-                  now={now}
-                  focused={b.id === focusId}
-                  busy={busy === b.id}
-                  error={error?.batch === b.id ? error.message : undefined}
-                  onDecide={decide}
-                  onAudit={showAudit}
-                />
-              ))
-            )}
-          </Column>
-        </Inline>
-      </Panel>
-
-        <Panel
-          id="audit-log"
-          title="Audit log"
-          aside={
-            <Toolbar>
-              {batch && (
-                <Button onClick={() => setFilters({ batch: "" })} title="Show all actions again">
-                  approval #{batch} · clear
-                </Button>
-              )}
-              <Field label="status" width="180px">
-                <Select aria-label="Status" value={status} onChange={(e) => { setFilters({ status: e.target.value }); setLimit(25); }}>
-                  <option value="">all statuses</option>
-                  {STATUSES.map((s) => <option key={s} value={s}>{label(s)}</option>)}
-                </Select>
-              </Field>
-              <Field label="action" width="180px">
-                <Select aria-label="Action" value={action} onChange={(e) => { setFilters({ action: e.target.value }); setLimit(25); }}>
-                  <option value="">all actions</option>
-                  {actionNames.map((s) => <option key={s} value={s}>{s}</option>)}
-                </Select>
-              </Field>
-            </Toolbar>
-          }
-        >
-          {log.error && (
-            <Row column>
-              <ErrorText>{log.error}</ErrorText>
-            </Row>
-          )}
-          {log.data && log.data.items.length === 0 ? (
-            <Empty>No actions recorded{status || action || batch ? " for this filter" : ""}.</Empty>
-          ) : (
-            <Table stack stickyHead head={["time", { label: "action", minWidth: "240px" }, "status", "source", { label: "detail", minWidth: "110px" }]}>
-              <tbody>
-                {(log.data?.items ?? []).map((a) => (
-                  <tr key={a.id}>
-                    <Td nowrap>
-                      <Text kind="data">{clock(a.ts)}</Text>
-                    </Td>
-                    <Td fill>
-                      <Stack>
-                        <Meta>
-                          <Link href={approvalsHref({ action: a.action })}>{a.action}</Link>
-                        </Meta>
-                        <Text kind="data">
-                          <ItemTarget item={a} />
-                        </Text>
-                      </Stack>
-                    </Td>
-                    <Td>
-                      <ActionStatus status={a.status} href={approvalsHref({ status: a.status })} />
-                    </Td>
-                    <Td>
-                      <Stack>
-                        <Text kind="data">
-                          <SourceRef source={a.source} />
-                          {a.decided_by ? ` · ${a.decided_by}` : ""}
-                        </Text>
-                        {a.batch_id && <ApprovalRef batch={a.batch_id} />}
-                      </Stack>
-                    </Td>
-                    <Td cut>{describe(a)}</Td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
-          )}
-          {log.data && log.data.total > log.data.items.length && (
+          {(pending.error ?? opened.error) && (
             <Row>
-              <Button variant="link" onClick={() => setLimit(limit + 25)}>
-                show more ({log.data.total - log.data.items.length} older)
-              </Button>
+              <ErrorText>{pending.error ?? opened.error}</ErrorText>
             </Row>
           )}
-        </Panel>
-      </Pane>
-      </Panes>
+          {extra && (
+            <>
+              <Row>
+                <Heading>{`Approval #${extra.id}`}</Heading>
+                <IconLink small icon="close" label="close" hint="Close" href="#/approvals" />
+              </Row>
+              <BatchCard batch={extra} now={now} focused={false} busy={busy === extra.id} error={error?.batch === extra.id ? error.message : undefined} onDecide={decide} onAudit={showAudit} />
+            </>
+          )}
+          {pending.data && batches.length === 0 ? (
+            <Empty>Nothing is waiting. Actions set to “approve” in Settings appear here.</Empty>
+          ) : (
+            batches.map((b) => (
+              <BatchCard
+                key={b.id}
+                batch={b}
+                now={now}
+                focused={b.id === focusId}
+                busy={busy === b.id}
+                error={error?.batch === b.id ? error.message : undefined}
+                onDecide={decide}
+                onAudit={showAudit}
+              />
+            ))
+          )}
+        </Pane>
+      </Cols>
     </>
   );
 }

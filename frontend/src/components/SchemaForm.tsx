@@ -3,7 +3,7 @@ import { useMcpSignIn } from "./McpSignIn";
 import { McpToolPicker, McpToolSummary, mcpTools } from "./McpTools";
 import { TestLog, TestRunning, useTestSteps } from "./TestSteps";
 import { api, type ConnectionTestResult, type Json, type JsonObject, type JsonSchema } from "../api";
-import { Button, Card, Cards, Column, ErrorText, Field as KitField, FieldError, FormGrid, FormGroup, FormGroups, FormWide, IconButton, Input, Joined, Meta, Pad, Panel, SectionHead, Segmented, Select, Status, Switch, TestLine, Text, Textarea } from "../kit";
+import { AssistSlot, Button, Card, Cards, Column, ErrorText, Field as KitField, FieldError, FormGrid, FormGroup, FormGroups, FormWide, IconButton, Inline, Input, Joined, Pad, Panel, Segmented, Select, Status, Switch, TestLine, Text, Textarea } from "../kit";
 
 /* Renders a form from the backend's pydantic JSON schema, so every setting the backend
    defines shows up here without UI changes. Field help comes from `description`.
@@ -77,8 +77,10 @@ export type FormContext = {
 
 /** A named row of an object's fields: fields by key, flowing; wide: those that take a whole row; optional lines under them.
  *  test: the buttons and the result of the object's connection test go in a row under this group's fields (the form
- *  gets them from `slots`); tools: the picker of an MCP server's tools goes in this group. */
-export type FieldGroup = { title: string; fields: string[]; wide?: string[]; notes?: string[]; test?: boolean; tools?: boolean };
+ *  gets them from `slots`); tools: the picker of an MCP server's tools goes in this group. assist: while the columns of
+ *  the page stand under each other, the assist column (a model's connection test) comes right after this group, so the
+ *  groups after it are a panel of their own. */
+export type FieldGroup = { title: string; fields: string[]; wide?: string[]; notes?: string[]; test?: boolean; tools?: boolean; assist?: boolean };
 
 /** What an object's form is given to place in its groups: the buttons and the result of its connection test, the tool picker. */
 export type Slots = { test?: { actions: ReactNode; result: ReactNode; log?: ReactNode }; tools?: ReactNode };
@@ -200,7 +202,7 @@ export function ObjectFields({ schema, value, onChange, path, ctx, inset, slots 
       named[key] = field;
     } else if (isBlock(kindOf(prop, ctx.defs))) {
       closeGrid();
-      if (note) blocks.push(<Meta key={`${key}-note`} block>{note}</Meta>);
+      if (note) blocks.push(<Text key={`${key}-note`} block dim>{note}</Text>);
       blocks.push(field);
     } else {
       cells.push(field);
@@ -219,7 +221,11 @@ export function ObjectFields({ schema, value, onChange, path, ctx, inset, slots 
         </FormGroup>
       );
     });
-    blocks.unshift(inset ? <FormGroups key="groups">{rows}</FormGroups> : <Panel key="groups" pad><FormGroups>{rows}</FormGroups></Panel>);
+    const panel = (key: string, part: ReactNode[]) => (inset ? <FormGroups key={key}>{part}</FormGroups> : <Panel key={key} pad><FormGroups>{part}</FormGroups></Panel>);
+    // the slot is a part of the page's lead pane, so only a form on the page has one (never one inside a panel)
+    const cut = inset ? 0 : layout.findIndex((g) => g.assist) + 1;
+    if (cut > 0 && cut < rows.length) blocks.unshift(panel("groups", rows.slice(0, cut)), <AssistSlot key="assist-slot" />, panel("groups-after", rows.slice(cut)));
+    else blocks.unshift(panel("groups", rows));
   }
   closeGrid();
   return <>{blocks}</>;
@@ -529,24 +535,83 @@ function ListOfObjects({ title, spec, item, value, onChange, path, ctx, inset }:
       })}
     </Cards>
   );
-  // Inside a panel the list is a card of its own; on the page its entries are the cards.
+  // Inside a form group the list is flat: a heading with "add", then one line per entry (no panel inside the panel, no fold
+  // for a short list). On the page it is a panel of its own and its entries are the cards.
   if (inset) {
     return (
-      <Group title={title} description={spec.description} error={ctx.errors[path]} actions={add} inset>
+      <Column gap={2}>
+        <Inline between gap={2}>
+          <Text kind="label">{title.toLowerCase()}</Text>
+          {add}
+        </Inline>
+        {spec.description && <Text block dim>{spec.description}</Text>}
+        {ctx.errors[path] && <ErrorText>{ctx.errors[path]}</ErrorText>}
         {none}
-        {entries}
-      </Group>
+        {list.map((entry, i) => (
+          <EntryLine
+            key={keys.current[i]}
+            item={item}
+            value={entry}
+            onChange={(v) => update(i, v)}
+            onRemove={() => {
+              keys.current.splice(i, 1);
+              onChange(list.filter((_, j) => j !== i));
+            }}
+            path={`${path}.${i}`}
+            ctx={ctx}
+          />
+        ))}
+      </Column>
     );
   }
   return (
-    <>
-      <SectionHead title={title} note={spec.description}>
-        {add}
-      </SectionHead>
-      {ctx.errors[path] && <ErrorText>{ctx.errors[path]}</ErrorText>}
-      {none}
-      {entries}
-    </>
+    <Panel title={title} aside={add}>
+      <Pad>
+        {spec.description && <Text block dim>{spec.description}</Text>}
+        {ctx.errors[path] && <ErrorText>{ctx.errors[path]}</ErrorText>}
+        {none}
+        {entries}
+      </Pad>
+    </Panel>
+  );
+}
+
+/** One entry of a short list inside a form, on one line: its fields, each with its visible label, and "remove". Text and numbers are inputs, a secret is a secret input; the server's error for a field stands under the line. */
+function EntryLine({ item, value, onChange, onRemove, path, ctx }: {
+  item: JsonSchema; value: Json; onChange: (v: Json) => void; onRemove: () => void; path: string; ctx: FormContext;
+}) {
+  const s = resolve(item, ctx.defs);
+  const obj = (value ?? {}) as JsonObject;
+  const fields = Object.entries(s.properties ?? {}).filter(([key]) => !(ctx.hidden?.includes(`${path}.${key}`) || ctx.hide?.(`${path}.${key}`, obj)));
+  const errors = fields.map(([key]) => ctx.errors[`${path}.${key}`]).filter((e): e is string => Boolean(e));
+  return (
+    <Column gap={1}>
+      <Inline gap={2} align="end">
+        {fields.map(([key, prop]) => {
+          const label = ctx.labels?.[`${path}.${key}`] ?? fieldLabel(key);
+          const invalid = Boolean(ctx.errors[`${path}.${key}`]);
+          const set = (v: Json) => onChange({ ...obj, [key]: v });
+          const k = kindOf(prop, ctx.defs);
+          const control =
+            k.kind === "secret" ? (
+              <SecretInput invalid={invalid} value={String(obj[key] ?? "")} onChange={set} />
+            ) : k.kind === "number" ? (
+              <Input type="number" invalid={invalid} value={obj[key] == null ? "" : String(obj[key])} onChange={(e) => set(e.target.value === "" ? null : Number(e.target.value))} />
+            ) : (
+              <Input invalid={invalid} value={String(obj[key] ?? "")} onChange={(e) => set(e.target.value)} />
+            );
+          // fields side by side: each label over its control (never a form row's label column), the fields sharing the
+          // line from a number's measure up, so a stored secret's input is as wide as its placeholder
+          return (
+            <KitField key={key} label={label} over flex="1 1 var(--measure-number)">
+              {control}
+            </KitField>
+          );
+        })}
+        <IconButton icon="remove" label="remove" onClick={onRemove} />
+      </Inline>
+      {errors.map((e) => <FieldError key={e}>{e}</FieldError>)}
+    </Column>
   );
 }
 
@@ -562,6 +627,12 @@ const buttonLabel = (label: string) => label.charAt(0).toLowerCase() + label.sli
 function Tested({ spec, value, index, onEdit, children }: {
   spec?: JsonSchema; value: Json; index?: number; onEdit?: (v: Json) => void; children: (slots: Slots) => ReactNode;
 }) {
+  return <>{children(useConnectionTest(spec, value, index, onEdit))}</>;
+}
+
+/** The connection test of a node as slots (see Tested): what a page shows in its assist column when the test of a
+    connection stands beside its form (Settings → Outputs, the Telegram bot) rather than in a group of it. */
+export function useConnectionTest(spec: JsonSchema | undefined, value: Json, index?: number, onEdit?: (v: Json) => void): Slots {
   const kind = spec?.test;
   const mcp = kind === "mcp";
   const [running, setRunning] = useState<string | null>(null);
@@ -583,7 +654,7 @@ function Tested({ spec, value, index, onEdit, children }: {
   // an MCP server that signs in with OAuth shows its login state and the Connect button
   const server = mcp && value && typeof value === "object" && !Array.isArray(value) ? value : null;
   const signIn = useMcpSignIn(server?.auth === "oauth" && typeof server.name === "string" && server.name !== "" ? server.name : null);
-  if (!kind) return <>{children({})}</>;
+  if (!kind) return {};
 
   const run = async (mode: string | null) => {
     const mine = ++requestId.current;
@@ -628,17 +699,13 @@ function Tested({ spec, value, index, onEdit, children }: {
       {signIn?.line}
     </>
   );
-  return (
-    <>
-      {children({
-        test: { actions, result: line, log: <TestLog steps={log.steps} /> },
-        tools: !mcp || !onEdit ? undefined : tools ? <McpToolPicker tools={tools} value={value as JsonObject} onChange={onEdit} /> : <McpToolSummary value={value as JsonObject} />,
-      })}
-    </>
-  );
+  return {
+    test: { actions, result: line, log: <TestLog steps={log.steps} /> },
+    tools: !mcp || !onEdit ? undefined : tools ? <McpToolPicker tools={tools} value={value as JsonObject} onChange={onEdit} /> : <McpToolSummary value={value as JsonObject} />,
+  };
 }
 
-function SecretInput({ id, invalid, value, onChange }: { id: string; invalid: boolean; value: string; onChange: (v: Json) => void }) {
+function SecretInput({ id, invalid, value, onChange }: { id?: string; invalid: boolean; value: string; onChange: (v: Json) => void }) {
   const isStored = value === SECRET_MASK;
   return (
     <Joined>

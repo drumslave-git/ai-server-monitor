@@ -223,7 +223,7 @@ describe("the Settings page", () => {
     server.use(http.post("/api/settings/test-llm", () => testStream(llmTestSteps, { done: llmTestOk })));
     const user = await openPage("#/settings/llm", "Main model");
     await user.click(screen.getByRole("button", { name: "test connection" }));
-    const group = screen.getByRole("region", { name: "Connection" });
+    const group = screen.getByRole("region", { name: "Test connection" });
     expect(await within(group).findByText(/^Model replied/)).toBeInTheDocument();
     expect(within(group).getByText("5 steps")).toBeInTheDocument();
     expect(logText(group)).toContain("+1.4 s  The model called bash");

@@ -3,7 +3,7 @@ import { api } from "../../api";
 import { OwnerRef, callsOfHref, llmCallsHref, mcpToolsHref } from "../../components/EntityRefs";
 import { attachmentUrl, type CallImage } from "../../chat/attachments";
 import { bytes } from "../../fmt";
-import { Actions, AttachmentChip, AttachmentImage, AttachmentRow, Bar, Button, Code, Column, Empty, ErrorText, Fold, IconButton, IconLink, KeyValue, Labeled, Legend, Link, Meta, Notice, PageHeader, Pad, Panel, Row, Split, Status, Text } from "../../kit";
+import { Actions, AssistSlot, AttachmentChip, AttachmentImage, AttachmentRow, Bar, Button, Code, Cols, Empty, ErrorText, Fold, IconButton, IconLink, KeyValue, Labeled, Legend, Link, Meta, Notice, PageHeader, Pad, Pane, Panel, Row, Status, Text } from "../../kit";
 import { approxTokens, messageText, ms, prettyJson, purposeLabel, stamp, tokens } from "./format";
 import { CallStatus } from "./parts";
 import { TimelinePanel } from "./Timeline";
@@ -33,7 +33,7 @@ export function CallDetail({ id }: { id: number }) {
     return (
       <>
         <PageHeader title="Logs" back={BACK} meta={`call #${id}`} />
-        <Meta>Loading…</Meta>
+        <Text dim>Loading…</Text>
       </>
     );
   }
@@ -69,7 +69,7 @@ function Loaded({ call }: { call: LlmCall }) {
       </>,
     ],
     ["finish", call.finish_reason ?? "—"],
-    ["request", `${bytes(call.request_bytes)}, ${call.messages_count ?? 0} messages${call.tools_count ? `, ${call.tools_count} tools` : ""}`],
+    ["request", `${bytes(call.request_bytes)}, ${call.messages_count ?? 0} ${call.messages_count === 1 ? "message" : "messages"}${call.tools_count ? `, ${call.tools_count} ${call.tools_count === 1 ? "tool" : "tools"}` : ""}`],
   ];
   if (call.attempt > 1) facts.push(["attempt", `${call.attempt} (earlier ones failed)`]);
   if (call.link_kind) facts.push(["belongs to", <OwnerRef kind={call.link_kind} id={call.link_id} step={call.link_step} />]);
@@ -96,21 +96,12 @@ function Loaded({ call }: { call: LlmCall }) {
       {!call.bodies && <Notice>Only metadata was stored for this call (full bodies are switched off in the log settings).</Notice>}
       {call.truncated.length > 0 && <Notice>Stored with a size cap: {call.truncated.join(", ")} cut off. The marker “chars cut” shows where.</Notice>}
 
-      <Split>
-        <Column flex="3 1 560px">
-          <Panel title="Overview">
-            <Pad>
-              <KeyValue items={facts} />
-            </Pad>
-            <Timing call={call} />
-            <Params params={call.params} />
-          </Panel>
-
-          <TimelinePanel callId={call.id} />
-        </Column>
-
-        <Column flex="2 1 380px">
-          <Panel title="Sent to the model" meta={`${call.messages?.length ?? 0} messages`}>
+      <Cols from="m">
+        {/* the messages keep the form's reading width; the facts stand right beside them */}
+        <Pane bare narrow label="Request and answer">
+          {/* stacked, the facts and the timeline stand here, before the request */}
+          <AssistSlot />
+          <Panel title="Sent to the model" meta={`${call.messages?.length ?? 0} ${call.messages?.length === 1 ? "message" : "messages"}`}>
             {call.messages ? (
               call.messages.map((m, i) => <Message key={i} message={m} index={i} last={i === call.messages!.length - 1} fold={fold} images={call.images ?? []} />)
             ) : (
@@ -122,8 +113,20 @@ function Loaded({ call }: { call: LlmCall }) {
           <Panel title="Received">
             <Response call={call} fold={fold} />
           </Panel>
-        </Column>
-      </Split>
+        </Pane>
+
+        <Pane assist bare label="About the call">
+          <Panel title="Overview">
+            <Pad>
+              <KeyValue items={facts} />
+            </Pad>
+            <Timing call={call} />
+            <Params params={call.params} />
+          </Panel>
+
+          <TimelinePanel callId={call.id} />
+        </Pane>
+      </Cols>
     </>
   );
 }

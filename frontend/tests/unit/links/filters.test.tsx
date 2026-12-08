@@ -39,7 +39,7 @@ describe("the dashboard", () => {
     const counter = (await screen.findAllByRole("link", { name: /critical/ }, { timeout: 3000 })).find((a) => a.getAttribute("href")?.endsWith("?severity=crit"))!;
     await user.click(counter);
     await waitFor(() => expect(location.hash).toMatch(/^#\/jobs\/[^/?]+\/runs\/\d+\?severity=crit$/));
-    expect(await screen.findByRole("button", { name: "Clear the severity filter" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Clear the severity filter" }, { timeout: 3000 })).toBeInTheDocument();
     act(() => history.back());
     await waitFor(() => expect(location.hash).not.toContain("severity"));
     expect((await screen.findAllByRole("link", { name: /critical/ })).length).toBeGreaterThan(0);

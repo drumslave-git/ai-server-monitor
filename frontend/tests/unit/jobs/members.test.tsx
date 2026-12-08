@@ -81,11 +81,15 @@ const addJob = async (user: ReturnType<typeof userEvent.setup>, ...names: string
   }
 };
 
+/** The panel "Jobs in this summary". */
+const jobsPanel = () => screen.getByRole("heading", { level: 2, name: "Jobs in this summary" }).closest("section")!;
+
 describe("the list of jobs in a summary", () => {
   it("shows the jobs in the order they run, with their slugs, and how to move them", async () => {
     await openForm(["daily", "edit"], "Edit Example daily");
     const panel = screen.getByRole("heading", { level: 2, name: "Jobs in this summary" }).closest("section")!;
-    expect(panel).toHaveTextContent("2 · they run in this order, then the summary sums them up");
+    expect(panel.querySelector(".fd-meta")).toHaveTextContent("2");
+    expect(within(panel).getByText("They run in this order, then the summary sums them up.")).toHaveClass("fd-dim");
     const rows = within(list(DAILY_LIST)).getAllByRole("listitem");
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent("Disk usage");
@@ -132,7 +136,7 @@ describe("the list of jobs in a summary", () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "remove Services" }));
     expect(rowNames()).toEqual(["Disk usage"]);
-    expect(screen.getByText("1 · they run in this order, then the summary sums them up")).toBeInTheDocument();
+    expect(jobsPanel().querySelector(".fd-meta")).toHaveTextContent("1");
     await user.click(screen.getByRole("button", { name: "save" }));
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({ members: ["test:disk"] });
@@ -207,7 +211,7 @@ describe("adding a job to a summary", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(rowNames()).toEqual(["Disk usage", "Services", "Loose check"]);
     expect(within(list(DAILY_LIST)).getAllByRole("listitem")[2]).toHaveTextContent("loose · added, not saved yet");
-    expect(screen.getByText("3 · they run in this order, then the summary sums them up")).toBeInTheDocument();
+    expect(jobsPanel().querySelector(".fd-meta")).toHaveTextContent("3");
     expect(screen.queryByText("Its own schedule will be removed")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "save" }));
     await waitFor(() => expect(bodies).toHaveLength(1));
@@ -263,7 +267,7 @@ describe("a new summary", () => {
   it("starts with no jobs and says how to add them", async () => {
     await openForm(["new", "summary"], "New summary");
     expect(screen.getByText("No jobs yet. Add the jobs this summary runs.")).toBeInTheDocument();
-    expect(screen.getByText("0 · they run in this order, then the summary sums them up")).toBeInTheDocument();
+    expect(jobsPanel().querySelector(".fd-meta")).toHaveTextContent("0");
   });
 
   it("calls itself 'this summary' until it has a name, then uses the name", async () => {

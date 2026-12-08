@@ -10,27 +10,28 @@ import {
   Checkbox,
   Chip,
   Code,
+  Cols,
   Confirm,
   Empty,
+  EntityLink,
   ErrorText,
   Field,
   Fold,
+  FormGroup,
+  FormGroups,
+  FormWide,
   IconButton,
   Input,
   KeyValue,
   Labeled,
   Link,
   LinkButton,
-  List,
-  ListItem,
   Meta,
   Notice,
   PageHeader,
   Pad,
   Pane,
   Panel,
-  Panes,
-  SaveBar,
   Segmented,
   Stack,
   Status,
@@ -127,7 +128,11 @@ const numberOrDash = (n: number | null | undefined, unit: string, digits = 0) =>
 
 /** A speed with its lowest and highest over the attempts: "42.5 (38.0–47.1) tok/s". */
 const speedText = (n: number | null | undefined, range: number[] | null | undefined, unit: string, digits = 0) =>
-  n === null || n === undefined ? "—" : `${withRange(n.toFixed(digits), range, (x) => x.toFixed(digits))} ${unit}`;
+  n === null || n === undefined
+    ? "—"
+    : range
+      ? reading(n.toFixed(digits), `(${range[0].toFixed(digits)}–${range[1].toFixed(digits)}) ${unit}`)
+      : together(`${n.toFixed(digits)} ${unit}`);
 
 type LevelRun = Schemas["LevelRun"];
 type Level = Setup["levels"][number];
@@ -145,7 +150,7 @@ const count = (n: number) => n.toLocaleString("en-US");
 
 /** "75 (55–95)": a number with the lowest and highest it had over the attempts; the range is left out where there was one attempt. */
 const withRange = (text: string, range: number[] | null | undefined, format: (n: number) => string = (n) => n.toFixed(0)) =>
-  range ? `${text} (${format(range[0])}–${format(range[1])})` : text;
+  range ? reading(text, `(${format(range[0])}–${format(range[1])})`) : together(text);
 const timeRange = (median: number, range: number[] | null | undefined) => withRange(seconds(median), range, seconds);
 
 const median = (values: number[]) => {
@@ -181,13 +186,13 @@ export function BenchmarksPage({ params }: { params: string[] }) {
     return (
       <>
         <PageHeader title="Benchmarks" />
-        {setup.error || runs.error ? <ErrorText>{setup.error ?? runs.error}</ErrorText> : <Meta>Loading…</Meta>}
+        {setup.error || runs.error ? <ErrorText>{setup.error ?? runs.error}</ErrorText> : <Text dim>Loading…</Text>}
       </>
     );
   }
 
   const open = runId === null ? null : (runs.data.items.find((r) => r.id === runId) ?? null);
-  const detailOnly = onePane && (runId !== null || creating || comparing);
+  const detailOnly = onePane && runId !== null;
   const onModel = runId !== null && modelId !== null && Boolean(open);
   const active: ActiveFilter[] = onModel
     ? [
@@ -209,48 +214,82 @@ export function BenchmarksPage({ params }: { params: string[] }) {
         fold="filters"
         active={active.length}
         back={
-          detailOnly
-            ? comparing && compared.length > 0
-              ? { label: "pick runs", href: compareHref() }
-              : { label: runId !== null && modelId !== null ? `run #${runId}` : "all runs", href: runId !== null && modelId !== null ? runHref(runId) : "#/benchmarks" }
-            : undefined
+          comparing && compared.length > 0
+            ? { label: "pick runs", href: compareHref() }
+            : creating || comparing
+              ? { label: "all runs", href: "#/benchmarks" }
+              : detailOnly
+                ? { label: onModel ? `run #${runId}` : "all runs", href: onModel ? runHref(runId!) : "#/benchmarks" }
+                : undefined
         }
-      />
+      >
+        <LinkButton variant="primary" icon="add" href="#/benchmarks/new">
+          new run
+        </LinkButton>
+        {runs.data.items.length > 1 && (
+          <LinkButton icon="test" href={compareHref()}>
+            compare runs
+          </LinkButton>
+        )}
+      </PageHeader>
       {(setup.error || runs.error) && <ErrorText>{setup.error ?? runs.error}</ErrorText>}
-      <Panes stack>
-        {!detailOnly && (
-          <Pane side="wide" label="Runs" title="Runs" meta={String(runs.data.items.length)}>
-            <List label="Runs">
-              <ListItem href="#/benchmarks/new" icon="add" selected={runId === null && !comparing} title="New run" meta="pick models and start" />
-              {runs.data.items.length > 1 && <ListItem href={compareHref()} icon="test" selected={comparing} title="Compare runs" meta="two or more side by side" />}
-              {runs.data.items.map((r) => (
-                <ListItem
-                  key={r.id}
-                  href={runHref(r.id)}
-                  selected={r.id === runId}
-                  title={`Run #${r.id}`}
-                  meta={`${r.models.length} model${r.models.length === 1 ? "" : "s"} · ${ago(r.started_at, now)}`}
-                  trailing={r.status}
-                />
-              ))}
-            </List>
-          </Pane>
-        )}
-        {comparing ? (
-          compared.length >= 2 ? <CompareView ids={compared} /> : <ComparePick runs={runs.data.items} now={now} />
-        ) : runId === null ? (
-          onePane && !creating ? null : <NewRun setup={setup.data} />
-        ) : !open ? (
-          <Pane label="Run" bare>
-            <Empty>No such run.</Empty>
-          </Pane>
-        ) : modelId === null ? (
-          <RunView key={open.id} run={open} setup={setup.data} now={now} onChanged={reload} />
-        ) : (
-          <ModelView key={modelId} run={open} modelId={modelId} setup={setup.data} filters={filters} />
-        )}
-      </Panes>
+      {creating ? (
+        <NewRun setup={setup.data} />
+      ) : comparing ? (
+        // the comparison's tables are as wide as their runs (`Table fit`); their panels stop at the room of a wide records
+        // table, so on a wide window the frames do not run on past the tables; picking the runs is a form (Pane narrow)
+        <Cols from="l" records={compared.length >= 2 ? "wide" : undefined}>{compared.length >= 2 ? <CompareView ids={compared} /> : <ComparePick runs={runs.data.items} now={now} />}</Cols>
+      ) : (
+        // Records: the table of runs, the chosen run (or one of its models) as the assist column beside it
+        <Cols from="l" records>
+          {!detailOnly && <RunsTable runs={runs.data.items} runId={runId} now={now} />}
+          {runId === null ? null : !open ? (
+            <Pane assist bare label="Run">
+              <Empty>No such run.</Empty>
+            </Pane>
+          ) : modelId === null ? (
+            <RunView key={open.id} run={open} setup={setup.data} now={now} onChanged={reload} />
+          ) : (
+            <ModelView key={modelId} run={open} modelId={modelId} setup={setup.data} filters={filters} />
+          )}
+        </Cols>
+      )}
     </>
+  );
+}
+
+/** The runs, newest first as the server gives them: the table of the Records layout; the chosen run is marked and stands beside it. */
+function RunsTable({ runs, runId, now }: { runs: RunT[]; runId: number | null; now: number }) {
+  return (
+    <Pane label="Runs" title="Runs" meta={String(runs.length)}>
+      {runs.length === 0 ? (
+        <Empty>No runs yet.</Empty>
+      ) : (
+        <Table
+          stack
+          head={["run", { label: "status", role: "status" }, { label: "models", role: "number" }, { label: "started", role: "time" }]}
+        >
+          <tbody>
+            {runs.map((r) => (
+              <Tr key={r.id} selected={r.id === runId}>
+                <Td>
+                  <EntityLink kind="run" href={runHref(r.id)}>{`Run #${r.id}`}</EntityLink>
+                </Td>
+                <Td nowrap>
+                  <Status tone={RUN_TONE[r.status]} blink={r.status === "running"}>
+                    {r.status}
+                  </Status>
+                </Td>
+                <Td nowrap right>
+                  {r.models.length}
+                </Td>
+                <Td nowrap>{ago(r.started_at, now)}</Td>
+              </Tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
+    </Pane>
   );
 }
 
@@ -293,136 +332,156 @@ function NewRun({ setup }: { setup: Setup }) {
     }
   };
 
+  // The Section-form layout: the form at the form measure, how a model is rated as the assist column beside it. The start
+  // button stands in the form (under its fields), not in a foot over the pane, so the whole form scrolls into view.
   return (
-    <Pane
-      label="New run"
-      title="New run"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void start();
-      }}
-      foot={
-        <SaveBar>
-          <Button variant="primary" icon="run" type="submit" disabled={busy || needsJudge || running || picked.length === 0 || !sizesOk || levels.length === 0 || !attemptsOk}>
-            start run
-          </Button>
-          {picked.length > 0 && <Meta>{picked.length === 1 ? "1 model" : `${picked.length} models`}</Meta>}
-        </SaveBar>
-      }
-    >
-      <Pad>
-        {running && (
-          <Notice tone="warn" title="A run is in progress" action={<LinkButton href={runHref(setup.running_run_id!)}>open it</LinkButton>}>
-            Only one run goes at a time.
-          </Notice>
-        )}
-        {noJudge ? (
-          <Notice tone="warn" title="No judge model" action={<LinkButton href="#/settings/benchmark">open settings</LinkButton>}>
-            The judge rates how good the answers of the dialogs are. Pick one in Settings → Benchmarks before a run with a chat model can start; a run of
-            decision models alone needs none.
-          </Notice>
-        ) : (
-          <KeyValue
-            items={[
-              ["judge model", <TitleLink key="j" href="#/settings/benchmark" mono>{setup.judge_model}</TitleLink>],
-              ["pass score", `${setup.pass_score} of 100 (set in Settings → Benchmarks)`],
-            ]}
-          />
-        )}
-        {backends.error && <ErrorText>{backends.error}</ErrorText>}
-        {!backends.data && !backends.error && <Meta>Asking the backends for their models…</Meta>}
-        {backends.data?.items.map((b) => (
-          <Field key={b.base_url} label={`${b.base_url} · ${b.used_by.join(", ")}`} group>
-            {b.error ? <ErrorText>{`Could not list the models: ${b.error}`}</ErrorText> : b.models.length === 0 ? <Meta>No models.</Meta> : null}
-            {b.models.map((m) => (
-              <Checkbox key={m} label={m} checked={has({ base_url: b.base_url, model: m, role: "chat" })} onChange={(on) => toggle({ base_url: b.base_url, model: m, role: "chat" }, on)} />
-            ))}
-          </Field>
-        ))}
-        {picked.length > 0 && (
-          <Labeled label="run order and role">
-            <Stack gap={2}>
-              {picked.map((p, i) => (
-                <Actions key={`${p.base_url} ${p.model}`}>
-                  <Chip label={`remove ${p.model}`} onRemove={() => toggle(p, false)}>
-                    {`${i + 1} · ${p.model}`}
-                  </Chip>
-                  <Segmented label={`how ${p.model} is played`} options={PLAYED} value={p.role} onChange={(role) => play(p, role)} />
-                  {p.role === "chat" && (
-                    // the label stays once a size is typed, and the refusal stands under the input it is about at every width
-                    <Field label="context size (tokens)" error={sizeOk(p) ? undefined : "Required"}>
-                      <Input
-                        type="number"
-                        min={1}
-                        step={1}
-                        aria-label={`context size of ${p.model}`}
-                        value={p.context_size ?? ""}
-                        onChange={(e) => size(p, e.target.value)}
-                        invalid={!sizeOk(p)}
-                        width="120px"
-                      />
-                    </Field>
-                  )}
-                </Actions>
+    <Cols from="m">
+      <Pane
+        narrow
+        label="New run"
+        title="New run"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void start();
+        }}
+      >
+        <Pad>
+          {running && (
+            <Notice tone="warn" title="A run is in progress" action={<LinkButton href={runHref(setup.running_run_id!)}>open it</LinkButton>}>
+              Only one run goes at a time.
+            </Notice>
+          )}
+          {noJudge ? (
+            <Notice tone="warn" title="No judge model" action={<LinkButton href="#/settings/benchmark">open settings</LinkButton>}>
+              The judge rates how good the answers of the dialogs are. Pick one in Settings → Benchmarks before a run with a chat model can start; a run of
+              decision models alone needs none.
+            </Notice>
+          ) : (
+            <KeyValue
+              items={[
+                ["judge model", <TitleLink key="j" href="#/settings/benchmark" mono>{setup.judge_model}</TitleLink>],
+                ["pass score", `${setup.pass_score} of 100 (set in Settings → Benchmarks)`],
+              ]}
+            />
+          )}
+          <FormGroups>
+            <FormGroup title="Models">
+              <FormWide>
+                {backends.error && <ErrorText>{backends.error}</ErrorText>}
+                {!backends.data && !backends.error && <Text dim>Asking the backends for their models…</Text>}
+              </FormWide>
+              {backends.data?.items.map((b) => (
+                <FormWide key={b.base_url}>
+                  <Field label={`${b.base_url} · ${b.used_by.join(", ")}`} group over>
+                    {b.error ? <ErrorText>{`Could not list the models: ${b.error}`}</ErrorText> : b.models.length === 0 ? <Text dim>No models.</Text> : null}
+                    {b.models.map((m) => (
+                      <Checkbox key={m} label={m} checked={has({ base_url: b.base_url, model: m, role: "chat" })} onChange={(on) => toggle({ base_url: b.base_url, model: m, role: "chat" }, on)} />
+                    ))}
+                  </Field>
+                </FormWide>
               ))}
-            </Stack>
-          </Labeled>
-        )}
-        <Field label="Thinking levels" group>
-          {setup.levels.map((l) => (
-            <Checkbox key={l} label={l} checked={levels.includes(l)} onChange={(on) => tick(l, on)} />
-          ))}
-          <Meta block>
-            Every scenario is played at each level ticked, the model is not unloaded between them. auto sends no reasoning effort; the others send it as
-            that. Each level gets its own scores, speed and verdict.
-          </Meta>
-        </Field>
-        <Field
-          label="Attempts per scenario"
-          error={attemptsOk ? undefined : `A whole number from 1 to ${setup.max_attempts}.`}
-          help={`Each scenario is played this many times at each level, and the run takes that many times longer. The scores and the speed are the median over the attempts, with the lowest and highest beside them. 1 to ${setup.max_attempts}.`}
-        >
-          <Input type="number" min={1} max={setup.max_attempts} step={1} value={attempts} onChange={(e) => setAttempts(e.target.value)} invalid={!attemptsOk} width="96px" />
-        </Field>
-        {error && <ErrorText>{error}</ErrorText>}
-        <Fold title="How a model is rated">
-          <Stack gap={2}>
-            <Meta block>
-              Each scenario scores 0–100 from its checks (and the judge’s rating where a dialog has one); a category is the mean of its scenarios. A model fits a
-              role when every category the role needs reaches the pass score. Speed is shown but is not part of the verdict.
-            </Meta>
-            <Meta block>
-              A model picked as a decision model plays only the decision cases, no chat, job or summary scenarios, and no judge: each case is the app’s own small
-              call with fixed input, right or wrong, and a reply that cannot be used counts as wrong and is shown as invalid.
-            </Meta>
-            <Table stack head={["role", "what it does", "needs"]}>
-              <tbody>
-                {setup.roles.map((r) => (
-                  <Tr key={r.id}>
-                    <Td nowrap>{roleLabel(r.id)}</Td>
-                    <Td wrap>{r.text}</Td>
-                    <Td wrap>{r.categories.map((c) => setup.categories.find((x) => x.id === c)?.label ?? c).join(", ")}</Td>
-                  </Tr>
-                ))}
-              </tbody>
-            </Table>
-            <Table stack head={["category", "cases", "played by", "rated by"]}>
-              <tbody>
-                {/* A retired category has no cases; it stays in the setup only to label stored results. */}
-                {setup.categories.filter((c) => c.scenarios > 0).map((c) => (
-                  <Tr key={c.id}>
-                    <Td nowrap>{c.label}</Td>
-                    <Td nowrap>{c.scenarios}</Td>
-                    <Td nowrap>{playedLabel(c.played_as)}</Td>
-                    <Td nowrap>{c.judged ? "checks and the judge" : "checks"}</Td>
-                  </Tr>
-                ))}
-              </tbody>
-            </Table>
-          </Stack>
-        </Fold>
-      </Pad>
-    </Pane>
+            </FormGroup>
+            {picked.length > 0 && (
+              <FormGroup title="Run order and role">
+                <FormWide>
+                  <Stack gap={2}>
+                      {picked.map((p, i) => (
+                        <Actions key={`${p.base_url} ${p.model}`}>
+                          <Chip label={`remove ${p.model}`} onRemove={() => toggle(p, false)}>
+                            {`${i + 1} · ${p.model}`}
+                          </Chip>
+                          <Segmented label={`how ${p.model} is played`} options={PLAYED} value={p.role} onChange={(role) => play(p, role)} />
+                          {p.role === "chat" && (
+                            // the label stays once a size is typed, and the refusal stands under the input it is about at every width
+                            <Field label="context size (tokens)" error={sizeOk(p) ? undefined : "Required"}>
+                              <Input
+                                type="number"
+                                min={1}
+                                step={1}
+                                aria-label={`context size of ${p.model}`}
+                                value={p.context_size ?? ""}
+                                onChange={(e) => size(p, e.target.value)}
+                                invalid={!sizeOk(p)}
+                              />
+                            </Field>
+                          )}
+                        </Actions>
+                      ))}
+                  </Stack>
+                </FormWide>
+              </FormGroup>
+            )}
+            <FormGroup
+              title="Levels and attempts"
+              actions={
+                <>
+                  <Button variant="primary" icon="run" type="submit" disabled={busy || needsJudge || running || picked.length === 0 || !sizesOk || levels.length === 0 || !attemptsOk}>
+                    start run
+                  </Button>
+                  {picked.length > 0 && <Meta>{picked.length === 1 ? "1 model" : `${picked.length} models`}</Meta>}
+                </>
+              }
+            >
+              <FormWide>
+                <Field
+                  label="Thinking levels"
+                  group
+                  help="Every scenario is played at each level ticked, the model is not unloaded between them. auto sends no reasoning effort; the others send it as that. Each level gets its own scores, speed and verdict."
+                >
+                  {setup.levels.map((l) => (
+                    <Checkbox key={l} label={l} checked={levels.includes(l)} onChange={(on) => tick(l, on)} />
+                  ))}
+                </Field>
+              </FormWide>
+              <Field
+                label="Attempts per scenario"
+                error={attemptsOk ? undefined : `A whole number from 1 to ${setup.max_attempts}.`}
+                help={`Each scenario is played this many times at each level, and the run takes that many times longer. The scores and the speed are the median over the attempts, with the lowest and highest beside them. 1 to ${setup.max_attempts}.`}
+              >
+                <Input type="number" min={1} max={setup.max_attempts} step={1} value={attempts} onChange={(e) => setAttempts(e.target.value)} invalid={!attemptsOk} />
+              </Field>
+            </FormGroup>
+          </FormGroups>
+          {error && <ErrorText>{error}</ErrorText>}
+        </Pad>
+      </Pane>
+      <Pane assist title="How a model is rated" label="How a model is rated">
+        <Pad>
+          <Text dim block>
+            Each scenario scores 0–100 from its checks (and the judge’s rating where a dialog has one); a category is the mean of its scenarios. A model fits a
+            role when every category the role needs reaches the pass score. Speed is shown but is not part of the verdict.
+          </Text>
+          <Text dim block>
+            A model picked as a decision model plays only the decision cases, no chat, job or summary scenarios, and no judge: each case is the app’s own small
+            call with fixed input, right or wrong, and a reply that cannot be used counts as wrong and is shown as invalid.
+          </Text>
+        </Pad>
+        <Table stack head={["role", "what it does", "needs"]}>
+          <tbody>
+            {setup.roles.map((r) => (
+              <Tr key={r.id}>
+                <Td nowrap>{roleLabel(r.id)}</Td>
+                <Td wrap>{r.text}</Td>
+                <Td wrap>{r.categories.map((c) => setup.categories.find((x) => x.id === c)?.label ?? c).join(", ")}</Td>
+              </Tr>
+            ))}
+          </tbody>
+        </Table>
+        <Table stack head={["category", "cases", "played by", "rated by"]}>
+          <tbody>
+            {/* A retired category has no cases; it stays in the setup only to label stored results. */}
+            {setup.categories.filter((c) => c.scenarios > 0).map((c) => (
+              <Tr key={c.id}>
+                <Td nowrap>{c.label}</Td>
+                <Td nowrap>{c.scenarios}</Td>
+                <Td nowrap>{playedLabel(c.played_as)}</Td>
+                <Td nowrap>{c.judged ? "checks and the judge" : "checks"}</Td>
+              </Tr>
+            ))}
+          </tbody>
+        </Table>
+      </Pane>
+    </Cols>
   );
 }
 
@@ -454,7 +513,7 @@ function RunView({ run, setup, now, onChanged }: { run: RunT; setup: Setup; now:
   };
 
   return (
-    <Pane bare label="Run">
+    <Pane assist bare label="Run">
       <Panel
         title={`Run #${run.id}`}
         meta={`${run.status} · started ${ago(run.started_at, now)}`}
@@ -478,7 +537,7 @@ function RunView({ run, setup, now, onChanged }: { run: RunT; setup: Setup; now:
             ]}
           />
           <Actions>
-            <Meta>save as</Meta>
+            <Text dim>save as</Text>
             <Saves href={`/api/benchmarks/runs/${run.id}/export`} models={run.models} waiting={live ? "A run can be saved once it has finished or been stopped." : undefined} />
           </Actions>
           {run.error && <ErrorText>{run.error}</ErrorText>}
@@ -486,22 +545,27 @@ function RunView({ run, setup, now, onChanged }: { run: RunT; setup: Setup; now:
         </Pad>
       </Panel>
       {chat.length > 0 && (
-        <Panel title="Verdict" meta="can this model do the job?">
-          <Table stack head={["model", "status", "level", "worker", "main", roleLabel("decision")]}>
+        <Panel title="Verdict" note="can this model do the job?">
+          {/* the model holds what it is doing now under its name: it keeps its 14rem in a table place under 900px too, where
+              the reasons of the three roles would take the room and leave the progress line a word a line */}
+          <Table
+            stack
+            head={[{ label: "model", role: "source", minWidth: "14rem" }, { label: "status", role: "status" }, "level", "worker", "main", roleLabel("decision")]}
+          >
             <tbody>
               {rowsOf(chat).map((r) => (
                 <Tr key={rowKey(r)}>
-                  <Td fill>
+                  <Td wrap>
                     <ModelCell run={run} row={r} />
                   </Td>
-                  <Td nowrap minWidth="7rem">
+                  <Td nowrap>
                     <ModelStatus model={r.model} />
                   </Td>
                   <Td nowrap>
                     <LevelLink run={run} row={r} />
                   </Td>
                   {(["worker", "main", "decision"] as const).map((role) => (
-                    <Td key={role} wrap minWidth="12rem">
+                    <Td key={role} wrap>
                       <Fit fit={r.level?.verdict?.[role]} href={runHref(run.id, r.model.id, { level: r.level?.level })} />
                     </Td>
                   ))}
@@ -512,24 +576,24 @@ function RunView({ run, setup, now, onChanged }: { run: RunT; setup: Setup; now:
         </Panel>
       )}
       {decision.length > 0 && (
-        <Panel title="Decision models" meta="do they make the small calls right?">
-          <Table stack head={["model", "status", "level", "decision model", "invalid replies"]}>
+        <Panel title="Decision models" note="do they make the small calls right?">
+          <Table stack head={[{ label: "model", role: "source" }, { label: "status", role: "status" }, "level", "decision model", { label: "invalid replies", role: "number" }]}>
             <tbody>
               {rowsOf(decision).map((r) => (
                 <Tr key={rowKey(r)}>
-                  <Td fill>
+                  <Td wrap>
                     <ModelCell run={run} row={r} />
                   </Td>
-                  <Td nowrap minWidth="7rem">
+                  <Td nowrap>
                     <ModelStatus model={r.model} />
                   </Td>
                   <Td nowrap>
                     <LevelLink run={run} row={r} />
                   </Td>
-                  <Td wrap minWidth="12rem">
+                  <Td wrap>
                     <Fit fit={r.level?.verdict?.decision_model} href={runHref(run.id, r.model.id, { level: r.level?.level })} />
                   </Td>
-                  <Td nowrap minWidth="5rem">
+                  <Td nowrap right>
                     {r.level?.invalid ?? "—"}
                   </Td>
                 </Tr>
@@ -541,26 +605,44 @@ function RunView({ run, setup, now, onChanged }: { run: RunT; setup: Setup; now:
       <Scores title="Scores" run={run} models={chat} setup={setup} />
       <Scores title="Decision scores" run={run} models={decision} setup={setup} />
       {run.models.some((m) => m.levels.some((l) => l.summary)) && (
-        <Panel title="Levels" meta={`what each thinking level did, over its scenarios${attemptsOf(run) > 1 ? `; the median of ${attemptsOf(run)} attempts, the lowest and highest in brackets` : ""}`}>
+        <Panel title="Levels" note={`what each thinking level did, over its scenarios${attemptsOf(run) > 1 ? `; the median of ${attemptsOf(run)} attempts, the lowest and highest in brackets` : ""}`}>
           <LevelTable run={run} models={run.models} />
         </Panel>
       )}
       {run.models.some((m) => m.levels.some((l) => l.speed)) && (
-        <Panel title="Speed" meta={`measured on the model’s own requests${attemptsOf(run) > 1 ? "; the median of the attempts, the lowest and highest in brackets" : ""}`}>
-          <Table head={["model", "level", "tokens/s", "first token", "wall time", "requests"]} minWidth={attemptsOf(run) > 1 ? "44rem" : "34rem"}>
+        <Panel title="Speed" note={`measured on the model’s own requests${attemptsOf(run) > 1 ? "; the median of the attempts, the lowest and highest in brackets" : ""}`}>
+          <Table
+            stack
+            head={[
+              { label: "model", role: "source" },
+              "level",
+              { label: "tokens/s", role: "number" },
+              { label: "first token", role: "number" },
+              { label: "wall time", role: "number" },
+              { label: "requests", role: "number" },
+            ]}
+          >
             <tbody>
               {rowsOf(run.models).map((r) => (
                 <Tr key={rowKey(r)}>
-                  <Td nowrap>
+                  <Td wrap>
                     <ModelLink run={run} model={r.model} />
                   </Td>
                   <Td nowrap>
                     <LevelLink run={run} row={r} />
                   </Td>
-                  <Td nowrap>{speedText(r.level?.speed?.tokens_per_s, r.level?.spread?.tokens_per_s, "tok/s", 1)}</Td>
-                  <Td nowrap>{speedText(r.level?.speed?.ttft_ms, r.level?.spread?.ttft_ms, "ms")}</Td>
-                  <Td nowrap>{r.level?.speed ? seconds(r.level.speed.wall_s) : "—"}</Td>
-                  <Td nowrap>{r.level?.speed?.requests ?? "—"}</Td>
+                  <Td nowrap right>
+                    {speedText(r.level?.speed?.tokens_per_s, r.level?.spread?.tokens_per_s, "tok/s", 1)}
+                  </Td>
+                  <Td nowrap right>
+                    {speedText(r.level?.speed?.ttft_ms, r.level?.spread?.ttft_ms, "ms")}
+                  </Td>
+                  <Td nowrap right>
+                    {r.level?.speed ? seconds(r.level.speed.wall_s) : "—"}
+                  </Td>
+                  <Td nowrap right>
+                    {r.level?.speed?.requests ?? "—"}
+                  </Td>
                 </Tr>
               ))}
             </tbody>
@@ -568,7 +650,7 @@ function RunView({ run, setup, now, onChanged }: { run: RunT; setup: Setup; now:
         </Panel>
       )}
       {run.models.some((m) => m.levels.some((l) => l.hardware)) && (
-        <Panel title="Hardware" meta="the highest reading with the average in brackets; read on the whole machine while the level was played">
+        <Panel title="Hardware" note="the highest reading with the average in brackets; read on the whole machine while the level was played">
           <HardwareTable run={run} models={run.models} />
         </Panel>
       )}
@@ -591,7 +673,7 @@ function ModelCell({ run, row }: { run: RunT; row: Row }) {
         {model.model}
       </TitleLink>
       {row.first && model.phase && <Meta>{model.phase}</Meta>}
-      {row.first && model.levels_note && <Meta>{model.levels_note}</Meta>}
+      {row.first && model.levels_note && <Text dim>{model.levels_note}</Text>}
       {row.first && model.error && <ErrorText>{model.error}</ErrorText>}
     </Stack>
   );
@@ -603,8 +685,12 @@ function LevelTable({ run, models }: { run: RunT; models: ModelRun[] }) {
   const several = models.length > 1; // the page of one model does not repeat its name on every row
   return (
     <Table
-      head={[...(several ? ["model"] : []), "level", "score", "pass rate", "median time", "tokens out", "reasoning", "empty", "cut off", "failed"]}
-      minWidth={several ? "58rem" : "50rem"}
+      stack
+      head={[
+        ...(several ? [{ label: "model", role: "source" as const }] : []),
+        "level",
+        ...["score", "pass rate", "median time", "tokens out", "reasoning", "empty", "cut off", "failed"].map((label) => ({ label, role: "number" as const })),
+      ]}
     >
       <tbody>
         {rowsOf(models).map((r) => {
@@ -612,23 +698,23 @@ function LevelTable({ run, models }: { run: RunT; models: ModelRun[] }) {
           return (
             <Tr key={rowKey(r)}>
               {several && (
-                <Td nowrap>
+                <Td wrap>
                   <ModelLink run={run} model={r.model} />
                 </Td>
               )}
               <Td nowrap>
                 <LevelLink run={run} row={r} />
               </Td>
-              <Td nowrap tone={s?.score == null ? undefined : s.score >= run.pass_score ? "ok" : "crit"}>
+              <Td nowrap right tone={s?.score == null ? undefined : s.score >= run.pass_score ? "ok" : "crit"}>
                 {s?.score == null ? "—" : withRange(s.score.toFixed(0), s.score_range)}
               </Td>
-              <Td nowrap>{numberOrDash(s?.pass_rate, "%")}</Td>
-              <Td nowrap>{s?.median_s == null ? "—" : timeRange(s.median_s, s.time_range)}</Td>
-              <Td nowrap>{s ? count(s.tokens_out) : "—"}</Td>
-              <Td nowrap>{s ? `${count(s.reasoning_chars)} chars` : "—"}</Td>
-              <Td nowrap tone={s && s.empty > 0 ? "warn" : undefined}>{s ? s.empty : "—"}</Td>
-              <Td nowrap tone={s && s.limit > 0 ? "warn" : undefined}>{s ? s.limit : "—"}</Td>
-              <Td nowrap tone={s && s.failed > 0 ? "crit" : undefined}>{s ? s.failed : "—"}</Td>
+              <Td nowrap right>{numberOrDash(s?.pass_rate, "%")}</Td>
+              <Td nowrap right>{s?.median_s == null ? "—" : timeRange(s.median_s, s.time_range)}</Td>
+              <Td nowrap right>{s ? count(s.tokens_out) : "—"}</Td>
+              <Td nowrap right>{s ? `${count(s.reasoning_chars)} chars` : "—"}</Td>
+              <Td nowrap right tone={s && s.empty > 0 ? "warn" : undefined}>{s ? s.empty : "—"}</Td>
+              <Td nowrap right tone={s && s.limit > 0 ? "warn" : undefined}>{s ? s.limit : "—"}</Td>
+              <Td nowrap right tone={s && s.failed > 0 ? "crit" : undefined}>{s ? s.failed : "—"}</Td>
             </Tr>
           );
         })}
@@ -644,8 +730,8 @@ function Scores({ title, run, models, setup }: { title: string; run: RunT; model
   if (categories.length === 0) return null;
   const name = (r: Row) => (r.level?.level ? `${r.model.model} · ${r.level.level}` : r.model.model);
   return (
-    <Panel title={title} meta={`0–100, the pass score is ${run.pass_score}${attemptsOf(run) > 1 ? `; the median of ${attemptsOf(run)} attempts, the lowest and highest in brackets` : ""}`}>
-      <Table head={["category", ...columns.map((r) => ({ label: name(r), head: <Link href={runHref(run.id, r.model.id, { level: r.level?.level })}>{name(r)}</Link> }))]} minWidth="30rem">
+    <Panel title={title} note={`0–100, the pass score is ${run.pass_score}${attemptsOf(run) > 1 ? `; the median of ${attemptsOf(run)} attempts, the lowest and highest in brackets` : ""}`}>
+      <Table head={["category", ...columns.map((r) => ({ label: name(r), role: "number" as const, head: <Link href={runHref(run.id, r.model.id, { level: r.level?.level })}>{name(r)}</Link> }))]}>
         <tbody>
           {categories.map((c) => (
             <Tr key={c.id}>
@@ -653,7 +739,7 @@ function Scores({ title, run, models, setup }: { title: string; run: RunT; model
               {columns.map((r) => {
                 const score = r.level?.scores?.[c.id];
                 return (
-                  <Td key={rowKey(r)} nowrap minWidth="5rem" tone={score === undefined ? undefined : score >= run.pass_score ? "ok" : "crit"}>
+                  <Td key={rowKey(r)} nowrap right tone={score === undefined ? undefined : score >= run.pass_score ? "ok" : "crit"}>
                     {score === undefined ? "—" : withRange(score.toFixed(0), r.level?.spread?.scores[c.id])}
                   </Td>
                 );
@@ -668,48 +754,57 @@ function Scores({ title, run, models, setup }: { title: string; run: RunT; model
 
 /** One role of a model: fits or not, and why; the word opens the model's page at that level. */
 function Fit({ fit, href }: { fit: Schemas["Fit"] | undefined; href: string }) {
-  if (!fit) return <Meta>—</Meta>;
+  if (!fit) return <Text dim>—</Text>;
   return (
     <Stack gap={1}>
       <Status tone={fit.fits === null ? "off" : fit.fits ? "ok" : "crit"} hollow={fit.fits === null} href={href}>
         {fit.fits === null ? "not rated" : fit.fits ? "fits" : "does not fit"}
       </Status>
-      <Meta>{fit.reason}</Meta>
+      <Text dim block>
+        {fit.reason}
+      </Text>
     </Stack>
   );
 }
 
 /** The highest reading with its average over the level: "91 % (avg 74 %)". */
-const peakText = (r: Reading | null | undefined, format: (n: number) => string) => (r ? together(`${format(r.peak)} (avg ${format(r.avg)})`) : "—");
+const peakText = (r: Reading | null | undefined, format: (n: number) => string) => (r ? reading(format(r.peak), `(avg ${format(r.avg)})`) : "—");
 const percent = (n: number) => `${n.toFixed(0)} %`;
 const watts = (n: number) => `${n.toFixed(0)} W`;
 /** The highest an amount of memory reached, of what the machine has: "11.2 GB of 24.0 GB". */
 const memoryText = (r: Reading | null | undefined, total: number | null | undefined) =>
-  r ? together(total ? `${bytes(r.peak)} of ${bytes(total)}` : bytes(r.peak)) : "—";
+  r ? (total ? reading(bytes(r.peak), `of ${bytes(total)}`) : together(bytes(r.peak))) : "—";
 
 /** What the machine was doing while each level of the models was played: the GPU, its memory and power, the processor and the memory. */
 function HardwareTable({ run, models }: { run: RunT; models: ModelRun[] }) {
   const several = models.length > 1;
   return (
-    <Table head={[...(several ? ["model"] : []), "level", "GPU busy", "VRAM", "GPU power", "CPU", "RAM"]} minWidth={several ? "56rem" : "50rem"}>
+    <Table
+      stack
+      head={[
+        ...(several ? [{ label: "model", role: "source" as const }] : []),
+        "level",
+        ...["GPU busy", "VRAM", "GPU power", "CPU", "RAM"].map((label) => ({ label, role: "number" as const })),
+      ]}
+    >
       <tbody>
         {rowsOf(models).map((r) => {
           const h = r.level?.hardware;
           return (
             <Tr key={rowKey(r)}>
               {several && (
-                <Td nowrap>
+                <Td wrap>
                   <ModelLink run={run} model={r.model} />
                 </Td>
               )}
               <Td nowrap>
                 <LevelLink run={run} row={r} />
               </Td>
-              <Td nowrap>{peakText(h?.gpu_util, percent)}</Td>
-              <Td nowrap>{memoryText(h?.vram_used, h?.vram_total)}</Td>
-              <Td nowrap>{peakText(h?.power_w, watts)}</Td>
-              <Td nowrap>{peakText(h?.cpu, percent)}</Td>
-              <Td nowrap>{memoryText(h?.ram_used, h?.ram_total)}</Td>
+              <Td nowrap right>{peakText(h?.gpu_util, percent)}</Td>
+              <Td nowrap right>{memoryText(h?.vram_used, h?.vram_total)}</Td>
+              <Td nowrap right>{peakText(h?.power_w, watts)}</Td>
+              <Td nowrap right>{peakText(h?.cpu, percent)}</Td>
+              <Td nowrap right>{memoryText(h?.ram_used, h?.ram_total)}</Td>
             </Tr>
           );
         })}
@@ -745,7 +840,12 @@ function ModelView({ run, modelId, setup, filters }: { run: RunT; modelId: numbe
     hardware.reload();
   });
   const full = detail.data;
-  if (!full) return <Pane label="Model" bare>{detail.error ? <ErrorText>{detail.error}</ErrorText> : <Meta>Loading…</Meta>}</Pane>;
+  if (!full)
+    return (
+      <Pane assist label="Model">
+        <Pad>{detail.error ? <ErrorText>{detail.error}</ErrorText> : <Text dim>Loading…</Text>}</Pad>
+      </Pane>
+    );
   const label = (id: string) => setup.categories.find((c) => c.id === id)?.label ?? id;
   // the filters of the address: one thinking level, one scenario (the data is all here, so they are applied here)
   const m: ModelDetail = {
@@ -764,79 +864,88 @@ function ModelView({ run, modelId, setup, filters }: { run: RunT; modelId: numbe
     if (attempts.size > 0) groups.push([level ?? null, [...attempts.values()]]);
   }
   return (
-    <Pane
-      label="Model"
-      title={m.model}
-      meta={
-        <>
-          <Link href={runHref(run.id)}>{`run #${run.id}`}</Link>
-          {` · ${m.status}`}
-        </>
-      }
-      aside={<IconButton icon="discard" label="back to the run" onClick={() => (location.hash = runHref(run.id))} />}
-    >
-      <Pad>
-        <KeyValue
-          items={[
-            ["backend", m.base_url],
-            ["played as", playedLabel(m.role)],
-            ["status", <ModelStatus key="s" model={m} />],
-            [
-              "thinking levels",
-              m.levels.length === 0
-                ? "—"
-                : m.levels.map((l, i) => (
-                    <Fragment key={l.id}>
-                      {i > 0 && ", "}
-                      {l.level ? <Link href={runHref(run.id, m.id, { level: l.level })}>{levelLabel(l.level)}</Link> : levelLabel(l.level)}
-                    </Fragment>
-                  )),
-            ],
-            ...factItems(m.context_size, m.facts),
-          ]}
-        />
-        {m.levels_note && <Meta block>{m.levels_note}</Meta>}
-        {m.error && <ErrorText>{m.error}</ErrorText>}
-        {m.levels.some((l) => l.summary) && <LevelTable run={run} models={[m]} />}
-        {m.levels.some((l) => l.hardware) && <HardwareTable run={run} models={[m]} />}
-        {m.levels.map(
-          (l) =>
-            l.invalid !== null &&
-            l.invalid !== undefined && (
-              <Meta key={l.id} block>{`${m.levels.length > 1 ? `${levelLabel(l.level)}: ` : ""}${l.invalid} ${l.invalid === 1 ? "reply" : "replies"} could not be used and counted as wrong.`}</Meta>
-            ),
-        )}
-        {full.scenarios.length === 0 && <Empty>{m.role === "decision" ? "No case has finished for this model." : "No scenario has finished for this model."}</Empty>}
-        {full.scenarios.length > 0 && filtered && m.scenarios.length === 0 && <Empty>Nothing played matches the filters.</Empty>}
-      </Pad>
+    <Pane assist bare label="Model">
+      <Panel
+        title={m.model}
+        meta={
+          <>
+            <Link href={runHref(run.id)}>{`run #${run.id}`}</Link>
+            {` · ${m.status}`}
+          </>
+        }
+        aside={
+          <Actions>
+            <IconButton icon="discard" label="back to the run" onClick={() => (location.hash = runHref(run.id))} />
+          </Actions>
+        }
+      >
+        <Pad>
+          <KeyValue
+            items={[
+              ["backend", m.base_url],
+              ["played as", playedLabel(m.role)],
+              ["status", <ModelStatus key="s" model={m} />],
+              [
+                "thinking levels",
+                m.levels.length === 0
+                  ? "—"
+                  : m.levels.map((l, i) => (
+                      <Fragment key={l.id}>
+                        {i > 0 && ", "}
+                        {l.level ? <Link href={runHref(run.id, m.id, { level: l.level })}>{levelLabel(l.level)}</Link> : levelLabel(l.level)}
+                      </Fragment>
+                    )),
+              ],
+              ...factItems(m.context_size, m.facts),
+            ]}
+          />
+          {m.levels_note && <Text dim block>{m.levels_note}</Text>}
+          {m.error && <ErrorText>{m.error}</ErrorText>}
+          {m.levels.map(
+            (l) =>
+              l.invalid !== null &&
+              l.invalid !== undefined && (
+                <Text key={l.id} dim block>{`${m.levels.length > 1 ? `${levelLabel(l.level)}: ` : ""}${l.invalid} ${l.invalid === 1 ? "reply" : "replies"} could not be used and counted as wrong.`}</Text>
+              ),
+          )}
+          {full.scenarios.length === 0 && <Empty>{m.role === "decision" ? "No case has finished for this model." : "No scenario has finished for this model."}</Empty>}
+          {full.scenarios.length > 0 && filtered && m.scenarios.length === 0 && <Empty>Nothing played matches the filters.</Empty>}
+        </Pad>
+      </Panel>
+      {m.levels.some((l) => l.summary) && (
+        <Panel title="Levels">
+          <LevelTable run={run} models={[m]} />
+        </Panel>
+      )}
+      {m.levels.some((l) => l.hardware) && (
+        <Panel title="Hardware">
+          <HardwareTable run={run} models={[m]} />
+        </Panel>
+      )}
       {series.length > 0 && (
-        <section aria-label="hardware while played">
-          <Pad>
-            <Meta block>hardware while played</Meta>
-          </Pad>
-          {series.map((one) => (
-            <Fold
-              key={one.level ?? "none"}
-              title={levelLabel(one.level ?? null)}
-              meta={`${one.points.length} ${one.points.length === 1 ? "reading" : "readings"}`}
-              keepMeta
-            >
-              <HardwareCharts series={one} />
-            </Fold>
-          ))}
-        </section>
+        <Panel title="Hardware while played">
+          <section aria-label="hardware while played">
+            {series.map((one) => (
+              <Fold
+                key={one.level ?? "none"}
+                title={levelLabel(one.level ?? null)}
+                meta={`${one.points.length} ${one.points.length === 1 ? "reading" : "readings"}`}
+                keepMeta
+              >
+                <HardwareCharts series={one} />
+              </Fold>
+            ))}
+          </section>
+        </Panel>
       )}
       {groups.map(([level, scenarios]) => (
-        <section key={level ?? "none"} aria-label={`played at ${levelLabel(level)}`}>
-          {groups.length > 1 && (
-            <Pad>
-              <Meta block>{`played at ${levelLabel(level)}`}</Meta>
-            </Pad>
-          )}
-          {scenarios.map((played) => (
-            <ScenarioFold key={played[0].id} run={run} attempts={played} category={label(played[0].category)} only={filters.scenario ? undefined : (s) => runHref(run.id, m.id, { level: s.level, scenario: s.scenario_id })} />
-          ))}
-        </section>
+        <Panel key={level ?? "none"} title={groups.length > 1 ? `Played at ${levelLabel(level)}` : "Scenarios"}>
+          <section aria-label={`played at ${levelLabel(level)}`}>
+            {scenarios.map((played) => (
+              <ScenarioFold key={played[0].id} run={run} attempts={played} category={label(played[0].category)} only={filters.scenario ? undefined : (s) => runHref(run.id, m.id, { level: s.level, scenario: s.scenario_id })} />
+            ))}
+          </section>
+        </Panel>
       ))}
     </Pane>
   );
@@ -896,6 +1005,9 @@ function Saves({ href, models, waiting }: { href: string; models: ModelRun[]; wa
 }
 
 const together = (text: string) => text.replaceAll(" ", "\u00a0");
+/** A reading and its context ("12.0 GB" and "of 25.8 GB", "91 %" and "(avg 74 %)"): each part keeps its words together, so
+ *  a cell narrower than the whole reading (a stacked row's figure) breaks it between the parts only. */
+const reading = (...parts: string[]) => parts.map(together).join(" ");
 
 /** One scenario of a model at one level. Played once: a fold with what happened. Played several times: a fold with the median
  *  score and the lowest and highest, and in it a fold per attempt. */
@@ -972,36 +1084,43 @@ function ComparePick({ runs, now }: { runs: RunT[]; now: number }) {
   const [ticked, setTicked] = useState<number[]>([]);
   const tick = (id: number, on: boolean) => setTicked(on ? [...ticked, id] : ticked.filter((x) => x !== id));
   return (
-    <Pane
-      label="Compare runs"
-      title="Compare runs"
-      foot={
-        <SaveBar>
-          {ticked.length < 2 ? (
-            <Button variant="primary" icon="test" disabled>
-              compare
-            </Button>
-          ) : (
-            <LinkButton variant="primary" icon="test" href={compareHref([...ticked].sort((a, b) => a - b))}>
-              compare
-            </LinkButton>
-          )}
-          <Meta>{ticked.length < 2 ? "tick two or more runs" : `${ticked.length} runs`}</Meta>
-        </SaveBar>
-      }
-    >
+    <Pane narrow label="Compare runs" title="Compare runs">
       <Pad>
-        <Field label="Runs" group>
-          {runs.map((r) => (
-            <Checkbox
-              key={r.id}
-              label={`Run #${r.id} · ${r.models.length} model${r.models.length === 1 ? "" : "s"} · ${attemptsOf(r)} attempt${attemptsOf(r) === 1 ? "" : "s"} · ${ago(r.started_at, now)}`}
-              checked={ticked.includes(r.id)}
-              onChange={(on) => tick(r.id, on)}
-            />
-          ))}
-        </Field>
-        <Meta block>The runs are put side by side: how they were set up, then the verdicts, the scores of every category, the speed and every scenario.</Meta>
+        <Text dim block>
+          The runs are put side by side: how they were set up, then the verdicts, the scores of every category, the speed and every scenario.
+        </Text>
+        <FormGroups>
+          <FormGroup
+            title="Runs to compare"
+            actions={
+              <>
+                {ticked.length < 2 ? (
+                  <Button variant="primary" icon="test" disabled>
+                    compare
+                  </Button>
+                ) : (
+                  <LinkButton variant="primary" icon="test" href={compareHref([...ticked].sort((a, b) => a - b))}>
+                    compare
+                  </LinkButton>
+                )}
+                <Meta>{ticked.length < 2 ? "tick two or more runs" : `${ticked.length} runs`}</Meta>
+              </>
+            }
+          >
+            <FormWide>
+              <Field label="Runs" group>
+                {runs.map((r) => (
+                  <Checkbox
+                    key={r.id}
+                    label={`Run #${r.id} · ${r.models.length} model${r.models.length === 1 ? "" : "s"} · ${attemptsOf(r)} attempt${attemptsOf(r) === 1 ? "" : "s"} · ${ago(r.started_at, now)}`}
+                    checked={ticked.includes(r.id)}
+                    onChange={(on) => tick(r.id, on)}
+                  />
+                ))}
+              </Field>
+            </FormWide>
+          </FormGroup>
+        </FormGroups>
       </Pad>
     </Pane>
   );
@@ -1037,12 +1156,17 @@ const toModel = (href: string | undefined, text: ReactNode) => (href ? <Link hre
 function fitText(role: string, fit: Schemas["Fit"] | undefined, href?: string) {
   if (!fit) return null;
   const verdict = fit.fits === null ? "not rated" : fit.fits ? "fits" : "does not fit";
+  // the role and its verdict read as one line ("change filing does not fit"): the run's column takes its width
   return (
     <Status key={role} tone={fit.fits === null ? "off" : fit.fits ? "ok" : "crit"} hollow={fit.fits === null} href={href}>
-      {`${roleLabel(role)} ${verdict}`}
+      <Text nowrap>{`${roleLabel(role)} ${verdict}`}</Text>
     </Status>
   );
 }
+
+/** The width of each compared run's column, and the least it keeps. */
+const RUN_COLUMN = "16rem";
+const RUN_COLUMN_MIN = "11rem";
 
 function CompareView({ ids }: { ids: number[] }) {
   const query = ids.map((id) => `ids=${id}`).join("&");
@@ -1051,13 +1175,17 @@ function CompareView({ ids }: { ids: number[] }) {
   const c = data.data;
   if (!c)
     return (
-      <Pane label="Comparison" bare>
-        {data.error ? <ErrorText>{data.error}</ErrorText> : <Meta>Loading…</Meta>}
+      <Pane label="Comparison">
+        <Pad>{data.error ? <ErrorText>{data.error}</ErrorText> : <Text dim>Loading…</Text>}</Pad>
       </Pane>
     );
   const entries = entriesOf(c.runs);
-  // a column of a run keeps its width: on a phone the table scrolls sideways instead of squeezing the runs
-  const head = (first: string) => [{ label: first, minWidth: "10rem" }, ...c.runs.map((r) => ({ label: `Run #${r.id}`, head: <Link href={runHref(r.id)}>{`Run #${r.id}`}</Link>, minWidth: "11rem" }))];
+  // the compared runs are equal columns, each at a width that reads (RUN_COLUMN, never under RUN_COLUMN_MIN): on a narrow place
+  // the table scrolls sideways instead of squeezing the runs; `role` is what the first column holds (a model of the runs)
+  const head = (first: string, role?: "source") => [
+    { label: first, role },
+    ...c.runs.map((r) => ({ label: `Run #${r.id}`, head: <Link href={runHref(r.id)}>{`Run #${r.id}`}</Link>, width: RUN_COLUMN, minWidth: RUN_COLUMN_MIN })),
+  ];
   const levelCell = (run: RunT, e: Entry, show: (l: LevelRun) => React.ReactNode) => {
     const l = levelIn(run, e);
     return l ? show(l) : "—";
@@ -1076,7 +1204,6 @@ function CompareView({ ids }: { ids: number[] }) {
     }
     return [...ids].map((scenarioId) => ({ entry: e, scenarioId, title: c.scenarios.find((s) => s.scenario_id === scenarioId)!.title }));
   });
-  const wide = `${10 + c.runs.length * 11}rem`;
   return (
     <Pane bare label="Comparison">
       <Panel title="Runs side by side" meta={`${c.runs.length} runs`} aside={
@@ -1086,7 +1213,7 @@ function CompareView({ ids }: { ids: number[] }) {
           </Actions>
         }
       >
-        <Table head={head("")} minWidth={wide}>
+        <Table fit head={head("")}>
           <tbody>
             {(
               [
@@ -1101,7 +1228,7 @@ function CompareView({ ids }: { ids: number[] }) {
               <Tr key={name}>
                 <Td nowrap>{name}</Td>
                 {c.runs.map((r) => (
-                  <Td key={r.id} wrap minWidth="8rem">
+                  <Td key={r.id} wrap>
                     {show(r)}
                   </Td>
                 ))}
@@ -1110,14 +1237,14 @@ function CompareView({ ids }: { ids: number[] }) {
           </tbody>
         </Table>
       </Panel>
-      <Panel title="Verdicts" meta="can the model do the job?">
-        <Table head={head("model")} minWidth={wide}>
+      <Panel title="Verdicts" note="can the model do the job?">
+        <Table fit head={head("model", "source")}>
           <tbody>
             {entries.map((e) => (
               <Tr key={e.key}>
-                <Td nowrap>{e.label}</Td>
+                <Td wrap>{e.label}</Td>
                 {c.runs.map((r) => (
-                  <Td key={r.id} wrap minWidth="9rem">
+                  <Td key={r.id} wrap>
                     <Stack gap={1}>{levelCell(r, e, (l) => Object.entries(l.verdict ?? {}).map(([role, fit]) => fitText(role, fit, modelHref(r, e))))}</Stack>
                   </Td>
                 ))}
@@ -1126,8 +1253,8 @@ function CompareView({ ids }: { ids: number[] }) {
           </tbody>
         </Table>
       </Panel>
-      <Panel title="Scores" meta="0–100 per category; the median, the lowest and highest in brackets when a run played a scenario several times">
-        <Table head={head("model · category")} minWidth={wide}>
+      <Panel title="Scores" note="0–100 per category; the median, the lowest and highest in brackets when a run played a scenario several times">
+        <Table fit head={head("model · category")}>
           <tbody>
             {entries.flatMap((e) =>
               categoryIds
@@ -1139,7 +1266,7 @@ function CompareView({ ids }: { ids: number[] }) {
                       const l = levelIn(r, e);
                       const score = l?.scores?.[cat];
                       return (
-                        <Td key={r.id} nowrap minWidth="7rem" tone={score === undefined ? undefined : score >= r.pass_score ? "ok" : "crit"}>
+                        <Td key={r.id} nowrap tone={score === undefined ? undefined : score >= r.pass_score ? "ok" : "crit"}>
                           {score === undefined ? "—" : toModel(modelHref(r, e), withRange(score.toFixed(0), (l?.spread as Spread | null | undefined)?.scores[cat]))}
                         </Td>
                       );
@@ -1150,14 +1277,14 @@ function CompareView({ ids }: { ids: number[] }) {
           </tbody>
         </Table>
       </Panel>
-      <Panel title="Speed" meta="tokens per second and time to the first token">
-        <Table head={head("model")} minWidth={wide}>
+      <Panel title="Speed" note="tokens per second and time to the first token">
+        <Table fit head={head("model", "source")}>
           <tbody>
             {entries.map((e) => (
               <Tr key={e.key}>
-                <Td nowrap>{e.label}</Td>
+                <Td wrap>{e.label}</Td>
                 {c.runs.map((r) => (
-                  <Td key={r.id} nowrap minWidth="9rem">
+                  <Td key={r.id} nowrap>
                     {levelCell(r, e, (l) =>
                       l.speed ? toModel(modelHref(r, e), `${speedText(l.speed.tokens_per_s, l.spread?.tokens_per_s, "tok/s", 1)} · ${speedText(l.speed.ttft_ms, l.spread?.ttft_ms, "ms")}`) : "—",
                     )}
@@ -1168,14 +1295,14 @@ function CompareView({ ids }: { ids: number[] }) {
           </tbody>
         </Table>
       </Panel>
-      <Panel title="Levels" meta="what each thinking level did, over its scenarios">
-        <Table head={head("model")} minWidth={wide}>
+      <Panel title="Levels" note="what each thinking level did, over its scenarios">
+        <Table fit head={head("model", "source")}>
           <tbody>
             {entries.map((e) => (
               <Tr key={e.key}>
-                <Td nowrap>{e.label}</Td>
+                <Td wrap>{e.label}</Td>
                 {c.runs.map((r) => (
-                  <Td key={r.id} wrap minWidth="9rem">
+                  <Td key={r.id} wrap>
                     {levelCell(r, e, (l) =>
                       l.summary ? (
                         <Stack gap={1}>
@@ -1197,12 +1324,12 @@ function CompareView({ ids }: { ids: number[] }) {
           </tbody>
         </Table>
       </Panel>
-      <Panel title="Scenarios" meta="score of every scenario; the median, the lowest and highest in brackets when it was played several times">
-        <Table head={head("scenario")} minWidth={wide}>
+      <Panel title="Scenarios" note="score of every scenario; the median, the lowest and highest in brackets when it was played several times">
+        <Table fit head={head("scenario")}>
           <tbody>
             {scenarioRows.map(({ entry, scenarioId, title }) => (
               <Tr key={`${entry.key}|${scenarioId}`}>
-                <Td wrap minWidth="12rem">
+                <Td wrap>
                   <Stack gap={1}>
                     <Text>{title}</Text>
                     <Meta>{entry.label}</Meta>
@@ -1211,7 +1338,7 @@ function CompareView({ ids }: { ids: number[] }) {
                 {c.runs.map((r) => {
                   const st = stat(r.id, entry, scenarioId);
                   return (
-                    <Td key={r.id} nowrap minWidth="7rem" tone={st ? (st.score >= r.pass_score ? "ok" : "crit") : undefined}>
+                    <Td key={r.id} nowrap tone={st ? (st.score >= r.pass_score ? "ok" : "crit") : undefined}>
                       {st ? toModel(modelHref(r, entry, scenarioId), `${withRange(st.score.toFixed(0), st.score_range)}${st.failed > 0 ? ` · ${st.failed} failed` : ""}`) : "—"}
                     </Td>
                   );

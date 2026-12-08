@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api";
 import { appLogHref } from "../../components/EntityRefs";
 import { clock } from "../../fmt";
-import { Axis, Button, Cells, Code, Column, Counter, Counters, Empty, ErrorText, Field, Inline, Input, Link, Meta, Notice, Pane, Panel, Panes, Row, Select, Status, Switch, Table, Td, Text, Toolbar, type Cell } from "../../kit";
+import { Axis, Button, Cells, Code, Cols, Column, Counter, Counters, Empty, ErrorText, Field, Inline, Input, Link, Meta, Notice, Pane, Panel, Row, Select, Status, Switch, Table, Td, Text, Toolbar, type Cell } from "../../kit";
 import { useSearchBox, useUrlFilters } from "../../route";
 import { clockTime } from "./format";
 import { LogsHead } from "./parts";
@@ -163,7 +163,7 @@ export function AppLogView() {
       </Toolbar>
         }
       />
-      <Panes>
+      <Cols from="l" records>
       <Pane bare label="App log">
       {skipped > 0 && <Notice>The live view is rate-limited: {skipped.toLocaleString()} records were left out. Reload to see them all.</Notice>}
       {error && <ErrorText>{error}</ErrorText>}
@@ -175,7 +175,7 @@ export function AppLogView() {
       {rows.length > 0 && <LoadedSummary rows={rows} debug={level === "DEBUG"} />}
       {rows.length > 0 && (
         <Panel>
-          <Table dense stack stickyHead head={["time", "level", "logger", { label: "message", width: "100%" }]}>
+          <Table dense stack stickyHead head={[{ label: "time", role: "time" }, { label: "level", role: "status" }, { label: "logger", role: "source" }, "message"]}>
             <tbody>
               {rows.map((r) => (<LogRow key={`${r.seq ?? "s"}-${r.id ?? ""}-${r.ts}`} rec={r} />))}
             </tbody>
@@ -189,7 +189,7 @@ export function AppLogView() {
         </Panel>
       )}
       </Pane>
-      </Panes>
+      </Cols>
     </>
   );
 }
@@ -233,9 +233,9 @@ function LoadedSummary({ rows, debug }: { rows: AppLogRecord[]; debug: boolean }
         <Column gap={2} flex="1 1 420px">
           <Cells cells={cells} label={`Worst level logged in each stretch of ${cell}, from ${clock(from)} to ${clock(to)}`} />
           <Axis labels={[clock(from), clock(to)]} />
-          <Meta>
+          <Text dim>
             one cell = {cell} · colour = the worst level logged in it
-          </Meta>
+          </Text>
         </Column>
       </Inline>
     </Panel>

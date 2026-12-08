@@ -48,6 +48,19 @@ describe("CheckResult", () => {
     expect(screen.queryByText("df: command not found", { selector: ".fd-data" })).not.toBeInTheDocument();
   });
 
+  it.each([false, true])("does not say the exit code twice when the error opens with it (compact: %s)", (compact) => {
+    const failed = result({ status: "error", summary: "df: command not found", error: "exit code 127: df: command not found", exit_code: 127, duration_s: 0.1, output_bytes: 22, perf: [] });
+    render(<CheckResult compact={compact} result={failed} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("exit code 127: df: command not found");
+    expect(screen.getByText("0.1 s · 22 B")).toBeInTheDocument();
+    expect(screen.getAllByText(/exit code 127/)).toHaveLength(1);
+  });
+
+  it("keeps the exit code in the facts when the error says something else", () => {
+    render(<CheckResult result={result({ status: "error", error: "timed out after 20s", exit_code: 1, duration_s: 0.2, output_bytes: 19 })} />);
+    expect(screen.getByText("exit code 1 · 0.2 s · 19 B")).toBeInTheDocument();
+  });
+
   it("keeps the first line in the head when the error says something else", () => {
     render(<CheckResult result={result({ status: "error", summary: "DISK OK - 40% used", error: "timed out after 20s" })} />);
     expect(screen.getByText("DISK OK - 40% used", { selector: ".fd-data" })).toBeInTheDocument();
@@ -92,7 +105,8 @@ describe("CheckResult", () => {
 describe("ScriptDiff", () => {
   it("shows a new script as it is when there is nothing before", async () => {
     render(<ScriptDiff before="" after={"#!/bin/bash\necho new"} />);
-    expect(screen.getByText("New script", { selector: ".fd-meta" })).toBeInTheDocument();
+    // a caption, not data: dim text at the body size, not Meta
+    expect(screen.getByText("New script", { selector: ".fd-dim" })).toBeInTheDocument();
     expect(await screen.findByRole("textbox", { name: "New script" })).toHaveTextContent("echo new");
   });
 

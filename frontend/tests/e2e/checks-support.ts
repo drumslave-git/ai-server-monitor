@@ -12,10 +12,9 @@ async function load(page: Page, hash: string) {
   await page.evaluate(() => document.fonts.ready);
 }
 
-/** The check's Write with AI card opened and filled in; send: press its button, which starts the conversation in the card. */
+/** The check's Write with AI pane filled in; send: press its button, which starts the conversation in the pane. */
 async function writeWithAi(page: Page, send: boolean) {
   await load(page, "#/jobs/script:disk");
-  await page.getByRole("button", { name: "Write with AI", exact: true }).click();
   await page.getByLabel(/^what should change/).fill("also check inodes");
   if (send) await page.getByRole("button", { name: "write with AI", exact: true }).click();
 }
@@ -79,7 +78,7 @@ export const STATES: CheckState[] = [
       await load(page, "#/jobs/script:disk/runs/53");
       await page.getByRole("button", { name: "fix with AI", exact: true }).click();
       await page.getByRole("button", { name: "open in the editor" }).click();
-      // the check's page: the fixed script in the editor, the conversation in its Write with AI card
+      // the check's page: the fixed script in the editor, the conversation in its Write with AI pane
       await expect(page.locator(".cm-content").getByText(/DISK OK - (stored|41%)/)).toBeVisible();
       await expect(page.getByRole("link", { name: "open it there" })).toBeVisible();
     },

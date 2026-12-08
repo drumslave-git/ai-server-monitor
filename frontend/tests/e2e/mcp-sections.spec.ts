@@ -34,17 +34,24 @@ async function expectHeadInside(card: Locator, what: string) {
 }
 
 test.describe("MCP tools: sections", () => {
-  test("the tools have the whole width: no list of domains beside them", async ({ page }) => {
+  test("the tools have the whole width: no list of domains beside them; the closed domains share the rows, an open one takes a row", async ({ page }) => {
     await load(page);
     await expect(page.locator(".fd-pane-side")).toHaveCount(0);
     await expect(page.getByRole("navigation", { name: "Domains" })).toHaveCount(0);
-    const [pane, panes, card] = await Promise.all([
+    const [pane, panes, grid] = await Promise.all([
       page.locator(".fd-pane").first().boundingBox(),
       page.locator(".fd-panes").boundingBox(),
-      cards(page).first().boundingBox(),
+      page.getByRole("group", { name: "Domains" }).boundingBox(),
     ]);
     expect(pane!.width, "the pane has the whole row").toBeGreaterThanOrEqual(panes!.width - 1);
-    expect(card!.width, "a section is as wide as the pane, less its padding").toBeGreaterThanOrEqual(pane!.width * 0.8);
+    // a closed domain is a card of the overview: at least 22rem (352px) wide, or the whole row where that does not fit
+    const closed = (await cards(page).first().boundingBox())!;
+    expect(closed.width, "a closed domain is at least 22rem wide").toBeGreaterThanOrEqual(Math.min(352, grid!.width) - 1);
+    // an open one takes the whole row of the overview, so its table reads across
+    await toggle(cards(page).first()).click();
+    await expect(cards(page).first().locator("table")).toBeVisible();
+    const open = (await cards(page).first().boundingBox())!;
+    expect(open.width, "an open domain takes the whole row").toBeGreaterThanOrEqual(grid!.width - 1);
     await expectNoSidewaysScroll(page);
   });
 

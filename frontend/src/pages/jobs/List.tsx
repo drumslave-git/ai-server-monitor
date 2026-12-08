@@ -19,7 +19,7 @@ import {
   useRunning,
   type Job,
 } from "../../jobs";
-import { Count, Empty, ErrorText, Link, LinkButton, Meta, PageHeader, Pane, Panel, Panes, Stack, Switch, Table, Tag, Td, Text, TitleLink, Toolbar, Tr, EntityList } from "../../kit";
+import { Cols, Count, Empty, ErrorText, Link, LinkButton, Meta, PageHeader, Pad, Pane, Panel, Stack, Switch, Table, Tag, Td, Text, TitleLink, Toolbar, Tr, EntityList } from "../../kit";
 import { useStream } from "../../live";
 import { useUrlFilters } from "../../route";
 import { useNow, usePoll } from "../../ui";
@@ -94,16 +94,18 @@ export function JobList() {
       {!jobs.data ? (
         !jobs.error && <Meta>Loading…</Meta>
       ) : (
-        <Panes>
+        /* the jobs have no detail beside them: their tables take the room of a table and its detail */
+        <Cols from="l" records="wide">
           <Pane bare label="Checks and summaries">
             <Panel
               title="Checks"
-              meta={
-                <>
-                  <Link href={jobsHref({ kind: "check" })}>{checks.length}</Link> · grouped by the part of the slug before the colon
-                </>
-              }
+              meta={<Link href={jobsHref({ kind: "check" })}>{checks.length}</Link>}
             >
+              <Pad>
+                <Text dim block>
+                  Grouped by the part of the slug before the colon.
+                </Text>
+              </Pad>
               {shownChecks.length === 0 ? (
                 <Empty>
                   {checks.length > 0 ? (
@@ -115,7 +117,9 @@ export function JobList() {
                   )}
                 </Empty>
               ) : (
-                <Table stack stickyHead head={["on", "check", "last result", "schedule", "next run", "notify", ""]}>
+                /* the check's name is a source (it asks for its room); its last result, with the first line of what the run said, is the
+                    text column that takes the rest */
+                <Table stack stickyHead head={["on", { label: "check", role: "source" }, "last result", "schedule", { label: "next run", role: "time" }, "notify", ""]}>
                   {jobGroups(shownChecks).map((g) => (
                     <tbody key={g.label}>
                       <Tr group>
@@ -132,7 +136,9 @@ export function JobList() {
                             <Stack>
                               <TitleLink href={`#/jobs/${job.slug}`}>{job.name}</TitleLink>
                               <Meta>
-                                <Link href={jobsHref({ origin: originWord(job) })}>{originWord(job)}</Link>
+                                <Text nowrap>
+                                  <Link href={jobsHref({ origin: originWord(job) })}>{originWord(job)}</Link>
+                                </Text>
                                 {job.example_update && (
                                   <>
                                     {" · "}
@@ -190,12 +196,13 @@ export function JobList() {
 
             <Panel
               title="Summaries"
-              meta={
-                <>
-                  <Link href={jobsHref({ kind: "summary" })}>{summaries.length}</Link> · each reads its checks' runs, then sums them up
-                </>
-              }
+              meta={<Link href={jobsHref({ kind: "summary" })}>{summaries.length}</Link>}
             >
+              <Pad>
+                <Text dim block>
+                  Each reads its checks' runs, then sums them up.
+                </Text>
+              </Pad>
               {shownSummaries.length === 0 ? (
                 <Empty>
                   {summaries.length > 0 ? (
@@ -207,7 +214,7 @@ export function JobList() {
                   )}
                 </Empty>
               ) : (
-                <Table stack stickyHead head={["on", "summary", "schedule", "checks", "notify", "last result", "next run", ""]}>
+                <Table stack stickyHead head={["on", { label: "summary", role: "source" }, "schedule", "checks", "notify", { label: "last result", role: "status" }, { label: "next run", role: "time" }, ""]}>
                   <tbody>
                     {shownSummaries.map((s) => (
                       <Tr key={s.slug} off={!s.enabled}>
@@ -218,7 +225,9 @@ export function JobList() {
                           <Stack>
                             <TitleLink href={`#/jobs/${s.slug}`}>{s.name}</TitleLink>
                             <Meta>
-                              <Link href={jobsHref({ origin: originWord(s) })}>{originWord(s)}</Link>
+                              <Text nowrap>
+                                <Link href={jobsHref({ origin: originWord(s) })}>{originWord(s)}</Link>
+                              </Text>
                             </Meta>
                           </Stack>
                         </Td>
@@ -265,7 +274,7 @@ export function JobList() {
               )}
             </Panel>
           </Pane>
-        </Panes>
+        </Cols>
       )}
     </>
   );

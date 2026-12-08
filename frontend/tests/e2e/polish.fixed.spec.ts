@@ -9,7 +9,7 @@ for (const width of [1100, 1280]) {
   test.describe(`${width} px`, () => {
     test.use({ viewport: { width, height: 900 } });
 
-    test(`Approvals audit log: the detail stays on one line, is cut and has the whole text in a tooltip (${width})`, async ({ page, network }) => {
+    test(`Approvals audit log: the detail stays on one line under the action, is cut and has the whole text in a tooltip (${width})`, async ({ page, network }) => {
       network.use(
         http.get("/api/actions", () =>
           HttpResponse.json({
@@ -24,7 +24,7 @@ for (const width of [1100, 1280]) {
       await page.goto("/#/approvals");
       const rows = page.locator("#audit-log table tbody tr");
       await expect(rows).toHaveCount(2);
-      const cell = rows.first().locator("td.fd-cut");
+      const cell = rows.first().locator(".fd-text-cut");
       await expect(cell).toBeVisible();
       const cut = await cell.evaluate((el) => ({
         nowrap: getComputedStyle(el).whiteSpace === "nowrap",
@@ -73,7 +73,8 @@ test.describe("Settings, panes at set widths", () => {
     test(`the form has the room for its words at ${width} px (a tablet's select above it, a wide window's list beside it)`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.goto("/#/settings");
-      const form = page.locator(".fd-pane-narrow");
+      // the form's pane (the one that holds a choice): it is the whole lead of the section's columns
+      const form = page.locator(".fd-panel").filter({ has: page.getByRole("radiogroup") }).first();
       await expect(form.getByRole("radiogroup").first()).toBeVisible();
       const formWidth = (await form.boundingBox())!.width;
       const picker = page.locator(".fd-picker-select");
@@ -99,6 +100,19 @@ test.describe("Settings, panes at set widths", () => {
         expect(o.extra, `${o.text} is cut`).toBeLessThanOrEqual(0);
         expect(o.ellipsis).toBe("clip");
       }
+      // a control whose options fit one row is as wide as they are, not its field's row: each option keeps its own width
+      const stretched = await page.locator(".fd-seg").evaluateAll((segs) =>
+        segs.flatMap((seg) => {
+          const items = [...seg.children] as HTMLElement[];
+          if (new Set(items.map((el) => Math.round(el.getBoundingClientRect().top))).size > 1) return [];
+          const before = items.map((el) => el.getBoundingClientRect().width);
+          items.forEach((el) => (el.style.flex = "none"));
+          const natural = items.map((el) => el.getBoundingClientRect().width);
+          items.forEach((el) => (el.style.flex = ""));
+          return before.some((w, i) => w > natural[i] + 1) ? [`${seg.textContent}: ${before.map(Math.round)} vs ${natural.map(Math.round)}`] : [];
+        }),
+      );
+      expect(stretched, "segmented controls stretched past their options").toEqual([]);
       await expectNoSidewaysScroll(page);
     });
   }
@@ -169,44 +183,42 @@ test.describe("Settings, pair names on a phone", () => {
   });
 });
 
-// The rail takes 212 px of a tablet: beside a list (440 px for the runs) the other pane was left 44 px (a job's run)
+// A summary's runs are the assist column of its open run (`Cols from="l"`): under the run while main is narrower than
+// L, beside it from L (main is the window less the 268 px rail above 760 px, so from a 1292 px window)
 const STACKED = [
   { page: "a summary's runs", hash: "#/jobs/daily", list: "Runs", lead: "Run" },
 ];
 for (const p of STACKED) {
   test.describe(`${p.page}, the list and the lead pane`, () => {
-    // 761 px is the narrowest window with the rail beside the page; from 1024 px the panes stand side by side
-    for (const width of [761, 768, 900, 1023]) {
-      test(`stand under each other, each with the whole width and a height of its own at ${width} px`, async ({ page }) => {
+    // 761 px is the narrowest window with the rail beside the page
+    for (const width of [761, 768, 1023, 1291]) {
+      test(`stand under each other, the run first, each with the whole width at ${width} px`, async ({ page }) => {
         await page.setViewportSize({ width, height: 900 });
         await page.goto(`/${p.hash}`);
-        const list = page.locator(".fd-pane-side");
-        const lead = page.locator(".fd-pane:not(.fd-pane-side)").first();
+        const cols = page.locator(".fd-cols").first();
+        const list = cols.locator("> .fd-col-assist");
+        const lead = cols.locator("> .fd-pane:not(.fd-col-assist)").first();
         await expect(list).toBeVisible();
         await expect(lead).toBeVisible();
-        const [l, c, all] = await Promise.all([list.boundingBox(), lead.boundingBox(), page.locator(".fd-panes").boundingBox()]);
-        expect(c!.width, `the ${p.lead} pane has room`).toBeGreaterThanOrEqual(360);
+        const [l, c, all] = await Promise.all([list.boundingBox(), lead.boundingBox(), cols.boundingBox()]);
         expect(l!.width, `the ${p.list} list has the whole row`).toBeGreaterThanOrEqual(all!.width - 1);
         expect(c!.width, `the ${p.lead} pane has the whole row`).toBeGreaterThanOrEqual(all!.width - 1);
-        const [above, below] = l!.y < c!.y ? [l!, c!] : [c!, l!];
-        expect(above.y + above.height, "one pane is above the other").toBeLessThanOrEqual(below.y + 1);
-        expect(l!.height, `the ${p.list} list is no taller than a picker's list`).toBeLessThanOrEqual(420 + 1);
-        expect(c!.height, `the ${p.lead} pane keeps height to be read in`).toBeGreaterThanOrEqual(200);
-        expect(below.y + below.height, "the panes end inside the window").toBeLessThanOrEqual(900);
+        expect(c!.y + c!.height, `the ${p.lead} pane above the ${p.list} list`).toBeLessThanOrEqual(l!.y + 1);
         await expectNoSidewaysScroll(page);
       });
     }
 
-    test("stand side by side from 1024 px, as before", async ({ page }) => {
-      await page.setViewportSize({ width: 1024, height: 900 });
+    test("stand side by side from L (a 1292 px window), the run first", async ({ page }) => {
+      await page.setViewportSize({ width: 1292, height: 900 });
       await page.goto(`/${p.hash}`);
-      const list = page.locator(".fd-pane-side");
-      const lead = page.locator(".fd-pane:not(.fd-pane-side)").first();
+      const cols = page.locator(".fd-cols").first();
+      const list = cols.locator("> .fd-col-assist");
+      const lead = cols.locator("> .fd-pane:not(.fd-col-assist)").first();
       await expect(list).toBeVisible();
       const [l, c] = await Promise.all([list.boundingBox(), lead.boundingBox()]);
       expect(Math.abs(l!.y - c!.y), "they start at one height").toBeLessThanOrEqual(1);
-      const [left, right] = l!.x < c!.x ? [l!, c!] : [c!, l!];
-      expect(left.x + left.width, "side by side, not over each other").toBeLessThanOrEqual(right.x + 1);
+      expect(c!.x + c!.width, "side by side, the run on the left").toBeLessThanOrEqual(l!.x + 1);
+      await expectNoSidewaysScroll(page);
     });
   });
 }

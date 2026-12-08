@@ -2,7 +2,7 @@ import { domToPng } from "modern-screenshot";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { Schemas } from "../api";
-import { Column } from "../kit";
+import { Overview, Pad } from "../kit";
 import { Chart, type ChartLine, type ChartPoint } from "../kit/metrics";
 
 type LevelSeries = Schemas["HardwareLevelSeries"];
@@ -28,16 +28,16 @@ export function HardwareCharts({ series }: { series: LevelSeries }) {
   ];
   const seen = (points: ChartPoint[], key: string) => points.some((p) => p[key] !== null && p[key] !== undefined);
   return (
-    <Column gap={4}>
-      <div className="fd-chart-box">
+    <Overview>
+      <Pad>
         <Chart label="Load" points={load} lines={lines.filter((l) => seen(load, l.key))} unit=" %" max={100} />
-      </div>
+      </Pad>
       {seen(power, "power") && (
-        <div className="fd-chart-box">
+        <Pad>
           <Chart label="GPU power" points={power} lines={[{ key: "power", label: "power", tone: "warn" }]} unit=" W" />
-        </div>
+        </Pad>
       )}
-    </Column>
+    </Overview>
   );
 }
 

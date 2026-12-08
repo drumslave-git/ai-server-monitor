@@ -543,6 +543,9 @@ describe("form layout helpers", () => {
     expect(within(group).getByLabelText("extra json").closest(".fd-form-wide")).not.toBeNull();
     expect(within(group).getByText("Needs a restart.")).toBeInTheDocument();
     expect(within(group).getByText("Not for production.")).toBeInTheDocument();
+    // the notes say what the group is and how to fill it: under the title, before the fields, never at the foot
+    const order = [...group.children].map((el) => el.tagName === "H3" ? "title" : el.classList.contains("fd-form-cols") ? "fields" : el.textContent);
+    expect(order).toEqual(["title", "Needs a restart.", "Not for production.", "fields"]);
     // a group does not take another group's fields or notes
     expect(within(screen.getByRole("region", { name: "Limits" })).queryByLabelText("host")).toBeNull();
     expect(within(screen.getByRole("region", { name: "Limits" })).queryByText("Needs a restart.")).toBeNull();

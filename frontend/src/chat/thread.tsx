@@ -9,7 +9,7 @@ import { PromptCard, type ChatCard } from "../components/PromptCard";
 import { RunnableMarkdown } from "../components/RunnableMarkdown";
 import { ThinkingFold, ThinkingPreview, ToolArguments } from "../components/Thinking";
 import { bytes } from "../fmt";
-import { AttachmentChip, AttachmentImage, AttachmentRow, Button, Code, Column, Command, EntityLink, ErrorText, Fold, Inline, Link, Message, Meta, Status, Text, type Tone } from "../kit";
+import { AttachmentChip, AttachmentImage, AttachmentRow, Button, Code, Column, Command, EntityLink, ErrorText, Fold, Inline, Link, Message, Status, Text, type Tone } from "../kit";
 import { storedToThread, type ThreadAttachment } from "./attachments";
 import type { Conversation } from "./conversation";
 
@@ -381,7 +381,7 @@ function AssistantMessage({
                 running {displayName(t.name)}
                 {t.elapsed ? ` for ${running(t.elapsed)}` : "…"}
               </Status>
-              <Meta>(big scans and slow services take a while)</Meta>
+              <Text dim>(big scans and slow services take a while)</Text>
             </Inline>
           ))}
       {groups.map((group) => (
@@ -445,7 +445,7 @@ function AssistantMessage({
         </Status>
       )}
       {!turn.live && turn.trace && turn.session && (
-        <Meta>
+        <Text dim>
           <EntityLink kind="call" href={`#/logs/llm/for/chat/${turn.session}/${turn.trace}`}>trace</EntityLink>
           {turn.domains && (
             <>
@@ -459,7 +459,7 @@ function AssistantMessage({
               <span title={turn.unmarked.error ? `Labelling failed: ${turn.unmarked.error}` : undefined}>{unmarkedText(turn.unmarked)}</span>
             </>
           )}
-        </Meta>
+        </Text>
       )}
       {turn.stopped && <Status tone="off">stopped</Status>}
       {turn.error && <ErrorText>{turn.error}</ErrorText>}

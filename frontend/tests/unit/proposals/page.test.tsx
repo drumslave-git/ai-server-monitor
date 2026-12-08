@@ -116,6 +116,15 @@ describe("a card by kind", () => {
     expect(within(section).getByText(/Backup age \(test:backup-age\), not made yet/)).toBeInTheDocument();
     expect(within(section).queryByRole("link", { name: /Backup age/ })).not.toBeInTheDocument();
     expect(within(section).getByRole("link", { name: "chat s-disk" })).toHaveAttribute("href", "#/chat/s-disk");
+    // the new script names itself once: no "script" label over its own "New script" caption
+    expect(within(section).getByText("New script", { selector: ".fd-dim" })).toBeInTheDocument();
+    expect(within(section).queryByText("script", { exact: true })).not.toBeInTheDocument();
+  });
+
+  it("links each card of the list to the proposal's own page", async () => {
+    open();
+    const section = (await screen.findByRole("button", { name: /new check: Backup age/ })).closest("section")!;
+    expect(within(section).getByRole("link", { name: /proposal #\d+/ })).toHaveAttribute("href", expect.stringMatching(/^#\/proposals\/\d+$/));
   });
 
   it("a schedule shows now and proposed, in words", async () => {
@@ -216,6 +225,9 @@ describe("one proposal", () => {
     expect(await screen.findByRole("button", { name: /other schedule/ })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("link", { name: /all proposals/ })).toHaveAttribute("href", "#/proposals");
     expect(screen.getByRole("heading", { level: 1, name: "Proposal #3" })).toBeInTheDocument();
+    // on its own page the card has no link to that same page
+    await screen.findAllByText("proposed");
+    expect(screen.queryByRole("link", { name: /proposal #3/ })).not.toBeInTheDocument();
   });
 
   it("says when there is no such proposal", async () => {

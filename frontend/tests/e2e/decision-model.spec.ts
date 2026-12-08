@@ -16,7 +16,7 @@ const filled = () =>
 
 async function expectWholeInGroups(page: import("@playwright/test").Page) {
   for (const name of ["Connection", "Output", "Sampling", "Advanced"]) {
-    const group = page.getByRole("region", { name });
+    const group = page.getByRole("region", { name, exact: true });
     await expect(group).toBeVisible();
     const box = await group.boundingBox();
     for (const control of await group.locator("input, select, textarea, button").all()) {
@@ -31,7 +31,7 @@ async function expectWholeInGroups(page: import("@playwright/test").Page) {
 test("switched off (the default): the switch comes first, the note says what does the work, the groups fit", async ({ page }) => {
   await page.goto("/#/settings/decision");
   await expect(page.getByRole("heading", { name: "Decision model" })).toBeVisible();
-  const connection = page.getByRole("region", { name: "Connection" });
+  const connection = page.getByRole("region", { name: "Connection", exact: true });
   const toggle = connection.getByRole("switch", { name: /enabled/i });
   await expect(toggle).toHaveAttribute("aria-checked", "false");
   const [first, second] = await Promise.all([toggle.boundingBox(), page.getByLabel(/^base url/).boundingBox()]);
@@ -46,7 +46,7 @@ test("switched off (the default): the switch comes first, the note says what doe
 test("switched on with no model: the note, the groups fit", async ({ page }) => {
   await page.goto("/#/settings/decision");
   await expect(page.getByRole("heading", { name: "Decision model" })).toBeVisible();
-  const connection = page.getByRole("region", { name: "Connection" });
+  const connection = page.getByRole("region", { name: "Connection", exact: true });
   await connection.getByRole("switch", { name: /enabled/i }).click();
   await expect(connection.getByText(OFF_NOTE, { exact: true })).toHaveCount(0);
   const note = connection.getByText(EMPTY_NOTE, { exact: true });
@@ -69,7 +69,7 @@ test("with a model: the fields and a long test result fit", async ({ page, netwo
   await page.goto("/#/settings/decision");
   await expect(page.getByLabel(/^model/).first()).toHaveValue("test-decision");
   await expect(page.getByLabel(/^context size/)).toHaveValue("2048");
-  const connection = page.getByRole("region", { name: "Connection" });
+  const connection = page.getByRole("region", { name: "Connection", exact: true });
   await expect(connection.getByRole("switch", { name: /enabled/i })).toHaveAttribute("aria-checked", "true");
   await expect(connection.getByText(FILLED_NOTE, { exact: true })).toBeVisible();
   await expect(connection.getByText(/Empty model/)).toHaveCount(0);

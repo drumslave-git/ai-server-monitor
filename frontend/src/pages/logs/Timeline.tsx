@@ -102,7 +102,7 @@ function ToolBody({ id, fallbackError }: { id: number; fallbackError: string | n
       {error ? (
         <ErrorText>{error}</ErrorText>
       ) : !tool ? (
-        <Meta>Loading…</Meta>
+        <Text dim>Loading…</Text>
       ) : (
         <>
           <Split>

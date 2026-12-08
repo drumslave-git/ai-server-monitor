@@ -290,6 +290,34 @@ describe("jobs on the clock", () => {
   });
 });
 
+describe("the arrangement", () => {
+  it("the clock is the wide panel after the summary cards, the findings the assist column beside them from L", async () => {
+    serve();
+    const { container } = renderDashboard();
+    await card();
+    const cols = container.querySelector(".fd-cols")!;
+    expect(cols).toHaveClass("fd-cols-l");
+    const [lead, assist] = [...cols.children];
+    expect(lead).toHaveClass("fd-col");
+    const wide = lead.firstElementChild!;
+    expect(wide).toHaveClass("fd-overview-wide");
+    expect(wide.firstElementChild).toHaveClass("fd-overview");
+    expect(within(wide.firstElementChild as HTMLElement).getByRole("heading", { level: 2, name: "Disk is filling up on host-a" })).toBeInTheDocument();
+    expect(wide.lastElementChild).toHaveTextContent("Checks and summaries on the clock");
+    expect(assist).toHaveClass("fd-col-assist");
+    expect(within(assist as HTMLElement).getByRole("heading", { level: 2, name: "Findings" })).toBeInTheDocument();
+  });
+
+  it("with no summary on, the hero stands over the clock in the lead", async () => {
+    serve({ jobs: changeJob("daily", { enabled: false }) });
+    const { container } = renderDashboard();
+    await screen.findByRole("heading", { level: 1, name: "Nothing sums up the checks yet" });
+    const lead = container.querySelector(".fd-cols > .fd-col")!;
+    expect(lead.querySelector(".fd-overview-wide")).toBeNull();
+    expect(lead).toHaveTextContent("Checks and summaries on the clock");
+  });
+});
+
 describe("findings", () => {
   it("lists the findings of the summary worst first, with detail, evidence and the unconfirmed note", async () => {
     serve();

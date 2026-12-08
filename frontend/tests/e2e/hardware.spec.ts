@@ -30,7 +30,7 @@ const noSidewaysScroll = async (page: Page) => {
   expect(wide, "the page does not scroll sideways").toBe(false);
 };
 
-test("the run has a Hardware table with its readings, scrolling inside its panel", async ({ page, network }, info) => {
+test("the run has a Hardware table with its readings: a short row where it is wide, each reading whole under its name where it stacks", async ({ page, network }, info) => {
   network.use(...routes());
   await page.goto("/#/benchmarks/8");
   const heading = page.getByRole("heading", { name: "Hardware" });
@@ -38,7 +38,24 @@ test("the run has a Hardware table with its readings, scrolling inside its panel
   const panel = heading.locator("xpath=ancestor::section[1]");
   await expect(panel.getByText("98 % (avg 74 %)").first()).toBeVisible();
   const row = panel.locator("tbody tr").first();
-  expect((await row.boundingBox())!.height, "a row stays short").toBeLessThan(120);
+  const stacked = await panel.locator("thead").first().isHidden();
+  if (stacked) {
+    // a table place under 640px: every cell is its column's name over its reading; a reading breaks only between its parts
+    // ("12.0 GB" over "of 25.8 GB"), never inside one, so it stands on at most a line a part
+    const cells = await row.locator("td").evaluateAll((all) =>
+      all.map((td) => {
+        const name = parseFloat(getComputedStyle(td, "::before").lineHeight);
+        const parts = (td.textContent ?? "").split(" ").length; // the parts are joined by plain spaces, their words by no-break ones
+        return { text: td.textContent, height: td.getBoundingClientRect().height, most: name + parts * parseFloat(getComputedStyle(td).lineHeight) };
+      }),
+    );
+    for (const c of cells) expect(c.height, `${c.text}: the name, then a line a part at most`).toBeLessThanOrEqual(c.most + 2);
+    // the figures stand in the columns of one grid: the cells of a line share their top, and each starts on a track
+    const figures = await row.locator("td.fd-right").evaluateAll((all) => all.map((td) => td.getBoundingClientRect()).map((r) => ({ x: Math.round(r.x), w: Math.round(r.width) })));
+    expect(new Set(figures.map((f) => f.w)).size, "the figure cells are all one width").toBe(1);
+  } else {
+    expect((await row.boundingBox())!.height, "a row stays short").toBeLessThan(120);
+  }
   const box = (await panel.boundingBox())!;
   expect(box.x + box.width, "the panel is inside the window").toBeLessThanOrEqual(page.viewportSize()!.width);
   await noSidewaysScroll(page);

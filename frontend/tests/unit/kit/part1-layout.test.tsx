@@ -5,6 +5,7 @@ import {
   Actions,
   Empty,
   FormGrid,
+  FormCols,
   FormGroup,
   FormGroups,
   FormWide,
@@ -512,14 +513,29 @@ describe("FormGrid, FormGroups, FormGroup, FormWide", () => {
     expect(within(network).getByRole("heading", { level: 3, name: "Network" })).toBeInTheDocument();
     expect(within(network).getByLabelText("host")).toBeInTheDocument();
     expect(within(network).getByLabelText("extra json")).toBeInTheDocument();
-    expect(within(network).getByText("Needs a restart.")).toBeInTheDocument();
+    // a note is a help sentence: dim text at the body size, not Meta
+    expect(within(network).getByText("Needs a restart.")).toHaveClass("fd-dim");
+    expect(within(network).getByText("Needs a restart.")).not.toHaveClass("fd-meta");
     expect(within(network).getByText("Port 1 to 65535.")).toBeInTheDocument();
     const limits = screen.getByRole("region", { name: "Limits" });
     expect(within(limits).getByLabelText("max")).toBeInTheDocument();
     expect(within(limits).queryByText("Needs a restart.")).not.toBeInTheDocument();
   });
 
-  it("FormGroup puts its buttons and their result under the fields, then the notes, and has no row without buttons", () => {
+  it("FormCols lays fields out in the rows of a group, with no title of its own", () => {
+    const { container } = render(
+      <FormCols>
+        <input aria-label="name" />
+        <input aria-label="slug" />
+      </FormCols>,
+    );
+    const cols = container.firstElementChild!;
+    expect(cols).toHaveClass("fd-form-cols");
+    expect(cols.children).toHaveLength(2);
+    expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+  });
+
+  it("FormGroup puts its notes before the fields, its buttons and their result under them, and has no row without buttons", () => {
     render(
       <FormGroups>
         <FormGroup title="Connection" notes={["Checks the endpoint."]} actions={<button>test it</button>} result={<span>All good.</span>}>
@@ -536,9 +552,9 @@ describe("FormGrid, FormGroups, FormGroup, FormWide", () => {
     const result = within(group).getByText("All good.");
     const note = within(group).getByText("Checks the endpoint.");
     const before = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(before(note, field)).toBe(true);
     expect(before(field, button)).toBe(true);
     expect(before(button, result)).toBe(true);
-    expect(before(result, note)).toBe(true);
     // the result is read out as it appears
     expect(result.closest("[aria-live]")).not.toBeNull();
     expect(within(screen.getByRole("region", { name: "Plain" })).queryByRole("button")).not.toBeInTheDocument();

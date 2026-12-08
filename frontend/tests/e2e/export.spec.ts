@@ -180,7 +180,8 @@ const look = (page: Page, image: string) =>
     for (let i = 0; i < data.length; i += 4) {
       if (Math.max(data[i], data[i + 1], data[i + 2]) - Math.min(data[i], data[i + 1], data[i + 2]) > 60) {
         coloured += 1;
-        if (i / 4 >= (img.height - 45) * img.width) key += 1;
+        // the key is the last line of the chart's box, over its padding: the bottom 40 CSS pixels (3 device pixels each)
+        if (i / 4 >= (img.height - 120) * img.width) key += 1;
       }
       if (data[i] + data[i + 1] + data[i + 2] < 300) dark += 1;
     }

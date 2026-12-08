@@ -167,7 +167,7 @@ export function IntervalPreview({ every }: { every: number }) {
         label={`When this schedule fires in the next 24 hours: ${runs}`}
       />
       <Axis labels={["now", "+6 h", "+12 h", "+18 h", "+24 h"]} />
-      <Meta>{runs} in the next 24 h · one cell = 30 minutes</Meta>
+      <Text dim>{runs} in the next 24 h · one cell = 30 minutes</Text>
     </Column>
   );
 }
@@ -240,14 +240,14 @@ export function ScheduleField({ schedule }: { schedule: ReturnType<typeof useSch
   const { mode, setMode, n, setN, unit, setUnit, cron, setCron, intervalS } = schedule;
   const cronWords = mode === "cron" ? cronText(cron) : null;
   return (
-    <Field label="schedule" group help="Cron times use the time zone set in Settings → General (the host's by default). None: it runs only when started by hand or by the LLM.">
+    <Field label="schedule" group help={mode === "cron" ? "Cron times use the time zone set in Settings → General (the host's by default)." : undefined}>
       <Inline>
-        <Segmented flex="1 1 200px" label="Schedule type" options={MODES} value={mode} onChange={setMode} />
+        <Segmented label="Schedule type" options={MODES} value={mode} onChange={setMode} />
         {mode === "interval" ? (
-          <Inline nowrap gap={2} flex="1 1 200px">
+          <Inline nowrap gap={2}>
             <Text kind="data">every</Text>
             <Input type="number" min={1} step={1} value={n} onChange={(e) => setN(e.target.value)} required aria-label="Interval" width="76px" />
-            <Select value={unit} onChange={(e) => setUnit(e.target.value as Unit)} aria-label="Unit" flex="1 1 104px">
+            <Select value={unit} onChange={(e) => setUnit(e.target.value as Unit)} aria-label="Unit">
               {[...UNITS].reverse().map((u) => (
                 <option key={u.key} value={u.key}>
                   {Number(n) === 1 ? u.key.slice(0, -1) : u.key}
@@ -256,12 +256,12 @@ export function ScheduleField({ schedule }: { schedule: ReturnType<typeof useSch
             </Select>
           </Inline>
         ) : mode === "cron" ? (
-          <Input flex="1 1 200px" value={cron} onChange={(e) => setCron(e.target.value)} required aria-label="Cron expression" placeholder="0 6 * * *" invalid={!cronWords} />
+          <Input value={cron} onChange={(e) => setCron(e.target.value)} required aria-label="Cron expression" placeholder="0 6 * * *" invalid={!cronWords} />
         ) : null}
       </Inline>
-      {mode === "cron" && (cronWords ? <Meta>{cronWords}</Meta> : <Meta tone="crit">Not a cron expression this page can read: minute hour day month weekday.</Meta>)}
+      {mode === "cron" && (cronWords ? <Text dim>{cronWords}</Text> : <Text tone="crit">Not a cron expression this page can read: minute hour day month weekday.</Text>)}
       {mode === "interval" && <IntervalPreview every={intervalS} />}
-      {mode === "none" && <Meta>No schedule: manual.</Meta>}
+      {mode === "none" && <Text dim>No schedule: it runs only when started by hand or by the LLM.</Text>}
     </Field>
   );
 }

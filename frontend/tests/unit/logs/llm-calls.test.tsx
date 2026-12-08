@@ -48,11 +48,51 @@ describe("LLM calls list: rows", () => {
     expect(screen.getByRole("tab", { name: "App log" })).toHaveAttribute("href", "#/logs/app");
   });
 
-  it("has the six columns of a call", async () => {
+  it("has the five columns of a call", async () => {
     renderList();
     await screen.findByRole("table");
     const heads = screen.getAllByRole("columnheader").map((h) => h.textContent);
-    expect(heads).toEqual(["time", "purpose · model", "prompt or answer · where it ran", "status", "tokens in → out · bar = in", "timefirst tokentotal"]);
+    expect(heads).toEqual(["time", "purpose · model", "prompt or answer · where it ran", "status", "tokens in → out · time"]);
+  });
+
+  it("keys the number column's colours in the panel's head, not in the column's", async () => {
+    renderList();
+    const table = await screen.findByRole("table");
+    const panel = table.closest(".fd-panel")!;
+    const legend = panel.querySelector(".fd-panel-head .fd-legend");
+    expect(legend).toHaveTextContent("tokens in → out");
+    expect(legend).toHaveTextContent("first token");
+    expect(legend).toHaveTextContent("total");
+    expect(table.querySelector("thead .fd-legend")).toBeNull();
+  });
+
+  it("gives each column its role: time, source, status, number; the text column has none", async () => {
+    renderList();
+    await screen.findByRole("table");
+    const classes = screen.getAllByRole("columnheader").map((h) => h.className);
+    expect(classes[0]).toContain("fd-th-time");
+    expect(classes[1]).toContain("fd-th-source");
+    expect(classes[2]).not.toMatch(/fd-th-(time|source|status|number)/);
+    expect(classes[3]).toContain("fd-th-status");
+    expect(classes[4]).toContain("fd-th-number");
+    // no width of its own on any column
+    for (const h of screen.getAllByRole("columnheader")) expect(h).not.toHaveAttribute("style");
+  });
+
+  it("stands the table in a records layout: the columns from L, the lead kept to the records measure", async () => {
+    renderList();
+    const table = await screen.findByRole("table");
+    const cols = table.closest(".fd-cols");
+    expect(cols).toHaveClass("fd-cols-l", "fd-cols-records");
+    expect(cols!.querySelector(":scope > .fd-pane")).toContainElement(table);
+    expect(document.querySelector(".fd-panes")).toBeNull();
+  });
+
+  it("lines the numbers of a row up at the right", async () => {
+    renderList();
+    await screen.findByRole("table");
+    const cell = rowOf("The disk on host-a is 61 percent full.").getByText("total 2.50 s").closest("td");
+    expect(cell).toHaveClass("fd-right");
   });
 
   it("shows one row per call, the newest first as the server sent them", async () => {
@@ -104,6 +144,19 @@ describe("LLM calls list: rows", () => {
     expect(row.getByRole("link", { name: "job" })).toHaveAttribute("href", "#/logs/llm?purpose=job");
     expect(row.getByText("test-worker")).toBeInTheDocument();
     expect(row.getByRole("link", { name: "job example-job · step 2" })).toHaveAttribute("href", "#/jobs/example-job");
+  });
+
+  it("keeps each part of the purpose line whole and lets the line break only between them", async () => {
+    renderList();
+    await screen.findByRole("table");
+    const row = rowOf("I will list the folder first.");
+    const purpose = row.getByRole("link", { name: "job" });
+    const tools = row.getByRole("link", { name: "1 tool call" });
+    expect(purpose.parentElement).toHaveClass("fd-nowrap");
+    expect(tools.parentElement).toHaveClass("fd-nowrap");
+    // the line itself may break (one unbreakable line widened the table past its pane at 1100 px)
+    expect(purpose.parentElement!.parentElement).toHaveClass("fd-label");
+    expect(purpose.parentElement!.parentElement).not.toHaveClass("fd-nowrap");
   });
 
   it("links the chat a call belongs to", async () => {
@@ -235,13 +288,13 @@ describe("LLM calls list: counting", () => {
   it("says when a text search covered only the newest calls", async () => {
     server.use(http.get("/api/logs/llm", () => HttpResponse.json(callList(defaultCalls(), { complete: false }))));
     renderList();
-    expect(await screen.findByText(/search covers the newest 2,000 calls/)).toBeInTheDocument();
+    expect(await screen.findByText(/Search covers the newest 2,000 calls/)).toBeInTheDocument();
   });
 
   it("does not say it for a complete search", async () => {
     renderList();
     await screen.findByRole("table");
-    expect(screen.queryByText(/search covers the newest/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Search covers the newest/)).not.toBeInTheDocument();
   });
 });
 

@@ -809,14 +809,65 @@ describe("list of objects", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("At least one is needed");
   });
 
-  it("inside a group is a panel of its own with the same buttons", async () => {
-    const outer: JsonSchema = { type: "object", properties: { servers: schema } };
-    const { rig, user } = setup({ outer }, { outer: { servers: [] } }, { errors: { "outer.servers": "Inside is wrong" } });
-    expect(screen.getByRole("heading", { level: 2, name: "Servers" })).toBeInTheDocument();
-    expect(screen.getByText("None.")).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("Inside is wrong");
-    await user.click(screen.getByRole("button", { name: "add" }));
-    expect(rig.value).toEqual({ outer: { servers: [{ name: "", enabled: true, url: "" }] } });
+  it("on the page is a panel of its own: its title and add button in the head, its note and its cards in the body", () => {
+    setup({ servers: schema }, { servers: [alpha] });
+    const panel = screen.getByRole("heading", { level: 2, name: "Servers" }).closest("section")!;
+    expect(panel).toHaveClass("fd-panel");
+    expect(within(panel).getByRole("button", { name: "add" })).toBeInTheDocument();
+    expect(within(panel).getByText("The servers.")).toHaveClass("fd-dim");
+    expect(within(panel).getByRole("button", { name: "alpha" })).toBeInTheDocument();
+  });
+
+  describe("inside a group (flat: no panel, no fold)", () => {
+    const header: JsonSchema = { type: "object", properties: { name: str(), value: { type: "string", format: "password" } } };
+    const headers: JsonSchema = { type: "array", items: header, description: "Extra headers." };
+    const outer: JsonSchema = { type: "object", properties: { headers } };
+    const rows = [{ name: "X-Tenant", value: "acme" }, { name: "X-Key", value: "********" }];
+
+    it("has its label and add button, its note, and None when it is empty", async () => {
+      const { rig, user } = setup({ outer }, { outer: { headers: [] } }, { errors: { "outer.headers": "Inside is wrong" } });
+      expect(screen.queryByRole("heading", { name: "Headers" })).not.toBeInTheDocument();
+      expect(screen.getByText("headers")).toBeInTheDocument();
+      expect(screen.getByText("Extra headers.")).toHaveClass("fd-dim");
+      expect(screen.getByText("None.")).toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent("Inside is wrong");
+      await user.click(screen.getByRole("button", { name: "add" }));
+      expect(rig.value).toEqual({ outer: { headers: [{ name: "", value: "" }] } });
+    });
+
+    it("puts each entry on one line of inputs, with no card or panel around it", () => {
+      setup({ outer }, { outer: { headers: rows } });
+      expect(screen.queryByRole("button", { name: "X-Tenant" })).not.toBeInTheDocument(); // no fold
+      expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(1); // only the outer group's panel
+      const names = screen.getAllByLabelText("name");
+      expect(names.map((n) => (n as HTMLInputElement).value)).toEqual(["X-Tenant", "X-Key"]);
+      // each field has its visible label on every line, not a placeholder standing in for one
+      expect(names[0]).not.toHaveAttribute("placeholder");
+      expect(names[0].closest("label")).toHaveClass("fd-field");
+      expect(within(names[0].closest("label")!).getByText("name")).toHaveClass("fd-field-label");
+      // fields side by side keep each label over its control (not a form row's label column) and share the line
+      for (const input of [names[0], screen.getAllByLabelText("value")[1]]) {
+        const field = input.closest(".fd-field") as HTMLElement;
+        expect(field).toHaveClass("fd-field-over");
+        expect(field.style.flex).toBe("1 1 var(--measure-number)");
+      }
+      expect(screen.getAllByRole("button", { name: "remove" })).toHaveLength(2); // one per entry
+    });
+
+    it("edits and removes an entry; a stored secret is replaced or cleared like any other", async () => {
+      const { rig, user } = setup({ outer }, { outer: { headers: rows } });
+      await user.type(screen.getAllByLabelText("name")[0], "2");
+      expect(rig.value).toEqual({ outer: { headers: [{ name: "X-Tenant2", value: "acme" }, rows[1]] } });
+      expect(screen.getAllByLabelText("value")[1]).toHaveAttribute("placeholder", "Saved — type to replace");
+      await user.click(screen.getAllByRole("button", { name: "remove" })[0]);
+      expect(rig.value).toEqual({ outer: { headers: [rows[1]] } });
+    });
+
+    it("says the server's error for an entry's field under its line", () => {
+      setup({ outer }, { outer: { headers: rows } }, { errors: { "outer.headers.0.name": "Bad header name" } });
+      expect(screen.getByText("Bad header name")).toHaveClass("fd-field-error");
+      expect(screen.getAllByLabelText("name")[0]).toHaveAttribute("aria-invalid", "true");
+    });
   });
 
   it("is empty for a value that is not there", () => {
@@ -852,6 +903,27 @@ describe("rows of a group", () => {
     expect(within(second).queryByLabelText(/^delta/)).not.toBeInTheDocument();
     expect(second.compareDocumentPosition(delta) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(second.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("ends its panel after the group marked assist, where the assist column stands while the columns stack", () => {
+    const { container } = setup(properties, values, {
+      groups: { "": [{ title: "Connection", fields: ["alpha"], assist: true }, { title: "Output", fields: ["bravo"] }, { title: "Sampling", fields: ["charlie"] }] },
+    });
+    const slot = container.querySelector(".fd-assist-slot")!;
+    expect(slot.previousElementSibling).toContainElement(screen.getByRole("region", { name: "Connection" }));
+    const after = slot.nextElementSibling!;
+    expect(after).toHaveClass("fd-panel");
+    expect(within(after as HTMLElement).getByRole("region", { name: "Output" })).toBeInTheDocument();
+    expect(within(after as HTMLElement).getByRole("region", { name: "Sampling" })).toBeInTheDocument();
+  });
+
+  it("has no slot when the group marked assist is the last, or the groups are inside a panel", () => {
+    const last = setup(properties, values, { groups: { "": [{ title: "Only", fields: ["alpha"], assist: true }] } });
+    expect(last.container.querySelector(".fd-assist-slot")).toBeNull();
+    last.unmount();
+    const inner: JsonSchema = { type: "object", properties };
+    const nested = setup({ inner }, { inner: values }, { groups: { inner: [{ title: "Connection", fields: ["alpha"], assist: true }, { title: "Output", fields: ["bravo"] }] } });
+    expect(nested.container.querySelector(".fd-assist-slot")).toBeNull();
   });
 
   it("leaves out the fields whose path is hidden", () => {

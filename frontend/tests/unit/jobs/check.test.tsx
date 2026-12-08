@@ -180,10 +180,23 @@ describe("Write with AI", () => {
   it("needs words before it asks", async () => {
     const user = userEvent.setup();
     await open();
-    await user.click(screen.getByText("Write with AI"));
+    expect(screen.getByRole("region", { name: "Write with AI" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "write with AI" })).toBeDisabled();
     await user.type(screen.getByLabelText(/^what should change/), "   ");
     expect(screen.getByRole("button", { name: "write with AI" })).toBeDisabled();
+  });
+
+  it("is the assist column beside the check, whose script and settings are two columns of their own from XXL", async () => {
+    await open();
+    const assist = screen.getByRole("region", { name: "Write with AI" });
+    const outer = assist.parentElement!;
+    expect(outer).toHaveClass("fd-cols", "fd-cols-m");
+    const inner = outer.firstElementChild!;
+    expect(inner).toHaveClass("fd-cols", "fd-cols-xxl");
+    const [script, slot, settings] = [...inner.children];
+    expect(within(script as HTMLElement).getByRole("heading", { name: "Script" })).toBeInTheDocument();
+    expect(slot).toHaveClass("fd-assist-slot");
+    expect(within(settings as HTMLElement).getByRole("heading", { name: "Settings" })).toBeInTheDocument();
   });
 
   it("a script opened from the chat is in the editor, not saved", async () => {
@@ -223,7 +236,7 @@ describe("a new check", () => {
     await user.type(screen.getByLabelText(/^slug/), "mine");
     await user.type(screen.getByLabelText(/^name/), "Other");
     expect(screen.getByLabelText(/^slug/)).toHaveValue("mine");
-    await user.click(screen.getByText("Write with AI"));
+    expect(screen.getByRole("region", { name: "Write with AI" })).toBeInTheDocument();
     await user.type(screen.getByLabelText(/^what should the check look at/), "containers");
     await user.click(screen.getByRole("button", { name: "write with AI" }));
     await waitFor(() => expect(asked).toHaveLength(1));
@@ -236,7 +249,7 @@ describe("a new check", () => {
     const asked = capture("post", "/api/chat/write-check", () => sseResponse([]));
     renderJobs("new");
     await screen.findByRole("heading", { level: 1, name: "New check" });
-    await user.click(screen.getByText("Write with AI"));
+    expect(screen.getByRole("region", { name: "Write with AI" })).toBeInTheDocument();
     await user.type(screen.getByLabelText(/^what should the check look at/), "containers");
     await user.click(screen.getByRole("button", { name: "write with AI" }));
     await waitFor(() => expect(asked).toHaveLength(1));

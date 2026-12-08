@@ -29,3 +29,24 @@ for (const width of WIDTHS) {
     });
   }
 }
+
+// A title longer than its line (a job's or a run's name over a back link) wraps on its own line, never standing past
+// the head's left edge, where the start of it would be cut off
+for (const width of WIDTHS)
+  for (const hash of ["#/jobs/script:disk", "#/jobs/script:disk/edit", "#/benchmarks/new", "#/jobs/daily", ...PAGES])
+    test(`${hash} at ${width} px: the title stands inside the head, whole`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto(`/${hash}`);
+      const head = page.locator("header.fd-head").first();
+      await expect(head.locator("h1")).toBeVisible();
+      await page.waitForLoadState("networkidle");
+      await page.evaluate(() => document.fonts.ready);
+      const t = await head.evaluate((el) => {
+        const h1 = el.querySelector("h1")!;
+        const [a, b] = [el.getBoundingClientRect(), h1.getBoundingClientRect()];
+        return { headLeft: a.left, headRight: a.right, left: b.left, right: b.right, cut: h1.scrollWidth - h1.clientWidth };
+      });
+      expect(t.left, "the title starts inside the head").toBeGreaterThanOrEqual(t.headLeft - 1);
+      expect(t.right, "the title ends inside the head").toBeLessThanOrEqual(t.headRight + 1);
+      expect(t.cut, "no part of the title is cut").toBeLessThanOrEqual(0);
+    });

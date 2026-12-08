@@ -26,7 +26,7 @@ const language = (script: string): Extension[] => {
 };
 
 const look = EditorView.theme({
-  "&": { color: "var(--text)", backgroundColor: "var(--bg)", fontSize: "0.9286rem", border: "1px solid var(--line)" },
+  "&": { color: "var(--text)", backgroundColor: "var(--bg)", fontSize: "0.9375rem", border: "1px solid var(--line)" },
   "&.cm-focused": { outline: "2px solid var(--focus)", outlineOffset: "2px" },
   ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "1.5" },
   ".cm-content": { caretColor: "var(--text)" },
@@ -67,7 +67,8 @@ const named = (label: string): Extension => EditorView.contentAttributes.of({ "a
 const SETUP = { foldGutter: false, autocompletion: false, highlightActiveLine: false, highlightActiveLineGutter: false } as const;
 
 /** A script editor (CodeMirror 6): line numbers, the language of the shebang line, the kit's colours. `label` is its accessible
- *  name. readOnly: shows a script that cannot be changed (the gallery, a stored run). maxHeight scrolls inside that height. */
+ *  name. readOnly: shows a script that cannot be changed (the gallery, a stored run). maxHeight scrolls inside that height.
+ *  A line longer than the box wraps (its number marks where it starts), so no part of a script is out of sight at the side. */
 export function CodeEditor({
   value,
   onChange,
@@ -85,7 +86,7 @@ export function CodeEditor({
   maxHeight?: string;
 }) {
   const kind = scriptLanguage(value);
-  const extensions = useMemo(() => [...BASE, ...language(value), named(label), ...(readOnly ? READ_ONLY : [])], [kind, label, readOnly]); // eslint-disable-line react-hooks/exhaustive-deps
+  const extensions = useMemo(() => [...BASE, ...language(value), EditorView.lineWrapping, named(label), ...(readOnly ? READ_ONLY : [])], [kind, label, readOnly]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="fd-editor" data-language={kind}>
       <ReactCodeMirror
@@ -120,8 +121,8 @@ function useBoxWidth(ref: RefObject<HTMLElement | null>): number {
 }
 
 /** Two versions of a script, the changes marked, read-only. Side by side (the old one at the left) where the box is wide
- *  enough; in a narrower box (a phone) one column: the new script, each removed part over the lines that replaced it,
- *  long lines wrapped. */
+ *  enough; in a narrower box (a phone) one column: the new script, each removed part over the lines that replaced it.
+ *  Long lines wrap in both, so no change is out of sight at the side. */
 export function DiffView({ before, after, labels }: { before: string; after: string; labels: [string, string] }) {
   const box = useRef<HTMLDivElement>(null);
   const width = useBoxWidth(box);
@@ -146,8 +147,8 @@ export function DiffView({ before, after, labels }: { before: string; after: str
         <ReactCodeMirror value={after} extensions={unified} theme="none" basicSetup={setup} readOnly editable={false} />
       ) : (
         <CodeMirrorMerge theme="none" orientation="a-b" highlightChanges gutter>
-          <CodeMirrorMerge.Original value={before} basicSetup={setup} extensions={[...BASE, ...lang, ...READ_ONLY, named(labels[0])]} />
-          <CodeMirrorMerge.Modified value={after} basicSetup={setup} extensions={[...BASE, ...lang, ...READ_ONLY, named(labels[1])]} />
+          <CodeMirrorMerge.Original value={before} basicSetup={setup} extensions={[...BASE, ...lang, ...READ_ONLY, EditorView.lineWrapping, named(labels[0])]} />
+          <CodeMirrorMerge.Modified value={after} basicSetup={setup} extensions={[...BASE, ...lang, ...READ_ONLY, EditorView.lineWrapping, named(labels[1])]} />
         </CodeMirrorMerge>
       )}
     </div>

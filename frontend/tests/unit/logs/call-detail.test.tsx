@@ -87,6 +87,43 @@ describe("CallDetail: waiting and failing", () => {
   });
 });
 
+describe("CallDetail: the layout", () => {
+  it("puts the request and the answer in the lead column and the facts and timeline in the assist pane", async () => {
+    await open();
+    const cols = document.querySelector(".fd-cols")!;
+    expect(cols).toHaveClass("fd-cols-m");
+    expect(cols.querySelector(":scope > .fd-pane:not(.fd-col-assist)")!.textContent).toContain("Sent to the model");
+    const assist = cols.querySelector(":scope > .fd-col-assist")!;
+    expect(within(assist as HTMLElement).getByRole("heading", { level: 2, name: "Overview" })).toBeInTheDocument();
+    expect(within(assist as HTMLElement).queryByRole("heading", { name: "Sent to the model" })).not.toBeInTheDocument();
+    expect(within(assist as HTMLElement).queryByRole("heading", { name: "Received" })).not.toBeInTheDocument();
+  });
+
+  it("marks where the assist pane stands while the columns stack: before the request", async () => {
+    await open();
+    const lead = document.querySelector(".fd-cols > .fd-pane:not(.fd-col-assist)")!;
+    expect(lead.querySelector(".fd-assist-slot")).not.toBeNull();
+    expect(lead.firstElementChild!.querySelector(".fd-assist-slot") ?? lead.querySelector(".fd-assist-slot")).not.toBeNull();
+  });
+
+  it("keeps the timeline of the turn in the assist pane", async () => {
+    server.use(
+      http.get("/api/logs/llm/:id/timeline", () =>
+        HttpResponse.json({
+          selected: 12,
+          entries: [
+            { type: "llm", id: 12, ts: 1000, total_ms: 500, ttft_ms: 100, status: "ok", prompt_tokens: 10, completion_tokens: 5, tool_calls_count: 0, finish_reason: "stop", link_step: null },
+            { type: "llm", id: 13, ts: 1002, total_ms: 400, ttft_ms: 100, status: "ok", prompt_tokens: 10, completion_tokens: 5, tool_calls_count: 0, finish_reason: "stop", link_step: null },
+          ],
+        }),
+      ),
+    );
+    await open();
+    const heading = await screen.findByRole("heading", { name: "Timeline" });
+    expect(heading.closest(".fd-col-assist")).not.toBeNull();
+  });
+});
+
 describe("CallDetail: the header", () => {
   it("names the purpose, the number and the status, with the way back", async () => {
     await open();

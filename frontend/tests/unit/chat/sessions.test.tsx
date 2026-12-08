@@ -19,8 +19,10 @@ afterEach(() => {
 describe("conversation list", () => {
   it("lists the conversations with when and how many messages, Telegram ones marked", async () => {
     renderChat();
-    const items = await within(list()).findAllByRole("link", { name: /messages/ });
+    const items = await within(list()).findAllByRole("link", { name: / messages?$/ });
     expect(items).toHaveLength(4);
+    // one message is "1 message", not "1 messages"
+    expect(items[3]).toHaveTextContent(/· 1 message$/);
     expect(within(list()).getByRole("link", { name: /Example disk usage/ })).toHaveTextContent("5m ago · 4 messages");
     expect(within(list()).getByRole("link", { name: /Example backup question/ })).toHaveTextContent("Telegram · 2h ago · 2 messages");
     expect(within(list()).getByRole("link", { name: /Example disk usage/ })).toHaveAttribute("href", "#/chat/s-disk");

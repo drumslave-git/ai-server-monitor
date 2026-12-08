@@ -60,7 +60,7 @@ function typeInEditor(text: string) {
   act(() => view.dispatch({ changes: { from: view.state.doc.length, insert: text } }));
 }
 
-const writeCard = () => screen.getByRole("button", { name: "Write with AI" }).closest("section")!;
+const writeCard = () => screen.getByRole("region", { name: "Write with AI" });
 
 describe("how a conversation starts and where a script goes", () => {
   it("authorStart names the address, the body and the label of Write with AI and of Fix with AI", () => {
@@ -92,7 +92,7 @@ describe("Write with AI on a check's page", () => {
     const stream = liveStream();
     const bodies = feed("/api/chat/write-check", stream);
     await openCheck();
-    await user.click(screen.getByText("Write with AI"));
+    expect(screen.getByRole("region", { name: "Write with AI" })).toBeInTheDocument();
     expect(screen.getByText(/A chat with the main model, here and listed in Chat/)).toBeInTheDocument();
     await user.type(screen.getByLabelText(/^what should change/), "  also check inodes ");
     await user.click(screen.getByRole("button", { name: "write with AI" }));
@@ -127,7 +127,7 @@ describe("Write with AI on a check's page", () => {
     await openCheck();
     await user.clear(screen.getByLabelText(/^note/));
     await user.type(screen.getByLabelText(/^note/), "Read inodes too.");
-    await user.click(screen.getByText("Write with AI"));
+    expect(screen.getByRole("region", { name: "Write with AI" })).toBeInTheDocument();
     await user.type(screen.getByLabelText(/^what should change/), "also check inodes");
     await user.click(screen.getByRole("button", { name: "write with AI" }));
     const [session, call, result, ...rest] = authorEvents(WRITE);
@@ -157,7 +157,7 @@ describe("Write with AI on a check's page", () => {
     const stream = liveStream();
     feed("/api/chat/write-check", stream);
     await openCheck();
-    await user.click(screen.getByText("Write with AI"));
+    expect(screen.getByRole("region", { name: "Write with AI" })).toBeInTheDocument();
     await user.type(screen.getByLabelText(/^what should change/), "also check inodes");
     await user.click(screen.getByRole("button", { name: "write with AI" }));
     const [session, call] = authorEvents(WRITE);
@@ -292,7 +292,7 @@ describe("Write with AI on a check's page", () => {
     const page = renderJobs("new");
     await screen.findByRole("heading", { level: 1, name: "New check" });
     await user.type(screen.getByLabelText(/^name/), "My disk");
-    await user.click(screen.getByText("Write with AI"));
+    expect(screen.getByRole("region", { name: "Write with AI" })).toBeInTheDocument();
     await user.type(screen.getByLabelText(/^what should the check look at/), "also check inodes");
     await user.click(screen.getByRole("button", { name: "write with AI" }));
     // the model's script is in the new check's editor
@@ -337,7 +337,7 @@ describe("Write with AI on a check's page", () => {
     history.replaceState(null, "", "#/jobs/new");
     renderJobs("new");
     await screen.findByRole("heading", { level: 1, name: "New check" });
-    await user.click(screen.getByText("Write with AI"));
+    expect(screen.getByRole("region", { name: "Write with AI" })).toBeInTheDocument();
     await user.type(screen.getByLabelText(/^what should the check look at/), "disk space");
     await user.click(screen.getByRole("button", { name: "write with AI" }));
     expect(await screen.findByText("Which volume should it watch?")).toBeInTheDocument();
@@ -382,7 +382,7 @@ describe("Fix with AI on a failed run's page", () => {
     expect(location.hash).toBe("#/jobs/script%3Adisk");
     expect(getPendingDraft("script:disk")).toEqual({ slug: "script:disk", name: "Disk of the root volume", script: TESTED_SCRIPT });
     page.unmount();
-    // the check's page has the script in its editor and the conversation in its Write with AI card
+    // the check's page has the script in its editor and the conversation in its Write with AI pane
     server.use(http.get("/api/chat/sessions/s-fix", () => HttpResponse.json({ ...authorSession, id: "s-fix" })));
     await openCheck();
     expect(await screen.findByRole("textbox", { name: "Script" })).toHaveTextContent("inodes 3%");

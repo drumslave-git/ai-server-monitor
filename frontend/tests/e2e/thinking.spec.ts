@@ -31,7 +31,8 @@ const stored = [
 /** Whole inside the pane that scrolls the thread and inside the window. */
 async function expectInside(page: Page, what: Locator) {
   await what.scrollIntoViewIfNeeded();
-  const pane = page.locator(".fd-pane-scroll").last();
+  // the thread's own pane: the context column beside it (hidden below XL) has a pane too
+  const pane = page.getByRole("region", { name: "Conversation", exact: true }).locator("> .fd-pane-scroll");
   const [p, w] = await Promise.all([pane.boundingBox(), what.boundingBox()]);
   expect(w!.x, "starts inside the pane").toBeGreaterThanOrEqual(p!.x - 1);
   expect(w!.x + w!.width, "ends inside the pane").toBeLessThanOrEqual(p!.x + p!.width + 1);

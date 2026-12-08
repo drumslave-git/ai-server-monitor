@@ -47,7 +47,7 @@ describe("the action cell of the audit log with a very long server name", () => 
     expect(row).toHaveTextContent("· list_everything");
   });
 
-  it("the detail of an action stays on one line: its cell is the cut one, the whole text is in it for the tooltip", async () => {
+  it("the detail of an action is a line of the action cell, cut to one line, the whole text in it for the tooltip", async () => {
     const reason = "This is a very long reason that the audit log must cut with an ellipsis instead of wrapping over several lines of the table";
     server.use(
       http.get("/api/actions", () =>
@@ -64,8 +64,39 @@ describe("the action cell of the audit log with a very long server name", () => 
     );
     const table = await screen.findByRole("table");
     await waitFor(() => expect(within(table).getAllByRole("row")).toHaveLength(2));
-    const cell = within(table.querySelectorAll("tbody tr")[0] as HTMLElement).getByText(reason).closest("td");
-    expect(cell).toHaveClass("fd-cut");
-    expect(cell).toHaveTextContent(reason);
+    const row = table.querySelectorAll("tbody tr")[0] as HTMLElement;
+    const line = within(row).getByText(reason);
+    expect(line).toHaveClass("fd-text-cut");
+    expect(line).toHaveTextContent(reason);
+    // it stands in the action cell (the one that takes the row's room), under the call it is about
+    const cell = line.closest("td")!;
+    expect(cell).toHaveClass("fd-fill");
+    expect(cell).toHaveTextContent("list_things");
+  });
+
+  it("the source cell keeps each part whole and ends the first with the dot, so a line never starts with it", async () => {
+    server.use(
+      http.get("/api/actions", () =>
+        HttpResponse.json({
+          items: [action({ id: 9, status: "executed", decided_by: "user", batch_id: 46 })],
+          total: 1,
+        }),
+      ),
+    );
+    render(
+      <AutomationProvider>
+        <ApprovalsPage />
+      </AutomationProvider>,
+    );
+    const table = await screen.findByRole("table");
+    await waitFor(() => expect(within(table).getAllByRole("row")).toHaveLength(2));
+    const row = table.querySelectorAll("tbody tr")[0] as HTMLElement;
+    const chat = within(row).getByRole("link", { name: /^chat / });
+    const first = chat.closest(".fd-nowrap")!;
+    expect(first.textContent).toMatch(/^chat \S+ ·$/);
+    const who = within(row).getByText("user");
+    expect(who).toHaveClass("fd-nowrap");
+    expect(first.contains(who)).toBe(false);
+    expect(within(row).getByRole("link", { name: /approval #46/ })).toBeInTheDocument();
   });
 });

@@ -10,7 +10,7 @@ import {
   Actions,
   Button,
   Card,
-  Cards,
+  Overview,
   Cells,
   Checkbox,
   Clamp,
@@ -194,20 +194,20 @@ export function McpToolsPage() {
         </Field>
       }
     >
-      <Field label="server" flex="1 1 150px">
+      <Field label="server">
         <Select value={server} onChange={(e) => setFilter({ server: e.target.value === "all" ? "" : e.target.value })} aria-label="Server">
           <option value="all">all servers</option>
           {servers.map((s) => <option key={s.name} value={s.name}>{s.name}</option>)}
         </Select>
       </Field>
-      <Field label="kind" flex="1 1 150px">
+      <Field label="kind">
         <Select value={kind} onChange={(e) => setFilter({ kind: e.target.value === "all" ? "" : e.target.value })} aria-label="Read or write">
           <option value="all">read and write</option>
           <option value="read">read</option>
           <option value="write">write</option>
         </Select>
       </Field>
-      <Field label="state" flex="1 1 150px">
+      <Field label="state">
         <Select value={onOff} onChange={(e) => setFilter({ state: e.target.value === "all" ? "" : e.target.value })} aria-label="On or off">
           <option value="all">on and off</option>
           <option value="on">on</option>
@@ -256,23 +256,21 @@ export function McpToolsPage() {
         <Panes>
           <Pane bare label="Tools">
             <Panel pad>
-              <Inline align="end" gap={4}>
-                <Counters flush flex="0 1 720px">
-                  <Counter size="sm" value={tools.length} label={`tool${tools.length === 1 ? "" : "s"} on ${plural(nServers, "server")}`} />
-                  <Counter size="sm" value={page.domains.length} label={`domain${page.domains.length === 1 ? "" : "s"}`} />
-                  <Counter size="sm" value={on} label="on" tone={on ? "ok" : "off"} href={mcpToolsHref({ state: "on" })} />
-                  <Counter size="sm" value={writes} label="write" tone={writes ? "warn" : "off"} href={mcpToolsHref({ kind: "write" })} />
-                </Counters>
-                <Column gap={2} flex="1 1 380px">
-                  <Cells cells={cells} label={`${plural(tools.length, "tool")}: ${on - writesOn} read and on, ${writesOn} write and on, ${tools.length - on} off`} />
-                  <Legend>
-                    <span>one cell = one tool</span>
-                    <Status tone="ok" plain>read, on</Status>
-                    <Status tone="warn" plain>write, on</Status>
-                    <Status tone="off" hollow plain>off</Status>
-                  </Legend>
-                </Column>
-              </Inline>
+              <Counters flush>
+                <Counter size="sm" value={tools.length} label={`tool${tools.length === 1 ? "" : "s"} on ${plural(nServers, "server")}`} />
+                <Counter size="sm" value={page.domains.length} label={`domain${page.domains.length === 1 ? "" : "s"}`} />
+                <Counter size="sm" value={on} label="on" tone={on ? "ok" : "off"} href={mcpToolsHref({ state: "on" })} />
+                <Counter size="sm" value={writes} label="write" tone={writes ? "warn" : "off"} href={mcpToolsHref({ kind: "write" })} />
+              </Counters>
+              <Column gap={2}>
+                <Cells cells={cells} label={`${plural(tools.length, "tool")}: ${on - writesOn} read and on, ${writesOn} write and on, ${tools.length - on} off`} />
+                <Legend>
+                  <span>one cell = one tool</span>
+                  <Status tone="ok" plain>read, on</Status>
+                  <Status tone="warn" plain>write, on</Status>
+                  <Status tone="off" hollow plain>off</Status>
+                </Legend>
+              </Column>
             </Panel>
             {page.sorting && (
               <Notice title={<Status tone="info" blink>sorting tools into domains…</Status>}>
@@ -294,7 +292,7 @@ export function McpToolsPage() {
                 <Empty>No tool matches.</Empty>
               </Panel>
             )}
-            <Cards>
+            <Overview label="Domains">
               {entries.map((e) =>
                 e.domain && e.all.length === 0 ? (
                   <EmptyDomain key={e.key} domain={e.domain} open={isOpen(e.name)} onOpenChange={(to) => toggled(e.name, to)} act={act} />
@@ -315,7 +313,7 @@ export function McpToolsPage() {
                   </Section>
                 ),
               )}
-            </Cards>
+            </Overview>
           </Pane>
         </Panes>
       )}
@@ -355,6 +353,7 @@ function Section({
     <>
       <Card
         flush
+        keepMeta
         open={open}
         onOpenChange={onOpenChange}
         title={title}
@@ -392,7 +391,7 @@ function Section({
             </Text>
           </Pad>
         )}
-        <Table stack stickyHead head={["on", "tool", { label: "what it does", minWidth: "160px" }, "domain"]}>
+        <Table stack stickyHead head={[{ label: "on", role: "status" }, { label: "tool", role: "source" }, "what it does", "domain"]}>
           <tbody>{children}</tbody>
         </Table>
       </Card>
@@ -407,6 +406,7 @@ function EmptyDomain({ domain, open, onOpenChange, act }: { domain: Domain; open
     <>
       <Card
         flush
+        keepMeta
         open={open}
         onOpenChange={onOpenChange}
         title={domain.name}

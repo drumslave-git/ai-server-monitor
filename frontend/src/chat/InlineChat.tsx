@@ -39,8 +39,9 @@ export function InlineChat({
       },
     });
   };
+  // a conversation reads at the prose measure wherever it stands (stacked under the script it would run across the page)
   return (
-    <Column gap={3}>
+    <Column gap={3} measure="prose">
       <Scroll max="min(36rem, 65vh)" endOn={c.turns} label="Conversation">
         <ThreadTurns conversation={c} script={script} />
       </Scroll>

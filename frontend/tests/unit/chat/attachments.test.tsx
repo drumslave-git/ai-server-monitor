@@ -282,7 +282,9 @@ describe("the thread after a reload", () => {
 
   it("a message of only a file renders without text, and its tooltip names the path the model was given", async () => {
     renderChat("#/chat/s-files");
-    const chip = await screen.findByRole("link", { name: /nightly-backup/ });
+    // the context column beside the thread lists the conversation's files too: the chip checked here is the bubble's
+    const inBubble = (links: HTMLElement[]) => links.find((l) => l.closest(".fd-msg"))!;
+    const chip = inBubble(await screen.findAllByRole("link", { name: /nightly-backup/ }));
     expect(chip).toHaveAttribute("href", "/api/chat/sessions/s-files/attachments/att-3");
     expect(within(chip).getByText("912 KB · 9,120 lines")).toBeInTheDocument();
     const bubble = chip.closest(".fd-msg")!;
@@ -290,7 +292,7 @@ describe("the thread after a reload", () => {
     const tip = document.getElementById(chip.getAttribute("aria-describedby")!)!;
     expect(tip).toHaveTextContent("/tmp/asm-chat/s-files/att-3.log");
     // an inline file has no path to tell
-    expect(screen.getByRole("link", { name: /backup-notes/ })).not.toHaveAttribute("aria-describedby");
+    expect(inBubble(screen.getAllByRole("link", { name: /backup-notes/ }))).not.toHaveAttribute("aria-describedby");
   });
 
   it("after the answer is stored, the bubble is the stored one: the local picture's URL is let go", async () => {

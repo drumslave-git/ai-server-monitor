@@ -25,7 +25,8 @@ export const verdictRoutes = () => {
 /** Open the run, check the status words stay on one line and no row is tall, and keep a shot when SHOT_DIR is set. */
 export async function checkVerdict(page: Page, shot: string) {
   await page.goto("/#/benchmarks/9");
-  const table = page.getByRole("table").first();
+  // the Verdict table: the first table of the run (the table of runs stands before it)
+  const table = page.getByRole("region", { name: "Run", exact: true }).getByRole("table").first();
   await expect(table.getByText("running", { exact: true })).toBeVisible();
   if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/${shot}.png` });
   for (const word of ["running", "queued"]) {

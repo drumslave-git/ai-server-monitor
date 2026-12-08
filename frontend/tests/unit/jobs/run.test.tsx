@@ -29,6 +29,9 @@ describe("a run that said warning", () => {
     expect(screen.getByText("exit code 1 · 1 min 35 s · 40 B")).toBeInTheDocument();
     expect(screen.getByText("scheduled")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "fix with AI" })).not.toBeInTheDocument();
+    // the status is the panel's title and is said once: the result under it does not repeat it
+    expect(screen.getAllByText("warning")).toHaveLength(1);
+    expect(screen.getByText("warning").closest("h2")).not.toBeNull();
   });
 
   it("run now starts the check and shows the new run", async () => {
@@ -64,6 +67,7 @@ describe("Fix with AI", () => {
     await openRun("53");
     expect(await screen.findByRole("button", { name: "fix with AI" })).toBeInTheDocument();
     expect(screen.getAllByText("df: command not found").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("error")).toHaveLength(1);
     expect(screen.getByText(/A chat with the main model, here and listed in Chat/)).toBeInTheDocument();
   });
 

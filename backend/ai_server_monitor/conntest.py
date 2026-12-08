@@ -252,7 +252,7 @@ async def check_telegram(cfg: TelegramConn, mode: str | None) -> ConnResult:
             else:
                 tail = (
                     " No allowed chat ids yet: send /id to the bot in Telegram to get yours, "
-                    "then add it below."
+                    "then add it to “allowed chat ids”."
                 )
             return ConnResult(True, f"Connected: bot {username} is valid.{tail}", details)
         if not chats:

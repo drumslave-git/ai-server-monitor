@@ -28,8 +28,8 @@ import {
   type JobRun,
 } from "../../jobs";
 import {
-  Button, Chip, Code, Confirm, Empty, EntityList, ErrorText, Field, FieldValue, IconButton, IconLink, Inline, Input, KeyValue, Link, LinkButton, List, ListItem,
-  Meta, Meter, Notice, PageHeader, Pad, Pane, Panes, Panel, Picker, Row, Select, SortableList, Split, Status, Switch, Text, Textarea, Toolbar, useFieldId,
+  Button, Chip, Code, Column, Cols, Confirm, Empty, EntityList, ErrorText, Field, FieldValue, FormGroup, FormGroups, FormWide, IconButton, IconLink, Inline, Input, KeyValue, Link, LinkButton, List, ListItem,
+  Meta, Meter, Notice, PageHeader, Pad, Pane, Panel, Picker, Row, Select, SortableList, Status, Switch, Text, Textarea, Toolbar, useFieldId,
   type PickerGroup,
 } from "../../kit";
 import { useStream } from "../../live";
@@ -133,81 +133,84 @@ export function SummaryForm({ job, all }: { job: Job | null; all: Job[] }) {
         </Button>
       </PageHeader>
       {error && <ErrorText>{error}</ErrorText>}
-      <Split stretch id={formId} onSubmit={submit}>
-        <Panel pad flex="5 1 520px">
-          <Inline align="start" gap={4}>
-            <Field label="name" flex="2 1 260px">
-              <Input id="job-name" value={name} onChange={(e) => onName(e.target.value)} required maxLength={80} />
-            </Field>
-            {creating ? (
-              <Field label="slug" flex="1 1 180px" help="Its id in links and logs. Cannot be changed later.">
-                <Input
-                  id="job-slug"
-                  value={slug}
-                  onChange={(e) => {
-                    setSlug(e.target.value);
-                    setSlugTouched(true);
-                  }}
-                  required
-                  pattern="[a-z0-9][a-z0-9_\-]*(:[a-z0-9][a-z0-9_\-]*)*"
-                  title="Lower-case letters, digits, - and _; parts joined by a colon"
-                />
-              </Field>
-            ) : (
-              <Field label="slug" group flex="1 1 180px" help="Its id in links and logs.">
-                <FieldValue>{job.slug}</FieldValue>
-              </Field>
-            )}
-          </Inline>
-          <Field label="prompt" help="How to sum up the runs of its checks: what matters most, what the headline says.">
-            <Textarea id="job-prompt" value={prompt} onChange={(e) => setPrompt(e.target.value)} required rows={16} />
-          </Field>
-        </Panel>
-
-        <Panel pad flex="4 1 420px">
-          {(
-            <>
-              <ScheduleField schedule={schedule} />
-              <Field
-                label="notify"
-                help="When the result is sent to Telegram. “When the result changes”: the status or the list of warnings differs from the last run."
-              >
-                <Select id="job-notify" value={notify} onChange={(e) => setNotify(e.target.value as Job["notify"])}>
-                  {NOTIFY_CHOICES.map((c) => (
-                    <option key={c.value} value={c.value}>
-                      {c.label}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-            </>
-          )}
-
-          {<DomainsField prompt={prompt} value={domains} onChange={setDomains} />}
-
-          <Inline align="start" gap={4}>
-            <Field label="enabled" group flex="0 0 76px">
-              <Switch checked={enabled} onChange={setEnabled} label="Enabled" />
-            </Field>
-          </Inline>
-
-          {job && (
-            <Meta>
-              {job.created_by === "builtin" ? "Added with the app" : job.created_by === "llm" ? "Made by the LLM" : "Made by a user"}{" "}
-              <span title={clock(job.created)}>{ago(job.created)}</span>, changed <span title={clock(job.updated)}>{ago(job.updated)}</span>.
-            </Meta>
-          )}
-        </Panel>
-      </Split>
-
-      {(
-        <Panel
+      <Cols from="m">
+        <Pane bare narrow label="Summary form">
+          <Column gap={4} id={formId} onSubmit={submit}>
+            <Panel pad>
+              <FormGroups>
+                <FormGroup title="Basics">
+                  <Field label="name">
+                    <Input id="job-name" value={name} onChange={(e) => onName(e.target.value)} required maxLength={80} />
+                  </Field>
+                  {creating ? (
+                    <Field label="slug" help="Its id in links and logs. Cannot be changed later.">
+                      <Input
+                        id="job-slug"
+                        value={slug}
+                        onChange={(e) => {
+                          setSlug(e.target.value);
+                          setSlugTouched(true);
+                        }}
+                        required
+                        pattern="[a-z0-9][a-z0-9_\-]*(:[a-z0-9][a-z0-9_\-]*)*"
+                        title="Lower-case letters, digits, - and _; parts joined by a colon"
+                      />
+                    </Field>
+                  ) : (
+                    <Field label="slug" group help="Its id in links and logs.">
+                      <FieldValue>{job.slug}</FieldValue>
+                    </Field>
+                  )}
+                  <FormWide>
+                    <Field label="prompt" help="How to sum up the runs of its checks: what matters most, what the headline says.">
+                      <Textarea id="job-prompt" value={prompt} onChange={(e) => setPrompt(e.target.value)} required rows={16} />
+                    </Field>
+                  </FormWide>
+                </FormGroup>
+                <FormGroup title="Schedule">
+                  <ScheduleField schedule={schedule} />
+                </FormGroup>
+                <FormGroup title="Result">
+                  <Field
+                    label="notify"
+                    help="When the result is sent to Telegram. “When the result changes”: the status or the list of warnings differs from the last run."
+                  >
+                    <Select id="job-notify" value={notify} onChange={(e) => setNotify(e.target.value as Job["notify"])}>
+                      {NOTIFY_CHOICES.map((c) => (
+                        <option key={c.value} value={c.value}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  <DomainsField prompt={prompt} value={domains} onChange={setDomains} />
+                  <Field label="enabled" group>
+                    <Switch checked={enabled} onChange={setEnabled} label="Enabled" />
+                  </Field>
+                </FormGroup>
+              </FormGroups>
+              {job && (
+                <Text dim block>
+                  {job.created_by === "builtin" ? "Added with the app" : job.created_by === "llm" ? "Made by the LLM" : "Made by a user"}{" "}
+                  <span title={clock(job.created)}>{ago(job.created)}</span>, changed <span title={clock(job.updated)}>{ago(job.updated)}</span>.
+                </Text>
+              )}
+            </Panel>
+          </Column>
+        </Pane>
+        {/* the jobs it sums up stand beside the form from L, under it below */}
+        <Pane
+          assist
           title="Jobs in this summary"
-          meta={`${members.length} · they run in this order, then the summary sums them up`}
-          aside={
-            <IconButton icon="add" label="add job" onClick={() => setPicking(true)} disabled={busy} />
-          }
+          label="Jobs in this summary"
+          meta={String(members.length)}
+          aside={<IconButton icon="add" label="add job" onClick={() => setPicking(true)} disabled={busy} />}
         >
+          <Pad>
+            <Text dim block>
+              They run in this order, then the summary sums them up.
+            </Text>
+          </Pad>
           {members.length === 0 ? (
             <Empty>No jobs yet. Add the jobs this summary runs.</Empty>
           ) : (
@@ -236,11 +239,13 @@ export function SummaryForm({ job, all }: { job: Job | null; all: Job[] }) {
           )}
           {members.length > 0 && (
             <Pad>
-              <Meta>Drag a row by its number, or focus the number and press space, the arrow keys and space again; or use up and down.</Meta>
+              <Text dim block>
+                Drag a row by its number, or focus the number and press space, the arrow keys and space again; or use up and down.
+              </Text>
             </Pad>
           )}
-        </Panel>
-      )}
+        </Pane>
+      </Cols>
 
       {picking && (
         <Picker
@@ -312,7 +317,6 @@ function DomainsField({ prompt, value, onChange }: { prompt: string; value: stri
           value=""
           disabled={free.length === 0}
           onChange={(e) => e.target.value && onChange([...value, e.target.value].sort())}
-          flex="1 1 200px"
         >
           <option value="">{free.length ? "Add domain…" : known.length ? "All added" : "No domains yet"}</option>
           {free.map((d) => (
@@ -329,11 +333,11 @@ function DomainsField({ prompt, value, onChange }: { prompt: string; value: stri
           {busy ? "classifying…" : "classify"}
         </Button>
       </Inline>
-      <Meta>
+      <Text dim block>
         {value.length === 0
           ? "This job uses only the shell."
           : `This job can use ${tools.length} tool${tools.length === 1 ? "" : "s"}: ${tools.length - writes} read, ${writes} write.`}
-      </Meta>
+      </Text>
     </Field>
   );
 }
@@ -405,14 +409,19 @@ export function SummaryPage({ slug, runId }: { slug: string; runId: number | nul
       <PageHeader
         title={j.name}
         back={{ label: "jobs", href: "#/jobs" }}
+        // when it notifies is a phrase, so it is a sentence under the title, not a part of the mono meta line
+        note={
+          <>
+            Sends its result to Telegram: <Link href={jobsHref({ notify: j.notify })}>{NOTIFY_WORD[j.notify]}</Link>.
+          </>
+        }
         tools={active.length > 0 ? <Toolbar><ActiveFilters items={active} /></Toolbar> : undefined}
         fold="filters"
         active={active.length}
         meta={
           <>
-            {j.enabled ? <Where job={j} names={names} /> : "off"} · <ModelRef model="main" /> · 
-            notify <Link href={jobsHref({ notify: j.notify })}>{NOTIFY_WORD[j.notify]}</Link>{" "}
-            · <Link href={jobsHref({ origin: originWord(j) })}>{originWord(j)}</Link>
+            {j.enabled ? <Where job={j} names={names} /> : "off"} · <ModelRef model="main" /> ·{" "}
+            <Link href={jobsHref({ origin: originWord(j) })}>{originWord(j)}</Link>
             {j.enabled && j.next_run && (
               <>
                 {" · "}
@@ -445,9 +454,10 @@ export function SummaryPage({ slug, runId }: { slug: string; runId: number | nul
           </Empty>
         </Panel>
       ) : (
-        <Panes stack>
+        <Cols from="l">
+          {/* the run reads at a form's width (its findings and its text), the list of runs beside it */}
           {shown ? (
-            <Pane bare label="Run" resetOn={shown.id}>
+            <Pane bare narrow label="Run" resetOn={shown.id}>
               <RunView
                 run={shown}
                 now={now}
@@ -456,13 +466,18 @@ export function SummaryPage({ slug, runId }: { slug: string; runId: number | nul
               />
             </Pane>
           ) : runId !== null && runs.data ? (
-            <Pane bare label="Run">
+            <Pane bare narrow label="Run">
               <Panel>
                 <Empty>This run is not among the last 50.</Empty>
               </Panel>
             </Pane>
           ) : null}
-          <Pane side="wide" title="Runs" meta="bar = how long the run took">
+          <Pane assist title="Runs" label="Runs">
+              <Pad>
+                <Text dim block>
+                  The bar is how long the run took.
+                </Text>
+              </Pad>
               <List>
                 {items.map((r) => (
                   <ListItem
@@ -488,7 +503,7 @@ export function SummaryPage({ slug, runId }: { slug: string; runId: number | nul
                 ))}
               </List>
           </Pane>
-        </Panes>
+        </Cols>
       )}
     </>
   );
@@ -512,10 +527,16 @@ function RunView({
   const facts: [ReactNode, ReactNode][] = [
     [
       "started",
+      // each part whole; the dot ends the part before it, so a narrow place never opens a line with it
       <>
-        <span title={new Date(run.started * 1000).toLocaleString()}>{clock(run.started)}</span>
+        <Text whole>
+          <span title={new Date(run.started * 1000).toLocaleString()}>{clock(run.started)}</span>
+          <Text dim> ·</Text>
+        </Text>{" "}
+        <Text dim whole>
+          {ago(run.started, now)} ·
+        </Text>{" "}
         <Text dim>
-          {" "}· {ago(run.started, now)} ·{" "}
           <Link href={jobRunsHref(run.job_slug, { trigger: run.trigger })}>{TRIGGER_WORD[run.trigger]}</Link>
         </Text>
       </>,
@@ -533,20 +554,30 @@ function RunView({
     ]);
   facts.push([
     "model",
+    // each part whole ("1,200 in, 340 out" is one); the dot ends the part before it
     <>
-      {run.model ? <Link href={logsHref(run)}>{run.model}</Link> : "—"}
+      <Text whole>
+        {run.model ? <Link href={logsHref(run)}>{run.model}</Link> : "—"}
+        {(run.steps != null || tokenSum(run) > 0) && <Text dim> ·</Text>}
+      </Text>
       {run.steps != null && (
-        <Text dim>
-          {" "}· {run.steps} step{run.steps === 1 ? "" : "s"}
-        </Text>
+        <>
+          {" "}
+          <Text dim whole>
+            {run.steps} step{run.steps === 1 ? "" : "s"}
+            {tokenSum(run) > 0 && " ·"}
+          </Text>
+        </>
       )}
       {tokenSum(run) > 0 && (
-        <Text dim>
-          {" "}·{" "}
-          <Link href={logsHref(run)}>
-            {(run.prompt_tokens ?? 0).toLocaleString()} in, {(run.completion_tokens ?? 0).toLocaleString()} out
-          </Link>
-        </Text>
+        <>
+          {" "}
+          <Text dim whole>
+            <Link href={logsHref(run)}>
+              {(run.prompt_tokens ?? 0).toLocaleString()} in, {(run.completion_tokens ?? 0).toLocaleString()} out
+            </Link>
+          </Text>
+        </>
       )}
     </>,
   ]);

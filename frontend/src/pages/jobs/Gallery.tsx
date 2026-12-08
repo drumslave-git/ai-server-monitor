@@ -3,7 +3,7 @@ import { useState, type ReactNode } from "react";
 import { api } from "../../api";
 import { JobRef } from "../../components/EntityRefs";
 import { errorText, exampleSummary, firstLine, NOTIFY_WORD, scheduleWord, scriptSettingsHref, type Example, type Job } from "../../jobs";
-import { Card, Cards, Column, Empty, ErrorText, IconButton, KeyValue, Link, Meta, PageHeader, Status, Table, Td, Text, Tr, EntityList } from "../../kit";
+import { Card, Column, Empty, ErrorText, IconButton, KeyValue, Link, Meta, Overview, PageHeader, Pane, Panes, Status, Table, Td, Text, Tr, EntityList } from "../../kit";
 import { CodeEditor } from "../../kit/editor";
 import { useUrlFilters } from "../../route";
 import { usePoll } from "../../ui";
@@ -39,11 +39,16 @@ export function GalleryPage() {
       ) : items.length === 0 ? (
         <Empty>The gallery is empty.</Empty>
       ) : (
-        <Cards>
-          {items.map((x) => (
-            <ExampleCard key={x.slug} example={x} focus={filters.example === x.slug} busy={adding === x.slug} onAdd={() => add(x)} />
-          ))}
-        </Cards>
+        // a catalogue of closed cards: as many columns as fit (the Overview), an open one takes the whole row
+        <Panes>
+          <Pane bare label="Examples">
+            <Overview label="Examples">
+              {items.map((x) => (
+                <ExampleCard key={x.slug} example={x} focus={filters.example === x.slug} busy={adding === x.slug} onAdd={() => add(x)} />
+              ))}
+            </Overview>
+          </Pane>
+        </Panes>
       )}
     </>
   );
@@ -83,12 +88,12 @@ function ExampleCard({ example: x, focus, busy, onAdd }: { example: Example; foc
           </Table>
         )}
         {x.secrets.length > 0 && (
-          <Meta>
+          <Text dim block>
             Needs {x.secrets.map((s) => s.name).join(", ")}, kept in <Link href={scriptSettingsHref}>Settings → Scripts</Link>.
-          </Meta>
+          </Text>
         )}
         {x.kind === "check" && <CodeEditor value={x.text} label={`Script of ${x.name}`} readOnly minHeight="6rem" maxHeight="20rem" />}
-        {x.note && <Meta>Note for the LLM: {x.note}</Meta>}
+        {x.note && <Text dim block>Note for the LLM: {x.note}</Text>}
       </Column>
     </Card>
   );

@@ -53,7 +53,7 @@ describe("ApprovalsPage: audit log", () => {
   it("shows the columns of the table", async () => {
     renderPage();
     await screen.findByRole("table");
-    expect(within(screen.getByRole("table")).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["time", "action", "status", "source", "detail"]);
+    expect(within(screen.getByRole("table")).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["time", "action", "status", "source"]);
   });
 
   it("shows what an action did to which target, with its server as a link", async () => {

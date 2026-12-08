@@ -860,16 +860,44 @@ describe("the worker model's form", () => {
 describe("connection test of a model", () => {
   const testButton = () => screen.getByRole("button", { name: "test connection" });
 
-  it("sits in the Connection group under the base URL, API key and model, with no panel of its own", async () => {
+  it("is the assist column beside the form (a pane of the form's columns), not a row of the Connection group", async () => {
     mockApi();
     const { user } = await open();
     const group = screen.getByRole("region", { name: "Connection" });
-    expect(within(group).getByRole("button", { name: "test connection" })).toBeInTheDocument();
-    expect(within(group).getByText(/Test connection checks the endpoint and model/)).toBeInTheDocument();
-    expect(screen.queryByText("Connection test")).not.toBeInTheDocument();
+    expect(within(group).queryByRole("button", { name: "test connection" })).not.toBeInTheDocument();
+    const assist = screen.getByRole("region", { name: "Test connection" });
+    expect(assist).toHaveClass("fd-col-assist");
+    // the form's pane and the assist column are the columns of one Cols from XL; the side list is outside it
+    const cols = assist.parentElement!;
+    expect(cols).toHaveClass("fd-cols", "fd-cols-xl");
+    expect(cols.parentElement).toHaveClass("fd-panes");
+    expect(within(cols).getByRole("form", { name: "Main model" })).toBeInTheDocument();
+    expect(within(assist).getByRole("button", { name: "test connection" })).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /^test/ })).toHaveLength(1);
+    // while the columns stack it stands right after the Connection group: the slot is in the form pane's body, after its panel
+    const slot = document.querySelector(".fd-assist-slot")!;
+    expect(slot.parentElement).toHaveClass("fd-pane-scroll");
+    expect(slot.previousElementSibling).toContainElement(group);
+    expect(slot.nextElementSibling).toContainElement(screen.getByRole("region", { name: "Output" }));
     await user.click(testButton());
-    expect(await within(group).findByText(/^Model replied/)).toBeInTheDocument();
+    expect(await within(assist).findByText(/^Model replied/)).toBeInTheDocument();
+  });
+
+  it("says what the test does as a sentence in sans text, never as mono meta", async () => {
+    mockApi();
+    await open();
+    const note = screen.getByText(/Checks the endpoint and model, then runs one tool call and one structured answer/);
+    expect(note).toHaveClass("fd-dim");
+    expect(note).not.toHaveClass("fd-meta");
+    expect(note).toBeInstanceOf(HTMLParagraphElement);
+  });
+
+  it("says what a worker model's empty fields mean as dim text in the Connection group", async () => {
+    mockApi();
+    await open("#/settings/worker", "Worker model");
+    const note = within(screen.getByRole("region", { name: "Connection" })).getByText(/^Empty base URL and API key = the main model/);
+    expect(note).toHaveClass("fd-dim");
+    expect(note).not.toHaveClass("fd-meta");
   });
 
   it("sends the values in the form, and says what came back", async () => {
@@ -991,18 +1019,26 @@ describe("connection test of the benchmark judge", () => {
   const judgeOpen = () => open(BENCHMARKS, "Benchmarks");
   const judgeOk = { ...llmTestOk, tool_call: false, reply: "check-ab12cd" };
 
-  it("sits in the Judge group under its URL, key and model; the pass score is in a group of its own", async () => {
+  it("is the assist column beside the Judge group; the pass score is in a group of its own", async () => {
     mockApi();
     await judgeOpen();
     const group = screen.getByRole("region", { name: "Judge" });
     for (const name of ["judge base url", "judge api key", "judge model"]) {
       expect(within(group).getByLabelText(new RegExp(`^${name}`, "i"), { selector: "input" })).toBeInTheDocument();
     }
-    expect(within(group).getByRole("button", { name: "test connection" })).toBeInTheDocument();
-    expect(within(group).getByText(/Test connection checks the endpoint and model, then runs one structured answer/)).toBeInTheDocument();
+    expect(within(group).queryByRole("button", { name: "test connection" })).not.toBeInTheDocument();
+    const assist = screen.getByRole("region", { name: "Test connection" });
+    expect(assist).toHaveClass("fd-col-assist");
+    expect(assist.parentElement).toHaveClass("fd-cols-xl");
+    expect(within(assist).getByRole("button", { name: "test connection" })).toBeInTheDocument();
+    expect(within(assist).getByText(/Checks the endpoint and model, then runs one structured answer/)).toBeInTheDocument();
     const fit = screen.getByRole("region", { name: "Fit" });
     expect(within(fit).getByLabelText(/^pass score/i)).toBeInTheDocument();
     expect(within(fit).queryByRole("button", { name: /test/ })).not.toBeInTheDocument();
+    // while the columns stack the test stands between the Judge group and Fit
+    const slot = document.querySelector(".fd-assist-slot")!;
+    expect(slot.previousElementSibling).toContainElement(group);
+    expect(slot.nextElementSibling).toContainElement(fit);
   });
 
   it("tests the judge with the values in the form (the key as the mask), and says what came back", async () => {
@@ -1079,8 +1115,8 @@ describe("other sections", () => {
     expect(screen.getByRole("button", { name: "test-server" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "second-server" })).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "Dry run" })).toHaveAttribute("aria-checked", "false");
-    await user.click(screen.getByRole("button", { name: "add" }));
-    await user.type(screen.getAllByLabelText(/^name/, { selector: "input" }).at(-1)!, "third");
+    await user.click(within(screen.getByRole("heading", { name: "Servers" }).closest("section")!).getByRole("button", { name: "add" }));
+    await user.type(screen.getAllByLabelText(/^name/, { selector: "input:not([aria-label])" }).at(-1)!, "third");
     await user.click(save());
     await screen.findByText("Saved and applied.");
     const servers = (api.puts[0] as { mcp: { servers: JsonObject[] } }).mcp.servers;
@@ -1100,20 +1136,31 @@ describe("other sections", () => {
     expect(api.connTests[1].path).toBe("/api/settings/test/telegram");
   });
 
-  it("puts the Telegram tests under the token and chat ids, in the Connection group", async () => {
+  it("shows the bot's fields as the form's own groups, its tests in the Test connection column right after the Telegram group", async () => {
     mockApi();
     const { user } = await open("#/settings/outputs", "Outputs");
-    const group = screen.getByRole("region", { name: "Connection" });
+    const group = screen.getByRole("region", { name: "Telegram" });
     for (const name of ["token", "allowed chat ids"]) {
       expect(within(group).getByLabelText(new RegExp(`^${name}`, "i"))).toBeInTheDocument();
     }
-    expect(within(group).getByRole("button", { name: "test connection" })).toBeInTheDocument();
-    expect(within(group).getByRole("button", { name: "send test message" })).toBeInTheDocument();
-    // the Messages group has the rest, and no buttons
+    // what the bot is (its schema's description) is the group's note, under its title and before its fields
+    const note = within(group).getByText("The bot for chatting with the monitor.");
+    expect(note.previousElementSibling?.tagName).toBe("H3");
+    expect(note.compareDocumentPosition(within(group).getByLabelText(/^token/i)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(group).queryByRole("button", { name: /test/ })).not.toBeInTheDocument();
+    const assist = screen.getByRole("region", { name: "Test connection" });
+    expect(assist).toHaveClass("fd-col-assist");
+    expect(within(assist).getByText(/^Checks the bot token with the values in the form/)).toHaveClass("fd-dim");
+    expect(within(assist).getByRole("button", { name: "send test message" })).toBeInTheDocument();
+    // while the columns stack, the test stands between the Telegram group and Messages (the form's assist slot)
     const messages = screen.getByRole("region", { name: "Messages" });
+    const slot = document.querySelector(".fd-assist-slot");
+    expect(slot).not.toBeNull();
+    expect(group.compareDocumentPosition(slot!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(slot!.compareDocumentPosition(messages) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(messages).queryByRole("button", { name: /test/ })).not.toBeInTheDocument();
-    await user.click(within(group).getByRole("button", { name: "test connection" }));
-    expect(await within(group).findByText("Bot is reachable.")).toBeInTheDocument();
+    await user.click(within(assist).getByRole("button", { name: "test connection" }));
+    expect(await within(assist).findByText("Bot is reachable.")).toBeInTheDocument();
   });
 
   it("marks a duration that is no duration, and sends what was typed on save", async () => {
@@ -1225,9 +1272,9 @@ describe("the decision model's form", () => {
   it("says its test runs one structured answer, not a tool call", async () => {
     mockApi();
     await open_();
-    const group = within(screen.getByRole("region", { name: "Connection" }));
-    expect(group.getByText("Test connection checks the endpoint and model, then runs one structured answer with the values above (saved or not).")).toBeInTheDocument();
-    expect(group.queryByText(/one tool call/)).not.toBeInTheDocument();
+    const assist = within(screen.getByRole("region", { name: "Test connection" }));
+    expect(assist.getByText("Checks the endpoint and model, then runs one structured answer with the values in the form (saved or not).")).toBeInTheDocument();
+    expect(assist.queryByText(/one tool call/)).not.toBeInTheDocument();
   });
 
   it("tests the decision profile with the values in the form", async () => {

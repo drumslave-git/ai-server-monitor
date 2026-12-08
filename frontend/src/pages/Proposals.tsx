@@ -2,7 +2,7 @@ import { api, type Schemas } from "../api";
 import { ActiveFilters } from "../components/ActiveFilters";
 import { ProposalCard, STATUS_WORDS, useDecide } from "../components/Proposals";
 import { proposalsHref } from "../components/EntityRefs";
-import { Cards, Empty, ErrorText, Field, Link, Meta, PageHeader, Pane, Panes, Select, Toolbar } from "../kit";
+import { Cards, Cols, Empty, ErrorText, Field, Link, PageHeader, Pane, Select, Text, Toolbar } from "../kit";
 import { useStream } from "../live";
 import { useUrlFilters } from "../route";
 import { useNow, usePoll } from "../ui";
@@ -10,7 +10,8 @@ import { useNow, usePoll } from "../ui";
 type Proposal = Schemas["Proposal"];
 
 /* What the model proposes and the owner decides. A proposal is a card: what it is and the two decisions in its head, why
-   and what would change in its body.
+   and what would change in its body. The cards stand under each other in a list as wide as a wide records table (a
+   waiting one is open, and its two versions of a script read side by side).
      #/proposals                       the ones that wait (the filter: pending, approved, rejected, failed, all)
      #/proposals?status=all&check=x    every proposal about the check x
      #/proposals/<id>                  one proposal */
@@ -33,19 +34,19 @@ export function ProposalsPage({ params = [] }: { params?: string[] }) {
   const { busy, errors, decide } = useDecide(refresh);
 
   const card = (p: Proposal) => (
-    <ProposalCard key={p.id} proposal={p} now={now} defaultOpen={p.status === "pending" || id !== null} busy={busy === p.id} error={errors[p.id]} onDecide={(pid, d) => void decide(pid, d)} />
+    <ProposalCard key={p.id} proposal={p} now={now} alone={id !== null} defaultOpen={p.status === "pending" || id !== null} busy={busy === p.id} error={errors[p.id]} onDecide={(pid, d) => void decide(pid, d)} />
   );
 
   if (id !== null) {
     return (
       <>
         <PageHeader title={`Proposal #${id}`} back={{ label: "all proposals", href: "#/proposals" }} />
-        <Panes>
+        <Cols from="xl" records="wide">
           <Pane bare label="Proposal">
             {one.error && <ErrorText>{one.error}</ErrorText>}
-            {one.data ? <Cards>{card(one.data)}</Cards> : !one.error && <Meta>Loading…</Meta>}
+            {one.data ? <Cards>{card(one.data)}</Cards> : !one.error && <Text dim>Loading…</Text>}
           </Pane>
-        </Panes>
+        </Cols>
       </>
     );
   }
@@ -56,7 +57,7 @@ export function ProposalsPage({ params = [] }: { params?: string[] }) {
   const shown = [...mine.filter((p) => p.status === "pending"), ...mine.filter((p) => p.status !== "pending")];
   const toolbar = (
     <Toolbar>
-      <Field label="status" flex="1 1 150px">
+      <Field label="status">
         <Select value={status} onChange={(e) => setFilters({ status: e.target.value === "pending" ? "" : e.target.value })} aria-label="Status">
           {STATUSES.map((s) => (
             <option key={s} value={s}>
@@ -72,10 +73,10 @@ export function ProposalsPage({ params = [] }: { params?: string[] }) {
   return (
     <>
       <PageHeader title="Proposals" tools={toolbar} fold="filters" active={(filters.status ? 1 : 0) + (filters.check ? 1 : 0)} />
-      <Panes>
+      <Cols from="xl" records="wide">
         <Pane bare label="Proposals">
           {list.error && <ErrorText>{list.error}</ErrorText>}
-          {!list.data && !list.error && <Meta>Loading…</Meta>}
+          {!list.data && !list.error && <Text dim>Loading…</Text>}
           {list.data && shown.length === 0 && (
             <Empty>
               {status === "pending" && !filters.check ? (
@@ -90,7 +91,7 @@ export function ProposalsPage({ params = [] }: { params?: string[] }) {
           )}
           {shown.length > 0 && <Cards>{shown.map(card)}</Cards>}
         </Pane>
-      </Panes>
+      </Cols>
     </>
   );
 }

@@ -1,10 +1,10 @@
 // What the model proposes (a better script, a new check, another schedule, switching a check off) and the owner decides:
 // the card of one proposal, shared by the Proposals page and by the banner on a check's page.
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { api, type Schemas } from "../api";
 import { ago } from "../fmt";
 import { errorText, NOTIFY_WORD, scheduleWord, type Job } from "../jobs";
-import { Actions, Card, Cards, Code, Column, Icon, IconButton, type IconName, KeyValue, Labeled, LinkButton, Meta, Panel, Pad, Status, Text, type Tone } from "../kit";
+import { Actions, Card, Cards, Code, Column, Icon, IconButton, type IconName, KeyValue, Labeled, LinkButton, Panel, Pad, Status, Text, type Tone } from "../kit";
 import { useStream } from "../live";
 import { usePoll } from "../ui";
 import { CheckResult } from "./CheckResult";
@@ -87,9 +87,14 @@ export function ProposalChange({ proposal: p }: { proposal: Proposal }) {
   return (
     <Column gap={3}>
       {facts.length > 0 && <KeyValue items={facts} />}
-      <Labeled label={p.kind === "new_check" ? "script" : "script, now → proposed"}>
-        <ScriptDiff before={p.kind === "new_check" ? "" : (cur?.script ?? "")} after={script} />
-      </Labeled>
+      {/* a new script names itself ("New script"); a changed one is labeled over its two versions */}
+      {p.kind === "new_check" ? (
+        <ScriptDiff before="" after={script} />
+      ) : (
+        <Labeled label="script, now → proposed">
+          <ScriptDiff before={cur?.script ?? ""} after={script} />
+        </Labeled>
+      )}
       {noteChanged && (
         <Labeled label="note for the model">
           <KeyValue items={[["now", noteText(cur?.note ?? "")], ["proposed", noteText(text(p.payload.note))]]} />
@@ -119,11 +124,13 @@ export function useDecide(done: () => void) {
 }
 
 /** One proposal as a card: its head always shows what it is and the two decisions; the body says why, what changes and
- *  what the model's test run showed. compact (the banner on a check's page) leaves out where it came from and when. */
+ *  what the model's test run showed. compact (the banner on a check's page) leaves out where it came from and when.
+ *  alone: the card is the page of this proposal, so it leaves out the link to that page. */
 export function ProposalCard({
   proposal: p,
   now,
   compact,
+  alone,
   defaultOpen,
   busy,
   error,
@@ -132,6 +139,7 @@ export function ProposalCard({
   proposal: Proposal;
   now: number;
   compact?: boolean;
+  alone?: boolean;
   defaultOpen?: boolean;
   busy?: boolean;
   error?: string;
@@ -175,7 +183,7 @@ export function ProposalCard({
               ["from", <Source key="s" proposal={p} />],
               ["proposed", ago(p.created, now)],
               ...(p.decided ? ([["decided", `${p.status} ${p.decided_by ? BY_WORD[p.decided_by] : ""} ${ago(p.decided, now)}`.replace(/\s+/g, " ")]] as [string, string][]) : []),
-              ["proposal", <ProposalRef key="p" id={p.id} />],
+              ...(alone ? [] : ([["proposal", <ProposalRef key="p" id={p.id} />]] as [string, ReactNode][])),
             ]}
           />
         )}
@@ -200,7 +208,7 @@ export function CheckProposals({ slug }: { slug: string }) {
       aside={<LinkButton href={proposalsHref({ check: slug })}>open on the proposals page</LinkButton>}
     >
       <Pad>
-        <Meta block>The model suggests these changes to this check. Nothing changes until you approve.</Meta>
+        <Text dim block>The model suggests these changes to this check. Nothing changes until you approve.</Text>
         <Cards>
           {mine.map((p) => (
             <ProposalCard key={p.id} proposal={p} now={now} compact defaultOpen busy={busy === p.id} error={errors[p.id]} onDecide={(id, d) => void decide(id, d)} />

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, ApiError, type ActionRecord, type ApprovalBatch } from "../api";
-import { Actions, Approval, Button, Code, Column, EntityLink, ErrorText, Inline, Lamp, Link, Meta, Scroll, Stack, Status, Text, type Tone } from "../kit";
+import { Actions, Approval, Button, Code, Column, EntityLink, ErrorText, Inline, Lamp, Link, Scroll, Stack, Status, Text, type Tone } from "../kit";
 import { useStream } from "../live";
 import { usePoll } from "../ui";
 import { approvalHref, approvalsHref } from "./EntityRefs";
@@ -86,7 +86,7 @@ export function ApprovalCards({ items }: { items: number[] }) {
     const batch = event.type.startsWith("approval") ? event.data.id : event.data.batch_id;
     if (batches.some((b) => b.id === batch) || items.includes(event.data.id)) found.reload();
   });
-  if (found.error && !found.data) return <Meta>Approval: {found.error}</Meta>;
+  if (found.error && !found.data) return <ErrorText>Approval: {found.error}</ErrorText>;
   return (
     <>
       {batches.map((batch) => (
@@ -145,7 +145,7 @@ function ApprovalCard({ batch, onChange }: { batch: ApprovalBatch; onChange: () 
               <Text kind="data" wrap>
                 {callArguments(item, perItem ? shared : []) || item.target}
               </Text>
-              {many && !["pending", "executed"].includes(item.status) && !failure(item) && <Meta>{STATUS_TEXT[item.status] ?? item.status}</Meta>}
+              {many && !["pending", "executed"].includes(item.status) && !failure(item) && <Text dim>{STATUS_TEXT[item.status] ?? item.status}</Text>}
               {failure(item) && <ErrorText>{failure(item)}</ErrorText>}
             </Stack>
           </Inline>

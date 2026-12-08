@@ -29,22 +29,24 @@ The design kit with live previews of every component: https://claude.ai/artifact
 - `Shell` > `Rail` + `Main` (done once, in `App.tsx`; `Rail` takes `meters`, shown above the automation box
   beside the page and as a row of the top bar on a phone; on a phone its pages are the `BottomBar`, fixed
   at the foot, the current one marked with `aria-current` and its own look; the nine words do not fit 320 or 390 px,
-  so it scrolls sideways and opens with the current page in view; a label is never cut or crowded against the window's edge; beside the page, in a window too short for the list, the list scrolls inside the rail with a soft edge over its top or foot where there is more, drawn above the items, and keeps the current page in view 20 px (`scroll-padding-block`) from the edge, so the next page peeks out under the strip). `Main` `resetOn` scrolls back
+  so it scrolls sideways and opens with the current page in view: four whole items show (three in a window of 360px or less) and the strip comes to rest on an item's edge (scroll snapping), so a label is never cut or crowded against the window's edge; beside the page, in a window too short for the list, the list scrolls inside the rail with a soft edge over its top or foot where there is more, drawn above the items, and keeps the current page in view 20 px (`scroll-padding-block`) from the edge, so the next page peeks out under the strip). `Main` `resetOn` scrolls back
   to the top when the value changes (the route). A page starts with `PageHeader`, then `Panel`s or `Panes`.
 - The shell fills the window and the page scrolls inside `Main`, never the window. A page with a list
   beside its content uses `Panes` > `Pane side` (the list, `--pane-side` wide; `side="wide"`, `--pane-side-wide`, for rows that carry more) + `Pane`: each scrolls on
-  its own. `Pane` takes `label`, `bare` (no panel frame), `narrow` (what stands in it keeps `--form-max`, the form's reading width, so no border runs
+  its own. The parts of a pane's body never shrink to its height: the body scrolls, never a table on its own inside it. `Pane` takes `label`, `bare` (no panel frame), `narrow` (what stands in it keeps `--form-max`, the form's reading width, so no border runs
   past the fields in a wide window), `foot` (stays at the pane's foot: a composer, a
   save bar), `resetOn` (back to the top when it changes), `endOn` (to the end when it changes: a thread)
   and `onSubmit` (the pane is a `<form>`). On a phone the panes stack and the window scrolls; a `foot`
   sticks above the bottom bar.
 - `PageHeader` sticks to the top of its scroller and turns compact while the page scrolls (the title keeps its
   size; the note and meta go and the padding tightens; fields keep their rows and wrap inside the head) (a scroll-driven animation; where the browser has none it simply stays full size).
+  The title and its note take at most `--measure-prose`; the buttons stand right after them, at the same place on
+  every page, not at the far edge of a wide window. A `Notice` keeps its action right after its text the same way.
   `tools` is a row under the title that stays with it (filters); `fold` names it, and on a phone it folds
   behind an icon of that name. On a phone a head with a `note` puts the title and its buttons on one line and runs the note under both across the whole width.
 - Layout: `Split` (blocks side by side that wrap; `stretch`), `Column` (blocks under each other),
   `Inline` (small things on one wrapping line: `gap`, `align`, `between`, `nowrap`), `FormGrid` (fields
-  in columns), `FormGroups` with `FormGroup` (`title`, `notes`, `actions`: buttons in a row under the fields, `result`: what they said, TestLines under the row, read out; `log`: what a test did, after the result and not read out: a form in named groups, each a titled flow of fields that share its rows, with no holes, at most 60rem wide, stacking to one column when its pane is narrow; `FormWide` puts a field on a row of its own), `ListPicker` (a list that is one choice, such as the sections of Settings: on a phone one select that names the current item instead of the list), `Toolbar` (filters above a list; `side` is the part over a side pane, exactly as wide), `Actions` (buttons side by side), `Scroll` (a height
+  in columns), `FormGroups` with `FormGroup` (`title`, `notes`: what the group is and how to fill it, dim sans under the title, before the fields, `actions`: buttons in a row under the fields, `result`: what they said, TestLines under the row, read out; `log`: what a test did, after the result and not read out: a form in named groups, each a titled flow of fields that share its rows, with no holes, at most 60rem wide, stacking to one column when its pane is narrow; `FormWide` puts a field on a row of its own; `FormCols` lays fields out in the rows of a group without a title of its own, where one would repeat the panel's, such as the name and slug over a check's script), `ListPicker` (a list that is one choice, such as the sections of Settings: on a phone one select that names the current item instead of the list), `Toolbar` (filters above a list; `side` is the part over a side pane, exactly as wide), `Actions` (buttons side by side), `Scroll` (a height
   limit; `endOn` keeps it at its end as a conversation grows), `SectionHead` (a section's title, note and buttons), `Labeled` (a small heading over what it
   names). `gap` is a step of the spacing scale (1 = 4px … 6 = 24px). `Split`, `Column` and `Row` given
   `onSubmit` are a `<form>`.
@@ -60,7 +62,8 @@ The design kit with live previews of every component: https://claude.ai/artifact
   `label` is its accessible name and its hint, `hint` a longer one, `count` a number beside the icon,
   `small` for repeated actions in rows, `variant`, `type`), `IconLink` (the same as a link: it goes
   somewhere or downloads a file), `Switch`, `Checkbox` (`some` = partly selected; `CheckboxBlank` keeps its
-  room), `Radio` (one of several; the group shares `name`), `Field` with `Input` / `Textarea` / `Select` / `Segmented`, `Joined` (an input with its button
+  room), `Radio` (one of several; the group shares `name`), `Field` with `Input` / `Textarea` / `Select` / `Segmented` (as wide as its options while they fit one row, wrapping
+  in its place below that), `Joined` (an input with its button
   attached), `FieldValue` (a value that cannot be changed here), `Chip` (a chosen thing with
   "remove"), `Tabs`, `Dialog`, `Confirm` (a yes/no question before something that cannot be undone;
   `variant` colours the yes button), `Picker` (a dialog that lists groups of things to choose one
@@ -75,14 +78,15 @@ The design kit with live previews of every component: https://claude.ai/artifact
 - Data: `Schedule` and `Lane` (time as cells), `Meter` (an amount out of a maximum shared by the list;
   `fluid`), `Gauge` (one reading now with its label and value, for `Rail` `meters`), `Bar` (a span on a
   shared axis: queued, first part, rest), `Axis`, `Chart` (in `metrics.tsx`: a line chart of readings over time, drawn with recharts: `points` in seconds from the start, one `lines` entry per line with its `tone`, `unit` appended to the numbers, `max` a known ceiling such as 100 for a percentage, `digits`; hover, focus or touch shows the values at that moment; the key under it is plain HTML), `Cells`, `Code`
-  (`maxHeight` scrolls inside), `Tail` (`lines`: a window onto the end of a text still being written; no scrollbar, no scrolling, fades out at its edges), `Command` (`action`: its icon buttons at the right end of its first line; the code wraps before them), `KeyValue`, and `Table` with `Tr` and `Td`: `head` names the
+  (`maxHeight` scrolls inside), `Tail` (`lines`: a window onto the end of a text still being written; no scrollbar, no scrolling, fades out at its edges), `Command` (`action`: its icon buttons at the right end of its first line; the code wraps before them), `KeyValue` (keys beside their values; where the list itself is narrower than 26rem, whatever the page around it, each key stands over its value instead: the list sits in a box of its own that its query asks), and `Table` with `Tr` and `Td`: `head` names the
   columns, `stack` turns each row into a block of labelled cells where the table is narrower than
-  640px (otherwise it scrolls sideways inside itself, in a panel with a soft edge at each side that has more), `stickyHead` keeps the column names at the top of
-  the pane that scrolls (use it with `stack`).
+  640px (a stacked row keeps the panel's edge: its cells start where the panel's title and pad start; a stacked row with three or more figures puts them in a grid of equal tracks from 7rem up, so the figures of the rows under each other stand in columns; otherwise it scrolls sideways inside itself, in a panel with a soft edge at each side that has more), `stickyHead` keeps the column names at the top of
+  the pane that scrolls (use it with `stack`), `fit` makes it as wide as its columns instead of its place (a comparison: the
+  names of its rows stay beside their values on a wide screen).
 - Content: `List` and `ListItem` (a link, or with `onClick` alone a button that says `expanded`;
   `icon` puts an icon before the title, `action` is a control of its own beside the row), `Finding`, `Message` (`typed`, `says`, `running`,
   `wide`), `Approval` (`decided`, `actions`), `Card` in `Cards` (one form among repeated ones: closed
-  by default showing `title`, `status`, `meta` and `aside` (its buttons); `reveal` opens it, for one just
+  by default showing `title`, `status`, `meta` (cut with an ellipsis where it does not fit; `keepMeta` puts it on the line under the title at every width, wrapped, for counts and the like) and `aside` (its buttons); `reveal` opens it, for one just
   added or one with an error; `open` with `onOpenChange` lets the page hold the open state (a card that is also
   controlled by a filter or an expand-all button; `onOpenChange` is also called for an uncontrolled card); `flush`
   takes the padding and gap off the body so a `Table` runs edge to edge; `focus` opens it and scrolls it into view, the card a link points at: on a phone,
@@ -103,6 +107,123 @@ plain text. A link is one line: a name wider than its room is cut and gets the t
 
 A chosen thing looks the same everywhere: the raised ground in a one-pixel lime frame (a selected
 `ListItem`, a `Row current`, a `Tr selected`).
+
+## Layout system
+
+Every screen uses the room the window gives it the same way. The canvas it comes from, with the five templates
+drawn at each width: https://claude.ai/artifact/X6fZVgdixGV3BUMhPntdV5
+
+**Width classes.** A layout asks how wide `Main` is (a container query on `.fd-main`, named `fd-main`), not
+the window: main is the window less the rail (212px) and the padding (56px).
+
+| class | main is | what changes |
+|---|---|---|
+| S | under 640px | one column; the phone's bottom bar; tables stack |
+| M | 640 to 1023px | one column; sections become a select |
+| L | 1024 to 1439px | a list or a table beside its detail |
+| XL | 1440 to 2239px | a lead column and an assist column side by side |
+| XXL | 2240px and up | a third column (the Workbench's settings) |
+
+**Measures** (tokens in `tokens.css`): nothing grows past what reads well.
+
+| token | | for |
+|---|---|---|
+| `--measure-prose` | 46rem | a line of prose, a message, the reading column of a thread |
+| `--measure-control` | 26rem | one control (input, select) |
+| `--measure-number` | 10rem | a number field |
+| `--form-max` | 60rem | a form |
+| `--assist-min`, `--assist-max` | 24 to 40rem | an assist column: Write with AI, the detail of a row, a conversation's context |
+| `--records-lead` | 54rem | the table of a records page: it stops there and its detail stands beside it |
+| `--records-lead-min` | 36rem | the least the table of a records page keeps when its detail takes room beside it (L) |
+| `--pane-side`, `--pane-side-wide` | 300px, 440px | a side list |
+
+The kit applies them by itself: a paragraph, a field's help and a key/value list stop at `--measure-prose`; an input
+or a select at `--measure-control`, a number at `--measure-number`; a text box at `--measure-prose`. A block of code
+(`Code`, a `pre` in `Prose`) is as wide as its longest line, at least `--measure-prose` (or all its room), and
+scrolls sideways past its place. `Column measure="prose"` keeps a column to a line of prose (a conversation inside
+a wider column).
+
+**Columns.** `Cols from="m" | "l" | "xl" | "xxl"` holds the columns of a page. From its class up they stand side
+by side (`m` is the upper part of M: from 61rem of main, where the narrowest lead, 36rem, and an assist, 24rem, fit side by
+side; a form, an editor or a reading pane and its assist use it; a table and its detail wait for `l`, since a table under
+640px stacks) and each scrolls on its own; narrower they stand under each other at their own heights and scroll
+together (on a phone the page scrolls). A column is a `Pane`, a `Panel` or another `Cols`. The lead column
+takes the room (it grows from 40rem); a `Pane assist` (or `Cols assist`) is 24 to 40rem beside it and never narrower:
+where both do not fit at their bases, the lead gives the room. `records`
+keeps the lead at `--records-lead` so a table's rows read across: the table starts from that measure and its detail
+takes the rest; the table gives room only as far as the detail needs its 24rem (down to `--records-lead-min` where the
+`Cols` has main's width). An assist column is as tall as its content, up to the whole height (then its body scrolls): one
+with little in it is no tall empty frame; so is the table of a records page in a `Pane` of its own. An `AssistSlot` in the lead
+column, or in the body of a lead `Pane`, marks where the assist column stands while the columns stand under each other
+(Write with AI under the test run, before the settings; a model's connection test right after its Connection group);
+without one it goes after the lead. A column that lends its parts so is no container meanwhile: its tables ask main about
+their room and stack as main does. A `Pane assist="beside"` is shown only while it
+stands beside the lead, never under it: for an assist that repeats what the page shows elsewhere (a conversation's
+context beside its thread). A `Cols` inside the lead column (the Workbench's
+`Cols from="xxl"`) splits it once more from its own class up; then its columns scroll, and its first is the one the
+page head follows. `Overview` is a grid of cards, each at least
+22rem, as many columns as fit (one to eight); a card never grows across a row on its own, but an open `Card` takes the
+whole row, so what it holds (the tools of an MCP domain) reads across. `Overview wide` adds a panel that reads across
+after the cards (the Dashboard's clock): under them, the cards sharing their row, while its place is narrower than 85rem
+(a card, the gap and a lane of the clock on one line); from there beside them, the cards a column of a quarter of the
+place. A `Column` in `Cols` is the place its tables and an `Overview wide` ask about, not main. Where an assist column stands
+between the parts of the lead, the keyboard still goes through the whole lead first, then the assist (the order of the
+page's source: `reading-flow` cannot reorder parts that a pane lends to the columns).
+
+**Page width.** The head, its notices and the body are one block, as wide as the page's columns can be: a records page
+`--records-lead` (with its detail + 1rem + `--assist-max`; `records="wide"` that much always), a form (`Pane narrow`)
+`--form-max` (with its assist + 1rem + `--assist-max`). Wider main leaves the room at the right, and the head's actions
+stand at the block's right edge, over what they act on. A page whose columns grow with the window (Workbench,
+Overview, Thread) has no such width. On a phone a head with a line over its title (a back link, its meta) puts that line
+on a row of its own, the title and the main button on the next.
+
+**Five templates.** Every page is one of them.
+
+- *Workbench* (New check, a script and its test run): the editor leads; Write with AI is the assist column from
+  61rem of main (`Cols from="m"`, a 1280px window), under the test run below that. From XXL the settings, charts and runs take a column of their
+  own beside the script (`Cols from="xxl"` inside the lead).
+- *Section form* (Settings, a job's form, a check's parameters): a side list of sections (`Panes` > `Pane side`; a
+  select up to M), the form at most `--form-max`; the test of a connection (a model's, the judge's, the Telegram bot's:
+  `useConnectionTest`) is an assist column where there is room, under its Connection group below that (the bot's fields
+  are the Outputs form's own groups, Telegram and Messages, its test under the Telegram group); an MCP server's
+  tests stay in its card, at the foot of its Connection group, since a page of servers has no one assist. Every
+  form has one pattern, asked of its own width (`FormCols`, container `fd-fields`): under 36rem the label stands over
+  the control and the help under it; from 36rem each field is a row, label (11rem) | control (`--measure-control`),
+  the help under the control. The help stays under its control at every width, never in a column of its own. A field of
+  `FormWide` (a text box, a list) and a group of buttons take the whole row after the label. `Field over` keeps its
+  label over the control at every width, for a label that is data longer than the label column (a backend's address),
+  and for fields side by side on one line (an entry of a short list in a form), which share the line from a number's
+  measure up (`flex="1 1 var(--measure-number)"`).
+  `FormGrid` (a few short fields side by side, in a dialog) keeps its own grid.
+- *Thread* (Chat): one reading column of `--measure-prose` in the middle of its pane, the composer under it at
+  the same width. The assistant's message starts at the column's start, yours ends at its end (at most 85%).
+  The thread is the first column of `Cols from="xl"`, its context a `Pane assist="beside"`; the thread fills the
+  height in every width class, its body scrolls (the page head follows it) and the composer stays at its foot.
+- *Records* (Benchmarks, Approvals, the logs): `Cols records`: the table at most `--records-lead`, the detail of
+  the chosen row beside it from L (under it below). A column says its role (`TableColumn` `role`), which gives it
+  one width on every table: `time` 8.5rem, `status` 8rem, `source` (a job, a model, a tool) asks for 14rem of room
+  (`room`: it has it where the table's place is 900px or wider, takes its share of spare room besides, and narrower
+  squeezes, a name breaking between its words), `number`
+  `--measure-number`, standing right (its cells are `Td right`); the text column takes the rest of the table, which
+  stops at `--records-lead`. The head sticks. A list that never has a detail of a row (the jobs, the proposals, whose
+  open card shows two versions of a script side by side) is `Cols records="wide"`: it takes the room of a table and its
+  detail, `--records-lead` + 1rem + `--assist-max`. A comparison (`Table fit`, the runs side by side; Benchmarks' compare)
+  is as wide as its columns, not its place, and stops at that room too.
+- *Overview* (Dashboard, a summary's cards, the hardware charts, the Gallery of examples, the MCP tool domains):
+  `Overview`, cards of at least 22rem, as many columns as fit (at most 8). An open card takes the whole row, up to the
+  room of a wide records list (`--records-lead` + 1rem + `--assist-max`), so its tables and text never stretch across an
+  ultra-wide window. The Dashboard's findings are an assist column beside the cards and the clock from L, under them
+  below; the clock is the `Overview`'s wide panel (`Overview wide`: beside the cards from 85rem of its place, under them
+  below); a lane of the clock keeps its note to the prose measure.
+
+**Regions.** A region (a `Panel`, a `Pane`) is set apart by its frame (`--frame`), not by its fill. Its head is a
+band (`--band`, `--band-height` 48px) with the title centred on it. Where its `aside` is icon buttons (in `Actions`) they
+stay on the title's line: the title and its `meta` share the rest of it, the meta going under the title where the two do
+not fit beside each other. The title's line is the band's height whatever wraps under it (a meta, buttons on a phone),
+so a head that grows keeps its title where a one-line head has it, level with the title of a head beside it, and the
+aside stays on the title's line. A form group's title is 18px over a hairline.
+An empty region says so in one line inside it, never as a hero. A dialog or a picker dims the page under it with
+`--backdrop` (82 % of the page colour), so what is open reads on its own.
 
 ## Tones
 
@@ -135,6 +256,18 @@ the app once it has loaded the settings and by the settings page after a save). 
 logo, page titles, counters) are their size in px ÷ 16, so at 16px they are what they always were; the
 other styles are their old px size ÷ 14, so body text is 16px. Spacing, widths and paddings stay in `px`.
 
+No text is smaller than 0.875rem (14px): meta lines, labels, ticks and the bottom bar's words included. Help under a
+field is sans 0.9375rem (15px, `.help`, `fd-field-help`), not mono, so it reads as a sentence. `Meta` (mono, dim)
+is for data about a thing: a time, a size, a count, an id. A sentence that explains (what a part does, what to do
+next) is `Text dim`, sans like the help, never `Meta`; a panel's sentence on how to read it is its `note` (under the
+head, sans, dim), never its `meta`. Paragraphs, help and the values of a `KeyValue` break with `text-wrap: pretty`, so
+their last line is not one short word (only there: it has a cost, so not on every element). A chart's key (`Legend`) is words, so it is sans too; the
+label of a block (`Labeled`) has the type of a field's label (mono 0.9375rem, dim), so a label reads the same everywhere.
+
+Text keeps its contrast: every text colour reads at 4.5 : 1 or more on every surface in both schemes, and nothing
+that carries words is made see-through. A button or field that cannot be used is drawn plainly (no fill, a dashed
+frame) in the dim colour.
+
 ## Text that is cut
 
 A text cut by its width (`text-overflow: ellipsis`) shows its whole text in a tooltip when the mouse rests
@@ -142,6 +275,8 @@ on it for half a second or the keyboard focus lands on it (Escape, scrolling and
 `TrimTips`, mounted once by `Shell`, does this for the whole page: it asks the browser whether the element
 under the pointer is really cut, so a part only has to use the ellipsis (`ListItem` titles, `TitleLink
 truncate`, `EntityLink`, the title of a `Fold`, the meta of a `Card`) and a text added later is covered the moment it is
-cut. A touch screen has no pointer to rest, so it gets no tooltip. A field is covered too: an empty `Input`'s
+cut. `Text cut` is a line of its own cut that way (the detail of an approval under its action); in a table's stacked
+rows it wraps instead. A touch screen has no pointer to rest, so it gets no tooltip. A field is covered too: an empty `Input`'s
 placeholder and a `Select`'s chosen option are measured with the field's own font (the browser clips them without
-an ellipsis the page can ask about; a select's arrow is allowed 24px). `Clamp` has its own "show more".
+an ellipsis the page can ask about; a select's arrow is allowed 24px). An `Input` draws the ellipsis itself
+(`text-overflow: ellipsis`), so its cut text never ends in half a glyph. `Clamp` has its own "show more".

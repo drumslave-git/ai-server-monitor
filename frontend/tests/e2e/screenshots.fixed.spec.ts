@@ -150,7 +150,7 @@ test.describe("README pictures", () => {
     await page.getByRole("checkbox", { name: "long SMART test" }).check();
     await page.getByRole("textbox", { name: "3. Anything the test must not interrupt?" }).fill("The backup of 02:00.");
     await expect(page.getByRole("button", { name: "send answers" })).toBeEnabled();
-    await page.locator(".fd-pane-scroll").last().evaluate((el) => el.scrollTo(0, 0));
+    await page.getByRole("region", { name: "Conversation", exact: true }).locator("> .fd-pane-scroll").evaluate((el) => el.scrollTo(0, 0));
     await shot(page, "chat-prompt-card");
   });
 

@@ -6,18 +6,8 @@ import { expectNoSidewaysScroll } from "./polish-support";
 const left = async (l: import("@playwright/test").Locator) => (await l.first().boundingBox())!.x;
 
 test.describe("Kit alignment", () => {
-  test("a Fold in a Pad has its head and body at the left edge of the Pad's content", async ({ page }) => {
-    await page.goto("/#/benchmarks/new");
-    const fold = page.locator(".fd-fold", { hasText: "How a model is rated" });
-    await fold.scrollIntoViewIfNeeded();
-    await fold.locator("summary").click();
-    const pad = await left(page.locator(".fd-panel-pad > .fd-field, .fd-panel-pad > .fd-kv").first());
-    // the marker of the summary is its first thing: it starts where the other content of the Pad starts
-    const marker = await fold.locator("summary").evaluate((el) => el.getBoundingClientRect().x + parseFloat(getComputedStyle(el).paddingLeft));
-    expect(marker).toBeCloseTo(pad, 0);
-    expect(await left(fold.locator(".fd-fold-body > *"))).toBeCloseTo(pad, 0);
-    await expectNoSidewaysScroll(page);
-  });
+  // A Fold inside a Pad: no page holds one since the help of a new run became the assist column; the kit's rule for it is
+  // checked in tests/unit/kit/layout-system.test.tsx.
 
   test("a Fold in the run view has its body where the content above it starts, not further in", async ({ page }) => {
     await page.goto("/#/benchmarks/1/11");

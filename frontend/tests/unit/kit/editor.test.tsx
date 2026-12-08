@@ -26,6 +26,12 @@ describe("CodeEditor", () => {
     expect(container.querySelector(".cm-lineNumbers")).not.toBeNull();
   });
 
+  it("wraps a line longer than its box, so no part of the script is out of sight at the side", async () => {
+    render(<CodeEditor value="echo hi" label="Script" />);
+    const box = await screen.findByRole("textbox", { name: "Script" });
+    expect(box).toHaveClass("cm-lineWrapping");
+  });
+
   it("read-only is not editable", async () => {
     render(<CodeEditor value={"#!/usr/bin/env python3\nprint(1)"} label="Example" readOnly />);
     const box = await screen.findByRole("textbox", { name: "Example" });
@@ -43,6 +49,9 @@ describe("DiffView", () => {
     expect(a).toHaveAttribute("aria-label", "Old");
     expect(b).toHaveAttribute("aria-label", "New");
     expect(a).toHaveAttribute("contenteditable", "false");
+    // long lines wrap on both sides, so no change is out of sight at the right
+    expect(a).toHaveClass("cm-lineWrapping");
+    expect(b).toHaveClass("cm-lineWrapping");
   });
 
   it("in a box narrower than two readable columns shows one column: the new script with the removed lines in it", async () => {
