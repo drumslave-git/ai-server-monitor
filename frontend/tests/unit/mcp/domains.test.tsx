@@ -498,7 +498,8 @@ describe("Sorting that is already running", () => {
     const api = mockApi(mcpPage({ sorting: true }));
     const { ticks, cleared } = catchTimer();
     await renderLoaded();
-    expect(ticks).toHaveLength(1);
+    // the timer is set by an effect after the page is drawn: under load it may come a moment after the table shows
+    await waitFor(() => expect(ticks).toHaveLength(1));
     expect(api.loads).toBe(1);
     api.page = mcpPage({ sorting: true });
     ticks[0]();

@@ -92,11 +92,12 @@ test.describe("Settings, panes", () => {
 });
 
 test.describe("Settings, a link followed inside the app", () => {
-  /** The card in view below the head, as after a fresh load. */
+  /** The server's form open and in view below the head, as after a fresh load. */
   async function expectCardInView(page: Page, name: string) {
-    const card = page.locator(".fd-card-focus");
+    const card = page.locator(".fd-panel-focus");
     await expect(card).toBeVisible();
-    await expect(card.getByRole("button", { name, exact: true })).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("button", { name, exact: true })).toHaveAttribute("aria-expanded", "true");
+    await expect(card.getByRole("heading", { name, exact: true })).toBeVisible();
     await expect(async () => {
       const [c, head] = await Promise.all([card.boundingBox(), page.locator("header.fd-head").first().boundingBox()]);
       expect(c!.y, "the card is below the page head").toBeGreaterThanOrEqual(head!.y + head!.height - 1);
@@ -135,7 +136,7 @@ test.describe("Settings, a link followed inside the app", () => {
       ),
     );
     await page.goto("/#/mcp");
-    await expect(page.locator("main .fd-card").first()).toBeVisible(); // the sections start closed: open them all first
+    await expect(page.locator("main tr.fd-group").first()).toBeVisible(); // the domains start closed: open them all first
     const filters = page.getByRole("button", { name: "filters", exact: true });
     if (await filters.isVisible()) await filters.click(); // in a narrow window the tools fold
     await page.getByRole("button", { name: "expand all" }).click();

@@ -90,22 +90,6 @@ describe("Panes and Pane", () => {
     expect(screen.getByRole("region", { name: "Thread" })).toHaveTextContent("thread");
   });
 
-  it("stack marks the Panes that also stand under each other on a tablet", () => {
-    const { container } = render(
-      <>
-        <Panes>
-          <Pane label="One">a</Pane>
-        </Panes>
-        <Panes stack>
-          <Pane label="Two">b</Pane>
-        </Panes>
-      </>,
-    );
-    const [plain, stacked] = Array.from(container.querySelectorAll(".fd-panes"));
-    expect(plain).not.toHaveClass("fd-panes-stack");
-    expect(stacked).toHaveClass("fd-panes-stack");
-  });
-
   it("shows title, meta and aside in its head, and the foot after the body", () => {
     render(
       <Pane title="Runs" meta="3 total" aside={<button>refresh</button>} foot={<button>save all</button>}>
@@ -453,20 +437,21 @@ describe("Hazard, Empty, Notice, Live", () => {
 });
 
 describe("Hero", () => {
-  it("shows the headline as the page's first-level heading with word, meta, children and aside", () => {
+  it("shows the headline as a second-level heading (the page head is the first) with word, meta, children and aside", () => {
     render(
       <Hero meta="checked 5 min ago" word="fine" tone="ok" headline="All systems are fine" aside={<span>aside counters</span>}>
         <button>run now</button>
       </Hero>,
     );
-    expect(screen.getByRole("heading", { level: 1, name: "All systems are fine" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "All systems are fine" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
     expect(screen.getByText("fine")).toBeInTheDocument();
     expect(screen.getByText("checked 5 min ago")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "run now" })).toBeInTheDocument();
     expect(screen.getByText("aside counters")).toBeInTheDocument();
   });
 
-  it("compact makes the headline a second-level heading", () => {
+  it("compact keeps the headline a second-level heading", () => {
     render(<Hero compact headline="Daily summary" status={<span>running</span>} />);
     expect(screen.getByRole("heading", { level: 2, name: "Daily summary" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
@@ -557,17 +542,6 @@ describe("Toolbar", () => {
     );
     expect(screen.getByLabelText("search")).toBeInTheDocument();
   });
-
-  it("with side, the side part and the rest are both shown, side first", () => {
-    render(
-      <Toolbar side={<input aria-label="find chat" />}>
-        <button>filter</button>
-      </Toolbar>,
-    );
-    const side = screen.getByLabelText("find chat");
-    const rest = screen.getByRole("button", { name: "filter" });
-    expect(side.compareDocumentPosition(rest) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
 });
 
 describe("FormGrid, FormGroups, FormGroup, FormWide", () => {
@@ -600,8 +574,7 @@ describe("FormGrid, FormGroups, FormGroup, FormWide", () => {
     expect(within(network).getByRole("heading", { level: 3, name: "Network" })).toBeInTheDocument();
     expect(within(network).getByLabelText("host")).toBeInTheDocument();
     expect(within(network).getByLabelText("extra json")).toBeInTheDocument();
-    // a note is a help sentence: dim text at the body size, not Meta
-    expect(within(network).getByText("Needs a restart.")).toHaveClass("fd-dim");
+    // a note is a help sentence: text at the body size in the text colour, not Meta
     expect(within(network).getByText("Needs a restart.")).not.toHaveClass("fd-meta");
     expect(within(network).getByText("Port 1 to 65535.")).toBeInTheDocument();
     const limits = screen.getByRole("region", { name: "Limits" });

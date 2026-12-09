@@ -77,6 +77,19 @@ describe("McpToolPicker: what it shows", () => {
     expect(screen.getByText("Wipes the things")).toBeInTheDocument();
   });
 
+  it("has the MCP tools page's order of columns: the tool and its settings beside its switch, then what it does (the text column)", () => {
+    renderPicker();
+    expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["tool", "treat as", "policy", "what it does"]);
+    const row = screen.getByRole("switch", { name: "Use test_wipe" }).closest("tr")!;
+    const cells = row.querySelectorAll("td");
+    expect(within(cells[1]).getByRole("combobox", { name: "Treat test_wipe as" })).toBeInTheDocument();
+    expect(within(cells[2]).getByRole("combobox", { name: "Policy of test_wipe" })).toBeInTheDocument();
+    expect(cells[3]).toHaveClass("fd-fill");
+    expect(cells[3]).toHaveTextContent("Wipes the things");
+    // a group's row spans every column
+    expect(group("Write tools").getAllByRole("row")[0].querySelector("td")).toHaveAttribute("colspan", "4");
+  });
+
   it("counts the tools on, overall and per group", () => {
     renderPicker({ tool_filter: ["test_list", "test_wipe", "test_odd"] });
     expect(screen.getByText("3 of 4 tools on")).toBeInTheDocument();

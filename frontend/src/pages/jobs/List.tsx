@@ -32,24 +32,20 @@ const groupOf = (slug: string) => (slug.indexOf(":") > 0 ? slug.slice(0, slug.in
 
 /** The columns of both tables, in one order: on, the name (a source), the schedule with the next run under it, whom it
  *  notifies, then the last result, the text column that takes the rest of the row, and the buttons. The same rooms in both,
- *  so a column of the summaries stands under the same column of the checks. The name's room holds a check's name on one
- *  line; a summary's lines under its name ("added with the app · main model") break between their parts there. On a wide
- *  table the name keeps 22 % of it (its share), so those lines stand whole while the last result still has the most room.
- *  The last result takes the rest: at 1280 it holds its state and time on one line and the run's first line in at most
- *  three. The schedule's room holds its column name on one line; on a wide table it keeps 18 % of it, so a check that runs
- *  with a summary of a short name ("with Example daily") names it on one line from a table of about 1120px (the 1440
- *  window); the switch and the buttons ask for the room they take.
- *  Whom it notifies keeps 19 % of a wide table, so the longest choice ("on warning, critical or error") is one line from
- *  a table of about 1450px; narrower it breaks between its words.
+ *  so a column of the summaries stands under the same column of the checks. From a table of 64rem every column but the last
+ *  result keeps its lines whole (kit.css), and the last result wraps in the rest of the row; narrower the columns share
+ *  the width by what they hold, the name's room holding a check's name on one line.
  *  Stacked, the name and the schedule each take two tracks (line): in one track the name and its lines, and a schedule that
  *  names a summary, would break into many short lines. */
 const jobColumns = (name: string): TableColumn[] => [
   { label: "on", room: "5.5rem" },
-  { label: name, role: "source", room: "16rem", share: 0.22, line: true },
-  { label: "schedule · next run", head: <Parts>{"schedule"}{"next run"}</Parts>, room: "12rem", share: 0.18, line: true },
-  { label: "notify", room: "10rem", share: 0.19 },
-  "last result",
+  { label: name, role: "source", room: "16rem", line: true },
+  { label: "schedule · next run", head: <Parts>{"schedule"}{"next run"}</Parts>, room: "12rem", line: true },
+  { label: "notify", room: "10rem" },
+  // run stands right before what it makes, the last result (the text that takes the rest of the row), never past it at
+  // the row's far end on a wide window
   { label: "", room: "4.5rem" },
+  "last result",
 ];
 
 export function JobList() {
@@ -118,14 +114,14 @@ export function JobList() {
         !jobs.error && <Meta>Loading…</Meta>
       ) : (
         /* the jobs have no detail beside them: their tables take the room of a table and its detail */
-        <Cols from="l" records="wide">
+        <Cols from="l">
           <Pane bare label="Checks and summaries">
             <Panel
               title="Checks"
               meta={<Link href={jobsHref({ kind: "check" })}>{plural(checks.length, "check")}</Link>}
             >
               <Pad>
-                <Text dim block>
+                <Text block>
                   Grouped by the part of the slug before the colon.
                 </Text>
               </Pad>
@@ -140,7 +136,7 @@ export function JobList() {
                   )}
                 </Empty>
               ) : (
-                <Table stack stickyHead head={jobColumns("check")}>
+                <Table stack stickyHead columnsWith="jobs" head={jobColumns("check")}>
                   {jobGroups(shownChecks).map((g) => (
                     <tbody key={g.label}>
                       <Tr group>
@@ -179,7 +175,7 @@ export function JobList() {
                           <ScheduleCell job={job} names={names} paused={paused} now={now} via={job.summaries.map((s) => bySlug[s]).filter(Boolean)} />
                           <Td>
                             {job.summaries.length > 0 ? (
-                              <Text kind="data" dim>
+                              <Text kind="data">
                                 its summary reports
                               </Text>
                             ) : (
@@ -188,10 +184,10 @@ export function JobList() {
                               </Text>
                             )}
                           </Td>
-                          <ResultCell job={job} running={running.has(job.slug)} now={now} />
-                          <Td right>
+                          <Td>
                             <RunButton job={job} names={names} disabled={running.has(job.slug)} onRun={() => void start(job)} />
                           </Td>
+                          <ResultCell job={job} running={running.has(job.slug)} now={now} />
                         </Tr>
                       ))}
                     </tbody>
@@ -205,7 +201,7 @@ export function JobList() {
               meta={<Link href={jobsHref({ kind: "summary" })}>{plural(summaries.length, "summary", "summaries")}</Link>}
             >
               <Pad>
-                <Text dim block>
+                <Text block>
                   Each reads its checks' runs, then sums them up.
                 </Text>
               </Pad>
@@ -220,7 +216,7 @@ export function JobList() {
                   )}
                 </Empty>
               ) : (
-                <Table stack stickyHead head={jobColumns("summary")}>
+                <Table stack stickyHead columnsWith="jobs" head={jobColumns("summary")}>
                   <tbody>
                     {shownSummaries.map((s) => (
                       <Tr key={s.slug} off={!s.enabled}>
@@ -250,10 +246,10 @@ export function JobList() {
                             <Link href={jobsHref({ notify: s.notify })}>{NOTIFY_WORD[s.notify]}</Link>
                           </Text>
                         </Td>
-                        <ResultCell job={s} running={running.has(s.slug)} now={now} />
-                        <Td right>
+                        <Td>
                           <RunButton job={s} names={names} disabled={running.has(s.slug)} onRun={() => void start(s)} />
                         </Td>
+                        <ResultCell job={s} running={running.has(s.slug)} now={now} />
                       </Tr>
                     ))}
                   </tbody>
@@ -267,28 +263,28 @@ export function JobList() {
   );
 }
 
-/** A job's schedule (or the summaries it runs with) and, under it, when it runs next. */
+/** A job's schedule (or the summaries it runs with) and when it runs next, as its column's name says them: "with Daily ·
+ *  in 10m", one line where the column holds it, the next run under the schedule where it does not. */
 function ScheduleCell({ job, names, paused, now, via }: { job: Job; names: Record<string, string>; paused: boolean; now: number; via?: Job[] }) {
   return (
     <Td>
-      <Stack>
-        <Text kind="data">
+      <Text kind="data">
+        <Parts>
           <Where job={job} names={names} />
-        </Text>
-        <NextRun job={job} paused={paused} now={now} via={via} />
-      </Stack>
+          <NextRun job={job} paused={paused} now={now} via={via} />
+        </Parts>
+      </Text>
     </Td>
   );
 }
 
-/** A job's last result with the first line of what the run said, in at most three lines: the text column that takes the rest
- *  of the row. */
+/** A job's last result with the first line of what the run said, whole: the text column that takes the rest of the row. */
 function ResultCell({ job, running, now }: { job: Job; running: boolean; now: number }) {
   return (
     <Td fill>
       <Stack>
         <LastResult job={job} running={running} now={now} />
-        {job.last_run?.summary && <Meta clamp>{firstLine(job.last_run.summary)}</Meta>}
+        {job.last_run?.summary && <Text>{firstLine(job.last_run.summary)}</Text>}
       </Stack>
     </Td>
   );

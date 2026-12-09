@@ -1,5 +1,5 @@
 // Chat on a narrow window: one pane at a time (the conversations or the thread), the width where it switches is
-// 820 px, and the page follows the window while it is open (the shared useMatchMedia hook).
+// 760 px (a phone), and the page follows the window while it is open (the shared useMatchMedia hook).
 import { act, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderChat } from "./render";
@@ -41,11 +41,12 @@ const thread = () => screen.queryByRole("textbox", { name: "Message" });
 const back = () => screen.queryByRole("link", { name: /all conversations/ });
 
 describe("Chat on a narrow window", () => {
-  it("asks for 820 px, and shows the conversations alone while none is open", async () => {
+  it("asks for 760 px (a phone), and shows the conversations alone while none is open", async () => {
     const win = fakeWindow(true);
     renderChat("#/chat");
     expect(await screen.findByRole("link", { name: /Example disk usage/ })).toBeInTheDocument();
-    expect(win.asked).toContain("(max-width: 820px)");
+    expect(win.asked).toContain("(max-width: 760px)");
+    expect(win.asked, "a tablet keeps both panes, the list narrow").toContain("(max-width: 1023px)");
     expect(thread()).not.toBeInTheDocument();
     expect(back()).not.toBeInTheDocument();
   });

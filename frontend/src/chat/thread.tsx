@@ -377,7 +377,7 @@ function AssistantMessage({
                 running {displayName(t.name)}
                 {t.elapsed ? ` for ${running(t.elapsed)}` : "…"}
               </Status>
-              <Text dim>(big scans and slow services take a while)</Text>
+              <Text>(big scans and slow services take a while)</Text>
             </Inline>
           ))}
       {groups.map((group) => (
@@ -441,7 +441,7 @@ function AssistantMessage({
         </Status>
       )}
       {!turn.live && turn.trace && turn.session && (
-        <Text dim>
+        <Text>
           <Parts>
             <EntityLink kind="call" href={`#/logs/llm/for/chat/${turn.session}/${turn.trace}`}>trace</EntityLink>
             {turn.domains && <DomainsText d={turn.domains} />}

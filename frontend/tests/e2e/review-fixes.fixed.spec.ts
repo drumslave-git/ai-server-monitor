@@ -1,6 +1,6 @@
 // The last review's findings, checked where they were seen: each test sets the window width it was seen at (one
 // Playwright project per scheme, "fixed-width-*", runs them; the six width projects ignore *.fixed.spec.ts).
-import { expect, test } from "./fixtures";
+import { expect, showInHead, test } from "./fixtures";
 import { box, linesOf, load, noSideScroll } from "./layout-support";
 
 test.describe("390 px", () => {
@@ -44,20 +44,19 @@ test.describe("390 px", () => {
     }
   });
 
-  test("Jobs: a stacked row gives the name and the schedule a line of their own, as wide as the row", async ({ page }) => {
+  test("Jobs: a stacked row gives the name what its head line leaves the switch and the button, and the schedule a line of its own", async ({ page }) => {
     await load(page, "#/jobs");
     // a job's row (not a group's, whose one cell spans the row anyway)
     const row = page.locator("main table.fd-table-stack tbody tr:has(> td:nth-child(5))").first();
     await expect(row).toBeVisible();
-    const { inner, cells } = await row.evaluate((tr) => {
+    const { inner, name, rest, schedule } = await row.evaluate((tr) => {
       const cs = getComputedStyle(tr);
-      return {
-        inner: tr.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
-        cells: [...tr.querySelectorAll(":scope > td:nth-child(2), :scope > td:nth-child(3)")].map((td) => td.getBoundingClientRect().width),
-      };
+      const gap = parseFloat(cs.columnGap);
+      const td = [...tr.querySelectorAll(":scope > td")].map((c) => c.getBoundingClientRect().width);
+      return { inner: tr.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), name: td[1], rest: td[0] + td[4] + 2 * gap, schedule: td[2] };
     });
-    expect(cells).toHaveLength(2);
-    for (const w of cells) expect(Math.abs(w - inner), `a cell ${Math.round(w)}px wide in a row of ${Math.round(inner)}px`).toBeLessThanOrEqual(1);
+    expect(Math.abs(name + rest - inner), `the name ${Math.round(name)}px beside ${Math.round(rest)}px in a row of ${Math.round(inner)}px`).toBeLessThanOrEqual(1);
+    expect(Math.abs(schedule - inner), `the schedule ${Math.round(schedule)}px in a row of ${Math.round(inner)}px`).toBeLessThanOrEqual(1);
   });
 
   test("Benchmarks compare: the first lines of a row's cells stand on one line, however many lines each takes", async ({ page }) => {
@@ -66,7 +65,9 @@ test.describe("390 px", () => {
     await expect(rows.first()).toBeVisible();
     const spread = await rows.evaluateAll((all) =>
       all.flatMap((tr) => {
-        const tops = [...tr.querySelectorAll(":scope > td")].flatMap((td) => {
+        // stacked (a phone), the row's name has its own line above its values: the values start on one line
+        const stacked = getComputedStyle(tr).display === "grid";
+        const tops = [...tr.querySelectorAll(stacked ? ":scope > td:not(:first-child)" : ":scope > td")].flatMap((td) => {
           const range = document.createRange();
           range.selectNodeContents(td);
           const first = [...range.getClientRects()].find((r) => r.height > 0);
@@ -109,7 +110,7 @@ test.describe("1280 px", () => {
 
   test("Settings, an MCP server: a stored secret's input keeps the room of its placeholder, its words never cut", async ({ page }) => {
     await load(page, "#/settings/mcp/test-server");
-    const input = page.locator(".fd-card-focus .fd-joined > input[placeholder='Saved — type to replace']").first();
+    const input = page.locator(".fd-panel-focus .fd-joined > input[placeholder='Saved — type to replace']").first();
     await expect(input).toBeVisible();
     const { text, room } = await input.evaluate((el: HTMLInputElement) => {
       const cs = getComputedStyle(el);
@@ -144,6 +145,24 @@ test.describe("1440 px", () => {
 
 // An entry of a short list in a form (an MCP server's header): its fields side by side, a stored secret's clear button
 // beside its input, "remove" at the end of the line; on a phone the fields take the line and "remove" stands under them.
+test.describe("1920 px", () => {
+  test.use({ viewport: { width: 1920, height: 1080 } });
+
+  // The runs beside a summary's run have the room of their cells on one line (Table measures it: --fd-assist-need) where
+  // the run keeps at least as much: with 640px of the 647 they need their table was tight
+  test("Job summary: the runs beside the run stand one line a row, the run the wider column", async ({ page }) => {
+    await load(page, "#/jobs/daily");
+    const pane = page.getByRole("region", { name: "Runs", exact: true });
+    const runs = pane.locator(".fd-table-wrap");
+    await expect(runs).toHaveAttribute("data-need");
+    await expect(runs, "the runs table has its room").not.toHaveAttribute("data-tight");
+    await expect(runs, "one line a row").not.toHaveAttribute("data-crowded");
+    const lead = await pane.evaluate((a) => [...a.parentElement!.children].filter((c) => c !== a).map((c) => c.getBoundingClientRect().width));
+    expect(Math.max(...lead), "the run is the wider column").toBeGreaterThanOrEqual((await box(pane)).width - 1);
+    await noSideScroll(page);
+  });
+});
+
 for (const width of [390, 1280, 1920]) {
   test(`MCP server at ${width}: a header's name, its value and remove share a line where they fit`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -172,7 +191,9 @@ for (const width of [390, 1280, 1920]) {
     expect(Math.abs(clear.bottom - value.bottom), "clear beside the value's input").toBeLessThanOrEqual(2);
     expect(clear.left, "clear after the value's input").toBeGreaterThanOrEqual(value.right - 1);
     expect(Math.abs(remove.right - line.right), "remove at the line's end").toBeLessThanOrEqual(1);
-    if (width >= 1280) {
+    // where the entry's line holds two fields at --field-min (24rem) and remove: a group of the form is 40rem or more, so at
+    // 1920 (two groups side by side) its fields stand under each other as on a phone
+    if (line.right - line.left >= 2 * 24 * 16 + 2 * 16 + (remove.right - remove.left)) {
       expect(Math.abs(value.bottom - name.bottom), "the name and the value on one line").toBeLessThanOrEqual(2);
       expect(Math.abs(remove.bottom - value.bottom), "remove on the fields' line").toBeLessThanOrEqual(2);
     } else {
@@ -181,3 +202,54 @@ for (const width of [390, 1280, 1920]) {
     await noSideScroll(page);
   });
 }
+
+// A filter bar wraps by what its fields ask: the search field asks for 12rem and grows to the control measure, so it gives up
+// its room before a select goes to the next row. At 768 the MCP filters (a search and three selects) took three rows, the
+// selects split over two of them; now the fields share one row and the buttons follow. At 1920 the search keeps the measure.
+for (const [width, measure] of [[768, false], [1920, true]] as const)
+  test(`MCP at ${width}: the filter fields share one row${measure ? ", the search field as wide as the control measure" : ""}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await load(page, "#/mcp");
+    const fields = page.locator(".fd-head-tools .fd-toolbar > .fd-field");
+    await expect(fields).toHaveCount(4);
+    const boxes = await fields.evaluateAll((all) => all.map((f) => f.getBoundingClientRect().toJSON() as DOMRect));
+    for (const b of boxes) expect(Math.abs(b.top - boxes[0].top), "every field on the first row").toBeLessThanOrEqual(1);
+    const search = boxes[0];
+    const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+    expect(search.width, "the search field keeps 12rem at least").toBeGreaterThanOrEqual(12 * rem - 1);
+    if (measure) expect(Math.abs(search.width - 26 * rem), "the search field as wide as the control measure").toBeLessThanOrEqual(1);
+    const rows = await page.locator(".fd-head-tools .fd-toolbar > *").evaluateAll((all) => new Set(all.map((el) => Math.round(el.getBoundingClientRect().top))).size);
+    expect(rows, "the fields and the buttons on two rows at most").toBeLessThanOrEqual(2);
+    await noSideScroll(page);
+  });
+
+// The selects of the calls list keep together (an Inline in the bar): where they do not fit beside the search field they
+// take the next row together. At 768 and 1024 "range" stood alone on a row of its own under search, purpose and status.
+// On a phone they fill their rows as the bar's own fields do.
+for (const width of [390, 768, 1024, 1280])
+  test(`LLM calls at ${width}: the selects of the filter bar stand together, none alone on a row`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await load(page, "#/logs/llm");
+    await showInHead(page.getByRole("combobox", { name: "Purpose" }));
+    const bar = page.locator(".fd-head-tools .fd-toolbar");
+    const selects = await bar.locator(".fd-inline > .fd-field").evaluateAll((all) => all.map((f) => f.getBoundingClientRect().toJSON() as DOMRect));
+    expect(selects, "purpose, status and range in the group").toHaveLength(3);
+    const search = await box(bar.locator("> .fd-field").first());
+    const group = await box(bar.locator("> .fd-inline"));
+    if (width < 761) {
+      // a phone: the group is a row of its own under the search field, and each row of its selects fills it
+      expect(group.y, "the selects under the search field").toBeGreaterThanOrEqual(search.y + search.height - 1);
+      const rows = new Map<number, DOMRect[]>();
+      for (const s of selects) rows.set(Math.round(s.top), [...(rows.get(Math.round(s.top)) ?? []), s]);
+      for (const row of rows.values()) {
+        expect(Math.abs(row[0].left - group.x), "a row of selects starts at the group's start").toBeLessThanOrEqual(1);
+        expect(Math.abs(row[row.length - 1].right - (group.x + group.width)), "a row of selects fills the group").toBeLessThanOrEqual(1);
+      }
+    } else {
+      // wider: the three on one row, beside the search field where they fit (1280), on the next row together where not
+      for (const s of selects) expect(Math.abs(s.top - selects[0].top), "the selects on one row").toBeLessThanOrEqual(1);
+      if (width >= 1280) expect(Math.abs(selects[0].top - search.y), "beside the search field").toBeLessThanOrEqual(1);
+      else expect(selects[0].left, "the next row starts with the selects").toBeLessThanOrEqual(search.x + 1);
+    }
+    await noSideScroll(page);
+  });

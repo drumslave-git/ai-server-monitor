@@ -55,7 +55,7 @@ export function CheckRunPage({ slug, runId }: { slug: string; runId: number }) {
       {!run ? (
         !full.error && <Meta>Loading…</Meta>
       ) : (
-        <Cols from="l" records>
+        <Cols from="l">
           <Pane bare label="Run">
             <Panel
               title={
@@ -71,7 +71,7 @@ export function CheckRunPage({ slug, runId }: { slug: string; runId: number }) {
                   ["trigger", <Link key="t" href={jobRunsHref(slug, { trigger: run.trigger })}>{TRIGGER_WORD[run.trigger]}</Link>],
                 ]}
               />
-              {run.status === "running" ? <Text block dim>The script is running. This view updates when it ends.</Text> : <CheckResult result={run} titled />}
+              {run.status === "running" ? <Text block>The script is running. This view updates when it ends.</Text> : <CheckResult result={run} titled />}
             </Panel>
           </Pane>
           {run.status === "error" && (
@@ -89,7 +89,7 @@ export function CheckRunPage({ slug, runId }: { slug: string; runId: number }) {
                   />
                 ) : (
                   <Column gap={3}>
-                    <Text block dim>
+                    <Text block>
                       A chat with the main model, here and listed in Chat: it reads this run's error and the script, writes a fixed script and
                       tests it. Open a tested script in the check's editor; nothing is saved until you save it there.
                     </Text>

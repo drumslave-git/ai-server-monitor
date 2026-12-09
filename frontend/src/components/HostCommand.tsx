@@ -41,7 +41,7 @@ export function HostCommand({ item }: { item: Pick<ActionRecord, "args" | "reaso
               shown
             ))}
           {!output && (
-            <Text block dim>
+            <Text block>
               No output.
             </Text>
           )}
@@ -49,12 +49,12 @@ export function HostCommand({ item }: { item: Pick<ActionRecord, "args" | "reaso
       )}
       {item.status === "failed" && !ran && <ErrorText>{String(result.error ?? "failed")}</ErrorText>}
       {item.status === "rejected" && (
-        <Text block dim>
+        <Text block>
           Denied{result.detail && !/^rejected/i.test(String(result.detail)) ? `: ${String(result.detail)}` : ""}. The command did not run.
         </Text>
       )}
       {item.status === "expired" && (
-        <Text block dim>
+        <Text block>
           Expired without a decision. The command did not run.
         </Text>
       )}

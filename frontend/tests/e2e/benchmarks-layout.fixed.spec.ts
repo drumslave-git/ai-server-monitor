@@ -1,12 +1,12 @@
-// The Benchmarks pages follow the layout system (src/kit/README.md, "Layout system"): the head offers no button to the page
-// it is on, a running run's row reads cleanly on a phone, the figures of a stacked level row stand in even rows, the pass
+// The Benchmarks pages follow the layout system (src/kit/README.md, "Layout system"): the head has the same two buttons and
+// the same way back on every page, a running run's row reads cleanly on a phone, the figures of a stacked level row stand in even rows, the pass
 // score help stays whole, the comparison's panels are as wide as their tables, no dot-joined line is broken at a dot's
 // edge, and the label "Attempts per scenario" stands on one line. A fixed-width spec: it sets its own window widths.
 import type { Locator, Page } from "@playwright/test";
 import { http, HttpResponse } from "msw";
 import { makeBackends, makeComparison, makeLevelsDetail, makeLevelsRun, makeRun, makeRunningRun, makeSetup } from "../mocks/fixtures/benchmarks";
 import { expect, test } from "./fixtures";
-import { box, load, noSideScroll } from "./layout-support";
+import { box, load, mainWidth, noSideScroll, panelLanes, twoLineRows } from "./layout-support";
 
 const WIDTHS = [390, 640, 800, 1280, 1440, 1920, 3440];
 
@@ -18,15 +18,37 @@ const routes = () => [
   http.get("/api/benchmarks/compare", () => HttpResponse.json(makeComparison())),
 ];
 
-/** How many lines the text of `el` stands on. */
+/** How many lines the text of `el` stands on: only its words count (an icon or a lamp beside them is not a line), and
+ *  pieces of text that overlap in height stand on one line. */
 const lines = (el: Locator) =>
   el.evaluate((n) => {
-    const range = document.createRange();
-    range.selectNodeContents(n);
-    return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+    const rects: DOMRect[] = [];
+    const walker = document.createTreeWalker(n, NodeFilter.SHOW_TEXT);
+    for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+      if (!t.textContent?.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(t);
+      rects.push(...[...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0));
+    }
+    rects.sort((a, b) => a.top - b.top);
+    let count = 0;
+    let bottom = -Infinity;
+    for (const r of rects) {
+      if (r.top >= bottom - 1) count += 1;
+      bottom = Math.max(r.top >= bottom - 1 ? r.bottom : bottom, r.bottom);
+    }
+    return count;
   });
 
 const head = (page: Page) => page.locator("header.fd-head").first();
+
+/** A table's rows are rows, not stacked blocks: one line a row, or (where its facts do not keep their line beside the text,
+ *  `data-crowded="line"`) two lines a row, the facts under their names and the text across the row under them. */
+async function rowsNotBlocks(table: Locator) {
+  const wrap = table.locator("xpath=.."); // Table: the wrap holds the table
+  if ((await wrap.getAttribute("data-crowded")) === "line") return twoLineRows(wrap);
+  for (const row of await wrap.locator("tbody tr").all()) expect(await row.evaluate((tr) => getComputedStyle(tr).display), "a row is a table row, not a stacked block").toBe("table-row");
+}
 
 for (const width of WIDTHS) {
   test.describe(`at ${width}px`, () => {
@@ -35,20 +57,30 @@ for (const width of WIDTHS) {
       await page.setViewportSize({ width, height: 900 });
     });
 
-    test("the head has no button to the page it is on", async ({ page }) => {
-      await load(page, "#/benchmarks/new");
-      await expect(head(page).getByRole("link", { name: "new run" })).toHaveCount(0);
-      await expect(head(page).getByRole("link", { name: "compare runs" })).toBeVisible();
-      await load(page, "#/benchmarks/compare/1,7");
-      await expect(head(page).getByRole("link", { name: "compare runs" })).toHaveCount(0);
-      await expect(head(page).getByRole("link", { name: "new run" })).toBeVisible();
+    test("the head has the same two buttons on every page, and the way back to the runs on every page but the list", async ({ page }) => {
+      for (const [hash, back] of [["#/benchmarks", false], ["#/benchmarks/new", true], ["#/benchmarks/compare", true], ["#/benchmarks/compare/1,7", true], ["#/benchmarks/7", true], ["#/benchmarks/6/61", true]] as const) {
+        await load(page, hash);
+        await expect(head(page).getByRole("link", { name: "new run" }), hash).toBeVisible();
+        await expect(head(page).getByRole("link", { name: "compare runs" }), hash).toBeVisible();
+        if (back) await expect(head(page).getByRole("link", { name: /all runs/ }), hash).toBeVisible();
+        else await expect(head(page).getByRole("link", { name: /all runs/ }), hash).toHaveCount(0);
+      }
     });
 
-    test("new run: the pass score help is whole and the attempts label stands on one line", async ({ page }) => {
+    test("new run: the pass score (a link to where it is set) and the attempts label each stand on one line", async ({ page }) => {
       await load(page, "#/benchmarks/new");
-      expect(await lines(page.getByText("(set in Settings → Benchmarks)")), "the help stays whole").toBe(1);
+      expect(await lines(page.getByRole("link", { name: "80 of 100" })), "the pass score stays whole").toBe(1);
       const label = page.locator(".fd-field-label", { hasText: "Attempts per scenario" });
       expect(await lines(label), "the label stands on one line").toBe(1);
+      // the attempts are a row of their own, as the levels over them: the field and its help as wide as the group
+      const across = await label.evaluate((el) => {
+        const field = el.closest(".fd-field")!;
+        const wide = field.closest(".fd-form-wide");
+        const group = wide?.parentElement;
+        return wide && group ? Math.abs(field.getBoundingClientRect().width - group.getBoundingClientRect().width) : null;
+      });
+      expect(across, "the attempts and their help as wide as their group").not.toBeNull();
+      expect(across!, "the attempts and their help as wide as their group").toBeLessThanOrEqual(1);
       await noSideScroll(page);
     });
 
@@ -58,63 +90,332 @@ for (const width of WIDTHS) {
       await expect(page.getByText("pick a model first")).toBeVisible();
     });
 
-    test("the runs table: a row is one line, or stacked its name and then its figures in even tracks; its age on one line", async ({ page }) => {
+    test("the runs table: a row is one line, or stacked a record: the run heads it, its facts after their names under it, side by side; its age on one line", async ({ page }) => {
       await load(page, "#/benchmarks");
       const rows = await page.getByRole("region", { name: "Runs" }).locator("tbody tr").all();
-      const starts = new Set<number>();
-      let tracks = 0;
+      let shared = false;
+      let stacked = false;
       for (const row of rows) {
         const shape = await row.evaluate((tr) => {
           const cells = [...tr.querySelectorAll("td")].filter((c) => c.getBoundingClientRect().width > 0);
           // a new line starts where a cell stands left of (or at) the one before it
           const lines = cells.reduce((n, c, i) => (i > 0 && c.getBoundingClientRect().left <= cells[i - 1].getBoundingClientRect().left ? n + 1 : n), 1);
-          const style = getComputedStyle(tr);
-          const tracks = style.display === "grid" ? style.gridTemplateColumns.split(" ").length : 0;
-          return { cells: cells.length, lines, tracks, lefts: cells.slice(1).map((c) => Math.round(c.getBoundingClientRect().left)) };
+          const first = cells[0].getBoundingClientRect();
+          const facts = cells.slice(1).map((c) => c.getBoundingClientRect());
+          return {
+            lines,
+            stacked: getComputedStyle(tr).display === "flex",
+            runLabel: getComputedStyle(cells[0], "::before").content,
+            under: facts.every((f) => f.top >= first.bottom - 1),
+            // a fact's name stands before its value; the text of the run (its models, a fill column) takes a line of its own,
+            // its name over it
+            labels: cells.slice(1).map((c) => [c.classList.contains("fd-fill"), getComputedStyle(c, "::before").display]),
+            shared: facts.some((f, i) => facts.some((g, j) => j !== i && Math.abs(f.top - g.top) < 1)),
+          };
         });
-        if (!shape.tracks) {
+        if (!shape.stacked) {
           expect(shape.lines, "a row of the table is one line").toBe(1);
         } else {
-          // stacked: the name on a line of its own, the figures after it fill the tracks of the row, line after line
-          expect(shape.lines, "the name, then the figures in as few lines as the tracks allow").toBeLessThanOrEqual(1 + Math.ceil((shape.cells - 1) / shape.tracks));
-          tracks = shape.tracks;
-          shape.lefts.forEach((left) => starts.add(left));
+          stacked = true;
+          expect(shape.runLabel, "the run heads its record, with no column name").toBe("none");
+          expect(shape.under, "the facts under the run").toBe(true);
+          expect(shape.labels, "each fact's name before its value, the text's over it").toEqual(shape.labels.map(([fill]) => [fill, fill ? "block" : "inline"]));
+          shared ||= shape.shared;
         }
-        expect(await lines(row.locator("td").last()), "the age is one piece").toBe(1);
+        expect(await lines(row.locator("td").nth(2)), "the age is one piece").toBe(1);
       }
-      // every figure starts at one of the tracks, in every row: a figure starts at the same place as the one above it
-      if (tracks) expect(starts.size, "the figures start at the tracks of the rows").toBeLessThanOrEqual(tracks);
+      // short facts share a line: a record is a few lines, not a line a fact
+      if (stacked) expect(shared, "two facts of a run share a line").toBe(true);
       await noSideScroll(page);
     });
 
-    test("from 1440 the runs beside an open run are a table, one line a row, and the run beside them keeps its 24rem", async ({ page }) => {
-      test.skip(width < 1440, "below 1440 the runs table may stack beside the run, or the run stands under it");
+    test("a run: one table to each kind of result, every model a column of it, the columns the same in every table", async ({ page }) => {
+      await load(page, "#/benchmarks/6");
+      const run = page.getByRole("region", { name: "Run", exact: true });
+      const titles = ["Models", "Verdict", "Scores", "Levels", "Speed"];
+      const tables = titles.map((t) => run.locator(".fd-panel").filter({ has: page.getByRole("heading", { name: t, exact: true }) }).locator("table"));
+      // no panel of a model: a model is a column
+      await expect(run.getByRole("heading", { name: /^test-(large|small)/ })).toHaveCount(0);
+      const columns = await Promise.all(tables.map((t) => t.locator("thead th").evaluateAll((ths) => ths.map((th) => { const r = th.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width)]; }))));
+      // at every width the columns of all the tables stand under each other, and the models' columns are as wide as each other
+      // (equal shares of what the name leaves of the row), so a row's values read across at one spacing, and the table spans
+      // its place
+      for (const [i, cols] of columns.entries()) {
+        expect(cols, `${titles[i]}: the name and a column to test-large at three levels and test-small`).toHaveLength(5);
+        for (const [j, [left, w]] of cols.entries()) {
+          // (from each table's own start: the tables stand in lanes side by side)
+          expect(Math.abs(left - cols[0][0] - (columns[0][j][0] - columns[0][0][0])), `${titles[i]}: column ${j + 1} starts where the first table's does`).toBeLessThanOrEqual(1);
+          expect(Math.abs(w - columns[0][j][1]), `${titles[i]}: column ${j + 1} as wide as the first table's`).toBeLessThanOrEqual(1);
+        }
+        for (const [j, [, w]] of cols.entries())
+          if (j > 1) expect(Math.abs(w - cols[1][1]), `${titles[i]}: model column ${j} as wide as the first model's`).toBeLessThanOrEqual(1);
+        const phone = (await tables[i].locator("xpath=..").evaluate((w) => w.clientWidth)) < 640;
+        if (!phone) for (const [, w] of cols.slice(1)) expect(w, `${titles[i]}: a model column has its least width (8rem) at least`).toBeGreaterThanOrEqual(8 * 16 - 1);
+      }
+      for (const [i, t] of tables.entries()) {
+        const wrap = t.locator("xpath=..");
+        const place = await wrap.evaluate((w) => w.clientWidth);
+        // a table at every width, never stacked into blocks: a row is a table row; under 640px (a phone) a row is the fact's
+        // name on a line over the models' values, which share the whole width under the models' names, so the page and the
+        // panel never scroll sideways and the models are read side by side
+        const rows = await t.locator("tbody tr").evaluateAll((trs) =>
+          trs.map((tr) => {
+            const [name, ...values] = [...tr.children].map((td) => td.getBoundingClientRect());
+            return { display: getComputedStyle(tr).display, name, tops: values.map((v) => v.top), width: tr.getBoundingClientRect().width };
+          }),
+        );
+        for (const r of rows) {
+          if (place < 640) {
+            expect(r.display, `${titles[i]}: the name over the values`).toBe("grid");
+            expect(r.name.width, `${titles[i]}: the name has the row's first line`).toBeGreaterThanOrEqual(r.width - 1);
+            for (const top of r.tops) expect(top, `${titles[i]}: the values under the name`).toBeGreaterThanOrEqual(r.name.bottom - 1);
+          } else expect(r.display, `${titles[i]}: a row is a table row`).toBe("table-row");
+        }
+        if (place < 640 || place >= 5 * 8 * 16) expect(await wrap.evaluate((w) => w.scrollWidth - w.clientWidth), `${titles[i]}: whole in its panel`).toBeLessThanOrEqual(1);
+      }
+      // the panels stand in the panel lanes, as wide as the widest table needs on one line
+      await panelLanes(run, "the run");
+      // the figures are readable: no smaller than the page's body text
+      const size = await tables[1].locator("tbody td").nth(1).evaluate((td) => parseFloat(getComputedStyle(td).fontSize));
+      expect(size).toBeGreaterThanOrEqual(13);
+      await noSideScroll(page);
+    });
+
+    test("a run's verdicts: where the row holds the models' columns at what they hold, each reason reads on one line, not a word or two a line beside an empty row", async ({ page }) => {
       await load(page, "#/benchmarks/7");
-      const runs = page.getByRole("region", { name: "Runs" });
-      await expect(runs.locator("thead")).toBeVisible();
+      const verdict = page.getByRole("region", { name: "Run", exact: true }).locator(".fd-panel").filter({ has: page.getByRole("heading", { name: "Verdict", exact: true }) });
+      const wrap = verdict.locator(".fd-table-wrap");
+      const place = await wrap.evaluate((w) => w.clientWidth);
+      const reasons = verdict.locator("tbody td p");
+      expect(await reasons.count(), "a reason under each verdict").toBeGreaterThan(0);
+      if ((await wrap.getAttribute("data-tight")) !== null || place < 640) return; // the columns share the row and wrap
+      const measure = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize) * 26);
+      for (const p of await reasons.all()) {
+        const width = await p.evaluate((n) => n.getBoundingClientRect().width);
+        // on one line, or as wide as the control measure lets a paragraph of a cell be (a reason longer than that)
+        if (width < measure - 1) expect(await lines(p), `"${await p.textContent()}" on one line`).toBe(1);
+      }
+      // the row's room beyond the columns is left empty only once every reason has its line
+      const row = await verdict.locator("tbody tr").first().evaluate((tr) => [...tr.children].reduce((sum, td) => sum + td.getBoundingClientRect().width, 0));
+      expect(row, "the columns stand in the row").toBeLessThanOrEqual(place + 1);
+    });
+
+    test("a run: its results are in view without scrolling past the list of runs", async ({ page }) => {
+      await load(page, "#/benchmarks/7");
+      if (width <= 760) return; // a phone shows the run alone
+      const heading = page.getByRole("region", { name: "Run", exact: true }).getByRole("heading", { name: "Models", exact: true });
+      const frame = await box(heading);
+      expect(frame.y + frame.height, "the results start in the first screen").toBeLessThan(900);
+    });
+
+    test("beside an open run the runs are the same table as in the list (rows, not blocks, from 640px), and the run is the wider column", async ({ page }) => {
+      await load(page, "#/benchmarks/7");
+      const runs = page.getByRole("region", { name: "Runs", exact: true });
+      if (width <= 760) {
+        // a phone shows the run alone, with the way back to the runs at the head
+        await expect(page.getByRole("region", { name: "Run", exact: true })).toBeVisible();
+        await expect(runs).toHaveCount(0);
+        await expect(page.getByRole("link", { name: /all runs/ })).toBeVisible();
+        return;
+      }
+      await expect(runs.locator("thead th")).toHaveText(["run", "status", "started", "models"]);
+      // rows, never blocks: one line a row where the column holds it, else two lines a row (the models under the rest)
+      await rowsNotBlocks(runs.locator("table"));
       for (const row of await runs.locator("tbody tr").all()) {
-        expect(await row.evaluate((tr) => getComputedStyle(tr).display), "a row is a table row, not a stacked block").toBe("table-row");
+        // the run, its status and its start hold what they say on one line, side by side
+        const cells = (await row.locator("td").all()).slice(0, 3);
+        for (const cell of cells) expect(await lines(cell), "a cell is one line").toBe(1);
+        const tops = await Promise.all(cells.map(async (c) => (await box(c)).y));
+        expect(Math.max(...tops) - Math.min(...tops), "the run, its status and its start on one line of the row").toBeLessThan(2);
       }
       const table = await box(runs);
       const run = await box(page.getByRole("region", { name: "Run", exact: true }));
-      expect(run.x, "the run stands beside the runs").toBeGreaterThan(table.x + table.width - 1);
-      expect(run.width, "the run keeps its 24rem").toBeGreaterThanOrEqual(24 * 16 - 1);
+      const stacked = await page.getByRole("region", { name: "Run", exact: true }).locator("xpath=..").getAttribute("data-stacked");
+      if (mainWidth(width) >= 1024 && stacked === null) {
+        // the columns stand side by side from a main of L, unless the run's comparisons would not stand on one line beside
+        // the runs (data-stacked: at 1920, see "a run at <width>: the runs beside it where …" below)
+        expect(Math.abs(run.y - table.y), "side by side").toBeLessThan(40);
+        expect(run.width, "the run is the wider column").toBeGreaterThan(table.width);
+      } else {
+        // one column: the results first, the runs under them
+        expect(table.y, "the runs stand under the run").toBeGreaterThanOrEqual(run.y + run.height - 1);
+      }
       await noSideScroll(page);
     });
 
-    test("a run: the figures of a stacked level row make even rows", async ({ page }) => {
+    test("the runs table alone: the model names are the widest column", async ({ page }) => {
+      await load(page, "#/benchmarks");
+      if (mainWidth(width) < 1024) return;
+      const runs = page.getByRole("region", { name: "Runs", exact: true });
+      const table = await box(runs.locator("table"));
+      for (const row of await runs.locator("tbody tr").all()) {
+        const cells = await Promise.all((await row.locator("td").all()).map((c) => box(c)));
+        const names = cells[3];
+        expect(names.x + names.width, "the names are in the table").toBeLessThanOrEqual(table.x + table.width + 2);
+        for (const c of cells.slice(0, 3)) expect(names.width, "the names take more than any other column").toBeGreaterThan(c.width);
+      }
+      await noSideScroll(page);
+    });
+
+    test("new run: the models are a table with a checkbox column, one row per model, and it reaches the edge of the form", async ({ page }) => {
+      await load(page, "#/benchmarks/new");
+      const form = page.getByRole("form", { name: "New run" });
+      const table = form.locator("table", { has: page.getByRole("checkbox", { name: "test-small" }) });
+      await expect(table.locator("thead th")).toHaveText(["model", "backend", "used by"]);
+      await expect(table.locator("tbody tr")).toHaveCount(3);
+      await expect(table.getByRole("checkbox", { name: "test-small" })).toBeVisible();
+      if (mainWidth(width) >= 1024) {
+        const frame = await box(table);
+        const last = await box(table.locator("tbody tr").first().locator("td").last());
+        expect(last.x + last.width, "the last column is in the table").toBeLessThanOrEqual(frame.x + frame.width + 2);
+        for (const cell of (await table.locator("tbody tr").first().locator("td").all()).slice(0, 2)) expect(await lines(cell), "the model and its backend hold one line").toBe(1);
+      }
+      await noSideScroll(page);
+    });
+
+    test("new run: the tables that say how a model is rated are tables, not blocks, wherever the main holds a table", async ({ page }) => {
+      await load(page, "#/benchmarks/new");
+      const rating = page.locator(".fd-panel").filter({ has: page.getByRole("heading", { name: "How a model is rated", exact: true }) });
+      await expect(rating).toBeVisible();
+      const form = await box(page.getByRole("form", { name: "New run" }));
+      const beside = mainWidth(width) >= 1440;
+      const place = await box(rating);
+      if (beside) {
+        // from XL the rating is the assist column beside the form, its top level with the form's, wide enough for its tables
+        expect(place.x, "the rating stands beside the form").toBeGreaterThanOrEqual(form.x + form.width);
+        expect(Math.abs(place.y - form.y), "its top level with the form's").toBeLessThanOrEqual(1);
+      } else {
+        // narrower it stands under the form, as wide (not in a narrow column beside it)
+        expect(place.y, "the rating stands under the form").toBeGreaterThanOrEqual(form.y + form.height - 1);
+        expect(Math.abs(place.width - form.width), "as wide as the form").toBeLessThanOrEqual(2);
+      }
+      for (const table of await rating.locator("table").all()) {
+        const frame = await box(table);
+        if (beside) expect(frame.width, "beside the form the table has the 640px of a table").toBeGreaterThanOrEqual(640);
+        // a table stacks where its own place is under 640px (README.md, "Records"): the main's padding and the panel's take
+        // their share of the window
+        if (frame.width >= 640) await rowsNotBlocks(table);
+      }
+      // beside the form the roles stay one line a row: what a role needs breaks between its categories (TableColumn breaks),
+      // what it does keeps its place beside them, never under them
+      if (beside) await expect(rating.locator(".fd-table-wrap").first(), "the roles one line a row").not.toHaveAttribute("data-crowded");
+      // the roles and the categories are two lists: the second stands apart by the panel gap under a rule across the panel, so
+      // its column names (or, stacked, its first row) never read as one more row of the first
+      const wraps = rating.locator(":scope > .fd-table-wrap");
+      await expect(wraps).toHaveCount(2);
+      const [first, second] = [await box(wraps.nth(0)), await box(wraps.nth(1))];
+      expect(second.y - (first.y + first.height), "the panel gap between the two tables").toBeGreaterThanOrEqual(20 - 0.5);
+      const rule = await wraps.nth(1).evaluate((w) => ({ width: getComputedStyle(w).borderTopWidth, style: getComputedStyle(w).borderTopStyle }));
+      expect(rule, "a rule over the second table").toEqual({ width: "1px", style: "solid" });
+      expect(Math.abs(second.width - (await box(rating)).width), "the rule runs across the panel").toBeLessThanOrEqual(2);
+      await noSideScroll(page);
+    });
+
+    test("a model's page: one panel of scenarios, each naming its level, not a panel per level", async ({ page }) => {
+      await load(page, "#/benchmarks/6/61");
+      await expect(page.getByRole("heading", { name: "test-large" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Scenarios", exact: true })).toHaveCount(1);
+      await expect(page.getByRole("heading", { name: /^Played at/ })).toHaveCount(0);
+      const scenarios = page.getByRole("region", { name: "scenarios" });
+      for (const level of ["none", "medium", "high"]) await expect(scenarios.getByText(level, { exact: true })).toBeVisible();
+      // each scenario's level stands right after its name, the gap of a fold's head, however wide the panel (at 3440 it stood
+      // 1500px away at the panel's far edge)
+      const apart = await scenarios.locator(":scope > .fd-fold > summary").evaluateAll((heads) =>
+        heads.map((h) => {
+          const title = h.querySelector(".fd-fold-title")!.getBoundingClientRect();
+          const meta = h.querySelector(".fd-meta")!.getBoundingClientRect();
+          return Math.abs(meta.top - title.top) < 2 ? meta.left - title.right : 0;
+        }),
+      );
+      expect(apart.length, "the scenarios have heads").toBeGreaterThan(0);
+      for (const gap of apart) expect(gap, "a level right after its scenario's name").toBeLessThanOrEqual(13);
+      await noSideScroll(page);
+    });
+
+    // a backend's address breaks only after a separator (Address): on a phone it stood "http://llm.test:11" over "434/v1"
+    test("a model's page: the backend's address breaks only after one of its separators, never inside its port", async ({ page }) => {
+      await load(page, "#/benchmarks/6/61");
+      const value = page.locator(".fd-kv-pair").filter({ has: page.locator("dt", { hasText: /^backend$/ }) }).locator("dd");
+      await expect(value).toHaveText("http://llm.test:11434/v1");
+      // the address's lines as the browser laid them out: the characters grouped by the line they stand on
+      const rows = await value.evaluate((dd) => {
+        const out: { top: number; text: string }[] = [];
+        const walker = document.createTreeWalker(dd, NodeFilter.SHOW_TEXT);
+        for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+          for (let i = 0; i < t.textContent!.length; i++) {
+            const range = document.createRange();
+            range.setStart(t, i);
+            range.setEnd(t, i + 1);
+            const top = Math.round(range.getBoundingClientRect().top);
+            const last = out[out.length - 1];
+            if (last && Math.abs(last.top - top) <= 2) last.text += t.textContent![i];
+            else out.push({ top, text: t.textContent![i] });
+          }
+        }
+        return out.map((r) => r.text);
+      });
+      expect(rows.join("")).toBe("http://llm.test:11434/v1");
+      for (const row of rows.slice(0, -1)) expect(row, `a line of the address ends at a separator (lines: ${JSON.stringify(rows)})`).toMatch(/[.:/?&=]$/);
+      for (const row of rows.slice(1)) expect(row, `"://" is never split (lines: ${JSON.stringify(rows)})`).not.toMatch(/^\//);
+      await noSideScroll(page);
+    });
+
+    // the facts of the model over the pane, then two lanes the page sets (PanelLane): the comparisons (Levels, Hardware) and
+    // the lists of folds (Scenarios). Under lanes the browser filled, the scenarios stood under them across the pane and left a
+    // hole the height of the levels beside the facts at 3440
+    test("a model's page: the facts across the pane, the comparisons beside the scenarios where two lanes fit", async ({ page }) => {
+      await load(page, "#/benchmarks/6/61");
+      const panel = (name: string | RegExp) => page.locator(".fd-panel").filter({ has: page.getByRole("heading", { name, exact: true }) }).first();
+      const lanes = page.locator(".fd-lanes");
+      await expect(lanes.locator(":scope > .fd-lanes-lane")).toHaveCount(2);
+      const [place, facts] = [await box(lanes), await box(panel("test-large"))];
+      expect(Math.abs(facts.width - place.width), "the facts as wide as the lanes").toBeLessThanOrEqual(2);
+      expect(place.y, "the lanes under the facts").toBeGreaterThanOrEqual(facts.y + facts.height);
+      const [one, two] = [await box(lanes.locator(":scope > .fd-lanes-lane").nth(0)), await box(lanes.locator(":scope > .fd-lanes-lane").nth(1))];
+      await expect(lanes.locator(":scope > .fd-lanes-lane").nth(0).getByRole("heading", { name: "Levels", exact: true })).toBeVisible();
+      await expect(lanes.locator(":scope > .fd-lanes-lane").nth(1).getByRole("heading", { name: "Scenarios", exact: true })).toBeVisible();
+      if (place.width >= 2 * 640 + 16) {
+        expect(Math.abs(two.y - one.y), "the lanes start level").toBeLessThanOrEqual(1);
+        expect(Math.abs(two.width - one.width), "the lanes as wide as each other").toBeLessThanOrEqual(2);
+        expect(two.x, "side by side").toBeGreaterThanOrEqual(one.x + one.width);
+      } else {
+        expect(two.y, "under each other below two lanes of 40rem").toBeGreaterThanOrEqual(one.y + one.height);
+        expect(Math.abs(two.width - place.width), "each across the pane").toBeLessThanOrEqual(2);
+      }
+      // a fold opened lengthens its own lane: the levels stay where they are in the lanes (the pane may scroll as it opens)
+      const fold = page.getByRole("region", { name: "scenarios" }).locator(":scope > .fd-fold > summary").first();
+      await fold.scrollIntoViewIfNeeded();
+      // (both boxes read at one moment: the pane may still be scrolling between two reads)
+      const inLanes = () =>
+        panel("Levels").evaluate((el) => {
+          const [at, of] = [el.closest(".fd-lanes")!.getBoundingClientRect(), el.getBoundingClientRect()];
+          return [of.x - at.x, of.y - at.y, of.width, of.height].map((n) => Math.round(n) + 0);
+        });
+      const levels = await inLanes();
+      const was = await fold.locator("xpath=..").getAttribute("open");
+      await fold.click();
+      await expect.poll(() => fold.locator("xpath=..").getAttribute("open"), "the fold opened or closed").not.toBe(was);
+      expect(await inLanes(), "the levels where they were").toEqual(levels);
+      await noSideScroll(page);
+    });
+
+    test("a run on a phone: every model's column is in view under its name in the head, nothing scrolls sideways", async ({ page }) => {
       await load(page, "#/benchmarks/6");
       if (width >= 640) return;
-      const table = page.locator(".fd-panel").filter({ has: page.getByRole("heading", { name: "Levels", exact: true }) }).locator("tbody tr");
-      for (const row of await table.all()) {
-        const cells = await row.locator("td").evaluateAll((tds) => tds.map((c) => ({ top: Math.round(c.getBoundingClientRect().top), left: Math.round(c.getBoundingClientRect().left) })));
-        const figures = cells.slice(-8); // the level (and the model) head the row, the eight figures follow
-        const perRow = new Map<number, number>();
-        for (const f of figures) perRow.set(f.top, (perRow.get(f.top) ?? 0) + 1);
-        const counts = [...perRow.values()];
-        // every row of figures is full but the last, which is never one figure alone
-        expect(counts[counts.length - 1], "no figure stands alone").toBeGreaterThan(1);
-        for (const c of counts.slice(0, -1)) expect(c).toBe(counts[0]);
+      const wrap = page.locator(".fd-panel").filter({ has: page.getByRole("heading", { name: "Levels", exact: true }) }).locator(".fd-table-wrap");
+      // (it scrolled sideways there: one model and a sliver of the next in view, the comparison out of sight)
+      expect(await wrap.evaluate((w) => w.scrollWidth - w.clientWidth), "every model in view in its panel").toBeLessThanOrEqual(1);
+      const got = await wrap.evaluate((w) => {
+        const place = w.getBoundingClientRect();
+        const heads = [...w.querySelectorAll("thead th")].slice(1).map((th) => th.getBoundingClientRect());
+        const cells = [...w.querySelectorAll("tbody tr:first-child > td")].slice(1).map((td) => td.getBoundingClientRect());
+        return { place: [place.left, place.right], heads: heads.map((h) => [h.left, h.right]), cells: cells.map((c) => [c.left, c.right]) };
+      });
+      expect(got.heads.length).toBe(got.cells.length);
+      for (const [i, [left, right]] of got.cells.entries()) {
+        expect(left, "a value inside the panel").toBeGreaterThanOrEqual(got.place[0] - 1);
+        expect(right, "a value inside the panel").toBeLessThanOrEqual(got.place[1] + 1);
+        expect(Math.abs(left - got.heads[i][0]), `value ${i} under its model's name`).toBeLessThanOrEqual(1);
       }
       await noSideScroll(page);
     });
@@ -137,19 +438,26 @@ for (const width of WIDTHS) {
           expect(over, `${titles[i]}: the table is whole in its panel`).toBeLessThanOrEqual(1);
         }
       }
+      // a comparison is a table at every width: a row is a table row, and it scrolls in its panel where it is wider than its
+      // place; where it does not fit as a table (a phone) a row is its name over its values (a grid), never a stacked block
+      const narrow = (await page.locator("main table.fd-table-fit").first().locator("xpath=..").evaluate((w) => w.getAttribute("data-crowded"))) === "names";
+      for (const row of await page.locator("main table tbody tr").all()) expect(await row.evaluate((tr) => getComputedStyle(tr).display)).toBe(narrow ? "grid" : "table-row");
       // every table of the comparison has the same columns at the same places, so a run's values stand under each other
-      // (a verdict breaks between its role and its verdict rather than widen its run's column); where the tables scroll
+      // (a verdict breaks between its role and its verdict rather than widen its run's column; it is one string, with no boxes
+      // side by side to leave a gap in its underline); where the tables scroll
       // sideways each in its panel (a phone) they are read one at a time
+      expect(await panels[1].locator("tbody .fd-status .fd-whole").count(), "a verdict is one string, no box per word").toBe(0);
       const columns = await page.locator("main table.fd-table-fit").evaluateAll((tables) =>
         tables.map((t) => [...t.querySelectorAll("thead th")].map((th) => { const r = th.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width)]; })),
       );
       expect(columns).toHaveLength(titles.length);
-      // where the place holds every column at its least (11rem), every table fits it: a row's name wraps like the values
+      // where the place holds every column at its least (8rem), every table fits it: a row's name wraps like the values
       // beside it rather than widen its column (the 800 window, beside the rail, is such a place)
-      if (place.width >= columns[0].length * 11 * 16) expect(widest, "every table fits its place").toBeLessThanOrEqual(place.width + 1);
-      // where the place holds every column at its width (19rem), a verdict stands on one line, the longest too ("change
-      // filing does not fit"): the boxes of its words, those whose tops lie within half a line of each other on one line
-      if (place.width >= columns[0].length * 19 * 16) {
+      if (place.width >= columns[0].length * 8 * 16) expect(widest, "every table fits its place").toBeLessThanOrEqual(place.width + 1);
+      // the columns share their panel's width (a lane: two at 1920, where the longest verdict breaks after "change filing"):
+      // where that gives each 19rem, a verdict stands on one line, the longest too ("change filing does not fit"): the boxes
+      // of its words, those whose tops lie within half a line of each other on one line
+      if ((await box(panels[1])).width >= columns[0].length * 19 * 16) {
         const verdicts = await panels[1].locator("tbody .fd-status").evaluateAll((els) =>
           els.map((el) => {
             const range = document.createRange();
@@ -158,14 +466,26 @@ for (const width of WIDTHS) {
             return [el.textContent, tops.filter((t, i) => i === 0 || t - tops[i - 1] > 10).length] as const;
           }),
         );
-        expect(verdicts.some(([text]) => text === "change filing does not fit")).toBe(true);
+        // (the words of a name are held by no-break spaces)
+        expect(verdicts.some(([text]) => text?.replaceAll("\u00a0", " ") === "change filing does not fit")).toBe(true);
         for (const [text, n] of verdicts) expect(n, `"${text}" on one line`).toBe(1);
       }
+      // (a table wider than its panel scrolls, and then the kit keeps no alignment: it would only make it wider)
+      const whole = (await Promise.all(panels.map((p) => p.locator(".fd-table-wrap").first().evaluate((el) => el.scrollWidth - el.clientWidth)))).every((o) => o <= 1);
       for (const [i, table] of columns.entries())
-        if (widest <= place.width) table.forEach(([left, w], j) => {
-          expect(Math.abs(left - columns[0][j][0]), `${titles[i]}: column ${j + 1} starts under the first table's`).toBeLessThanOrEqual(1);
+        if (whole && place.width >= columns[0].length * 19 * 16) table.forEach(([left, w], j) => {
+          // (from each table's own start: the tables stand in lanes side by side)
+          expect(Math.abs(left - table[0][0] - (columns[0][j][0] - columns[0][0][0])), `${titles[i]}: column ${j + 1} starts where the first table's does`).toBeLessThanOrEqual(1);
           expect(Math.abs(w - columns[0][j][1]), `${titles[i]}: column ${j + 1} as wide as the first table's`).toBeLessThanOrEqual(1);
         });
+      // the panels, the scenarios too, stand in the panel lanes
+      const lanes = await panelLanes(pane, "the comparison");
+      // at 1920 two lanes of 818px stood a run's levels three lines a cell where one of 1652px holds what the comparison
+      // needs (1090px) on one line (the rule book, "panel lanes"): one lane, no comparison wrapping
+      if (width === 1920) {
+        expect(lanes.length, "one lane at 1920").toBe(1);
+        expect(await pane.locator(".fd-table-wrap[data-tight], .fd-table-wrap[data-crowded]").count(), "the comparisons stand on one line").toBe(0);
+      }
       const started = page.getByRole("row", { name: /^started/ }).locator("td").nth(1);
       expect(await lines(started), "the age of a run is one piece").toBe(1);
       const frame = await box(pane);
@@ -182,6 +502,114 @@ for (const width of WIDTHS) {
       // the picker is a padded block of run checkboxes and its button, no longer a form of groups
       const form = await box(page.getByRole("region", { name: "Compare runs" }).locator(".fd-panel-pad").first());
       expect(pane.height, "no tall empty frame").toBeLessThan(form.height + 200);
+      // the runs are a table with a checkbox column (run | status | attempts | started | models), the names the text that takes the rest
+      const table = page.getByRole("region", { name: "Compare runs" }).locator("table");
+      await expect(table.locator("thead th")).toHaveText(["run", "status", "attempts", "started", "models"]);
+      await expect(table.getByRole("checkbox")).toHaveCount(3);
+      if (mainWidth(width) >= 1024) {
+        const frame = await box(table);
+        const names = await box(table.locator("tbody tr").first().locator("td").last());
+        expect(names.x + names.width, "the names are in the table").toBeLessThanOrEqual(frame.x + frame.width + 2);
+      }
+      await noSideScroll(page);
     });
+  });
+}
+
+// The models of a new run are a table among the form's fields: it keeps the group's edge, a row's checkbox starting where
+// the group's title starts, stacked or not (with a row's own 20px it stood that far in from the title and the fields). Where
+// it is a table "used by" stands on the model's line: as a text that takes the rest of the row it kept 20rem beside the
+// facts and at 768 went onto a line of its own; as a fact it wraps between its words there.
+for (const width of [390, 768, 1920]) {
+  test(`new run at ${width}: the models table keeps the group's edge`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await load(page, "#/benchmarks/new");
+    const form = page.getByRole("form", { name: "New run" });
+    const table = form.locator("table", { has: page.getByRole("checkbox", { name: "test-small" }) });
+    const tick = await box(table.getByRole("checkbox", { name: "test-small" }));
+    const title = await box(form.getByRole("heading", { name: "Models", exact: true }));
+    expect(Math.abs(tick.x - title.x), "the checkbox starts at the group title's edge").toBeLessThanOrEqual(1);
+    const backend = await box(table.locator("tbody tr").first().locator("td").nth(1).locator(".fd-meta"));
+    if (width < 640) {
+      // stacked, each fact's line starts there too, the backend whole on its line beside its column's name
+      for (const cell of await table.locator("tbody tr").first().locator("td").all()) expect(Math.abs((await box(cell)).x - title.x), "a fact starts at the edge").toBeLessThanOrEqual(1);
+      expect(backend.height, "the backend on one line").toBeLessThan(30);
+      return;
+    }
+    const row = await box(table.locator("tbody tr").first());
+    const used = await box(table.locator("tbody tr").first().locator("td").last());
+    expect(used.y + used.height, "used by stands on the model's line").toBeLessThanOrEqual(row.y + row.height);
+    expect(used.y, "not on a line under it").toBeLessThan(tick.y + tick.height);
+    expect(used.x, "used by stands beside the backend").toBeGreaterThan(backend.x + backend.width);
+  });
+}
+
+/** How many lines each part of the cells' `.fd-parts` (TableColumn breaks) stands on: its words' lines (`lines`). */
+const partLines = async (where: Locator) => {
+  const parts = await where.locator("tbody .fd-parts > .fd-whole").all();
+  return Promise.all(parts.map((part) => lines(part)));
+};
+
+// Beside the form of a new run the rating is as wide as its tables need to stand their cells on one line, where the form
+// keeps at least as much, else half the row (Table measures the need, --fd-assist-need). At 1920 it had the 40rem of a
+// table: its roles stood two lines a row, a role's needs broken inside a category ("Chat domain" over "pick"), and its pane
+// scrolled beside a short form. A role's needs break between their categories where the row is tight, never inside one.
+for (const [width, height] of [[1920, 1080], [2560, 1440], [3440, 1440]] as const)
+  test(`new run at ${width}: the rating beside the form has the room of its tables, never the wider column`, async ({ page, network }) => {
+    network.use(...routes());
+    await page.setViewportSize({ width, height });
+    await load(page, "#/benchmarks/new");
+    const rating = page.getByRole("region", { name: "How a model is rated", exact: true });
+    const [form, assist] = [await box(page.getByRole("form", { name: "New run" })), await box(rating)];
+    expect(assist.x, "the rating stands beside the form").toBeGreaterThanOrEqual(form.x + form.width);
+    expect(form.width, "the form is never the narrower column").toBeGreaterThanOrEqual(assist.width - 1);
+    expect(assist.width, "more than the 40rem of a table and its sides").toBeGreaterThan(642 + 100);
+    const roles = rating.locator(".fd-table-wrap").first();
+    const parts = await partLines(roles);
+    expect(parts.length, "the roles name what they need").toBeGreaterThan(0);
+    expect(parts, "each category a role needs on one line").toEqual(parts.map(() => 1));
+    // from 2560 the rating has the room of its roles on one line a row
+    if (width >= 2560) await expect(roles, "the roles one line a row").not.toHaveAttribute("data-tight");
+    const scroll = await rating.locator(".fd-pane-scroll").evaluate((s) => s.scrollHeight - s.clientHeight);
+    expect(scroll, "the rating does not scroll: all of it is in view").toBeLessThanOrEqual(1);
+    await noSideScroll(page);
+  });
+
+// The runs beside a run's results have the room of their cells on one line where the results keep at least as much (at
+// 1920 they had 640px of the 724 they need, and stood two lines a row), and stand under the run where the results'
+// comparisons would not stand on one line in what the runs leave (data-stacked): at 1920 the runs beside a run of four
+// models left each model 188px and its reasons three lines.
+for (const width of [1440, 1920, 2560, 3440]) {
+  test(`a run at ${width}: the runs beside it where its comparisons stand on one line in what they leave, else under it`, async ({ page, network }) => {
+    network.use(...routes());
+    await page.setViewportSize({ width, height: 1080 });
+    await load(page, "#/benchmarks/7");
+    const run = page.getByRole("region", { name: "Run", exact: true });
+    const pane = page.getByRole("region", { name: "Runs", exact: true });
+    const runs = pane.locator(".fd-table-wrap");
+    await expect(runs).toHaveAttribute("data-need");
+    await expect(runs, "the runs table has its room").not.toHaveAttribute("data-tight");
+    await expect(runs, "one line a row").not.toHaveAttribute("data-crowded");
+    const cols = run.locator("xpath=..");
+    const [a, b] = [await box(run), await box(pane)];
+    const beside = Math.abs(a.y - b.y) <= 1 && b.x >= a.x + a.width;
+    // the run's comparisons: the room each has and the room its cells need on one line
+    const comparisons = await run.locator(".fd-table-wrap[data-need]").evaluateAll((wraps) =>
+      wraps.filter((w) => w.clientWidth > 0 && w.querySelector(":scope > table.fd-table-fit")).map((w) => [w.clientWidth, Number(w.getAttribute("data-need"))]),
+    );
+    expect(comparisons.length, "the run has comparisons").toBeGreaterThan(0);
+    if (beside) {
+      await expect(cols, "side by side, not stacked").not.toHaveAttribute("data-stacked");
+      for (const [has, need] of comparisons) expect(has, "beside the runs, each comparison stands its cells on one line").toBeGreaterThanOrEqual(need - 1);
+      expect(a.width, "the run is the wider column").toBeGreaterThan(b.width);
+    } else {
+      await expect(cols, "stacked by the comparisons' need").toHaveAttribute("data-stacked");
+      expect(b.y, "the runs under the run").toBeGreaterThanOrEqual(a.y + a.height - 1);
+      expect(Math.abs(a.width - b.width), "each across the row").toBeLessThanOrEqual(2);
+    }
+    // a run of four models at 1920 does not hold its results beside the runs; at 3440 it does
+    if (width === 1920) expect(beside, "under each other at 1920").toBe(false);
+    if (width === 3440) expect(beside, "side by side at 3440").toBe(true);
+    await noSideScroll(page);
   });
 }

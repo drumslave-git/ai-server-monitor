@@ -60,26 +60,43 @@ test("the comparison's models cell breaks between names, not inside one, and a n
   await shot(page, "compare", info.project.name);
 });
 
-test("a comparison wider than the window shows by a soft edge that it scrolls sideways", async ({ page, network }) => {
+test("a comparison stacks under its head where it is narrow, and a table wider than its place shows by a soft edge that it scrolls sideways", async ({ page, network }) => {
   network.use(...benchmarkRoutes());
   await open(page, "#/benchmarks/compare/1,7", "Runs side by side");
   const wrap = page.locator(".fd-panel > .fd-table-wrap").first();
   const style = await wrap.evaluate((el) => {
     const s = getComputedStyle(el);
-    return { image: s.backgroundImage, attachment: s.backgroundAttachment, over: el.scrollWidth - el.clientWidth };
+    return { image: s.backgroundImage, attachment: s.backgroundAttachment, over: el.scrollWidth - el.clientWidth, stacked: getComputedStyle(el.querySelector("table")!).display === "block" };
   });
   expect(style.image.match(/linear-gradient/g)).toHaveLength(4);
   expect(style.attachment).toBe("local, local, scroll, scroll");
-  const phone = (page.viewportSize()?.width ?? 0) < 500;
-  if (phone) expect(style.over, "the phone's table does not scroll sideways").toBeGreaterThan(0);
-  // the edge is painted: a strip at the table's right edge is not the colour of the card while there is more to the right
+  if (style.stacked) {
+    // where it does not fit as a table (a phone) every row is its name over its values and nothing scrolls sideways; the head stays
+    // once over the rows, the runs' names links to their pages, each in the track its run's values take below
+    expect(style.over, "a stacked comparison does not scroll sideways").toBeLessThanOrEqual(1);
+    const runs = wrap.locator("thead th").filter({ has: page.getByRole("link") });
+    await expect(runs).toHaveCount(2);
+    await expect(runs.first().getByRole("link", { name: "Run #1" })).toBeVisible();
+    const values = wrap.locator("tbody tr").first().locator("td");
+    for (const i of [0, 1]) {
+      const head = (await runs.nth(i).boundingBox())!;
+      const value = (await values.nth(i + 1).boundingBox())!;
+      expect(Math.abs(head.x - value.x), `run ${i + 1}'s name over its values`).toBeLessThanOrEqual(1);
+      expect(head.y, "the head over the rows").toBeLessThan(value.y);
+    }
+    return;
+  }
+  // a table wider than its place (here the first table, made twice as wide as its panel): the edge is painted, a strip at the
+  // table's right edge is not the colour of the card while there is more to the right
+  await wrap.evaluate((el) => (el.querySelector("table")!.style.minWidth = `${el.clientWidth * 2}px`));
+  expect(await wrap.evaluate((el) => el.scrollWidth - el.clientWidth), "the table scrolls sideways").toBeGreaterThan(0);
   const box = (await wrap.boundingBox())!;
   const strip = { x: box.x + box.width - 12, y: box.y + 8, width: 10, height: 4 };
   const at = async () => (await page.screenshot({ clip: strip })).toString("base64");
   const start = await at();
   await wrap.evaluate((el) => el.scrollTo(el.scrollWidth, 0));
   const end = await at();
-  if (phone) expect(end, "the right edge looks the same at the end of the scroll as at the start").not.toBe(start);
+  expect(end, "the right edge looks the same at the end of the scroll as at the start").not.toBe(start);
 });
 
 test("the LLM calls list keeps its token column header to two lines where it has room and 'retry 2' on one line", async ({ page, network }, info) => {

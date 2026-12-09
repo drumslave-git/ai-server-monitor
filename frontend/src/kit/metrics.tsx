@@ -6,8 +6,8 @@ import { metricText, type Tone } from "./index";
 export type MetricPoint = [number, number];
 
 /** The hour and minute of a Unix time, in the viewer's time zone. */
-const hhmm = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
-const when = (t: number) => new Date(t * 1000).toLocaleString([], { hour12: false });
+const hhmm = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const when = (t: number) => new Date(t * 1000).toLocaleString([], { hourCycle: "h23" });
 
 type Limits = { warn?: number | null; crit?: number | null; min?: number | null; max?: number | null };
 
@@ -26,6 +26,10 @@ function MetricTip({ active, payload, label, unit, name }: { active?: boolean; p
   );
 }
 
+/** The axes' numbers in the text colour: recharts writes a tick's colour into its inline style (from the axis's stroke, grey
+ *  #666 by default), which a stylesheet cannot override, so the ticks take the colour of the chart (`.fd-chart`, the text colour). */
+const tick = { fill: "currentColor" };
+
 /** One metric of a check over time: the readings as a line on a time axis, the warn and crit limits as dashed lines (when they are
  *  plain numbers), the scale from `min` to `max` when the check gave them (a limit outside it stretches the scale). The unit
  *  is part of the title. The key under it is plain HTML. */
@@ -39,8 +43,8 @@ export function MetricChart({ label, unit = "", points, warn, crit, min, max }: 
         <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 320, height: 176 }}>
           <LineChart data={data} margin={{ top: 4, right: 20, bottom: 0, left: 0 }}>
             <CartesianGrid className="fd-chart-grid" vertical={false} />
-            <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={hhmm} tickLine={false} minTickGap={32} />
-            <YAxis domain={[min ?? "auto", max ?? "auto"]} tickFormatter={(v: number) => metricText(v, unit)} tickLine={false} width={64} />
+            <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={hhmm} tickLine={false} minTickGap={32} tick={tick} />
+            <YAxis domain={[min ?? "auto", max ?? "auto"]} tickFormatter={(v: number) => metricText(v, unit)} tickLine={false} tick={tick} width="auto" />
             <Tooltip content={(p) => <MetricTip {...p} unit={unit} name={label} />} cursor={{ className: "fd-chart-cursor" }} isAnimationActive={false} />
             {warn != null && <ReferenceLine y={warn} className="fd-metric-warn" ifOverflow="extendDomain" />}
             {crit != null && <ReferenceLine y={crit} className="fd-metric-crit" ifOverflow="extendDomain" />}
@@ -108,8 +112,8 @@ export function Chart({ label, points, lines, unit, max, digits = 0 }: { label: 
         <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 320, height: 176 }}>
           <LineChart data={points} margin={{ top: 4, right: 20, bottom: 0, left: 0 }}>
             <CartesianGrid className="fd-chart-grid" vertical={false} />
-            <XAxis dataKey="t" type="number" domain={[0, "dataMax"]} tickFormatter={clock} tickLine={false} minTickGap={24} />
-            <YAxis domain={[0, max ?? "auto"]} tickFormatter={(v: number) => `${v.toFixed(digits)}${unit}`} tickLine={false} width={56} />
+            <XAxis dataKey="t" type="number" domain={[0, "dataMax"]} tickFormatter={clock} tickLine={false} minTickGap={24} tick={tick} />
+            <YAxis domain={[0, max ?? "auto"]} tickFormatter={(v: number) => `${v.toFixed(digits)}${unit}`} tickLine={false} tick={tick} width="auto" />
             <Tooltip content={(p) => <ChartTip {...p} unit={unit} digits={digits} lines={lines} />} cursor={{ className: "fd-chart-cursor" }} isAnimationActive={false} />
             {lines.map((l) => (
               <Line key={l.key} dataKey={l.key} name={l.label} className={`fd-chart-${l.tone ?? "info"}`} type="monotone" dot={false} activeDot={false} strokeWidth={2} isAnimationActive={false} />

@@ -54,7 +54,7 @@ test("the run's links keep their place when pointed at, and a level opens the mo
   network.use(...routes());
   await open(page, "#/benchmarks/6", "Run #6");
   const verdict = page.getByRole("heading", { name: "Verdict" }).locator("xpath=ancestor::section[1]");
-  const level = verdict.getByRole("link", { name: "medium" }).first();
+  const level = verdict.getByRole("link", { name: "test-large · medium" });
   await noShift(page, level);
   await expectNoSidewaysScroll(page);
   await shot(page, "run", info.project.name);

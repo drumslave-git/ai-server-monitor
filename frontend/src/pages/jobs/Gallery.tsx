@@ -1,12 +1,31 @@
-// The gallery: example checks (and a summary) the app ships. "Add" copies one into the jobs; the copy opens.
+// The gallery: example checks (and a summary) the app ships, a table of records. A row chosen (`?example=`) shows that example
+// beside the table (under it below L). "Add" copies one into the jobs; the copy opens.
 import { useState, type ReactNode } from "react";
 import { api } from "../../api";
 import { JobRef } from "../../components/EntityRefs";
-import { errorText, exampleSummary, firstLine, NOTIFY_WORD, scheduleWord, scriptSettingsHref, type Example, type Job } from "../../jobs";
-import { Card, Column, Empty, ErrorText, IconButton, KeyValue, Link, Meta, Overview, PageHeader, Pane, Panes, Parts, Status, Table, Td, Text, Tr, EntityList } from "../../kit";
+import { plural } from "../../fmt";
+import { errorText, exampleSummary, firstLine, galleryHref, NOTIFY_WORD, scheduleWord, scriptSettingsHref, type Example, type Job } from "../../jobs";
+import { Cols, Column, Empty, ErrorText, IconButton, KeyValue, Link, Meta, PageHeader, Pad, Pane, Panel, Parts, Stack, Status, Table, Td, Text, TitleLink, Tr, EntityList, type TableColumn } from "../../kit";
 import { CodeEditor } from "../../kit/editor";
 import { useUrlFilters } from "../../route";
 import { usePoll } from "../../ui";
+
+/** The columns of the table, in the order of every list: the name, the values, the text column (what the example does, it
+ *  takes the rest of the row), the button. */
+const COLUMNS: TableColumn[] = [
+  { label: "example", role: "source", room: "14rem", line: true },
+  "kind",
+  { label: "schedule", line: true },
+  // the room the jobs list gives it: "on warning, critical or error" in two lines, not a word a line
+  { label: "notify", room: "10rem" },
+  "added",
+  // add stands beside whether it was added, before what it does (the text that takes the rest of the row), never past it
+  { label: "", room: "4.5rem" },
+  "what it does",
+];
+
+/** What an example does: a check says it in its script's first comment, a summary in the first line of its prompt. */
+const whatItDoes = (x: Example) => (x.kind === "check" ? exampleSummary(x.text) : firstLine(x.text));
 
 export function GalleryPage() {
   const [filters] = useUrlFilters(["example"] as const);
@@ -29,6 +48,7 @@ export function GalleryPage() {
   };
 
   const items = examples.data ?? [];
+  const open = items.find((x) => x.slug === filters.example) ?? null;
   return (
     <>
       <PageHeader title="Gallery" back={{ label: "jobs", href: "#/jobs" }} note="Examples of checks that come with the app. Add copies one into your checks, where you can change it; the gallery keeps the original." />
@@ -39,73 +59,95 @@ export function GalleryPage() {
       ) : items.length === 0 ? (
         <Empty>The gallery is empty.</Empty>
       ) : (
-        // a catalogue of closed cards: as many columns as fit (the Overview), an open one takes the whole row
-        <Panes>
+        // the examples are a table of records; the chosen one stands beside it (the assist column), under it below L
+        <Cols from="l">
           <Pane bare label="Examples">
-            <Overview label="Examples">
-              {items.map((x) => (
-                <ExampleCard key={x.slug} example={x} focus={filters.example === x.slug} busy={adding === x.slug} onAdd={() => add(x)} />
-              ))}
-            </Overview>
+            <Panel title="Examples" meta={plural(items.length, "example")}>
+              <Table stack stickyHead head={COLUMNS}>
+                <tbody>
+                  {items.map((x) => (
+                    <Tr key={x.slug} selected={x.slug === open?.slug}>
+                      <Td>
+                        <TitleLink href={galleryHref(x.slug)}>{x.name}</TitleLink>
+                      </Td>
+                      <Td>{x.kind}</Td>
+                      <Td>{scheduleWord(x)}</Td>
+                      <Td>{NOTIFY_WORD[x.notify]}</Td>
+                      <Td>
+                        <Added example={x} />
+                      </Td>
+                      <Td>
+                        <IconButton small icon="add" label={`add ${x.name}`} hint="Add a copy to your checks" disabled={adding === x.slug} onClick={() => add(x)} />
+                      </Td>
+                      <Td fill>{whatItDoes(x) || "—"}</Td>
+                    </Tr>
+                  ))}
+                </tbody>
+              </Table>
+            </Panel>
           </Pane>
-        </Panes>
+          {open && <ExampleView example={open} />}
+        </Cols>
       )}
     </>
   );
 }
 
-function ExampleCard({ example: x, focus, busy, onAdd }: { example: Example; focus: boolean; busy: boolean; onAdd: () => void }) {
-  const what = x.kind === "check" ? exampleSummary(x.text) : firstLine(x.text);
+/** Whether the example was added, and the copies as links. */
+function Added({ example: x }: { example: Example }) {
+  if (x.copies.length === 0)
+    return (
+      <Status tone="off" plain hollow>
+        not added
+      </Status>
+    );
   return (
-    <Card
-      title={x.name}
-      focus={focus}
-      keepMeta
-      meta={<Parts>{x.kind}{scheduleWord(x)}</Parts>}
-      status={
-        x.copies.length > 0 ? (
-          <Status tone="ok" plain>
-            added {x.copies.length > 1 ? `${x.copies.length} times` : "once"}
-          </Status>
-        ) : (
-          <Status tone="off" plain hollow>
-            not added
-          </Status>
-        )
-      }
-      aside={<IconButton small icon="add" label={`add ${x.name}`} hint="Add a copy to your checks" disabled={busy} onClick={onAdd} />}
-    >
-      <Column gap={3}>
-        {what && <Text block>{what}</Text>}
-        <KeyValue
-          items={[
-            ["schedule", scheduleWord(x)],
-            ["notify", NOTIFY_WORD[x.notify]],
-            ...(x.copies.length > 0 ? [["copies", <EntityList key="c" items={x.copies.map((c) => <JobRef key={c} slug={c} />)} />] as [string, ReactNode]] : []),
-            ...(x.kind === "summary" ? [["checks", x.members.join(", ") || "—"] as [string, ReactNode]] : []),
-          ]}
-        />
-        {x.params.length > 0 && (
-          <Table dense head={["param", "default", "what it does"]}>
-            <tbody>
-              {x.params.map((p) => (
-                <Tr key={p.name}>
-                  <Td nowrap>{p.name}</Td>
-                  <Td nowrap>{p.default || "—"}</Td>
-                  <Td wrap>{p.description}</Td>
-                </Tr>
-              ))}
-            </tbody>
-          </Table>
-        )}
-        {x.secrets.length > 0 && (
-          <Text dim block>
-            Needs {x.secrets.map((s) => s.name).join(", ")}, kept in <Link href={scriptSettingsHref}>Settings → Scripts</Link>.
-          </Text>
-        )}
-        {x.kind === "check" && <CodeEditor value={x.text} label={`Script of ${x.name}`} readOnly minHeight="6rem" maxHeight="20rem" />}
-        {x.note && <Text dim block>Note for the LLM: {x.note}</Text>}
-      </Column>
-    </Card>
+    <Stack>
+      <Status tone="ok" plain>
+        added {x.copies.length > 1 ? `${x.copies.length} times` : "once"}
+      </Status>
+      <Meta>
+        <EntityList items={x.copies.map((c) => <JobRef key={c} slug={c} />)} />
+      </Meta>
+    </Stack>
+  );
+}
+
+/** The chosen example: what a row does not say, its script (read-only), the params, the secrets, the note for the LLM. */
+function ExampleView({ example: x }: { example: Example }) {
+  const facts: [ReactNode, ReactNode][] = [];
+  if (x.kind === "summary") facts.push(["checks", x.members.join(", ") || "—"]);
+  return (
+    <Pane assist label={`Example ${x.name}`} title={x.name} meta={<Parts>{x.kind}{scheduleWord(x)}</Parts>} resetOn={x.slug}>
+      <Pad>
+        <Column gap={3}>
+          {facts.length > 0 && <KeyValue items={facts} />}
+          {x.secrets.length > 0 && (
+            <Text block>
+              Needs {x.secrets.map((s) => s.name).join(", ")}, kept in <Link href={scriptSettingsHref}>Settings → Scripts</Link>.
+            </Text>
+          )}
+          {x.note && <Text block>Note for the LLM: {x.note}</Text>}
+        </Column>
+      </Pad>
+      {x.params.length > 0 && (
+        <Table stack dense head={[{ label: "param", name: true }, "default", "what it does"]}>
+          <tbody>
+            {x.params.map((p) => (
+              <Tr key={p.name}>
+                <Td>{p.name}</Td>
+                <Td>{p.default || "—"}</Td>
+                <Td fill>{p.description}</Td>
+              </Tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
+      {x.kind === "check" && (
+        <Pad>
+          <CodeEditor value={x.text} label={`Script of ${x.name}`} readOnly minHeight="6rem" />
+        </Pad>
+      )}
+    </Pane>
   );
 }

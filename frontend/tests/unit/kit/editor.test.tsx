@@ -1,6 +1,11 @@
 import { render, screen, waitFor } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { CodeEditor, DiffView, scriptLanguage } from "../../../src/kit/editor";
+
+const readme = readFileSync(resolve(process.cwd(), "src/kit/README.md"), "utf8");
+const kitCss = readFileSync(resolve(process.cwd(), "src/kit/kit.css"), "utf8");
 
 describe("scriptLanguage", () => {
   it("reads the language from the shebang", () => {
@@ -32,18 +37,30 @@ describe("CodeEditor", () => {
     expect(box).toHaveClass("cm-lineWrapping");
   });
 
-  it("grow marks the editor that takes its column's free height, at least its min height", async () => {
-    const { container } = render(<CodeEditor value="echo hi" label="Script" minHeight="14rem" maxHeight="32rem" grow />);
+  it("a script's editor has no height cap: it is as tall as the script, the pane scrolls (README.md)", async () => {
+    const { container } = render(<CodeEditor value="echo hi" label="Script" minHeight="14rem" />);
     await screen.findByRole("textbox", { name: "Script" });
-    const box = container.querySelector(".fd-editor")!;
-    expect(box).toHaveClass("fd-editor-grow");
-    expect((box as HTMLElement).style.getPropertyValue("--fd-editor-min")).toBe("14rem");
+    expect(container.querySelector<HTMLElement>(".cm-editor")!.style.maxHeight).toBe("");
+    expect(readme).toContain("a script's editor has no `maxHeight`: it is as tall as the script");
   });
 
-  it("without grow the editor keeps its max height and no grow class", async () => {
+  it("is as tall as its script unless it fills: only the script being written takes the height its column leaves (README.md)", async () => {
     const { container } = render(<CodeEditor value="echo hi" label="Script" />);
     await screen.findByRole("textbox", { name: "Script" });
-    expect(container.querySelector(".fd-editor")).not.toHaveClass("fd-editor-grow");
+    expect(container.querySelector(".fd-editor")!.className).toBe("fd-editor");
+    expect(readme).toContain("`fill`: the script being written (a check's) also takes the height its column leaves in Cols side by side");
+  });
+
+  it("fill marks the editor that grows into its column (kit.css: only in a column of Cols, so stacked it keeps its height)", async () => {
+    const { container } = render(<CodeEditor value="echo hi" label="Script" fill />);
+    await screen.findByRole("textbox", { name: "Script" });
+    expect(container.querySelector(".fd-editor")).toHaveClass("fd-editor", "fd-editor-fill");
+    expect(container.querySelector<HTMLElement>(".cm-editor")!.style.maxHeight).toBe("");
+    // it grows only where its column stands beside another: a stacked column (a phone, where the parts of a column with
+    // the assist slot stand among the columns) says it does not, so a short script is no tall box there
+    expect(kitCss).toContain(".fd-cols > * { flex: none; min-width: 0; --fd-fill: 0; }");
+    expect(kitCss).toContain(".fd-editor-fill, .fd-editor-fill > div { flex: var(--fd-fill, 0) 0 auto; display: flex; flex-direction: column; }");
+    expect(kitCss).toContain(".fd-editor.fd-editor-fill .cm-editor { flex: var(--fd-fill, 0) 0 auto; }");
   });
 
   it("read-only is not editable", async () => {

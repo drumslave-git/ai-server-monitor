@@ -77,7 +77,7 @@ function TimelineRow({ entry: e, t0, span, selected }: { entry: TimelineEntry; t
       </Inline>
       {llm ? (
         <>
-          <Text dim>
+          <Text>
             <Parts>
               {`${num(e.prompt_tokens)} → ${num(e.completion_tokens)} tokens`}
               {e.tool_calls_count ? `asked for ${e.tool_calls_count} tool${e.tool_calls_count === 1 ? "" : "s"}` : e.finish_reason || ""}
@@ -85,7 +85,7 @@ function TimelineRow({ entry: e, t0, span, selected }: { entry: TimelineEntry; t
           </Text>
         </>
       ) : (
-        e.result_size !== null && e.result_size !== undefined && <Text dim>{bytes(e.result_size)}</Text>
+        e.result_size !== null && e.result_size !== undefined && <Text>{bytes(e.result_size)}</Text>
       )}
       {bad && <CallStatus status={llm ? (e.status ?? "") : "error"} href={llm ? llmCallsHref({ status: e.status ?? "error" }) : undefined} />}
       <Text kind="data" toEnd>
@@ -109,7 +109,7 @@ function ToolBody({ id, fallbackError }: { id: number; fallbackError: string | n
       {error ? (
         <ErrorText>{error}</ErrorText>
       ) : !tool ? (
-        <Text dim>Loading…</Text>
+        <Text>Loading…</Text>
       ) : (
         <>
           <Split>

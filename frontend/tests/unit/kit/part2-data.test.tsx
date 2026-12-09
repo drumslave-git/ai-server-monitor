@@ -9,9 +9,9 @@ import {
   Bar,
   Button,
   Cells,
+  Clock,
   Code,
   Command,
-  Finding,
   Fold,
   Gauge,
   IconButton,
@@ -254,7 +254,12 @@ describe("Lane", () => {
     expect(screen.getByRole("img", { name: "runs" })).toBeInTheDocument();
     expect(screen.getByText("3 findings")).toBeInTheDocument();
     expect(screen.getByText("5 min ago")).toBeInTheDocument();
-    expect(container.querySelector(".fd-lane")).not.toHaveClass("fd-lane-stack");
+    // the result and the times in the note, the result first
+    const note = container.querySelector(".fd-lane-note") as HTMLElement;
+    expect([...note.children].map((c) => [c.className, c.textContent])).toEqual([
+      ["fd-lane-result", "3 findings"],
+      ["fd-meta", "5 min ago"],
+    ]);
   });
 
   it("a job without a result has a hollow lamp", () => {
@@ -275,19 +280,26 @@ describe("Lane", () => {
     expect(screen.getByRole("link", { name: "Off job" }).querySelector(".fd-lamp")).toHaveClass("fd-lamp-hollow");
   });
 
-  it("stack puts the time up by the name and the line under the strip", () => {
+  it("a Clock holds its lanes in one box of shared columns, in their order", () => {
     const { container } = render(
-      <Lane name="Example job" href="#/jobs/example" stack line="all fine" when="now">
-        <Cells cells={[]} />
-      </Lane>,
+      <Clock>
+        <Lane name="First" href="#/jobs/a" line="all fine" when="now">
+          <Cells cells={["ok"]} />
+        </Lane>
+        <Lane name="Second" href="#/jobs/b">
+          <Cells cells={[]} />
+        </Lane>
+      </Clock>,
     );
-    const lane = container.querySelector(".fd-lane") as HTMLElement;
-    expect(lane).toHaveClass("fd-lane-stack");
-    // the time is a direct child (next to the name); in the note only the line is left
-    const note = lane.querySelector(".fd-lane-note") as HTMLElement;
-    expect(within(note).queryByText("now")).toBeNull();
-    expect(within(note).getByText("all fine")).toBeInTheDocument();
-    expect(screen.getByText("now")).toBeInTheDocument();
+    const clock = container.firstElementChild as HTMLElement;
+    expect(clock).toHaveClass("fd-clock");
+    const lanes = clock.querySelector(":scope > .fd-clock-lanes") as HTMLElement;
+    expect([...lanes.children].map((l) => [l.className, l.querySelector(".fd-lane-name")!.textContent])).toEqual([
+      ["fd-lane", "First"],
+      ["fd-lane", "Second"],
+    ]);
+    // a lane's parts are the name, the axis and the note, the columns they stand in
+    expect([...lanes.children[0].children].map((c) => c.className)).toEqual(["fd-lane-name", "fd-cells", "fd-lane-note"]);
   });
 
   it("blink makes the lamp blink", () => {
@@ -384,7 +396,7 @@ describe("Code and Command", () => {
     render(<Code comment="# the answer">42</Code>);
     const pre = screen.getByText("42", { exact: false });
     expect(pre.textContent).toBe("# the answer\n42");
-    expect(within(pre).getByText("# the answer")).toHaveClass("fd-dim");
+    expect(within(pre).getByText("# the answer")).toHaveClass("fd-code-comment");
   });
 
   it("maxHeight scrolls inside that height", () => {
@@ -509,20 +521,6 @@ describe("Table", () => {
     expect(screen.getByRole("columnheader", { name: "state" })).not.toHaveAttribute("style");
   });
 
-  it("a column's share of a wide table is its room where that is more: the larger of the two, the sum counting the room", () => {
-    const { container } = render(
-      <Table head={[{ label: "name", room: "16rem", share: 0.22 }, { label: "tool", role: "source", share: 0.3 }, { label: "note", share: 0.1 }]}>
-        <tbody />
-      </Table>,
-    );
-    const room = (name: string) => screen.getByRole("columnheader", { name }).style.getPropertyValue("--fd-th-room");
-    expect(room("name")).toBe("max(16rem, 22cqi)");
-    // with no room of its own, the least is its role's room, else the room counted for any column
-    expect(room("tool")).toBe("max(14rem, 30cqi)");
-    expect(room("note")).toBe("max(8rem, 10cqi)");
-    expect((container.querySelector("table") as HTMLElement).style.getPropertyValue("--fd-rooms")).toBe("38rem");
-  });
-
   it("column width, minWidth and wrap are put on its header", () => {
     render(
       <Table head={[{ label: "name", width: "12rem", minWidth: "6rem", wrap: true }, "state"]}>
@@ -550,17 +548,28 @@ describe("Table", () => {
     expect(table.style.minWidth).toBe("40rem");
   });
 
-  it("a column with line takes two tracks in the stacked rows; the others are left to the grid", () => {
+  it("a column with line takes a line of its own in the stacked rows; the others stand side by side", () => {
     const { container } = render(
       <Table head={["on", { label: "name", line: true }, "state", { label: "schedule", line: true }]} stack>
         <tbody />
       </Table>,
     );
     const table = container.querySelector("table") as HTMLElement;
-    expect(table.style.getPropertyValue("--fd-w2")).toBe("span 2");
-    expect(table.style.getPropertyValue("--fd-w4")).toBe("span 2");
+    expect(table.style.getPropertyValue("--fd-w2")).toBe("100%");
+    expect(table.style.getPropertyValue("--fd-w4")).toBe("100%");
     expect(table.style.getPropertyValue("--fd-w1")).toBe("");
     expect(table.style.getPropertyValue("--fd-w3")).toBe("");
+  });
+
+  it("a column with no name (the row's buttons) has no label, so no empty box stands before its cell", () => {
+    const { container } = render(
+      <Table head={["name", ""]} stack>
+        <tbody />
+      </Table>,
+    );
+    const table = container.querySelector("table") as HTMLElement;
+    expect(table.style.getPropertyValue("--fd-l1")).toBe('"name"');
+    expect(table.style.getPropertyValue("--fd-l2")).toBe("none");
   });
 
   it("a column name with quotes is escaped for the stacked rows", () => {
@@ -781,6 +790,11 @@ describe("Fold", () => {
     const [wrapped, plain] = Array.from(container.querySelectorAll("details"));
     expect(wrapped).toHaveClass("fd-fold-wrap");
     expect(plain).not.toHaveClass("fd-fold-wrap");
+    // its title grows no wider than its words, so the meta (a scenario's level) stands right after it, not at the far end
+    const css = readFileSync(resolve(process.cwd(), "src/kit/kit.css"), "utf8");
+    expect(css).toContain(
+      ".fd-fold-wrap > summary > .fd-fold-title { flex: 1 1 12rem; max-width: max-content; overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }",
+    );
   });
 
   it("onToggle gets the new state when it opens and closes", () => {
@@ -830,47 +844,6 @@ describe("Fold", () => {
     const { container } = render(<Fold title="Details">body</Fold>);
     const details = container.querySelector("details") as HTMLDetailsElement;
     expect(() => fireEvent(details, new Event("toggle"))).not.toThrow();
-  });
-});
-
-describe("Finding", () => {
-  it("shows its severity word, source, title, detail and evidence", () => {
-    render(
-      <Finding tone="crit" source="docker:status" title="Container restarting" evidence="exit code 137">
-        It restarted five times.
-      </Finding>,
-    );
-    const article = screen.getByRole("article");
-    expect(within(article).getByRole("heading", { name: "Container restarting", level: 3 })).toBeInTheDocument();
-    expect(article).toHaveTextContent("critical · docker:status");
-    expect(within(article).getByText("It restarted five times.")).toBeInTheDocument();
-    expect(within(article).getByText("exit code 137").tagName).toBe("PRE");
-  });
-
-  it("each tone has its word", () => {
-    render(
-      <>
-        <Finding tone="warn" title="a" />
-        <Finding tone="info" title="b" />
-      </>,
-    );
-    expect(screen.getByText("warning")).toBeInTheDocument();
-    expect(screen.getByText("info")).toBeInTheDocument();
-  });
-
-  it("without source, detail and evidence only the severity and the title are shown", () => {
-    const { container } = render(<Finding tone="warn" title="Disk filling up" />);
-    expect(container.querySelector(".fd-status")).toHaveTextContent(/^warning$/);
-    expect(container.querySelector("pre")).toBeNull();
-    expect(container.querySelector(".fd-dim")).toBeNull();
-  });
-
-  it("shows its action, which works", async () => {
-    const user = userEvent.setup();
-    const onClick = vi.fn();
-    render(<Finding tone="warn" title="x" action={<Button onClick={onClick}>fix</Button>} />);
-    await user.click(screen.getByRole("button", { name: "fix" }));
-    expect(onClick).toHaveBeenCalledTimes(1);
   });
 });
 

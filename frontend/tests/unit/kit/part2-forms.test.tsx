@@ -19,7 +19,6 @@ import {
   ListPicker,
   List,
   ListItem,
-  SaveBar,
   Segmented,
   Select,
   Switch,
@@ -277,6 +276,25 @@ describe("Input, Textarea and Select", () => {
     render(<Textarea aria-label="notes" defaultValue="" onChange={(e) => onChange(e.target.value)} />);
     await user.type(screen.getByLabelText("notes"), "one{Enter}two");
     expect(onChange).toHaveBeenLastCalledWith("one\ntwo");
+  });
+
+  it("a Textarea with fill grows into its column of Cols as CodeEditor fill does, with no cap of lines (kit.css, README.md)", async () => {
+    render(
+      <>
+        <Textarea aria-label="prompt" fill />
+        <Textarea aria-label="note" />
+      </>,
+    );
+    expect(screen.getByLabelText("prompt")).toHaveClass("fd-textarea", "fd-textarea-fill");
+    expect(screen.getByLabelText("note").className).toBe("fd-textarea");
+    const { readFileSync } = await import("node:fs");
+    const kit = readFileSync(`${process.cwd()}/src/kit/kit.css`, "utf8");
+    // the boxes from the column down to it grow with it, and only side by side (--fd-fill is 0 in a stacked column)
+    expect(kit).toContain(".fd-cols > .fd-col :is(.fd-col, .fd-panel, .fd-panel-pad, .fd-field):has(.fd-editor-fill, .fd-textarea-fill),");
+    expect(kit).toContain(".fd-textarea.fd-textarea-fill { flex: var(--fd-fill, 0) 0 auto; max-height: none; }");
+    expect(readFileSync(`${process.cwd()}/src/kit/README.md`, "utf8")).toContain(
+      "`fill`: a text being written that is the page's work, a summary's prompt, takes the height its column leaves in Cols side by side",
+    );
   });
 
   it("a Select shows its options and calls onChange with the chosen value", async () => {
@@ -567,38 +585,17 @@ describe("form layout helpers", () => {
     expect(status.compareDocumentPosition(log) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("Toolbar without side is one row; with side it has the side part and the main part", () => {
-    const { container, rerender } = render(
+  it("Toolbar is one row of its parts, in the order the page gives them, with no side part", () => {
+    const { container } = render(
       <Toolbar>
+        <Input aria-label="search" />
         <Input aria-label="filter" />
       </Toolbar>,
     );
-    expect(container.querySelector(".fd-toolbar-side")).toBeNull();
-    expect(screen.getByLabelText("filter")).toBeInTheDocument();
-    rerender(
-      <Toolbar side={<Input aria-label="search" />}>
-        <Input aria-label="filter" />
-      </Toolbar>,
-    );
-    const side = container.querySelector(".fd-toolbar-side") as HTMLElement;
-    const main = container.querySelector(".fd-toolbar-main") as HTMLElement;
-    expect(within(side).getByLabelText("search")).toBeInTheDocument();
-    expect(within(main).getByLabelText("filter")).toBeInTheDocument();
-    expect(within(main).queryByLabelText("search")).toBeNull();
-  });
-
-  it("SaveBar holds the buttons of a form's unsaved changes", async () => {
-    const user = userEvent.setup();
-    const save = vi.fn();
-    render(
-      <SaveBar>
-        <Button onClick={save}>save</Button>
-        <Button>discard</Button>
-      </SaveBar>,
-    );
-    await user.click(screen.getByRole("button", { name: "save" }));
-    expect(save).toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "discard" })).toBeInTheDocument();
+    const bar = container.firstElementChild as HTMLElement;
+    expect(bar).toHaveClass("fd-toolbar");
+    expect(bar.className).toBe("fd-toolbar");
+    expect([...bar.children].map((c) => c.getAttribute("aria-label"))).toEqual(["search", "filter"]);
   });
 });
 
@@ -633,5 +630,15 @@ describe("ListPicker", () => {
     );
     await user.selectOptions(screen.getByRole("combobox", { name: "section" }), "general");
     expect(onChange).toHaveBeenCalledWith("general");
+  });
+
+  it("while the select names the item, the title of the section head beside it is left to a screen reader (GENERAL under \"section: general\"), its note stays", async () => {
+    const { readFileSync } = await import("node:fs");
+    const kit = readFileSync(`${process.cwd()}/src/kit/kit.css`, "utf8");
+    const block = kit.slice(kit.indexOf(".fd-picker-select { display: none;"));
+    const narrow = block.slice(block.indexOf("@container fd-main (width < 1024px) {"), block.indexOf("\n}\n"));
+    expect(narrow).toContain(".fd-panes:has(> .fd-pane-side .fd-picker-select) > .fd-cols-led > .fd-section-head h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);");
+    expect(narrow).not.toContain(".fd-head-note { position: absolute");
+    expect(readFileSync(`${process.cwd()}/src/kit/README.md`, "utf8")).toContain("the title of the `SectionHead` beside it (`Cols title`) is then left to a screen reader");
   });
 });

@@ -12,11 +12,10 @@ import { http, HttpResponse, type AnyHandler } from "msw";
 import { dashboardStatus } from "../mocks/fixtures/dashboard";
 import { expect, test } from "./fixtures";
 
-/** The pages of the app and the address each one opens at. head: the page opens with a PageHeader (the dashboard
- *  opens with a summary card, not a head, so there is no sticky head to check there). */
+/** The pages of the app and the address each one opens at. head: the page opens with a PageHeader (every page does). */
 const PAGES: { name: string; hash: string; head: boolean; use?: () => AnyHandler[] }[] = [
   // the dashboard shows the state of the summaries: give it the richer status
-  { name: "Dashboard", hash: "#/dashboard", head: false, use: () => [http.get("/api/status", () => HttpResponse.json(dashboardStatus()))] },
+  { name: "Dashboard", hash: "#/dashboard", head: true, use: () => [http.get("/api/status", () => HttpResponse.json(dashboardStatus()))] },
   { name: "Approvals", hash: "#/approvals", head: true },
   { name: "Chat", hash: "#/chat", head: true },
   { name: "Jobs", hash: "#/jobs", head: true },
@@ -68,6 +67,8 @@ const shownInHead = (control: Locator) =>
   });
 
 const isPhone =(page: Page) => (page.viewportSize()?.width ?? 0) <= PHONE_MAX;
+/** below 1024px (a phone, a tablet) the pages are the bottom bar; from 1024px they are the rail's list */
+const hasBottomBar = (page: Page) => (page.viewportSize()?.width ?? 0) < 1024;
 
 /** Scroll everything that scrolls on this page to its end: the document on a phone, the main part, the columns and the panes beside the rail. */
 async function scrollToEnd(page: Page) {
@@ -164,7 +165,7 @@ for (const { name, hash, head: hasHead, use } of PAGES) {
     });
 
     test("the head stays in view while the content scrolls", async ({ page }) => {
-      test.skip(!hasHead, "this page opens with a summary card, not a PageHeader");
+      test.skip(!hasHead, "this page opens without a PageHeader");
       await open(page, hash);
       await page.setViewportSize({ width: page.viewportSize()!.width, height: 360 });
       const head = page.locator("header.fd-head").first();
@@ -172,8 +173,11 @@ for (const { name, hash, head: hasHead, use } of PAGES) {
       await page.waitForTimeout(200);
       const box = await head.boundingBox();
       expect(box, "the head is rendered").not.toBeNull();
-      expect(box!.y, "head top edge at the top of the window").toBeGreaterThanOrEqual(-2);
-      expect(box!.y, "head top edge at the top of the window").toBeLessThanOrEqual(2);
+      // at the top of the window on a phone (the page scrolls) and beside the rail; on a tablet at the top of the main part,
+      // under the rail's band
+      const top = isPhone(page) ? 0 : await page.locator(".fd-main").evaluate((el) => el.getBoundingClientRect().top);
+      expect(box!.y - top, "head top edge at the top of the main part").toBeGreaterThanOrEqual(-2);
+      expect(box!.y - top, "head top edge at the top of the main part").toBeLessThanOrEqual(2);
       await expect(head.locator("h1")).toBeInViewport();
       // every control in the head is on the screen with it
       const controls = head.locator("button, a, input, select");
@@ -183,10 +187,11 @@ for (const { name, hash, head: hasHead, use } of PAGES) {
       }
     });
 
-    test("the phone has the bottom bar with every page; wider windows have none", async ({ page }) => {
+    test("a phone and a tablet have the bottom bar with every page; from 1024px the rail lists them", async ({ page }) => {
       await open(page, hash);
       const bar = page.locator("nav.fd-bottom");
-      if (isPhone(page)) {
+      if (hasBottomBar(page)) {
+        await expect(page.locator("aside.fd-rail nav.fd-nav")).toBeHidden();
         await expect(bar).toBeVisible();
         const labels = await bar.locator("a").allInnerTexts();
         expect(labels.map((l) => l.replace(/\d+/g, "").trim().toLowerCase())).toEqual(NAV);
@@ -207,8 +212,23 @@ for (const { name, hash, head: hasHead, use } of PAGES) {
       test.info().annotations.push({ type: "cut texts", description: String(cut.length) });
       for (const el of cut.slice(0, 4)) {
         // to the middle of the window, clear of the phone's fixed bottom bar: a text under the bar would make the hover
-        // scroll the page first, and a scroll hides the tooltip (by design)
-        await el.evaluate((e) => e.scrollIntoView({ block: "center", behavior: "instant" }));
+        // scroll the page first, and a scroll hides the tooltip (by design); the hover waits until the page has stopped
+        // scrolling (100ms without a scroll): near the page's end the head settling after the jump scrolls it a pixel more
+        await el.evaluate(
+          (e) =>
+            new Promise<void>((done) => {
+              let last = performance.now();
+              const onScroll = () => (last = performance.now());
+              document.addEventListener("scroll", onScroll, true);
+              e.scrollIntoView({ block: "center", behavior: "instant" });
+              const settled = () => {
+                if (performance.now() - last < 100) return void requestAnimationFrame(settled);
+                document.removeEventListener("scroll", onScroll, true);
+                done();
+              };
+              requestAnimationFrame(settled);
+            }),
+        );
         const full = ((await el.textContent()) ?? "").trim();
         await el.hover();
         const tip = page.locator(".fd-trim-tip:popover-open");

@@ -21,7 +21,7 @@ const shot = async (page: Page, name: string, project: string) => {
 const shotOf = async (el: Locator, name: string, project: string) => {
   if (!process.env.SHOT_DIR) return;
   // the bottom bar and the sticky heads sit on top of the part they scroll over: out of the shot, not out of the page
-  await el.page().addStyleTag({ content: ".fd-bottom, .fd-head-sticky, .fd-pane-foot, .fd-savebar { visibility: hidden !important; }" });
+  await el.page().addStyleTag({ content: ".fd-bottom, .fd-head-sticky, .fd-pane-foot { visibility: hidden !important; }" });
   await el.screenshot({ path: `${process.env.SHOT_DIR}/levels-${name}-${project}.png` });
 };
 
@@ -73,11 +73,14 @@ test("the run keeps a row per model and level short and inside the window", asyn
   }
 });
 
-test("the page of a model groups its scenarios by level inside the window", async ({ page, network }, info) => {
+test("the page of a model names the level of each scenario and stays inside the window", async ({ page, network }, info) => {
   network.use(...routes());
   await page.goto("/#/benchmarks/6/61");
   await expect(page.getByRole("heading", { name: "test-large" })).toBeVisible();
-  const high = page.getByRole("region", { name: "played at high" });
+  // the scenarios of every level in one panel, each naming the level it was played at beside its title
+  const scenarios = page.getByRole("region", { name: "scenarios", exact: true });
+  const high = scenarios.locator("details").filter({ has: page.locator("summary > .fd-meta", { hasText: /^high$/ }) });
+  await expect(high).toHaveCount(1);
   await high.getByText("Looks at the disk usage").click();
   await expect(high.getByText("The answer was cut off by the output limit.")).toBeVisible();
   await noSidewaysScroll(page);

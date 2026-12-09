@@ -35,9 +35,18 @@ export async function checkVerdict(page: Page, shot: string) {
       expect(h.box, `"${word}" stays on one line`).toBeLessThanOrEqual(h.line + 1);
     }
   }
-  const progress = table.getByText("model 1/10: scenario 1/22 (cards - ambiguous)");
-  const lines = await progress.evaluate((n) => n.getBoundingClientRect().height / parseFloat(getComputedStyle(n).lineHeight));
-  expect(lines, "the progress line has room").toBeLessThanOrEqual(2.5);
+  // what the run is doing now: a line over the models' table, as wide as its panel, never a share of a model's column
+  const progress = page.getByRole("region", { name: "Run", exact: true }).getByText("qwen3-coder-30b-a3b-instruct-q4_k_m · model 1/10: scenario 1/22 (cards - ambiguous)");
+  const room = await progress.evaluate((n) => ({
+    lines: n.getBoundingClientRect().height / parseFloat(getComputedStyle(n).lineHeight),
+    width: n.getBoundingClientRect().width,
+    panel: n.closest(".fd-panel")!.getBoundingClientRect().width,
+  }));
+  // as wide as its panel but the panel's padding, so it takes the lines of a sentence of the panel's width: two where a
+  // model's column took four at 768, three on a phone
+  expect(room.width, "the progress line is as wide as its panel").toBeGreaterThanOrEqual(room.panel - 64);
+  expect(room.lines, "the progress line has room").toBeLessThanOrEqual(room.panel < 640 ? 3.5 : 2.5);
+  expect((await progress.boundingBox())!.y, "it stands over the table").toBeLessThan((await table.boundingBox())!.y);
   for (const row of await table.locator("tbody tr").all()) {
     const h = (await row.boundingBox())!.height;
     expect(h, "a row stays short").toBeLessThan(450);

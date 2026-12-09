@@ -58,6 +58,16 @@ describe("Chart", () => {
     expect(ticks).toContain("0%");
   });
 
+  it("writes its axes' numbers in the colour of the chart (the text colour), not recharts' inline grey", () => {
+    const { container } = render(<Chart label="Load" points={POINTS} lines={LINES} unit="%" max={100} />);
+    const ticks = [...container.querySelectorAll<SVGTextElement>(".recharts-cartesian-axis-tick-value")];
+    expect(ticks.length).toBeGreaterThan(2);
+    for (const tick of ticks) {
+      expect(tick.getAttribute("fill")).toBe("currentColor");
+      expect(tick.style.fill).toBe("currentColor");
+    }
+  });
+
   it("takes the digits for the values of a unit that is not a percentage", () => {
     const { container } = render(<Chart label="Power" points={[{ t: 0, w: 120.5 }, { t: 4, w: 180 }]} lines={[{ key: "w", label: "Power", tone: "warn" }]} unit=" W" digits={1} />);
     const ticks = [...container.querySelectorAll(".recharts-cartesian-axis-tick-value")].map((t) => t.textContent);

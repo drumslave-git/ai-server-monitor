@@ -56,14 +56,15 @@ test("the setup keeps the role picker of a decision pick whole", async ({ page, 
 test("the run with both kinds of model keeps its tables inside the window", async ({ page, network }, info) => {
   network.use(...routes());
   await page.goto("/#/benchmarks/4");
-  await expect(page.getByText("Decision models")).toBeVisible();
-  await expect(page.getByText("Decision scores")).toBeVisible();
+  // the decision model is a column beside the chat model in the same tables, not a section of its own
+  await expect(page.getByText("1 chat, 1 decision")).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "test-tiny · auto" }).first()).toBeVisible();
   for (const table of await page.getByRole("table").all()) {
     for (const row of await table.locator("tbody tr").all()) {
       expect((await row.boundingBox())!.height, "a row stays short").toBeLessThan(450);
     }
   }
-  const decision = page.getByRole("table").nth(1);
+  const decision = page.getByRole("table").first();
   for (const el of await decision.getByText("done", { exact: true }).all()) {
     expect(await lines(el), "the status stays on one line").toBe(1);
   }

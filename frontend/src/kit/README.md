@@ -27,19 +27,19 @@ The design kit with live previews of every component: https://claude.ai/artifact
 ## Building a screen
 
 - `Shell` > `Rail` + `Main` (done once, in `App.tsx`; `Rail` takes `meters`, shown above the automation box
-  beside the page and as a row of the top bar on a phone; on a phone its pages are the `BottomBar`, fixed
-  at the foot, the current one marked with `aria-current` and its own look; the nine words do not fit 320 or 390 px,
-  so it scrolls sideways and opens with the current page in view: four whole items show (three in a window of 360px or less) and the strip comes to rest on an item's edge (scroll snapping), so a label is never cut or crowded against the window's edge; beside the page, in a window too short for the list, the list scrolls inside the rail with a soft edge over its top or foot where there is more, drawn above the items, and keeps the current page in view 20 px (`scroll-padding-block`) from the edge, so the next page peeks out under the strip). `Main` `resetOn` scrolls back
-  to the top when the value changes (the route). A page starts with `PageHeader`, then `Panel`s or `Panes`.
+  beside the page and as a row of the top bar on a phone, where the automation box, its state and its button, stands
+  beside the brand; on a phone its pages are the `BottomBar`, fixed
+  at the foot, the current one marked with `aria-current` and its own look; the ten words do not fit 320 or 390 px,
+  so it scrolls sideways and opens with the current page in view, brought in at the nearer side; a tab tapped while in view leaves the strip where it is, so it keeps its place under the finger: four whole items show (three in a window of 360px or less) and the strip comes to rest on an item's edge (scroll snapping), so a label is never cut or crowded against the window's edge; beside the page, in a window too short for the list, the list scrolls inside the rail with a soft edge over its top or foot where there is more, drawn above the items, and keeps the current page in view 20 px (`scroll-padding-block`) from the edge, so the next page peeks out under the strip). `Main` `resetOn` scrolls back
+  to the top when the value changes (the route). A page starts with `PageHeader`, then `Panel`s or `Panes`; its title is
+  the page's one first-level heading (a `Hero` headline, the Dashboard's, is a second-level one).
 - The shell fills the window and the page scrolls inside `Main`, never the window. A page with a list
   beside its content uses `Panes` > `Pane side` (the list, `--pane-side` wide; `side="wide"`, `--pane-side-wide`, for rows that carry more) + `Pane`: each scrolls on
-  its own. The parts of a pane's body never shrink to its height: the body scrolls, never a table on its own inside it. `Pane` takes `label`, `bare` (no panel frame), `narrow` (what stands in it keeps `--form-max`, the form's reading width, so no border runs
-  past the fields in a wide window), `flow` (a Section form: its panels, the groups, flow side by side in columns of
-  `--form-col` or more, as many as fit and never more than it has groups, row by row in the form's order, each at most `--form-max`,
-  the panels of a row level at their top and each as tall as its fields, never stretched to the tallest; a part that is no
-  panel, the section's description, takes the whole row at the prose measure, and so does a panel whose body is a list of
-  cards, `Cards`, which `Panel` marks `fd-panel-cards` itself and which counts as no group), `foot` (stays at the pane's foot: a composer, a
-  save bar), `resetOn` (back to the top when it changes), `endOn` (to the end when it changes: a thread; never past the owner's last
+  its own, each as tall as its content up to the window's height, so a short list or a one-line note is no tall empty
+  frame beside a long one, nor alone in main; a thread (`Pane endOn`) runs to the window's foot, its composer there, and a
+  bare pane keeps its save bar there. The parts of a pane's body never shrink to its height: the body scrolls, never a table on its own inside it. `Pane` takes `label`, `bare` (no panel frame: the groups of a Settings section stand in it as panels of their own, under
+  each other, each as wide as the pane; a panel whose body is a list of cards, `Cards`, is marked `fd-panel-cards` by
+  `Panel` itself), `foot` (stays at the pane's foot: a composer, a save bar), `resetOn` (back to the top when it changes), `endOn` (to the end when it changes: a thread; never past the owner's last
   question, which then stands at the top, under the sticky head on a phone, and stays there while the answer streams on)
   and `onSubmit` (the pane is a `<form>`). On a phone the panes stack and the window scrolls; a `foot`
   sticks above the bottom bar.
@@ -47,35 +47,55 @@ The design kit with live previews of every component: https://claude.ai/artifact
   size; the note and meta go and the padding tightens; fields keep their rows and wrap inside the head) (a scroll-driven animation; where the browser has none it simply stays full size). A page that would scroll less
   than the shrink (`--head-shrink`) once its head is compact keeps the head full: compacting would take back the room the
   page scrolls in, and the page would rock at its end. `PageHeader` settles it on each scroll of the page's scroller.
-  The title and its note take at most `--measure-prose`; the buttons stand right after them, at the same place on
-  every page, not at the far edge of a wide window. A `Notice` keeps its action right after its text the same way.
-  `tools` is a row under the title that stays with it (filters); `fold` names it, and on a phone it folds
-  behind an icon of that name; opened there, they stay where they are and the page scrolls past them (the head sticks again
-  once they are shut), so they never cover half of a phone. On a phone a head with a `note` puts the title and its buttons on one line and runs the note under both across the whole width.
+  Scrolled past the shrink, the head is held compact by a class (`fd-head-done`), the compaction not running: running at a
+  scroller's end that ends on a fraction of a pixel over a half (a chat thread 532.42px tall), it had the browser set the
+  scroll back every frame, a scroll event each, and a tooltip on the thread closed as it opened.
+  The head's first line is the same on every page: the way back (`back`, its arrow and its word before the title at its
+  baseline, at every width), the title and the buttons, which stand at the title's top at the right edge of main, over the
+  content, which fills main at every width: the same place on every page (every Settings section puts discard and save
+  there, in that order). Where the buttons do not fit beside the title they take a row of their own under it, at the
+  right. The title wraps between its words, never inside one: the buttons go to their own row first, and only a word
+  wider than the whole line breaks. The title, the `meta` and the `note` run the whole line (no measure: a long title or note on a wide window stays one line instead of wrapping beside an empty row);
+  in a main part narrower than L (1024px: a phone, a tablet, a window up to 1291px beside the rail; the head asks the
+  room main has, not the window) the title is 2.5rem and on a phone 2rem, asking for 6rem of the line there, so the buttons
+  stay beside it (a title whose longest word does not fit beside them gets a row of its own); there (a phone, a
+  tablet) a `Button` or `LinkButton` of the head with an icon that is not the page's main action (`primary`) shows its icon alone,
+  its word staying its name and its hint, as an `IconButton`'s, while the main action keeps icon and word; on a phone (760px
+  and less) the main action shows its icon alone too, so the buttons stand beside the title on every page alike. A `Notice` keeps its action right after its text.
+  `tools` is a row under the title on every page that stays with it (filters); `fold` names it, and on a phone (760px and
+  less) it folds behind an icon of that name, from a tablet up it is the row under the title as on a desktop; in a short
+  window (480px tall or less, a phone on its side) it folds as on a phone, as the head stays in view only where it is
+  lower than main; opened there, they stay where they are and the page scrolls past them (the head sticks again
+  once they are shut), so they never cover half of a phone. In that row (a `Toolbar` of fields) the search field is as
+  wide as `--measure-control` (narrower where the row is, down to its placeholder) and a select as wide as its longest
+  option, so the filters stand together at the start of the row. The search field asks the row for 12rem only and grows
+  from there, so it gives up its room before a select goes to the next row (the fields share a row, the buttons follow).
   Its buttons are one group in the order the page gives them, at every width: beside the title where all of them fit, else
   together on a row of their own at the right, never one beside the title and the rest under it.
 - Layout: `Split` (blocks side by side that wrap; `stretch`), `Column` (blocks under each other),
   `Inline` (small things on one wrapping line: `gap`, `align`, `between`, `nowrap`), `FormGrid` (fields
-  in columns), `FormGroups` with `FormGroup` (`title`, `notes`: what the group is and how to fill it, dim sans under the title, before the fields, `actions`: buttons in a row under the fields, `result`: what they said, TestLines under the row, read out; `log`: what a test did, after the result and not read out; `panel`: the group is a panel of its own, its title on the band, for the groups of a form that stands on the page in a `Pane flow`, without `FormGroups`; without it the group is a section of the panel it stands in (an entry's card), its title over a hairline, never a frame in a frame: a form in named groups, each a titled flow of fields that share its rows, with no holes, at most 60rem wide, stacking to one column when its pane is narrow; `FormWide` puts a field on a row of its own; `FormCols` lays fields out in the rows of a group without a title of its own, where one would repeat the panel's, such as the name and slug over a check's script), `ListPicker` (a list that is one choice, such as the sections of Settings: below L of main one select that names the current item instead of the list, above the form, which gets the width), `Toolbar` (filters above a list; `side` is the part over a side pane, exactly as wide), `Actions` (buttons side by side; `fill`: the buttons of each line share its width in equal parts, a link keeps its own, for the decisions of a card, whose row wraps: each asks for `--fill-button` (the longest decision), so as many stand on a line as fit at that width whatever their words, one a line in a phone's card, and every card's decisions break alike), `Scroll` (a height
-  limit; `endOn` keeps it at its end as a conversation grows), `SectionHead` (a section's title, note and buttons), `Labeled` (a small heading over what it
+  in the field grid), `FormGroups` with `FormGroup` (`title`, `notes`: what the group is and how to fill it, sans under the title, before the fields, `actions`: buttons in a row under the fields, `result`: what they said, TestLines under the row, read out; `log`: what a test did, after the result and not read out; `panel`: the group is a panel of its own, its title on the band, for the groups of a form that stands on the page in a `Pane bare`, without `FormGroups`; without it the group is a section of the panel it stands in (an entry's card), its title over a hairline, never a frame in a frame: a form in named groups, each a title over its fields in the field grid, the groups flowing in columns of 40rem at least as a flow pane's panels do; `FormWide` puts a field on a row of its own; `FormCols` lays fields out in the field grid of a group without a title of its own, where one would repeat the panel's, such as the name and slug over a check's script), `ListPicker` (a list that is one choice, such as the sections of Settings: below L of main one select that names the current item instead of the list, above the form, which gets the width; the title of the `SectionHead` beside it (`Cols title`) is then left to a screen reader, the select saying the same, and its note stays), `Toolbar` (the filter bar above a list, one pattern on every page: the search field first, then the selects, then the filters that are on and the buttons; in a page head a select is as wide as its longest option and the search field takes the room left, so a page gives its fields no widths of its own; selects that belong together stand in an `Inline` in the bar and take the next row together where they do not fit beside the search field, never one of them alone on a row (the calls list's purpose, status and range at 768 and 1024), and on a phone they fill their rows as the bar's own fields do), `Actions` (buttons side by side; `fill`: the decisions of a card in tracks of one width, a link keeping its own: a track is `--fill-button` (the longest decision) and its share of the spare room, the tracks a card has room for stay, empty ones too (`auto-fill`), so as many stand on a line as fit whatever their words, every button is as wide as the others, three buttons in a wide card are not three thirds of it, one a line across a phone's card, and every card's decisions break alike), `Scroll` (a height
+  limit; `endOn` keeps it at its end as a conversation grows), `SectionHead` (a section's title, its note beside it on the title's line where 20rem are left for it, else under it, and its buttons), `Labeled` (a small heading over what it
   names). `gap` is a step of the spacing scale (1 = 4px … 6 = 24px). `Split`, `Column` and `Row` given
   `onSubmit` are a `<form>`.
-- Inside a `Panel`: ruled lines (`Row`, `Table`, `Fold`, `Finding`, `List`, `Empty`, `TestLine`: `ok`, or `running` with `step`, the step a test is on, beside its words or on a line under them where it does not fit; its ok or failed is as wide as "failed" whatever it says and stands on the words' first line, so the words of lines one under another start at one x) and
+- Inside a `Panel`: ruled lines (`Row`, `Table`, `Fold`, `List`, `Empty`, `TestLine`: `ok`, or `running` with `step`, the step a test is on, beside its words or on a line under them where it does not fit; its ok or failed is as wide as "failed" whatever it says and stands on the words' first line, so the words of lines one under another start at one x) and
   padded parts (`Pad`; `pad` on the panel when the whole body is one), in any order. All of them start their text at one
   inset, `--space-5`, the inset of the panel's head: a list item, a row, a table's first and last cell, a padded part, a card's
-  head and form.
+  head and form. Two tables of one panel stand apart by the panel gap under a rule across the panel, so the second's column
+  names (or, stacked, its first row) never read as one more row of the first.
   `Row` takes
   `column`, `sticky` (the composer of a thread) and `current`. A `Fold` directly in a panel has the panel's
   gutter on its head and body; a `Fold` inside a `Pad` has none (the Pad's is enough), so put no `Pad` in a
   Fold's body; a `Row` in an open Fold's body starts where the fold's other lines start (the body has the inset, the row adds none). A `Fold` in the body of another takes `nested` (indented under the title of the outer one, its own body one step
-  further). A Fold's head is one line where it has the room: a long title is cut with an ellipsis, the `meta` is never cut, it breaks between its parts (give it `Parts`); `peek` is a quote of what the fold holds (the start of a message), shown after the meta, dim, while the fold is closed, cut where its line ends. In a fold under 40rem the meta and the peek take lines of their own under the title, starting where the tag starts, so the folds of a list keep one form; `keepMeta` keeps a short meta ("3 attempts") on the title's line at any width: the title gives way instead; `wrap` is for a title that is the row's main text (a scenario's name): it wraps onto more lines instead of being cut. A panel head whose `aside` is icon buttons inside `Actions` keeps them on the title line: the `meta` gives way (wraps).
-- Scripts and numbers (`editor.tsx`, `metrics.tsx`, imported from `kit/editor` and `kit/metrics`, not from the kit's index, so CodeMirror and recharts load only with the pages that show them): `CodeEditor` (a CodeMirror 6 editor: line numbers, the language read from the shebang line by `scriptLanguage`, python and shell highlighted, anything else plain; `label` is its accessible name, `readOnly` shows a script that cannot be changed, `minHeight` and `maxHeight` are CSS lengths; `grow` lets it take the height its column leaves free where the column has some to spare (the Workbench's script from XXL, beside the settings), at least `minHeight`, a longer script scrolling inside it; it is coloured by the tokens, so dark and light need no second theme), `DiffView` (two versions of a script side by side with the changes marked, the old one at the left; in a box narrower than two whole lines of code (twice `--measure-prose`, 92rem) one column instead: the new script with each removed part over the lines that replaced it, long lines wrapped; read-only; `labels` name the two sides, the second one names the one column), `MetricChart` (one number of a check over time: a time axis, the warn and crit limits as dashed lines in their tones, the scale from `min` to `max` when given, the unit in the title and on the scale; the key under it is HTML) and `metricText` (a value with its unit: `91%`, `0.35 s`). Charts need a place of known size: they stand in an `Overview`, each in a `Pad`, so they keep the panel's inset and stand side by side where they fit (the numbers of a check, the hardware charts of a benchmark).
+  further). A Fold's head is one line where it has the room: a long title is cut with an ellipsis, the `meta` is never cut, it breaks between its parts (give it `Parts`); `peek` is a quote of what the fold holds (the start of a message), shown after the meta while the fold is closed, cut where its line ends. In a fold under 40rem the meta and the peek take lines of their own under the title, starting where the tag starts, so the folds of a list keep one form; `keepMeta` keeps a short meta ("3 attempts") on the title's line at any width: the title gives way instead; `wrap` is for a title that is the row's main text (a scenario's name): it wraps onto more lines instead of being cut, and grows no wider than its words, so the meta stands right after it as in any fold (at 3440 a scenario's level stood 1500px from its name). A panel head whose `aside` is icon buttons inside `Actions` keeps them on the title line: the `meta` gives way (wraps).
+- Scripts and numbers (`editor.tsx`, `metrics.tsx`, imported from `kit/editor` and `kit/metrics`, not from the kit's index, so CodeMirror and recharts load only with the pages that show them): `CodeEditor` (a CodeMirror 6 editor: line numbers, the language read from the shebang line by `scriptLanguage`, python and shell highlighted, anything else plain; `label` is its accessible name, `readOnly` shows a script that cannot be changed, `minHeight` and `maxHeight` are CSS lengths; a script's editor has no `maxHeight`: it is as tall as the script, so the whole script is in sight and its pane scrolls, never a box inside the pane; `fill`: the script being written (a check's) also takes the height its column leaves in Cols side by side, so a short script beside Write with AI is no strip over a bare column, a longer one makes its column scroll; stacked it is as tall as the script; it is coloured by the tokens, so dark and light need no second theme), `DiffView` (two versions of a script side by side with the changes marked, the old one at the left; in a box narrower than two whole lines of code (twice `--measure-prose`, 92rem) one column instead: the new script with each removed part over the lines that replaced it, long lines wrapped; read-only; `labels` name the two sides, the second one names the one column), `MetricChart` (one number of a check over time: a time axis, the warn and crit limits as dashed lines in their tones, the scale from `min` to `max` when given, the unit in the title and on the scale; the key under it is HTML) and `metricText` (a value with its unit: `91%`, `0.35 s`). Charts need a place of known size: they stand in an `Overview fill`, each in a `Pad`, so they keep the panel's inset, stand side by side where they fit and share their row whatever their count (one chart takes the whole panel, two half of it each: the numbers of a check, the hardware charts of a benchmark). A plot is a quarter as tall as it is wide, from 11rem to 20rem, so a chart across a wide panel is no strip. Every part of a chart is in the tokens' colours: its numbers in the text colour (recharts writes a tick's colour into its inline style, so the ticks are given `currentColor` and the chart the text colour; a stylesheet alone leaves them recharts' grey), the grid in the line colour, the limits in their tones; the scale's column is as wide as its longest number (`width="auto"`), so a number is never cut.
 - Controls: `Button` (`primary`, `warn` for what changes the server, `danger` for what deletes,
   `link`; `icon` puts an icon before the word; `cut`: the word may end in an ellipsis where its line is shorter, for a long name as a link), `LinkButton` (also `icon`), `IconButton` (an icon alone:
-  `label` is its accessible name and its hint, `hint` a longer one, `count` a number beside the icon,
+  `label` is its accessible name and its hint, `hint` a longer one (not shown while what the button opened is open,
+  `aria-expanded="true"`: the filters under the filter button), `count` a number beside the icon,
   `small` for repeated actions in rows, `variant`, `type`), `IconLink` (the same as a link: it goes
   somewhere or downloads a file), `Switch`, `Checkbox` (`some` = partly selected; `CheckboxBlank` keeps its
-  room), `Radio` (one of several; the group shares `name`), `Field` with `Input` / `Textarea` / `Select` / `Segmented` (as wide as its options while they fit one row, wrapping
+  room), `Radio` (one of several; the group shares `name`), `Field` with `Input` / `Textarea` (as tall as its text, 3 to 24 lines; `fill`: a text being written that is the page's work, a summary's prompt, takes the height its column leaves in Cols side by side as `CodeEditor fill` does, with no cap, and stacked it is as tall as its text) / `Select` / `Segmented` (as wide as its options while they fit one row, wrapping
   in its place below that), `Joined` (an input with its button
   attached; the input keeps the room of its placeholder, and where the line has less the button goes under it), `FieldValue` (a value that cannot be changed here), `Chip` (a chosen thing with
   "remove"), `Tabs`, `Dialog` (drawn as a panel: its title on a head band; its buttons in `DialogActions`, the
@@ -93,28 +113,49 @@ The design kit with live previews of every component: https://claude.ai/artifact
   A row that is itself a link (`ListItem`) cannot hold another link: put the link outside the row.
   `Counters` stand in a row, each counter its share of the line; `beside` puts what they add up to (a strip of cells and
   its key, the MCP page) beside them, the counters at their own width and the strip the rest of the line, under them
-  while the two do not fit on a line (the strip's 24rem), the counters then sharing the whole line; in a band of 80rem or
-  more the strip stops at the prose measure, and a panel that holds the band stops at 95rem (a wide records table). In a `Hero` the
+  while the two do not fit on a line (the strip's 24rem), the counters then sharing the whole line. In a `Hero` the
   counters stand beside the text while both fit, and fill the line under it once they wrap.
-- Data: `Schedule` and `Lane` (time as cells: a run is a filled cell in its tone, a planned run a hollow cell with a solid
+- Data: `Schedule`, `Lane` and `Clock` (time as cells: a run is a filled cell in its tone, a planned run a hollow cell with a solid
   outline in the text colour, never dashed, which is the look of what cannot be used; the outline is 2px on cells about 9 px wide or
   more and 1px on a narrower strip, so the hollow still reads as one on a phone), `Meter` (an amount out of a maximum shared by the list;
   `fluid`), `Gauge` (one reading now with its label and value, for `Rail` `meters`), `Bar` (a span on a
   shared axis: queued, first part, rest), `Axis`, `Chart` (in `metrics.tsx`: a line chart of readings over time, drawn with recharts: `points` in seconds from the start, one `lines` entry per line with its `tone`, `unit` appended to the numbers, `max` a known ceiling such as 100 for a percentage, `digits`; hover, focus or touch shows the values at that moment; the key under it is plain HTML), `Cells`, `Code`
-  (`maxHeight` scrolls inside), `Tail` (`lines`: a window onto the end of a text still being written; no scrollbar, no scrolling, fades out at its edges), `Command` (`action`: its icon buttons in a column of their own at the frame's top right corner; the command keeps its lines and scrolls sideways where one is longer than the frame, its comment wraps; `wrap`: every line wraps, for output), `KeyValue` (keys beside their values; where the list itself is narrower than 26rem, whatever the page around it, each key stands over its value instead: the list sits in a box of its own that its query asks), and `Table` with `Tr` and `Td`: `head` names the
-  columns, `stack` turns each row into a block of labelled cells where the table is narrower than
-  640px (a stacked row keeps the panel's edge: its cells start where the panel's title and pad start; every stacked row is a grid of equal tracks from 8rem up, so a cell starts at the same place in every row under it, a cell that is a line of text (`fill`, `wrap`, `cut`) takes a line of its own, the cell of a column with `line` takes two tracks (what one track would break into many short lines: a job's name with the lines under it, a schedule that names a summary; on a phone two tracks are the whole line, where the row has more the cells beside it keep theirs; a row too narrow for two tracks, under 19.75rem, stands every cell on its own line), and a cell with a control (a select, an input: as wide as its longest choice, never wider than the line) or a folded description (`Clamp`), and the row's buttons, a last column with no name, stand at the end of the row; otherwise it scrolls sideways inside itself, in a panel with a soft edge at each side that has more), `stickyHead` keeps the column names at the top of
-  the pane that scrolls (use it with `stack`), `fit` makes it as wide as its columns instead of its place (a comparison: the
-  names of its rows stay beside their values on a wide screen; its cells start at the row's top, so the first lines of the
-  runs side by side stand on one line however many lines each takes; in a `Pane fit` every table of the pane takes the width
-  of the widest).
+  (`maxHeight` scrolls inside), `Tail` (`lines`: a window onto the end of a text still being written; no scrollbar, no scrolling, fades out at its edges), `Command` (`action`: its icon buttons in a column of their own at the frame's top right corner; the command keeps its lines and scrolls sideways where one is longer than the frame, its comment wraps; `wrap`: every line wraps, for output), `KeyValue` (keys beside their values; where the list's box holds more than one pair a line (two need about 51rem), the pairs stand side by side, the keys of one column of pairs at one x, each value as wide as it is (at least 18rem), so short facts stand close, not a share of the row apart; where the list itself is narrower than 26rem, whatever the page around it, the pairs stand under each other as the rows of a table instead, the keys in a column of at most 45% and each value beside its key: the list sits in a box of its own that its query asks), and `Table` with `Tr` and `Td`: `head` names the
+  columns, `stack` turns each row into a record of a few lines where the table is narrower than
+  640px (a stacked row keeps the panel's edge: its lines start where the panel's title and pad start; a table among a form's fields (a benchmark's models) keeps the group's edge, its lines, stacked or not, starting where the group's title and its fields start, with no gutter of its own at its sides; its name (a column with `name`, a run's or a param's; where none has it, the first column with `role: "source"`), if among the first six, heads it with no column name, the cells before it (a switch) at its start and the row's buttons (a column with no name after it) at its end; under that line its facts stand side by side, each its column's name and its value on one line, as many to a line as the width holds, a column with `line` (a job's name with the lines under it, a schedule that names a summary) on a line of its own; a cell that is a line of text (`fill`, `wrap`, `cut`), a cell with a control (a select, an input: as wide as its longest choice, never wider than the line) or a folded description (`Clamp`) takes a line of its own at the end, under its column's name (a text that starts with a status, a job's last result, has the status on its name's line, as a fact, and the text under both); a table with no source column has no head line: its facts start the record and its buttons, a last column with no name, stand at the end of their line; otherwise it scrolls sideways inside itself, in a panel with a soft edge at each side that has more), `stickyHead` keeps the column names at the top of
+  the pane that scrolls (use it with `stack`), `fit` is a comparison, whose columns are the things compared (a table at every
+  width; past its `minWidth` it scrolls sideways, the row's name standing still; under 640px, where it is wider than its
+  place as a table, the row's name takes a line over its values, which share the whole width, a cell keeping 4px at each
+  side and a status's lamp 4px from its word, so "running" stands whole in a column of four at 390): the things compared, every
+  column but the row's name, are as wide as each other: each an equal share of what the name leaves of the row, so a
+  comparison spans its place at every width, a rule at the start of each thing compared making it a band of its own
+  (on one line where the row holds them so, else the cells wrap; the name on one line where the shares still hold the widest
+  compared column's longest word, else as wide as those shares leave it, breaking between its words and never inside one, so
+  never narrower than its own longest word; the shares never narrower than theirs; the name of a thing compared breaks between its words
+  where the shares are narrower than it, "test-large · medium" over two lines, so a long model name never makes every table
+  scroll), and in every table of the comparison (`columnsWith`) the
+  values of one thing compared stand under each other; its cells start at the row's top, so the first lines of the runs
+  side by side stand on one line however many lines each takes). `Tr group` with a `GroupHead` in it is the first row of a group of rows (a `tbody` each: the MCP
+  domains over their tools): the group's name is an h3 in the table's own columns, on the raised ground, its description
+  in the `Td fill`, so every group reads across the whole width and the groups compare row by row; `GroupHead` with
+  `open` and `onToggle` makes the name the button that opens the group's rows, without them it is the name alone (a group
+  with nothing to open). The group's rows go in `GroupRows open`: closed, they stay in the table out of sight, taking no
+  room and reached by no reader or key, yet counted in the columns' widths, so the columns stand where they stand with
+  the group open and nothing moves when a group opens or closes. A group row has a band and a strong rule over it, so it reads as the start of a group, never as a
+  row of the group above or as a panel's head. Where the table stacks a group row spans the whole row.
 - `Parts` joins the parts of one line with dots ("ran 5m ago · next in 3h", inside a `Meta` or a `Text`): the line breaks only
-  between parts and the dot ends the part before it, so no line starts with a dot or ends in a part's first word. Every
+  between parts, and a dot shows only between two parts on one line, so a wrapped line neither ends nor starts with a dot
+  (the dot before a part that starts a line is hidden; in a cell that stands right, the dot after a part that ends one); where
+  a line is cut with an ellipsis the parts run on as text. Every
   dot-joined line of the app is one (the rail's version and live state, a run's times, a call's purpose). Where only text
   goes (an attribute, a label, code), `partsText(...)` joins the parts the same way: the dot glued to the part before it by
   a no-break space; no page joins with " · " itself.
+- `Address` shows an address (a URL): where its line ends it breaks after a separator (`:` `/` `.` `?` `&` `=`, never
+  inside "://"), so a port or a host name is never split ("http://host-a:" over "11434/v1" in a phone's facts); only a
+  part longer than the whole line breaks inside itself. Every address the app shows is one (a model's backend, a call's
+  endpoint, an MCP server's URL).
 - Content: `List` and `ListItem` (a link, or with `onClick` alone a button that says `expanded`;
-  `icon` puts an icon before the title, `action` is a control of its own beside the row), `Finding` (its button stands beside its status and title; its text and evidence under them take the whole width, so the evidence ends where the pane's other blocks end), `Message` (`typed`, `says`, `running`,
+  `icon` puts an icon before the title, `action` is a control of its own beside the row), `Message` (`typed`, `says`, `running`,
   `wide`), `Approval` (`decided`, `actions`), `Card` in `Cards` (one form among repeated ones: closed
   by default showing `title`, `status`, `meta` (cut with an ellipsis where it does not fit; `keepMeta` puts it on the line under the title at every width, wrapped, for counts and the like) and `aside` (its buttons, at the end of the title's line at every width); the status and the meta stand beside the title where they fit whole, else on the line under it where the title's text starts, and in a card under 40rem (and with `keepMeta`) always under it, so the cards of a list have one form, that line then taking the head's whole width, under the buttons too; `reveal` opens it, for one just
   added or one with an error; `open` with `onOpenChange` lets the page hold the open state (a card that is also
@@ -126,7 +167,7 @@ The design kit with live previews of every component: https://claude.ai/artifact
   (Markdown already made safe HTML), `Clamp` (three lines, then "show more").
 - Markup made outside React (Markdown in `Prose`) uses `commandHtml`, `iconButtonHtml` and
   `setIconButton` to write the same command block and icon buttons; `Prose` fills in their icons and hints.
-- Words: `Text` (`kind="data"` or `"label"`, `dim`, `tone`, `wrap`, `nowrap`, `keep`, `whole`, `block`), `Meta` (`clamp`: a text a
+- Words: `Text` (`kind="data"` or `"label"`, `tone`, `wrap`, `nowrap`, `keep`, `whole`, `block`), `Meta` (`clamp`: a text a
   machine wrote, such as the first line of a run in a row of the jobs, in at most three lines, the whole text the tooltip of
   cut text; whole in a table's stacked rows),
   `Heading`, `TitleLink`, `ErrorText`, `EntityLink`.
@@ -135,7 +176,8 @@ The design kit with live previews of every component: https://claude.ai/artifact
 server. It is a link with the icon of what it names (`kind`: chat, job, summary, run, approval, proposal, call, server,
 model, worker) and opens that thing where it already lives (`href`). Every place that names another entity uses
 it, so such links look and act the same; a name that is not a thing of its own (the owner, a timeout) stays
-plain text. A link is one line: a name wider than its room is cut and gets the tooltip of cut text (the name of a job or summary has any length and wraps instead, its icon staying at the first line); `mono` is for ids. `EntityList` puts several in one line of text ("a, b, c") and keeps each comma with its link, so a line never starts with one; `lead` is a word before them ("in") that stays on the first link's line. `EntityTail` is a link with text after it ("server · tool") as one unit: the line never breaks between them, and when the unit is too wide the link is cut and the text stays whole.
+plain text. A link is one line: a name wider than its room is cut and gets the tooltip of cut text; it asks for no room at its
+least, so a long name never makes its cell, its column or its line wider than its place: a squeezed column cuts it (the name of a job or summary has any length and wraps instead, its icon staying at the first line); `mono` is for ids. `EntityList` puts several in one line of text ("a, b, c") and keeps each comma with its link, so a line never starts with one; `lead` is a word before them ("in") that stays on the first link's line. `EntityTail` is a link with text after it ("server · tool") as one unit: on one line where its room holds both, else the text stands under the link, whole (a unit that never broke made a table's cell wider than its column); only a link wider than the whole room is cut.
 
 A chosen thing looks the same everywhere: the raised ground in a one-pixel lime frame (a selected
 `ListItem`, a `Row current`, a `Tr selected`).
@@ -150,163 +192,293 @@ the window: main is the window less the rail (212px) and the padding (56px).
 
 | class | main is | what changes |
 |---|---|---|
-| S | under 640px | one column; the phone's bottom bar; tables stack |
+| S | under 640px | one column; tables of records stack, a comparison stays a table: where it does not fit so, each row's name over its values, which share the width |
 | M | 640 to 1023px | one column; sections become a select |
 | L | 1024 to 1439px | a list or a table beside its detail |
 | XL | 1440 to 2239px | a lead column and an assist column side by side |
-| XXL | 2240px and up | a third column (the Workbench's settings) |
+| XXL | 2240px and up | a log beside what waits for the owner (Approvals) |
 
-**Measures** (tokens in `tokens.css`): nothing grows past what reads well.
+**The chrome by the window.** From a window of 1024px the rail stands at the left, the pages listed in it. Below that (a
+tablet, a phone) the rail is a band over main (the mark, the automation switch, the gauges in a row of their own) and
+the pages are the bottom bar, so main has the whole width of the window: at 768px main is 712px, enough for a table to
+stay a table. On a tablet every page of the bottom bar is in view and the panes still scroll each on their own; on a
+phone the page scrolls, the band goes up with it and the bar scrolls sideways, a soft edge on the side that has more
+pages (the scroll shadows of a table that scrolls sideways).
+
+**Measures** (tokens in `tokens.css`). Content fills `Main` at every width: no table, pane, form, panel or text stops at
+a width of its own, so a wide window shows more, never a strip of content beside an empty half. Prose keeps a reading
+measure in one place only: a `Column measure="prose"`. A page head's title and note and the line over a page's columns
+(`Cols lead`; with `Cols title` the columns' heading, the lead beside it on its line) run the whole line. A `Notice`'s text takes the notice's width, its action right after it.
 
 | token | | for |
 |---|---|---|
-| `--measure-prose` | 46rem | a line of prose, a message, the reading column of a thread |
-| `--measure-control` | 26rem | one control (input, select) |
-| `--measure-number` | 10rem | a number field |
-| `--form-max` | 60rem | a form, and each group panel of a flowing form |
-| `--form-col` | 40rem | the narrowest column of a flowing form (`Pane flow`): a group whose fields are still rows (36rem) with its padding |
-| `--label-col` | 15rem | the label column of a form row: the longest label of the app on one line |
-| `--assist-min`, `--assist-max` | 24 to 40rem | an assist column: Write with AI, the detail of a row, a conversation's context |
-| `--records-lead` | 54rem | the table of a records page: it stops there and its detail stands beside it |
-| `--records-lead-min` | 36rem | the least the table of a records page keeps when its detail takes room beside it (L) |
+| `--measure-prose` | 46rem | a `Column measure="prose"` |
+| `--measure-control` | 26rem | a one-line control that stands alone (a filter over a list) |
+| `--measure-number` | 10rem | a number field that stands alone |
+| `--field-min` | 24rem | the narrowest cell of a form's field grid: a label, its control and its help |
+| `--assist-min`, `--assist-share` | 24rem, 30 % | an assist column: Write with AI, the detail of a row, a test |
+| `--assist-table` | 40rem + 2px | an assist that holds a table not measured on one line (in a closed fold, under 640px), or bars on a shared scale (an `Axis`): room for its cells on one line (40rem) and its panel's two sides, where the lead keeps at least as much; a measured table gets what it needs on one line instead (`--fd-assist-need`, never under `--assist-min`), up to half the row |
 | `--pane-side`, `--pane-side-wide` | 300px, 440px | a side list |
 
-The kit applies them by itself: a paragraph, a field's help and a key/value list stop at `--measure-prose`; an input
-or a select at `--measure-control`, a number at `--measure-number`; a text box at `--measure-prose`, as tall as its text
-(three lines at least, 24 at most, then it scrolls). A block of code
-(`Code`, a `pre` in `Prose`, a `HostCommand`) fills its place, so blocks one under another end at one edge, and
-scrolls sideways past it. No paragraph anywhere ends on one short word alone (`text-wrap-style: pretty` on the whole app). `Column measure="prose"` keeps a column to a line of prose (a conversation inside
-a wider column).
+The kit applies them by itself: an input or a select that stands alone (a filter over a list) stops at
+`--measure-control`, a number at `--measure-number`; in a form (the field grid, `FormGrid`) a control fills its cell as
+its label and its help do, so a field is one block of one width, and a number keeps the number measure; a text box and
+an editor fill their cell. A text box is as tall as its
+text (three lines at least, 24 at most, then it scrolls). A block of code (`Code`, a `pre` in `Prose`, a `HostCommand`,
+an output, a traceback) is as wide as its longest line, like the text it holds, so its buttons stand right after it and
+never across an empty box; a line longer than its place scrolls sideways. Names and values (`KeyValue`, a run's facts) are
+pairs, a name and its value on one line, each pair as wide as it is: the pairs follow each other on the line, a regular
+gap apart, as many as the box holds, so a run's facts read as one sentence across a wide panel; in a box under 26rem
+the pairs are the rows of a table, the names in a column and each value beside its name. No paragraph anywhere ends on
+one short word alone (`text-wrap-style: pretty` on the whole app).
 
 **Columns.** `Cols from="m" | "l" | "xl" | "xxl"` holds the columns of a page. From its class up they stand side
 by side (`m` is the upper part of M: from 61rem of main, where the narrowest lead, 36rem, and an assist, 24rem, fit side by
 side; a form, an editor or a reading pane and its assist use it; a table and its detail wait for `l`, since a table under
 640px stacks) and each scrolls on its own; narrower they stand under each other at their own heights and scroll
-together (on a phone the page scrolls). A column is a `Pane`, a `Panel` or another `Cols`. The lead column
-takes the room (it grows from 40rem); a `Pane assist` (or `Cols assist`) is 24 to 40rem beside it and never narrower:
-where both do not fit at their bases, the lead gives the room. `records`
-keeps the lead at `--records-lead` so a table's rows read across: the table starts from that measure and its detail
-takes the rest; the table gives room only as far as the detail needs its 24rem (down to `--records-lead-min` where the
-`Cols` has main's width). A column is as tall as its content, up to the whole height (then its body scrolls): one
-with little in it (a short form, a few rows, an assist) is no tall empty frame; only a thread fills the height, its
-composer at the foot. A `Pane fit` is as wide as its widest table (a comparison), never wider than its place. An `AssistSlot` in the lead
-column, or in the body of a lead `Pane`, marks where the assist column stands while the columns stand under each other
-(Write with AI under the test run, before the settings; a model's connection test right after its Connection group);
-without one it goes after the lead. A column that lends its parts so is no container meanwhile: its tables ask main about
-their room and stack as main does. A `Pane assist="beside"` is shown only while it
-stands beside the lead, never under it: for an assist that repeats what the page shows elsewhere (a conversation's
-context beside its thread). A `Cols` inside the lead column (the Workbench's
-`Cols from="xxl"`) splits it once more from its own class up; then its columns scroll, and its first is the one the
-page head follows. `Overview` is a grid of cards, each at least
+together (on a phone the page scrolls). A column is a `Pane`, a `Panel` or another `Cols`. Side by side the columns
+share the row: an assist (`Pane assist`, `Column assist` or `Cols assist`) takes `--assist-share` of it, never less than `--assist-min`,
+and the lead takes all the rest; columns without an assist share the row evenly. No column stops at a width of its own.
+Side by side a framed column (a `Pane`, a `Panel`) is as tall as its content, up to the window's height (then its body
+scrolls): a short column (a run's detail, two runs, a short list) is no tall empty frame beside a long one. A
+`Column` has no frame and keeps the row's height. A `Column assist` holds more than one part in the assist column (Write
+with AI and a check's settings under it): it scrolls itself, its parts keep their heights, and a pane in it is at most the
+column's height, so a conversation in it scrolls with its composer in view and the parts under it follow. An assist that holds a table takes the room its table needs to keep its
+cells on one line (Table measures it, its text whole too: `--fd-assist-need`, never under `--assist-min`; one not measured, `--assist-table`) where the lead
+keeps at least as much, else half the row, and no more than that need: its share would widen a list of short rows while
+the lead's comparison wrapped (at 3440 the runs stood 952px beside a run whose reasons wrapped, where 726px hold them). So
+the runs beside a job or a benchmark, the findings beside the Dashboard and the roles beside a new benchmark run stay rows
+of one line, never blocks (at 1920 the roles stood two lines a row in 642px and their pane scrolled beside a short form;
+818px hold both whole). Where the lead holds comparisons (a run's results) that do not stand on one line in what such an
+assist leaves it, the columns stand under each other as below their class (`data-stacked`, which Table sets): a list
+beside a comparison never narrows it to wrapping cells (at 1920 the runs beside a run of four models left each model
+188px and its reasons three lines; under it the run has 1652px). An assist whose table is not measured on one line (its
+place under 640px) counts with the width it has: at 1440 the runs stood 384px beside a run whose results wrapped. So does an assist that holds bars on
+a shared scale (an `Axis`: the timeline beside an LLM call), whose rows read as a table's: each row's kind, name, tokens
+and time on one line over its bar; where the row is narrower it takes its
+share and no more, its table two lines a row or stacked as in any place under 640px: the lead is the page's subject and
+never the narrower column for the sake of a list beside it (a run's results, a summary's run). A thread fills the
+height, its composer at the foot. A conversation in an assist column (`Scroll fill`: Write with AI beside the script, Fix
+with AI beside a failed run) is a framed column as any: as tall as its content, the composer right under the last message
+(the idle pane: its line, then the request), up to the window's height, where the conversation scrolls in what the
+column leaves and the composer stands at the foot; stretched to the window's foot an idle Write with AI was a tall empty
+box between its line and its request. Stacked under the lead it keeps its limit. An `AssistSlot`
+in the lead column, or in the body of a lead `Pane`, marks where the assist column stands while the columns stand under
+each other (Write with AI and the settings under the test run, before the numbers and the runs); without one it goes after the lead. A part after a slot comes after the assist column, also when it is an assist
+itself. A column that lends its parts so is no container meanwhile: its tables ask
+main about their room and stack as main does. A `Cols` inside the lead column splits it once more from its own class up; then
+its columns scroll, and its first is the one the page head follows. `Overview` is a grid of cards, each at least
 22rem, as many columns as fit (one to eight); a card never grows across a row on its own. Where the cards take more
 than one row the rows are even, each card an even share of its row: 4 cards where 3 fit stand 2 and 2, 5 where 4 fit 3
-and 2, so no card stands alone in a last row while the count allows another split. An open `Card` takes the
-whole row, so what it holds (the tools of an MCP domain) reads across. `Overview wide` adds a panel that reads across
-after the cards (the Dashboard's clock): under them, the cards sharing their row, while its place is narrower than 85rem
-(a card, the gap and a lane of the clock on one line); from there beside them, the cards a column of a quarter of the
-place. A `Column` in `Cols` is the place its tables and an `Overview wide` ask about, not main. Where an assist column stands
-between the parts of the lead, the keyboard still goes through the whole lead first, then the assist (the order of the
-page's source: `reading-flow` cannot reorder parts that a pane lends to the columns).
-
-**Page width.** The head, its notices and the body are one block, as wide as the page's columns can be: a records page
-`--records-lead` (with its detail + 1rem + `--assist-max`; `records="wide"` that much always), a form (`Pane narrow`)
-`--form-max` (with its assist + 1rem + `--assist-max`), a flow form (`Pane flow`) one `--form-max` column per group (with
-the side list beside it; one column while two `--form-col` do not fit; its assist + 1rem + `--assist-max` from XL, one
-more column from XXL, where the assist is a cell of the form's grid), a comparison (`Pane fit`) as wide as its tables. Wider main leaves the room at the right, and the head's actions
-stand at the block's right edge, over what they act on. A page whose columns grow with the window (Workbench,
-Overview, Thread) has no such width. On a phone a head with a line over its title (a back link, its meta) puts that line
-on a row of its own, the title and the main button on the next.
+and 2, so no card stands alone in a last row while the count allows another split. An open `Card` takes the whole row.
+`Overview wide` adds a panel that reads across after the cards (the Dashboard's clock): under them, the cards sharing
+their row, while its place is narrower than 85rem (a card, the gap and a lane of the clock on one line); from there
+beside them, the cards a column of a third of the place, the panel 62rem at least, the two one height, their tops and
+bottoms level (as the panels of any row). `Overview fill` lets its items share their row whatever
+their count (charts: one takes the whole panel). A `Column` in `Cols` is the place its tables and an
+`Overview wide` ask about, not main. Where an assist column stands between the parts of the lead, the keyboard still
+goes through the whole lead first, then the assist (the order of the page's source: `reading-flow` cannot reorder
+parts that a pane lends to the columns). On a phone a head with a line over its title (a back link, its meta) puts that
+line on a row of its own, the title and the main button on the next.
 
 **Five templates.** Every page is one of them.
 
-- *Workbench* (New check, a script and its test run): the editor leads; Write with AI is the assist column from
-  61rem of main (`Cols from="m"`, a 1280px window), under the test run below that. From XXL the settings, charts and runs take a column of their
-  own beside the script (`Cols from="xxl"` inside the lead).
+- *Workbench* (New check, a script and its test run; a summary's form, its prompt): the editor (a summary's prompt,
+  `Textarea fill`) leads; the assist column (`Column assist`) holds Write with AI (a summary: the jobs it sums up) and the
+  settings under it from 61rem of main (`Cols from="m"`, a 1280px window), both under the test run below that; the
+  charts and the runs under the script. (The settings under the script left the column under an idle Write with AI empty
+  at every wide window and ran below the window's foot; a column of their own beside the script at XXL left a block of
+  empty room under the shorter of the two; a summary's three groups in columns of one form left holes beside the short
+  ones and most of a 3440 window empty under them.) Side by side the editor takes the height its column leaves; stacked
+  it is as tall as its script, 6rem at least. The settings' controls stand outside the form and name it (`form`), so
+  required and Enter work on them as on the fields in it.
 - *Section form* (Settings, a job's form, a check's parameters): a side list of sections (`Panes` > `Pane side`; a
-  select below L of main, above the form), the form at most `--form-max`. In Settings the section's description is the
+  select below L of main, above the form), the form taking the rest of main. In Settings the section's description is the
   form's first line (so the section's head is one band at every section, whatever its description's length) and its
-  groups are panels of their own that flow side by side where the room holds two or more (`Pane flow`, `FormGroup
-  panel`); the groups inside an entry's card (an MCP server, a Telegram bot) stay sections of the card, titles over a
-  hairline; the test of a connection (a model's, the judge's, the Telegram bot's:
-  `useConnectionTest`) is an assist column where there is room, under its Connection group below that (the bot's fields
-  are the Outputs form's own groups, Telegram and Messages, its test under the Telegram group, and what the bot is the
-  section's line over the form, never a note inside a group); an MCP server's
-  tests stay in its card, at the foot of its Connection group, since a page of servers has no one assist. Every
-  form has one pattern, asked of its own width (`FormCols`, container `fd-fields`): under 36rem the label stands over
-  the control and the help under it; from 36rem each field is a row, label (`--label-col`, 15rem: the longest label on one line, and the space after it, `--space-5`, is part of the label's column, so a control and a `FormWide` one under it start and end alike) | control (`--measure-control`),
-  the help under the control. The help stays under its control at every width, never in a column of its own. A field of
-  `FormWide` (a text box, a list) and a group of buttons take the whole row after the label. `Field over` keeps its
-  label over the control at every width, for a label that is data longer than the label column (a backend's address),
-  and for fields side by side on one line (an entry of a short list in a form), which share the line from a number's
-  measure up (`flex="1 1 var(--measure-number)"`), a secret's field from a control's (`--measure-control`: its input
-  keeps the room of its placeholder and its clear button stays beside it). The entry's fields share a box of their own
-  from a control's measure up and its remove button (`IconButton toEnd`) ends the line; where the fields need the whole
-  width (a phone) the button stands under them, at the line's end.
-  `FormGrid` (a few short fields side by side, in a dialog) keeps its own grid.
-- *Thread* (Chat): one reading column of `--measure-prose` in the middle of its pane, the composer under it at
-  the same width. Every message starts at the column's start, so a question and its answer read down one edge; yours is
-  the framed one (at most 85% of the column), its name a chip like the assistant's.
-  The thread is the first column of `Cols from="xl"`, its context a `Pane assist="beside"`; the thread fills the
-  height in every width class, its body scrolls (the page head follows it) and the composer stays at its foot.
-  Side by side the thread takes its reading column first and the context what is left: the context stands beside it
-  only while the columns hold both at their measures (73.625rem: the column, its padding and frame, the gap, 24rem),
-  so the thread never reads narrower than its measure to make room for it. Where the room is the page's own (a 1280px
-  window: the conversations list and the thread), the thread takes what is left: the measure is a maximum.
-- *Records* (Benchmarks, Approvals, the logs): `Cols records`: the table at most `--records-lead`, the detail of
-  the chosen row beside it from L (under it below). A column says its role (`TableColumn` `role`), which gives it
-  one width on every table: `time` 8.5rem, `status` 8rem, `source` (a job, a model, a tool) asks for 14rem of room
-  and takes its share of spare room besides, `number` `--measure-number`, standing right (its cells are `Td right`);
-  any column may ask for a `room` of its own, and for a `share` of a wide table (0.22: 22 % of its width) where that is
-  more than its room, so the text column does not leave it at its least width (the name of a job keeps 16rem, and 22 % of a
-  wide table, so a summary's name, its maker and its checks stand a line each; a job's schedule keeps 12rem and 18 %, so a
-  check that runs with a summary of a short name says "with" and the name on one line from a table of about 1120px; whom
-  a job notifies keeps 10rem and 19 %, so its longest choice is one line from a table of about 1450px; an LLM call's tokens and times keep 18 %, so its two times
-  share a line where the table is about 1500px wide). The text column takes the rest of the table, which stops at
-  `--records-lead`. A table keeps the rooms (and the time's and status's widths) where its place holds the rooms of
-  all its columns (`roomsOf`: each column's room, else its least width, else its role's, else 8rem); narrower, every
-  column squeezes at once, a name breaking between its words: one step, never a few columns at their room and the rest
-  crushed. A column name of parts ("purpose · model") breaks between its parts there. Column names stand at the foot of
-  the head row, so a name that breaks keeps the others on its last line. A time is the date above the time
-  of day, both `Meta`; a dense table (the app log) shows the time of day alone. A list puts its columns in one order: the switch, the name, the values (a schedule, a setting), the text
-  column, the buttons; a log the same: the time, what it is (a purpose and model, a source), its state, its numbers, the
-  text last (an LLM call's prompt or answer, a log line's message), so a row's facts stand together and a short text
-  leaves the row's end empty; two tables of one list (the checks and the summaries) have the same columns with the same rooms,
-  so their columns stand under each other; a job's last result is one line, its state and when it ran (two links in one
-  `Status`), then the run's first line (`Meta clamp`). The head sticks. A list that never has a detail of a row (the jobs, the
-  proposals, whose open card shows two versions of a script side by side; the LLM calls, whose rows open a page of their own;
-  the app log, whose rows unfold in place; the MCP tool domains, cards of an `Overview` that each open to a table of tools) is
-  `Cols records="wide"`: it takes the room of a table and its detail, `--records-lead` + 1rem +
-  `--assist-max`. A short table whose detail is the larger read (the benchmark runs: a
-  run's levels, scores and scenarios beside four columns) is `Cols records="short"`: side by side the table starts from
-  `--records-lead-min` and the detail from `--assist-max`, so at L the detail is not left at its 24rem beside a table
-  that does not need its room; the table never gives room under the width at which it would stack (640px inside its
-  pane's frame) while the detail has more than its 24rem, so its rows stay one line each at 1440; from XL both reach
-  their measures as in any records page. A comparison (`Table fit`, the
-  runs side by side; Benchmarks' compare) is as wide as its columns, not its place, and stops at that room too: every
-  column of it has one width (19rem, which holds the longest verdict on one line, at least 11rem; its cells wrap within
-  it where the place squeezes it, a row's name between its words, a verdict between its role and its verdict, each
-  whole: no cell keeps a line wider than the column), so its tables are equally wide and a run's values stand under each other; its panels stand in a `Pane fit`, as wide as the tables, and so does the page: the head's actions stand over the tables.
-- *Overview* (Dashboard, a summary's cards, the hardware charts, the Gallery of examples):
+  groups are panels of a flow pane (`Pane flow`, `FormGroup panel`) in the *panel grid*: tracks of 40rem at least, as
+  many as the form's width holds, an even share of it each, whatever the number of panels, so every section stands on the
+  same tracks at one width (a section of one panel is one track wide, not the whole form). One panel to a track, along a
+  row and on in the next, a connection's test right after the group it tests (beside it, or under it in one track); the
+  panels of a row are one height, their tops and bottoms level. A panel that ends its row short of the last track (the
+  last panel, or one a whole row's line follows) takes the rest of that row, so no track beside it stands empty (at 3440 a
+  model's Advanced stood alone under the first of four tracks); every panel before it keeps its track. A line that is no panel and a panel of cards (a list of
+  entries) and a panel of a table (a list of entries: its text takes the rest of the row) take the whole row, the panels
+  after it going on under it. The groups of a form inside a panel
+  (`FormGroups`: the settings of a check or a summary) fill that panel instead: columns of 40rem at least, as many as fit
+  and never more than there are groups, each group whole in one column, read down the first column and on in the next,
+  the columns ending as evenly as the groups allow. The buttons of a form are the discard icon and then save (or create), side by side at the right edge of the
+  head of what the form is: the page head on every page whose form is the page (every Settings section, a check, a
+  summary's form, a new check or summary), the pane's head where the form is one pane of a page of panes (a note's edit,
+  where edit and delete stand on the note). Discard drops the changes: a form that is the page itself (Settings, a check)
+  gets its fields back as saved and is pressed only when something changed; a form opened for an edit or a new thing (a
+  note's edit, a summary's form, a new check) goes back where it was opened from, nothing saved. No form says "cancel"
+  (a dialog does, beside its own button); the groups
+  inside an entry's card (an MCP server, a Telegram bot) stay sections of the card, titles over a hairline; the test of a
+  connection (a model's, the judge's, the Telegram bot's: `useConnectionTest`) is a part of the form's columns as its
+  groups are, a `FormGroup panel` of its own titled Test connection right after the group it tests (`FieldGroup assist`,
+  `Slots assist`), never an assist column beside the form: at 1920 that column held the test alone over an empty column
+  while the form's groups stood in one long column (the bot's fields are the Outputs form's own groups, Telegram and
+  Messages, its test after the Telegram group, and what the bot is the section's line over the form, never a note inside
+  a group); an MCP server's tests stay in its card, at the foot of its Connection group.
+  Every form has one pattern, the field grid (`FormCols`, `FormGrid`): a cell is a field, its label over its control and
+  its help under it, at every width. A row has as many cells as fit at `--field-min` each, all of one width, and the
+  fields stand next to each other from the grid's start, one gap apart, the rows of a grid keeping one column line: a
+  group of fewer fields than its row holds leaves the rest of the row at its end, never a share of it between two fields
+  (two fields of a panel as wide as the window stood 700px apart at 3440, each control at the left of its half). A
+  control fills its cell (an input, a select, a text box), a number keeps the number measure.
+  A field of `FormWide` (a text box, JSON, a list) and any part that is no field (a group of buttons, a group in a group,
+  a list of entries) takes the whole row. The fields of an entry of a short list in a form stand side by side on one
+  line, each label over its control, sharing the line from a number's measure up (`flex="1 1 var(--measure-number)"`),
+  a secret's field from a control's (`--measure-control`: its input keeps the room of its placeholder and its clear
+  button stays beside it). The entry's fields share a box of their own from a control's measure up and its remove button
+  (`IconButton toEnd`) ends the line; where the fields need the whole width (a phone) the button stands under them, at
+  the line's end.
+- *Thread* (Chat): the messages and the composer fill the thread's pane, at every width; every message starts at the
+  pane's start, so a question and its answer read down one edge; yours is the framed one (at most 85% of the pane), its
+  name a chip like the assistant's. The thread is the one column of `Cols from="xl"` beside the conversations
+  (`Pane side="wide"`); its head's `meta` says the channel, the messages and when it changed. The thread fills the
+  height in every width class, its body scrolls (the page head follows it) and the composer stays at its foot. A chat
+  on a page (Write with AI beside a check's script, Fix with AI beside a failed run) fills its assist pane's width, its
+  composer to the pane's edge (the pane is a share of the row already, so no prose measure in it), and is as tall as its
+  messages up to the window's height.
+- *Records* (Benchmarks, Approvals, the logs, the jobs, the proposals, MCP, the Gallery of examples): the table fills its column; the detail of
+  the chosen row is the assist beside it from L (under it below). What waits for the owner comes before a log of what
+  was done (the approvals waiting on Approvals: at the start of the row beside the audit log, over it narrower), so it is in
+  view when the page opens. A column says its role (`TableColumn` `role`), which
+  gives it one width on every table: `time` 10.5rem (a day and a time of day on one line), `status` 8rem, `source` (a job, a model, a tool) asks for 14rem of
+  room, `number` `--measure-number`, standing right (its cells are `Td right`); any column may ask for a `room` of its
+  own. A row has one text column (`Td fill`: a description, a result, a prompt, a message) and it stands last; the row's
+  buttons (run, add, explain) stand right before it, beside the facts they act on and the text they make. Where a table's place is 640px or more, every cell stands on one line (a name, a schedule, a time and its
+  date, a status, a number, the text), each column as wide as what it holds, side by side from the table's start. The
+  text, a paragraph (a finding's detail, a traceback) or lines (a check's last result, what an example does), takes the
+  rest of the row (two texts share it evenly), so a table of records spans its column at every width: the text reads on
+  fewer lines and is never cut or wrapped while the row has room, and the row's buttons, before the text, stand by the
+  row's words at every width, never a wide window's width away from them at the row's far end. The facts before the text are never
+  stretched apart: each is as wide as what it holds. A table without a text column (figures, a run's facts) ends at its
+  last column and the rest of the row is an empty cell, the head's rule (and a sticky head's band) running to the row's
+  end, so short figures are not spread across a wide row. `Table` measures the table at its content's width and
+  holds each column at that width, so a cell that wraps inside (a paragraph, a clamp) is not squeezed. A paragraph in a
+  cell (a model's error under its name) wraps at the control measure rather than stretch the row. A cut line (`Td cut`)
+  takes the rest of the row itself. All this holds only where it fits: where the cells on one line add up to more than its
+  place (the Gallery's examples at 1440), `Table` marks its wrap tight (it measures the table with its cells on one line
+  whenever the table or its place changes size, or what its cells hold changes: a link that loads its name, "run #41" then
+  "run #41 of daily", in a table whose width stays, read "run…" in the column held at the shorter name), and there the cells wrap and share the width, the text taking the rest of
+  the row and keeping 20rem (several texts of one kind in a row, a run's verdict for each role, 12rem each), so a table
+  never scrolls sideways for want of a wrap. Even there the columns that still fit on one line keep it: what the place
+  has beyond the table at its narrowest (the text at its 20rem) goes to the columns, the one that needs least first, each
+  at its width on one line (a check's schedule at 1440). A table with a text keeps one line a row only where every one of
+  its other columns (the facts) keeps its line so, but a column of whole parts (`breaks`: a call's tokens and its two times,
+  the purpose of a call, a role's categories), whose parts break onto lines of their own where the row is tight, never
+  inside one (the column is never narrower than its longest part: at 1920 a role's "Chat domain pick" stood "Chat domain"
+  over "pick"), so a call
+  at 1280 is one row with its times under each other, not two lines with the prompt under the facts; where one does not
+  (the Approvals audit log at 768 and 1280, the Jobs list and the LLM calls at 768) its rows are two lines: the facts stay in their columns under their names, and the text
+  goes on a line of its own under the facts, across the whole row (its words start where the row's first fact's start), so a detail, a prompt or a message reads on a full line
+  instead of a strip beside squeezed columns. Each fact's column is as wide as it holds on one line where the row has the
+  room (the rest of the facts' line stays empty, as a table that hugs its facts); where the row has less, the columns
+  share it as a grid shares it, each at least as wide as its longest word or whole part, and wrap between words. The
+  column names wrap between words too, the band of the head runs across the whole row, a list's row with one text has it
+  as the line under the facts with no name (its column name in bold at the start of every row was a column of the same
+  words down the list), and in a row with two texts, or the one row of a record's facts (a run's MCP domains), each text's
+  column name stands at the start of the text instead of in the head, so the row says which is which and what the line is
+  (a text of lines keeps its name beside its first line, not on a line of its own above them), the row's buttons stay on
+  the facts' line and a group row spans the row. A table with so many facts that even
+  so they need more than a tablet's width puts the facts that go together in one column with `Parts` (the audit log's
+  "approval · decided by" and "action · target", as the Jobs list's "schedule · next run"). A table with no text whose
+  columns' rooms hold it past its place is crowded: the rooms go; a table of records (`stack`) whose facts are wider than
+  its place even so (on two lines a row, or at their least) stacks its rows there as it does under 640px, a row a block, so it never scrolls
+  sideways (a style query on its container; a browser without them scrolls it sideways instead). A table whose head grows its card (`stickyHead` in a panel) is
+  measured with the card held to its place, so the card does not hide that the table is too wide. Tables that list
+  things of one kind one under the other (the checks and the summaries of Jobs, the tables of a comparison) name one
+  group (`columnsWith`): each column is as wide as the widest of it in any of them, so the columns stand under each other;
+  where matching the widths makes one of them wider than its place they go tight together and keep their own widths.
+  Under 640px the cells wrap and the columns share the width by what they hold, the text column counting as 40rem at
+  most, so a long text does not leave the columns beside it at their least width; a table of records stacks there
+  (`stack`), a row a block, each cell under its column's name. A table keeps the rooms (and the time's and status's
+  widths) where its place holds the rooms of all its columns (`roomsOf`: each column's room, else its least width, else
+  its role's, else 8rem); narrower, every column squeezes at once, a name breaking between its words: one step, never a
+  few columns at their room and the rest crushed. A column name of parts ("purpose · model") breaks between its parts
+  there. Column names stand at the foot of the head row, so a name that breaks keeps the others on its last line. A time
+  is the date and the time of day (`Stamp`) on one line where the cells are, the day over the time where its column
+  squeezes; a dense table (the app log) shows the time of day alone. Every time in the app is on the 24-hour clock
+  ("14:05:09", as the charts' axes): one clock everywhere, and a day and its time keep one line in a phone's column. A list puts its columns in one order: the switch,
+  the name, the values (a schedule, a setting), the text column, the buttons; a log the same: the time, what it is (a
+  purpose and model, a source), its state, its numbers, the text last (an LLM call's prompt or answer, whole; a log
+  line's message), so a row's facts stand together; two tables of one list (the checks and the summaries) have the same
+  columns with the same rooms, so their columns stand under each other; a job's last result is its state and when it
+  ran (two links in one `Status`), then the run's first line, whole.
+  A run's findings are a table too (`components/Findings`): the severity, the run they came from where several runs
+  share it (the Dashboard's), the finding (its title, the detail, the evidence) as the text column, its Explain button.
+  The head sticks. A list that never has a
+  detail of a row (the jobs, the proposals, whose open card shows two versions of a script side by side; the LLM calls,
+  whose rows open a page of their own; the app log, whose rows unfold in place) is one column. The MCP tools are one
+  table of group rows (`Tr group`), a domain over its tools, never tiles; its columns are the switch, the tool, its domain
+  (where a tool moves to another), then what it does, the text; the tool picker of a job keeps that order: the tool, its
+  settings (treat as, policy), then what it does; stacked, a group row stays one band: its
+  buttons on its first line (its own at the start, the group's edit at the end), its name and its text a line each
+  under them.
+  A comparison (`Table fit`) is a table at every width, never stacked: its columns are the things compared (the runs or
+  models of a benchmark side by side; Benchmarks' compare), one table for the comparison with one row for each fact, so a
+  run's values stand under each other all the way down and a row reads across the things compared. Its cells start at the
+  row's top. Its compared columns are as wide as each other, an equal share of what the name column leaves of the row, so the
+  values of a row read across at one spacing and a wide window gives each run more room, never an empty rest; a rule at
+  the start of each compared column, head to foot, makes each run a band of its own, so a value is read in its band
+  however far the bands stand apart. Figures compared (role `number`: a check's value and its limits) are the exception:
+  each column is as wide as a figure's column in any table (the number measure, or the widest figure where that is wider),
+  never a share of a wide row (at 3440 a check's five figures stood 360px apart, a band each), and the rest of the row is
+  left at its end, its rules running on to it and a rule closing the last band, as any table leaves it. It is
+  measured as any table: one line where that fits, its cells wrapping where it does not; where it is
+  still wider than its place (its `minWidth`, a column's least readable width each: 8rem, a figure and its unit on a line,
+  so the name and four models share a tablet's row) it scrolls sideways, its first column
+  (the row's name) standing still at the start, so a value is never read without its name. The runs beside an open run are the assist column, such a table
+  too. In a place under 640px (a phone, a narrow pane) a comparison is a table as anywhere where its values at their least
+  fit beside the row's name (a check's six numbers in the 570px of the Workbench's lead at 1280); where they do not, it
+  stays a table with its head: each row's name takes a line of its own over the row's values, and the things compared share the whole width in columns as wide as each other,
+  so two or three models (a check's value and its limits) are read side by side at a glance; at 390px the row's name beside
+  them left one model and a sliver of the next behind a sideways scroll, and blocks of a name over each value were no
+  table to read across. A check's numbers are such a comparison: each row one figure with its value, its limits and its range.
+  The panels of comparisons of one page (a benchmark run, runs compared, a model's levels) stand in the *panel lanes*
+  (`PanelLanes` in a bare pane): as many columns as each still hold what the widest comparison among them needs to stand
+  its cells on one line (Table measures it, a verdict's reason whole), one where none does, 40rem at least and never more
+  than there are panels, sharing the width evenly. Columns nearest the need, narrower too, wrapped the values they
+  compare: at 1920px two columns of 818px stood a run's levels three lines a cell and at 3440px three of 1046px did, where
+  one of 1652px and two of 1578px hold them on one line.
+  Each panel stands whole in one column, read down the first column and on in the next, the columns ending as evenly as
+  the panels allow, so a long one (the scenarios, many rows) is one more panel of a column. In a grid of rows it stood
+  one track wide under the others with the rest of its row empty at 3440px, or stretched the short panels of its row to
+  its height; across the whole row a comparison of two runs stood each value 1458px from its name. A list of folds (a
+  model's scenarios, its hardware while played) opens and closes, so the page sets the lanes itself: `PanelLane` in
+  `PanelLanes`, the comparisons in one lane and the lists of folds in the next, side by side where each gets 40rem and
+  that is nearer what its widest comparison needs, under each other in their order otherwise; a fold opened lengthens its own lane
+  only. In lanes the browser fills each fold opened moved the panels after it to other columns, and under the lanes
+  across the pane the scenarios left a hole the height of the levels beside the facts at 3440px. What the model is (its
+  facts) then spans the pane over both lanes.
+- *Overview* (Dashboard, a summary's cards; charts in `Overview fill`):
   `Overview`, cards of at least 22rem, as many columns as fit (at most 8), the rows even where there is more than one,
   the cards of a row one height (a closed card's head and a hero's text take the room, its buttons at the foot).
-  An open card takes the whole row, up to the
-  room of a wide records list (`--records-lead` + 1rem + `--assist-max`), so its tables and text never stretch across an
-  ultra-wide window. The Dashboard's findings are an assist column beside the cards and the clock from L, under them
+  An open card takes the whole row. The Dashboard's findings are an assist column beside the cards and the clock from L, under them
   below; the clock is the `Overview`'s wide panel (`Overview wide`: beside the cards from 85rem of its place, under them
-  below); a lane of the clock keeps its note to the prose measure.
+  below). The lanes of the clock (`Clock`) share their columns where it has 40rem, as a table's rows do: the names,
+  the time axes and the notes stand under each other. The note column takes the widest note on one line where the room
+  allows and the axis takes what is left, at least 6px a cell (a phone's strip), so a job's result reads on one line
+  before the axis grows; a note whose result and times do not fit its column on one line puts its times under the
+  result rather than break it. Narrower than 40rem (a phone, the clock beside the findings at 1440) a lane's name, its
+  axis and its note each take a line.
 
 **Regions.** A region (a `Panel`, a `Pane`) is set apart by its frame (`--frame`), not by its fill. Its head is a
 band (`--band`, `--band-height` 48px) with the title centred on it. Where its `aside` is icon buttons (in `Actions`) they
 stay on the title's line: the title and its `meta` share the rest of it, the meta going under the title where the two do
 not fit beside each other. The title's line is the band's height whatever wraps under it (a meta, buttons on a phone),
 so a head that grows keeps its title where a one-line head has it, level with the title of a head beside it, and the
-aside stays on the title's line. A control in a band (a button, a field, a filter) is the small size, 32px, so it keeps
+aside stays on the title's line. A head with no title starts its `aside` at the band's start (the key of a table's colours
+reads where the table's rows start; at the band's end it stood 2100px from the column it explains at 3440).
+A control in a band (a button, a field, a filter) is the small size, 32px, so it keeps
 8px clear of the band's rules as the title does. A form group's title is 18px over a hairline.
 A panel that stands inside another region is `Panel inset` (a group of a generated form inside another, a command
 waiting in a card, the tools of an MCP server in its Tools group): it takes the fill of a control, `--bg`, so it reads as
 a well sunk into the region it stands in, the one frame a region may hold, never a second region beside it.
 A link's underline stands under the descenders (`text-underline-offset`), so a name's underscores stay visible. A switch
-that is off is framed in the dim colour, as its knob is.
+that is off is framed in the text colour, as its knob is.
 An empty region says so in one line inside it, never as a hero. A dialog or a picker dims the page under it with
 `--backdrop` (82 % of the page colour), so what is open reads on its own.
 
@@ -321,7 +493,8 @@ owner: a pending approval, a critical summary.
 
 ## Words
 
-Buttons, nav, field labels and status words are lowercase mono: "run summary now", "approve all".
+Buttons, nav, field labels and status words are lowercase mono: "run summary now", "approve all". A status word never
+breaks inside itself, whatever the cell around it breaks.
 Page titles are written in normal case (the header uppercases them). Proper names keep their case.
 ## Icons
 
@@ -341,24 +514,26 @@ the app once it has loaded the settings and by the settings page after a save). 
 logo, page titles, counters) are their size in px ÷ 16, so at 16px they are what they always were; the
 other styles are their old px size ÷ 14, so body text is 16px. Spacing, widths and paddings stay in `px`.
 
-No text is smaller than 0.875rem (14px): meta lines, labels, ticks and the bottom bar's words included. Help under a
-field is sans 0.9375rem (15px, `.help`, `fd-field-help`), not mono, so it reads as a sentence. `Meta` (mono, dim)
+No text is smaller than 0.9375rem (15px): meta lines, labels, table heads, a chart's ticks and key and the bottom bar's
+words included (14px mono read as fine print beside 16px body text). Help under a field is sans 0.9375rem (15px, `.help`,
+`fd-field-help`), not mono, so it reads as a sentence. `Meta` (mono)
 is for data about a thing: a time, a size, a count, an id. A sentence that explains (what a part does, what to do
-next) is `Text dim`, sans like the help, never `Meta`; a panel's sentence on how to read it is its `note` (under the
-head, sans, dim), never its `meta`. Paragraphs, help and the values of a `KeyValue` break with `text-wrap: pretty`, so
+next) is `Text`, sans like the help, never `Meta`; a panel's sentence on how to read it is its `note` (under the
+head, sans), never its `meta`. Paragraphs, help and the values of a `KeyValue` break with `text-wrap: pretty`, so
 their last line is not one short word (only there: it has a cost, so not on every element). A chart's key (`Legend`) is words, so it is sans too; the
-label of a block (`Labeled`) has the type of a field's label (mono 0.9375rem, dim), so a label reads the same everywhere.
+label of a block (`Labeled`) has the type of a field's label (mono 0.9375rem), so a label reads the same everywhere.
 
-Text keeps its contrast: every text colour reads at 4.5 : 1 or more on every surface in both schemes, and nothing
-that carries words is made see-through. A button or field that cannot be used is drawn plainly (no fill, a dashed
-frame) in the dim colour.
+Text keeps its contrast: all text is in the text colour or a tone's text colour, never a muted grey, and every text
+colour reads at 4.5 : 1 or more on every surface in both schemes; nothing that carries words is made see-through. A
+machine's comment over what it said (`Code` `comment`) is italic, not dimmer. A button, field, switch or checkbox that
+cannot be used is drawn plainly (no fill, a dashed frame) in the text colour, never faded.
 
 ## Text that is cut
 
 A text cut by its width (`text-overflow: ellipsis`) shows its whole text in a tooltip when the mouse rests
 on it for half a second or the keyboard focus lands on it (Escape, scrolling and clicking close it).
 `TrimTips`, mounted once by `Shell`, does this for the whole page: it asks the browser whether the element
-under the pointer is really cut, so a part only has to use the ellipsis (`ListItem` titles, `TitleLink
+under the pointer is really cut, so a part only has to use the ellipsis (`TitleLink
 truncate`, `EntityLink`, the title and the peek of a `Fold`, the meta of a `Card`) and a text added later is covered the moment it is
 cut. `Text cut` is a line of its own cut that way (the detail of an approval under its action); in a table's stacked
 rows it wraps instead. A touch screen has no pointer to rest, so it gets no tooltip. A field is covered too: an empty `Input`'s

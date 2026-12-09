@@ -4,7 +4,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { api, type Schemas } from "../api";
 import { ago } from "../fmt";
 import { errorText, NOTIFY_WORD, scheduleWord, type Job } from "../jobs";
-import { Actions, Card, Cards, Code, Column, Icon, IconButton, type IconName, KeyValue, Labeled, LinkButton, Panel, Pad, Status, Text, type Tone } from "../kit";
+import { Actions, Button, Card, Cards, Code, Column, Icon, type IconName, Labeled, LinkButton, Panel, Pad, Split, Status, Table, Td, Text, type Tone, Tr } from "../kit";
 import { useStream } from "../live";
 import { usePoll } from "../ui";
 import { CheckResult } from "./CheckResult";
@@ -60,6 +60,24 @@ function Source({ proposal: p }: { proposal: Proposal }) {
   return <>{p.source_kind === "fix" ? "Fix with AI" : p.source_kind.replace("_", " ")}</>;
 }
 
+/** Facts about a proposal as a one-row table (the table rule: every fact on one line at its content, the last one takes the
+ *  rest of the row; under 640px each stands as a block under its name). */
+function Facts({ items }: { items: [string, ReactNode][] }) {
+  return (
+    <Table stack head={items.map(([name]) => name)}>
+      <tbody>
+        <Tr>
+          {items.map(([name, value], i) => (
+            <Td key={name} fill={i === items.length - 1}>
+              {value}
+            </Td>
+          ))}
+        </Tr>
+      </tbody>
+    </Table>
+  );
+}
+
 const noteText = (n: string) => (n.trim() ? n : "none");
 
 /** What the proposal would change, by kind. */
@@ -68,7 +86,7 @@ export function ProposalChange({ proposal: p }: { proposal: Proposal }) {
   if (p.kind === "disable") return <Text block>The check would be switched off. Its runs and its script stay.</Text>;
   if (p.kind === "schedule")
     return (
-      <KeyValue
+      <Facts
         items={[
           ["now", cur ? scheduleOf(cur) : "unknown"],
           ["proposed", scheduleOf(p.payload)],
@@ -86,7 +104,7 @@ export function ProposalChange({ proposal: p }: { proposal: Proposal }) {
   }
   return (
     <Column gap={3}>
-      {facts.length > 0 && <KeyValue items={facts} />}
+      {facts.length > 0 && <Facts items={facts} />}
       {/* a new script names itself ("New script"); a changed one is labeled over its two versions */}
       {p.kind === "new_check" ? (
         <ScriptDiff before="" after={script} />
@@ -97,7 +115,7 @@ export function ProposalChange({ proposal: p }: { proposal: Proposal }) {
       )}
       {noteChanged && (
         <Labeled label="note for the model">
-          <KeyValue items={[["now", noteText(cur?.note ?? "")], ["proposed", noteText(text(p.payload.note))]]} />
+          <Facts items={[["now", noteText(cur?.note ?? "")], ["proposed", noteText(text(p.payload.note))]]} />
         </Labeled>
       )}
     </Column>
@@ -123,8 +141,8 @@ export function useDecide(done: () => void) {
   return { busy, errors, decide };
 }
 
-/** One proposal as a card: its head always shows what it is and the two decisions; the body says why, what changes and
- *  what the model's test run showed. compact (the banner on a check's page) leaves out where it came from and when.
+/** One proposal as a card: its head shows what it is; the body says why, what changes and what the model's test run showed,
+ *  and ends in the two decisions (as an approval's card does). compact (the banner on a check's page) leaves out where it came from and when.
  *  alone: the card is the page of this proposal, so it leaves out the link to that page. */
 export function ProposalCard({
   proposal: p,
@@ -157,37 +175,53 @@ export function ProposalCard({
       }
       status={<Status tone={STATUS_TONE[p.status]}>{STATUS_WORDS[p.status]}</Status>}
       meta={ago(p.created, now)}
-      aside={
-        pending && (
-          <Actions>
-            {!p.check_deleted && <IconButton small variant="primary" icon="approve" label="approve" hint={`Apply this change to ${name}`} disabled={busy} onClick={() => onDecide(p.id, "approve")} />}
-            <IconButton small icon="close" label="reject" hint="Reject this proposal" disabled={busy} onClick={() => onDecide(p.id, "reject")} />
-          </Actions>
-        )
-      }
       below={error ? <Pad><Text block tone="crit">{error}</Text></Pad> : undefined}
     >
       <Column gap={3}>
         {p.check_deleted && pending && <Text block tone="warn">The check was deleted since this was proposed, so it can only be rejected.</Text>}
         <Text block wrap>{p.reason}</Text>
-        <ProposalChange proposal={p} />
-        {p.test && (
-          <Labeled label="test run by the model">
-            <CheckResult result={p.test} compact={compact} />
-          </Labeled>
-        )}
-        {!compact && (
-          <KeyValue
-            items={[
-              ["check", <CheckLine key="c" proposal={p} />],
-              ["from", <Source key="s" proposal={p} />],
-              ["proposed", ago(p.created, now)],
-              ...(p.decided ? ([["decided", `${p.status} ${p.decided_by ? BY_WORD[p.decided_by] : ""} ${ago(p.decided, now)}`.replace(/\s+/g, " ")]] as [string, string][]) : []),
-              ...(alone ? [] : ([["proposal", <ProposalRef key="p" id={p.id} />]] as [string, ReactNode][])),
-            ]}
-          />
-        )}
-        {p.error && <Code wrap>{p.error}</Code>}
+        {/* what would change, and beside it, where the card has the room for both (80rem for the change, a script's two
+            versions side by side, and 48rem, the facts on one line with a new check's name: at 40rem the check of "proposal
+            #2" broke onto a second line at 2560, 8px short, the change beside it half empty), the model's test run, the
+            facts and the decisions; narrower they stand under each other in that order */}
+        <Split>
+          <Column gap={3} flex="2 1 80rem">
+            <ProposalChange proposal={p} />
+          </Column>
+          <Column gap={3} flex="1 1 48rem">
+            {p.test && (
+              <Labeled label="test run by the model">
+                <CheckResult result={p.test} compact={compact} />
+              </Labeled>
+            )}
+            {!compact && (
+              <Facts
+                // the short facts first, the check (a name and what it is, the long one) last, taking the rest of the row: as
+                // the first it took a third of a narrow card and put "proposal #2" on a line of its own
+                items={[
+                  ...(alone ? [] : ([["proposal", <ProposalRef id={p.id} />]] as [string, ReactNode][])),
+                  ["from", <Source proposal={p} />],
+                  ["proposed", ago(p.created, now)],
+                  ...(p.decided ? ([["decided", `${p.status} ${p.decided_by ? BY_WORD[p.decided_by] : ""} ${ago(p.decided, now)}`.replace(/\s+/g, " ")]] as [string, string][]) : []),
+                  ["check", <CheckLine proposal={p} />],
+                ]}
+              />
+            )}
+            {p.error && <Code wrap>{p.error}</Code>}
+            {pending && (
+              <Actions>
+                {!p.check_deleted && (
+                  <Button variant="primary" title={`Apply this change to ${name}`} disabled={busy} onClick={() => onDecide(p.id, "approve")}>
+                    approve
+                  </Button>
+                )}
+                <Button title="Reject this proposal" disabled={busy} onClick={() => onDecide(p.id, "reject")}>
+                  reject
+                </Button>
+              </Actions>
+            )}
+          </Column>
+        </Split>
       </Column>
     </Card>
   );
@@ -208,7 +242,7 @@ export function CheckProposals({ slug }: { slug: string }) {
       aside={<LinkButton href={proposalsHref({ check: slug })}>open on the proposals page</LinkButton>}
     >
       <Pad>
-        <Text dim block>The model suggests these changes to this check. Nothing changes until you approve.</Text>
+        <Text block>The model suggests these changes to this check. Nothing changes until you approve.</Text>
       </Pad>
       {/* the proposals are the panel's rows (a card in a panel has no frame of its own) */}
       <Cards>

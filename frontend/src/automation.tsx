@@ -76,7 +76,7 @@ export const useAutomation = () => useContext(Ctx);
 /** "17:42", with the day when it was not today. */
 export function sinceText(ts: number): string {
   const d = new Date(ts * 1000);
-  const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${time}`;
 }
 

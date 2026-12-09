@@ -2,7 +2,7 @@
 // as groups, a counter's label and a number's unit stay whole, the summary keeps a card's width.
 import type { Locator } from "@playwright/test";
 import { expect, test } from "./fixtures";
-import { box, load, noSideScroll, panel } from "./layout-support";
+import { box, load, noSideScroll } from "./layout-support";
 
 const BAND = 48;
 const head = (where: Locator) => where.locator(".fd-panel-head, .fd-pane-head").first();
@@ -12,7 +12,7 @@ test.describe("at 1440", () => {
 
   test("Approvals: the audit log head is a band, approve and reject selected share a row", async ({ page }) => {
     await load(page, "#/approvals");
-    expect((await box(head(panel(page, "Audit log")))).height).toBeLessThanOrEqual(BAND + 1);
+    expect((await box(head(page.getByRole("region", { name: "Audit log", exact: true })))).height).toBeLessThanOrEqual(BAND + 1);
     const approve = page.getByRole("button", { name: "approve selected" }).first();
     const reject = page.getByRole("button", { name: "reject selected" }).first();
     await expect(approve).toBeVisible();
@@ -34,22 +34,28 @@ test.describe("at 1440", () => {
   });
 });
 
-// A pane's foot is padded as its body is: the save bar of a note's form ends where its fields end, at any width.
+// A form's buttons, discard then save, stand at the right of the head of what the form is (here the note's pane), and end
+// where its fields end, at any width: the pane has no foot of buttons.
 for (const width of [390, 1440, 1920, 3440]) {
-  test(`Memory at ${width}: the buttons in the form's foot end where its fields end`, async ({ page }) => {
+  test(`Memory at ${width}: the form's discard and save stand in its pane's head and end where its fields end`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await load(page, "#/memory/1/edit");
-    const text = await box(page.getByRole("textbox", { name: "note" }));
-    const last = await page.locator(".fd-pane-foot .fd-btn").evaluateAll((buttons) => Math.max(...buttons.map((b) => b.getBoundingClientRect().right)));
+    const pane = page.getByRole("form", { name: "Edit note" });
+    const text = await box(pane.getByRole("textbox", { name: "note" }));
+    const buttons = pane.locator(".fd-panel-head .fd-btn");
+    await expect(buttons.filter({ hasText: "save" })).toBeVisible();
+    await expect(pane.getByRole("button", { name: "discard" })).toBeVisible();
+    expect(await pane.locator(".fd-pane-foot").count(), "no foot of buttons").toBe(0);
+    const last = await buttons.evaluateAll((all) => Math.max(...all.map((b) => b.getBoundingClientRect().right)));
     expect(Math.abs(last - (text.x + text.width)), `the buttons end at ${last}, the fields at ${text.x + text.width}`).toBeLessThanOrEqual(1);
     await noSideScroll(page);
   });
 }
 
-// The decisions of every approval card break alike: the buttons of a line share it in equal parts, whatever their words
-// (one a line in a phone's card, two in a wider one, the last alone taking its line).
-for (const width of [390, 640, 1024, 1280, 1440, 1920]) {
-  test(`Approvals at ${width}: the decisions of each card share each line in equal parts`, async ({ page }) => {
+// The decisions of every approval card break alike: tracks of one width, whatever their words, as many on a line as fit
+// (one a line across a phone's card); a wide card does not stretch them (v0.20.0 made three buttons 530-800px at 1920).
+for (const width of [390, 640, 1024, 1280, 1440, 1920, 3440]) {
+  test(`Approvals at ${width}: the decisions of each card stand in tracks of one width`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await load(page, "#/approvals");
     const cards = page.locator("article").filter({ has: page.getByRole("button", { name: /^approve all/ }) });
@@ -64,61 +70,97 @@ for (const width of [390, 640, 1024, 1280, 1440, 1920]) {
         const key = [...lines.keys()].find((y) => Math.abs(y - b.y) <= 2) ?? b.y;
         lines.set(key, [...(lines.get(key) ?? []), b]);
       }
-      for (const line of lines.values()) {
-        const first = line[0];
-        for (const b of line) expect(Math.abs(b.width - first.width), "the buttons of a line are equal").toBeLessThanOrEqual(1);
-        const last = line[line.length - 1];
-        expect(Math.abs(first.x - area.x), "a line starts at the row's start").toBeLessThanOrEqual(1);
-        expect(Math.abs(last.x + last.width - (area.x + area.width)), "and ends at its end").toBeLessThanOrEqual(1);
+      const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+      for (const b of buttons) expect(Math.abs(b.width - buttons[0].width), "every button as wide as the others").toBeLessThanOrEqual(1);
+      for (const line of lines.values()) expect(Math.abs(line[0].x - area.x), "a line starts at the row's start").toBeLessThanOrEqual(1);
+      if (width === 390) {
+        // a phone's card stands its decisions one under another, across the card, every card alike
+        expect(lines.size, "one button a line").toBe(buttons.length);
+        expect(Math.abs(buttons[0].width - area.width), "a button across the card").toBeLessThanOrEqual(1);
+      } else {
+        // a track is the longest decision's width (17rem) and its share of the spare room: never two of them
+        expect(buttons[0].width, "no button stretched across a wide card").toBeLessThan(34 * rem);
+        if (area.width >= buttons.length * 17 * rem + (buttons.length - 1) * 10) expect(lines.size, "the decisions on one line where the card holds them").toBe(1);
       }
-      // a phone's card stands its decisions one under another, every card alike
-      if (width === 390) expect(lines.size, "one button a line").toBe(buttons.length);
     }
     await noSideScroll(page);
   });
 }
 
-// The head of every proposal card has one form at a width: the buttons at the end of the title's line, the status and the
-// time beside the title where they fit whole, else on the line under it where the title's text starts (always under it in a
-// card under 40rem), so the cards of a list read alike.
-for (const width of [390, 560, 640, 768, 1024, 1440, 1920]) {
-  test(`Proposals at ${width}: every card's head has one form, its buttons on the title's line`, async ({ page }) => {
+// The head of every proposal card has one form at a width: the status and the time beside the title where they fit whole,
+// else on the line under it where the title's text starts (always under it in a card under 40rem), so the cards of a list
+// read alike. The decisions are labelled buttons at the foot of the open card, as an approval's are; where the change stands
+// beside the test run, the facts and the decisions (a Split), they stand at the foot of that column.
+for (const width of [390, 560, 640, 768, 1024, 1440, 1920, 3440]) {
+  test(`Proposals at ${width}: every card's head has one form, its decisions are labelled buttons at its foot`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await load(page, "#/proposals");
     await page.evaluate(() => document.fonts.ready);
     const heads = await page.locator("main .fd-card").evaluateAll((cards) =>
-      cards
-        .filter((card) => card.querySelector(":scope > .fd-card-head > .fd-card-aside"))
-        .map((card) => {
-          const at = (sel: string) => {
-            const el = card.querySelector(`:scope > .fd-card-head ${sel}`)!;
-            const r = el.getBoundingClientRect();
-            // left: where its content starts
-            return { top: r.top, bottom: r.bottom, left: r.left + parseFloat(getComputedStyle(el).paddingLeft), right: r.right };
-          };
-          const [toggle, text, aside, sub] = [".fd-card-toggle", ".fd-card-toggle > span", ".fd-card-aside", ".fd-card-sub"].map(at);
-          const head = card.querySelector(":scope > .fd-card-head")!;
-          const end = head.getBoundingClientRect().right - parseFloat(getComputedStyle(head).paddingRight);
-          return { width: card.getBoundingClientRect().width, toggle, text, aside, sub, end, name: head.querySelector(".fd-card-toggle")!.textContent };
-        }),
+      cards.map((card) => {
+        const at = (sel: string) => {
+          const el = card.querySelector(`:scope > .fd-card-head ${sel}`)!;
+          const r = el.getBoundingClientRect();
+          // left: where its content starts
+          return { top: r.top, bottom: r.bottom, left: r.left + parseFloat(getComputedStyle(el).paddingLeft), right: r.right };
+        };
+        const [toggle, text, sub] = [".fd-card-toggle", ".fd-card-toggle > span", ".fd-card-sub"].map(at);
+        const body = card.querySelector(":scope > .fd-card-body")!.getBoundingClientRect();
+        const buttons = Array.from(card.querySelectorAll(":scope > .fd-card-body .fd-actions .fd-btn")).map((b) => {
+          const r = b.getBoundingClientRect();
+          // the column the buttons stand in: the Split's column where the card has one, else the body
+          const column = (b.closest(".fd-split > *") ?? card.querySelector(":scope > .fd-card-body")!).getBoundingClientRect();
+          return { text: b.textContent!.trim(), x: r.x, column: column.x, right: r.right, bottom: r.bottom, aside: r.width };
+        });
+        const table = card.querySelector(":scope > .fd-card-body table.fd-table");
+        const facts = table && { ...table.getBoundingClientRect().toJSON(), column: (table.closest(".fd-split > *") ?? card.querySelector(":scope > .fd-card-body")!).getBoundingClientRect().right };
+        return { width: card.getBoundingClientRect().width, toggle, text, sub, name: card.querySelector(".fd-card-toggle")!.textContent, aside: !!card.querySelector(".fd-card-aside"), body: { x: body.x, right: body.right, bottom: body.bottom }, buttons, facts: facts && { x: facts.x, right: facts.right, column: facts.column } };
+      }),
     );
-    expect(heads.length, "the list has cards with buttons").toBeGreaterThan(1);
+    expect(heads.length, "the list has cards").toBeGreaterThan(1);
     const forms = new Set<boolean>();
     for (const h of heads) {
-      const middle = (h.aside.top + h.aside.bottom) / 2;
-      expect(middle, `${h.name}: the buttons stand on the title's line`).toBeGreaterThanOrEqual(h.toggle.top);
-      expect(middle, `${h.name}: the buttons stand on the title's line`).toBeLessThanOrEqual(h.toggle.bottom);
-      expect(Math.abs(h.aside.right - h.end), `${h.name}: the buttons end at the head's end`).toBeLessThanOrEqual(1);
+      expect(h.aside, `${h.name}: no buttons in the head`).toBe(false);
       const under = h.sub.top >= h.toggle.bottom - 1;
       forms.add(under);
-      if (h.width < 640) {
-        expect(under, `${h.name}: in a card under 40rem the status line is under the title`).toBe(true);
-        expect(h.sub.top, `${h.name}: ... and under the buttons`).toBeGreaterThanOrEqual(h.aside.bottom - 1);
-        expect(Math.abs(h.sub.right - h.end), `${h.name}: ... the head's whole width`).toBeLessThanOrEqual(1);
-      }
+      if (h.width < 640) expect(under, `${h.name}: in a card under 40rem the status line is under the title`).toBe(true);
       if (under) expect(Math.abs(h.sub.left - h.text.left), `${h.name}: the line under the title starts at its text`).toBeLessThanOrEqual(1);
+      if (h.buttons.length > 0) {
+        expect(h.buttons.map((b) => b.text).filter((t) => t === "approve" || t === "reject"), `${h.name}: labelled buttons`).toContain("reject");
+        // they stand at their column's start, near the text above them, never at the far end of a wide card
+        expect(h.buttons[0].x - h.buttons[0].column, `${h.name}: the buttons start with their column`).toBeLessThanOrEqual(40);
+      }
+      // a table fills its column of the card's body (the body where it has no columns), as every table fills its place
+      if (h.facts) expect(Math.abs(h.facts.right - h.facts.column), `${h.name}: the table reaches its column's end`).toBeLessThanOrEqual(40);
     }
     expect(forms.size, "every card's head has one form").toBe(1);
+    await noSideScroll(page);
+  });
+}
+
+// A closed domain's tools stay in the table out of sight (GroupRows): they take no room, yet the columns count them, so
+// the columns stand where they stand when a domain opens (they moved 81px at 1280 when the tools came in).
+for (const width of [1280, 1920, 3440]) {
+  test(`MCP tools at ${width}: the columns stand where they stand when the domains open`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await load(page, "#/mcp");
+    const table = page.locator("main table").filter({ has: page.locator("tr.fd-group") });
+    const columns = () =>
+      table.locator("thead th").evaluateAll((ths) => ths.map((th) => { const r = th.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width)]; }));
+    const closed = await columns();
+    // closed, a domain is its heading row alone: its tools take no room and are not shown
+    const folded = await table.locator("tbody tr:has(select)").evaluateAll((trs) => trs.map((tr) => tr.getBoundingClientRect().height));
+    expect(folded.length, "the closed domains' tools are in the table").toBeGreaterThan(0);
+    expect(Math.max(...folded), "a closed domain's tool takes no room").toBe(0);
+    await expect(table.locator("tbody tr:has(select)").first()).toBeHidden();
+    await page.getByRole("button", { name: "expand all" }).click();
+    await expect(table.locator("tbody tr:has(select)").first()).toBeVisible();
+    const open = await columns();
+    expect(open).toHaveLength(closed.length);
+    open.forEach(([x, w], i) => {
+      expect(Math.abs(x - closed[i][0]), `column ${i + 1} stands where it stood`).toBeLessThanOrEqual(1);
+      expect(Math.abs(w - closed[i][1]), `column ${i + 1} keeps its width`).toBeLessThanOrEqual(1);
+    });
     await noSideScroll(page);
   });
 }
@@ -127,19 +169,27 @@ for (const width of [390, 1440, 3440]) {
   test.describe(`MCP tools at ${width}`, () => {
     test.use({ viewport: { width, height: 900 } });
 
-    test("the summary's labels are one line, its legend one row, its band a measure", async ({ page }) => {
+    test("the summary's labels are one line, its legend one row, its band as wide as the tools under it", async ({ page }) => {
       await load(page, "#/mcp");
       const summary = page.locator(".fd-panel").first();
       const counters = await summary.locator(".fd-counter-label").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
       expect(Math.max(...counters), "no counter label breaks into lines").toBeLessThan(40);
       const marks = await summary.locator(".fd-legend .fd-status").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
       expect(new Set(marks).size, "the legend marks stand on one row").toBe(1);
-      if (width >= 1440) expect((await box(summary)).width).toBeLessThanOrEqual(95 * 16 + 1);
+      // the summary takes the width the tools table has, not a measure of its own: one edge for the page's parts
+      const tools = await box(page.locator("main table").filter({ has: page.locator("tr.fd-group") }));
+      const band = await box(summary);
+      expect(Math.abs(band.x + band.width - (tools.x + tools.width)), "the summary ends where the tools end").toBeLessThanOrEqual(2);
       await noSideScroll(page);
     });
 
     test("a stacked tool row gives its description and its select a line of their own, the select's value whole", async ({ page }) => {
       await load(page, "#/mcp");
+      // the domains start closed: open them all (in a narrow window the page's tools fold behind "filters")
+      const filters = page.getByRole("button", { name: "filters", exact: true });
+      if (await filters.isVisible()) await filters.click();
+      await page.getByRole("button", { name: "expand all" }).click();
+      await expect(page.locator("tbody tr:has(select)").first()).toBeVisible();
       const rows = await page.locator("tbody tr:has(select)").all();
       expect(rows.length, "tool rows with a move select").toBeGreaterThan(0);
       let stacked = 0;
@@ -154,7 +204,7 @@ for (const width of [390, 1440, 3440]) {
           ctx.font = cs.font;
           const clamp = tr.querySelector(".fd-clamp");
           return {
-            stacked: style.display === "grid",
+            stacked: style.display === "flex",
             line,
             selectCell: cell(select).width,
             clampCell: clamp ? cell(clamp).width : null,

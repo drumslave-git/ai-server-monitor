@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 describe("Approvals: the Records template", () => {
-  it("the audit log (its own Panel, the table) leads a Cols records and the approvals are its assist pane", async () => {
+  it("the approvals (what waits for the owner) come first and the audit log (a Pane with the table) takes the room, in that order at every width; side by side only from XXL, where the log keeps its one-line width beside them", async () => {
     const { container } = render(
       <AutomationProvider>
         <ApprovalsPage />
@@ -26,12 +26,16 @@ describe("Approvals: the Records template", () => {
     );
     await screen.findByRole("heading", { name: "Audit log" });
     const cols = container.querySelector(".fd-cols")!;
-    expect(cols).toHaveClass("fd-cols-l", "fd-cols-records");
-    const [lead, assist] = [...cols.children];
-    expect(lead.querySelector(":scope > .fd-assist-slot")).not.toBeNull();
-    expect(lead.querySelector("section.fd-panel#audit-log table")).not.toBeNull();
+    expect(cols.className).toBe("fd-cols fd-cols-xxl");
+    const [assist, log] = [...cols.children];
     expect(assist).toHaveClass("fd-pane", "fd-col-assist");
     expect(assist.querySelector("#audit-log")).toBeNull();
+    expect(assist.querySelector("h2")).toHaveTextContent("Approvals");
+    expect(log).toHaveClass("fd-pane");
+    expect(log).not.toHaveClass("fd-col-assist");
+    expect(log).toHaveAttribute("id", "audit-log");
+    expect(log.querySelector(".fd-assist-slot")).toBeNull();
+    expect(log.querySelector("table")).not.toBeNull();
     expect(await screen.findByRole("article", { name: "Delete three items" })).toBeInTheDocument();
     expect(assist).toContainElement(screen.getByRole("article", { name: "Delete three items" }));
   });
@@ -62,20 +66,22 @@ describe("Approvals: the Records template", () => {
     );
     await screen.findByRole("heading", { name: "Audit log" });
     const heads = [...container.querySelectorAll("#audit-log th")];
-    expect(heads.map((th) => th.textContent)).toEqual(["time", "action", "status", "source"]);
+    // a log's order: time, source, the approval and who decided it, status, the action and its target, then the detail, the text
+    // that takes the rest of the row
+    expect(heads.map((th) => th.textContent)).toEqual(["time", "source", "approval · decided by", "status", "action · target", "detail"]);
     expect(heads[0]).toHaveClass("fd-th-time");
-    expect(heads[2]).toHaveClass("fd-th-status");
-    expect(heads[3]).toHaveClass("fd-th-source");
+    expect(heads[1]).toHaveClass("fd-th-source");
+    expect(heads[3]).toHaveClass("fd-th-status");
   });
 });
 
 describe("Proposals: the Records template", () => {
-  it("the list stands in a Cols from xl, as wide as a wide records table, and its filter is in the page head", async () => {
+  it("the list stands in a Cols from xl, as wide as main, and its filter is in the page head", async () => {
     history.replaceState(null, "", "#/proposals");
     const { container } = render(<ProposalsPage />);
     await screen.findByRole("button", { name: /better script/ });
     const cols = container.querySelector(".fd-cols")!;
-    expect(cols).toHaveClass("fd-cols-xl", "fd-cols-records", "fd-cols-records-wide");
+    expect(cols.className).toBe("fd-cols fd-cols-xl");
     expect(cols.querySelector("select")).toBeNull();
     expect(container.querySelector(".fd-panes")).toBeNull();
   });
@@ -109,22 +115,27 @@ describe("HardwareCharts", () => {
       />,
     );
     const overview = container.querySelector(".fd-overview")!;
+    // the charts share their row whatever their count, so one chart is never a strip beside empty room
+    expect(overview).toHaveClass("fd-overview-fill");
     expect(overview.children).toHaveLength(2);
     for (const box of overview.children) expect(box.querySelectorAll("figure.fd-chart")).toHaveLength(1);
   });
 });
 
 describe("Approvals: dots and filters", () => {
-  it("the audit log's filters stand in its body, not in its head", async () => {
+  it("the audit log's filters stand in the page head (folded behind a button on narrow screens), not in the audit log", async () => {
     const { container } = render(
       <AutomationProvider>
         <ApprovalsPage />
       </AutomationProvider>,
     );
     await screen.findByRole("heading", { name: "Audit log" });
-    const panel = container.querySelector("#audit-log")!;
-    expect(panel.querySelector(".fd-panel-head select")).toBeNull();
-    expect(panel.querySelector("select[aria-label='Status']")).not.toBeNull();
+    const log = container.querySelector("#audit-log")!;
+    expect(log.querySelector("select")).toBeNull();
+    const head = container.querySelector("header.fd-head")!;
+    expect(head.querySelector("select[aria-label='Status']")).not.toBeNull();
+    expect(head.querySelector("select[aria-label='Action']")).not.toBeNull();
+    expect(screen.getByRole("button", { name: /filters/ })).toBeInTheDocument();
   });
 
   it("an approval's meta line is Parts: each part whole, the time with its unit", async () => {
@@ -134,7 +145,7 @@ describe("Approvals: dots and filters", () => {
       </AutomationProvider>,
     );
     await screen.findByRole("article", { name: "Delete three items" });
-    const parts = [...container.querySelectorAll("article .fd-meta > .fd-whole")].map((p) => p.textContent ?? "");
-    expect(parts.some((t) => /^requested .+ ago ?·?$/.test(t) || /^requested /.test(t))).toBe(true);
+    const parts = [...container.querySelectorAll("article .fd-meta .fd-parts > .fd-whole")].map((p) => (p.textContent ?? "").replace(/^ · /, ""));
+    expect(parts.some((t) => /^requested /.test(t))).toBe(true);
   });
 });

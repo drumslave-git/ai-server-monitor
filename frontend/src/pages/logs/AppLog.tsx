@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api";
 import { appLogHref } from "../../components/EntityRefs";
 import { clock } from "../../fmt";
-import { Axis, Button, Cells, Code, Cols, Column, Counter, Counters, Empty, ErrorText, Field, Inline, Input, Link, Meta, Notice, Pane, Panel, Parts, Row, Select, Status, Switch, Table, Td, Text, Toolbar, type Cell } from "../../kit";
+import { Button, Cells, Code, Cols, Column, Counter, Counters, Empty, ErrorText, Field, Inline, Input, Link, Meta, Notice, Pane, Panel, Parts, Row, Select, Status, Switch, Table, Td, Text, Toolbar, type Cell } from "../../kit";
 import { useSearchBox, useUrlFilters } from "../../route";
 import { clockTime } from "./format";
 import { LogsHead } from "./parts";
@@ -130,15 +130,15 @@ export function AppLogView() {
         active={[level !== "INFO", logger, q, source === "stored"].filter(Boolean).length}
         tools={
       <Toolbar>
-        <Field label="search the log" flex="3 1 260px">
+        <Field label="search the log">
           <Input type="search" placeholder="Search messages" value={text} onChange={(e) => setText(e.target.value)} aria-label="Search the log" />
         </Field>
-        <Field label="minimum level" flex="1 1 170px">
+        <Field label="minimum level">
           <Select value={level} onChange={(e) => setFilters({ level: e.target.value === "INFO" ? "" : e.target.value.toLowerCase() })} aria-label="Minimum level">
             {LEVELS.map((l) => (<option key={l} value={l}>{l === "DEBUG" ? "all levels" : `${l.toLowerCase()} and above`}</option>))}
           </Select>
         </Field>
-        <Field label="logger" flex="1 1 170px">
+        <Field label="logger">
           <Select value={logger} onChange={(e) => setFilters({ logger: e.target.value })} aria-label="Logger">
             <option value="">all loggers</option>
             {loggers.map((l) => (<option key={l} value={l}>{l.replace(/^ai_server_monitor\./, "")}</option>))}
@@ -147,7 +147,7 @@ export function AppLogView() {
         {/* where the records come from and whether new ones stream in stay together: "live" is only for the records since the
             last start, and never stands alone on a line of the bar */}
         <Inline gap={4} align="end">
-        <Field label="source" flex="1 1 210px">
+        <Field label="source">
           <Select value={source} onChange={(e) => setFilters({ source: e.target.value === "stored" ? "stored" : "" })} aria-label="Source">
             <option value="memory">since the last start</option>
             <option value="stored">saved warnings and errors</option>
@@ -169,7 +169,7 @@ export function AppLogView() {
       </Toolbar>
         }
       />
-      <Cols from="l" records="wide">
+      <Cols from="l">
       <Pane bare label="App log">
       {skipped > 0 && <Notice>The live view is rate-limited: {skipped.toLocaleString()} records were left out. Reload to see them all.</Notice>}
       {error && <ErrorText>{error}</ErrorText>}
@@ -228,26 +228,23 @@ function LoadedSummary({ rows, debug }: { rows: AppLogRecord[]; debug: boolean }
   }, [rows]);
   const cell = per === 1 ? "one minute" : `${per} minutes`;
   return (
-    <Panel title="Loaded records" meta={`${rows.length.toLocaleString()} on this page, counted by level`} pad>
-      <Inline align="end" gap={5}>
-        <Counters flush>
-          {debug && <Counter size="sm" value={counts.off} label="debug" tone="off" />}
-          <Counter size="sm" value={counts.info} label="info" tone={counts.info ? "info" : "off"} href={appLogHref({ level: "info" })} />
-          <Counter size="sm" value={counts.warn} label="warn" tone={counts.warn ? "warn" : "off"} href={appLogHref({ level: "warning" })} />
-          <Counter size="sm" value={counts.crit} label="error" tone={counts.crit ? "crit" : "off"} href={appLogHref({ level: "error" })} />
-        </Counters>
-        <Column gap={2} flex="1 1 420px">
-          <Cells cells={cells} label={`Worst level logged in each stretch of ${cell}, from ${clock(from)} to ${clock(to)}`} />
-          <Axis labels={[clock(from), clock(to)]} />
-          <Text dim>
-            <Parts>
-              {`one cell = ${cell}`}
-              {"colour = the worst level logged in it"}
-            </Parts>
-          </Text>
-        </Column>
-      </Inline>
-    </Panel>
+    <Inline align="center" gap={5}>
+      <Meta>{rows.length.toLocaleString()} loaded</Meta>
+      <Counters flush>
+        {debug && <Counter size="sm" value={counts.off} label="debug" tone="off" />}
+        <Counter size="sm" value={counts.info} label="info" tone={counts.info ? "info" : "off"} href={appLogHref({ level: "info" })} />
+        <Counter size="sm" value={counts.warn} label="warn" tone={counts.warn ? "warn" : "off"} href={appLogHref({ level: "warning" })} />
+        <Counter size="sm" value={counts.crit} label="error" tone={counts.crit ? "crit" : "off"} href={appLogHref({ level: "error" })} />
+      </Counters>
+      <Cells fixed size="sm" cells={cells} label={`Worst level logged in each stretch of ${cell}, from ${clock(from)} to ${clock(to)}`} />
+      <Meta>
+        <Parts>
+          {`${clock(from)} to ${clock(to)}`}
+          {`one cell = ${cell}`}
+          {"colour = the worst level in it"}
+        </Parts>
+      </Meta>
+    </Inline>
   );
 }
 

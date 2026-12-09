@@ -120,16 +120,20 @@ export function CheckResult({ result, compact, titled }: { result: CheckOutcome;
         </div>
       )}
       {result.perf.length > 0 && (
-        <Table dense head={["number", "value", "warn", "crit", "min", "max"]}>
+        // a number a row, its value and limits in columns as wide as each other that share the row, standing right so their
+        // digits stand under each other (`fit`, a comparison). Where the six do not fit side by side (a phone) the number's
+        // name takes a line over its value and limits, which still share the whole width under their names: a table, none
+        // out of view
+        <Table dense fit head={["number", ...(["value", "warn", "crit", "min", "max"] as const).map((label) => ({ label, role: "number" as const }))]}>
           <tbody>
             {result.perf.map((p) => (
               <Tr key={p.label}>
                 <Td wrap>{p.label}</Td>
-                <Td nowrap>{metricText(p.value, p.uom)}</Td>
-                <Td nowrap>{limit(p.warn, p.warn_value, p.uom)}</Td>
-                <Td nowrap>{limit(p.crit, p.crit_value, p.uom)}</Td>
-                <Td nowrap>{p.min !== null && p.min !== undefined ? metricText(p.min, p.uom) : "—"}</Td>
-                <Td nowrap>{p.max !== null && p.max !== undefined ? metricText(p.max, p.uom) : "—"}</Td>
+                <Td nowrap right>{metricText(p.value, p.uom)}</Td>
+                <Td nowrap right>{limit(p.warn, p.warn_value, p.uom)}</Td>
+                <Td nowrap right>{limit(p.crit, p.crit_value, p.uom)}</Td>
+                <Td nowrap right>{p.min !== null && p.min !== undefined ? metricText(p.min, p.uom) : "—"}</Td>
+                <Td nowrap right>{p.max !== null && p.max !== undefined ? metricText(p.max, p.uom) : "—"}</Td>
               </Tr>
             ))}
           </tbody>
@@ -140,7 +144,7 @@ export function CheckResult({ result, compact, titled }: { result: CheckOutcome;
           {result.output}
         </Command>
       ) : (
-        <Text block dim>
+        <Text block>
           The script printed nothing.
         </Text>
       )}

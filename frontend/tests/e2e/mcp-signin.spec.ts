@@ -19,11 +19,12 @@ const oauthSettings = () =>
 const states = (connected: boolean, error: string | null) =>
   http.get("/api/mcp/oauth", () => HttpResponse.json([{ name: "second-server", connected, error }]));
 
-/** The card of the second server, open; the Auth choice is the one the page shows. */
+/** The form of the second server, open under the list of servers; the Auth choice is the one the page shows. */
 async function openCard(page: Page) {
   await page.goto("/#/settings/mcp/second-server");
-  const card = page.locator(".fd-card-focus");
-  await expect(card.getByRole("button", { name: "second-server", exact: true })).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("button", { name: "second-server", exact: true })).toHaveAttribute("aria-expanded", "true");
+  const card = page.locator(".fd-panel-focus");
+  await expect(card.getByRole("heading", { name: "second-server", exact: true })).toBeVisible();
   return card;
 }
 

@@ -57,12 +57,12 @@ const info = (seq: number, seconds: number) => at(seconds, { seq, message: `info
 const manyRecords = (n: number, first: number): AppRecord[] => Array.from({ length: n }, (_, i) => makeRecord({ seq: first - i, ts: BASE + first - i, message: `record ${first - i}` }));
 
 describe("app log: rows", () => {
-  it("stands the table in a records layout and gives its columns their roles, the message the rest", async () => {
+  it("stands the table alone in a Cols that fills main and gives its columns their roles, the message the rest", async () => {
     recordLog();
     render(<AppLogView />);
     const table = await loaded();
-    // no detail beside it: the table takes the room of a table and its detail
-    expect(table.closest(".fd-cols")).toHaveClass("fd-cols-l", "fd-cols-records", "fd-cols-records-wide");
+    // no detail beside it: the table takes the whole width of main
+    expect(table.closest(".fd-cols")!.className).toBe("fd-cols fd-cols-l");
     expect(document.querySelector(".fd-panes")).toBeNull();
     const heads = screen.getAllByRole("columnheader");
     expect(heads[0]).toHaveClass("fd-th-time");
@@ -75,6 +75,12 @@ describe("app log: rows", () => {
   it("shows the Logs head with the App log tab selected", async () => {
     render(<AppLogView />);
     await loaded();
+    // the kit's filter bar: the search field first, no field given a width of its own by the page
+    const bar = document.querySelector(".fd-head-tools > .fd-toolbar")!;
+    expect(bar.className).toBe("fd-toolbar");
+    const fields = [...bar.querySelectorAll(".fd-field")];
+    expect(fields[0].querySelector("input[type=search]")).not.toBeNull();
+    for (const f of fields) expect(f.getAttribute("style") ?? "").not.toMatch(/flex/);
     expect(screen.getByRole("tab", { name: "App log" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "LLM calls" })).toHaveAttribute("href", "#/logs/llm");
   });
@@ -99,7 +105,7 @@ describe("app log: rows", () => {
     const row = within(screen.getByText("slow").closest("tr")!);
     expect(row.getByText("WARN")).toBeInTheDocument();
     expect(row.getByText("mcp.client").closest(".fd-meta")).toHaveAttribute("title", "ai_server_monitor.mcp.client");
-    expect(row.getByText(new Date(ts * 1000).toLocaleTimeString(undefined, { hour12: false }))).toBeInTheDocument();
+    expect(row.getByText(new Date(ts * 1000).toLocaleTimeString(undefined, { hourCycle: "h23" }))).toBeInTheDocument();
   });
 
   it("keeps the whole name of a logger outside the package", async () => {
@@ -114,7 +120,7 @@ describe("app log: rows", () => {
     render(<AppLogView />);
     expect(await screen.findByText("Nothing matches.")).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
-    expect(screen.queryByText("Loaded records")).not.toBeInTheDocument();
+    expect(screen.queryByText(/ loaded$/)).not.toBeInTheDocument();
   });
 
   it("shows nothing but the head before the first answer", async () => {
@@ -277,8 +283,7 @@ describe("app log: the summary of the loaded records", () => {
   it("counts the records by level and says how many are loaded", async () => {
     render(<AppLogView />);
     await loaded();
-    expect(screen.getByText("Loaded records")).toBeInTheDocument();
-    expect(screen.getByText("3 on this page, counted by level")).toBeInTheDocument();
+    expect(screen.getByText("3 loaded")).toBeInTheDocument();
     expect(counter("info")).toBe("1");
     expect(counter("warn")).toBe("1");
     expect(counter("error")).toBe("1");
@@ -291,7 +296,7 @@ describe("app log: the summary of the loaded records", () => {
     expect(counter("error")).toBe("3");
     expect(counter("info")).toBe("2");
     expect(counter("warn")).toBe("0");
-    expect(screen.getByText("5 on this page, counted by level")).toBeInTheDocument();
+    expect(screen.getByText("5 loaded")).toBeInTheDocument();
   });
 
   it("draws a strip with one cell for each minute the records span, marked by the worst level in it", async () => {
@@ -331,16 +336,21 @@ describe("app log: the summary of the loaded records", () => {
     expect(screen.getByText(/one cell = 3 minutes/)).toBeInTheDocument();
   });
 
-  it("labels the ends of the strip with the time of the oldest and the newest minute", async () => {
+  it("says in one line the time of the oldest and the newest minute, and what a cell is", async () => {
     server.use(http.get("/api/logs/app", () => HttpResponse.json(appLog([info(2, 125), info(1, 0)]))));
     render(<AppLogView />);
     await loaded();
-    const axis = document.querySelector(".fd-axis")!;
-    const [from, to] = Array.from(axis.querySelectorAll("span")).map((s) => s.textContent);
-    expect(from).toMatch(/\d/);
-    expect(to).toMatch(/\d/);
-    expect(from).not.toBe(to);
-    expect(document.querySelector(".fd-axis")!.parentElement).toHaveTextContent("one cell = one minute · colour = the worst level logged in it");
+    const line = screen.getByText(/one cell = one minute/).closest(".fd-parts")!;
+    expect(line).toHaveTextContent(/\d.* to .*\d/);
+    expect(line).toHaveTextContent("colour = the worst level in it");
+  });
+
+  it("is one compact line, not a panel", async () => {
+    render(<AppLogView />);
+    await loaded();
+    const strip = screen.getByRole("img", { name: /Worst level/ });
+    expect(strip.closest(".fd-panel")).toBeNull();
+    expect(strip).toHaveClass("fd-cells-fixed");
   });
 });
 
@@ -356,9 +366,9 @@ describe("app log: older records", () => {
     const seen = recordLog((q) => HttpResponse.json(appLog(q.has("before") ? manyRecords(5, Number(q.get("before")) - 1) : manyRecords(200, 300))));
     render(<AppLogView />);
     await loaded();
-    expect(screen.getByText("200 on this page, counted by level")).toBeInTheDocument();
+    expect(screen.getByText("200 loaded")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "older records" }));
-    await waitFor(() => expect(screen.getByText("205 on this page, counted by level")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("205 loaded")).toBeInTheDocument());
     expect(seen.at(-1)?.get("before")).toBe("101");
     expect(seen.at(-1)?.get("source")).toBe("memory");
     expect(messages().at(0)).toBe("record 300");
@@ -373,7 +383,7 @@ describe("app log: older records", () => {
     render(<AppLogView />);
     await loaded();
     await user.click(screen.getByRole("button", { name: "older records" }));
-    await waitFor(() => expect(screen.getByText("400 on this page, counted by level")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("400 loaded")).toBeInTheDocument());
     expect(screen.getByRole("button", { name: "older records" })).toBeInTheDocument();
   });
 
@@ -386,7 +396,7 @@ describe("app log: older records", () => {
     await user.selectOptions(screen.getByRole("combobox", { name: "Source" }), "stored");
     await waitFor(() => expect(seen.at(-1)?.get("source")).toBe("stored"));
     await user.click(await screen.findByRole("button", { name: "older records" }));
-    await waitFor(() => expect(screen.getByText("203 on this page, counted by level")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("203 loaded")).toBeInTheDocument());
     expect(seen.at(-1)?.get("before")).toBe("301");
   });
 
@@ -397,7 +407,7 @@ describe("app log: older records", () => {
     await loaded();
     await user.click(screen.getByRole("button", { name: "older records" }));
     expect(await screen.findByText("the log is not readable")).toBeInTheDocument();
-    expect(screen.getByText("200 on this page, counted by level")).toBeInTheDocument();
+    expect(screen.getByText("200 loaded")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "older records" })).toBeInTheDocument();
   });
 
@@ -525,7 +535,7 @@ describe("app log: the live tail", () => {
     await waitForTail();
     act(() => tail().emit("log", { records: [info(5, 100), error(6, 101)], skipped: 0 }));
     expect(messages().slice(0, 3)).toEqual(["error 6", "info 5", "Model call failedtraceback"]);
-    expect(screen.getByText("5 on this page, counted by level")).toBeInTheDocument();
+    expect(screen.getByText("5 loaded")).toBeInTheDocument();
     expect(counter("error")).toBe("2");
   });
 
@@ -562,7 +572,7 @@ describe("app log: the live tail", () => {
     await loaded();
     await waitForTail();
     act(() => tail().emit("log", { records: manyRecords(1600, 2000), skipped: 0 }));
-    expect(screen.getByText(`${(1500).toLocaleString()} on this page, counted by level`)).toBeInTheDocument();
+    expect(screen.getByText(`${(1500).toLocaleString()} loaded`)).toBeInTheDocument();
   });
 
   it("stands Live under its own label right after the source, the two one group of the bar that never splits", async () => {

@@ -9,6 +9,7 @@ import { errorText, findingCounts, firstLine, runJob, scheduleWord, STATUS_LEVEL
 import {
   Actions,
   Button,
+  Clock,
   Code,
   Cols,
   Column,
@@ -22,6 +23,7 @@ import {
   Link,
   LinkButton,
   Notice,
+  PageHeader,
   Pane,
   Panel,
   Schedule,
@@ -56,8 +58,13 @@ export function DashboardPage() {
     history.reload();
   });
 
-  if ((status.error && !status.data) || (jobs.error && !jobs.data)) return <ErrorText>Backend unreachable: {status.error ?? jobs.error}</ErrorText>;
-  if (!status.data || !jobs.data) return <Text dim>Loading…</Text>;
+  if (!status.data || !jobs.data)
+    return (
+      <>
+        <PageHeader title="Dashboard" />
+        {(status.error && !status.data) || (jobs.error && !jobs.data) ? <ErrorText>Backend unreachable: {status.error ?? jobs.error}</ErrorText> : <Text>Loading…</Text>}
+      </>
+    );
   const s = status.data;
   const paused = Boolean(auto?.paused);
   const summaries = items.filter((j) => j.kind === "summary");
@@ -90,15 +97,18 @@ export function DashboardPage() {
           No jobs yet. <a href="#/jobs/new">Create one</a>
         </Empty>
       ) : (
-        [...topics, ...summaries].map((job) => (
-          <JobLane key={job.slug} job={job} runs={history.data[job.slug] ?? []} clause={clauses[job.slug]} running={running.has(job.slug)} paused={paused && job.kind === "summary"} now={now} />
-        ))
+        <Clock>
+          {[...topics, ...summaries].map((job) => (
+            <JobLane key={job.slug} job={job} runs={history.data[job.slug] ?? []} clause={clauses[job.slug]} running={running.has(job.slug)} paused={paused && job.kind === "summary"} now={now} />
+          ))}
+        </Clock>
       )}
     </Panel>
   );
 
   return (
     <>
+      <PageHeader title="Dashboard" />
       {!s.llm_configured && (
         <Notice title="No model is configured, so no job can run. A model without its Context size does not count.">
           <a href="#/settings/llm">Open the model settings</a>
@@ -112,7 +122,7 @@ export function DashboardPage() {
             <>
               <Panel>
                 <Hero meta="no summary is on" headline="Nothing sums up the checks yet">
-                  <Text dim block>
+                  <Text block>
                     A summary reads the runs of its checks and sets the status shown here.{" "}
                     {summaries.length > 0 ? "Turn one on, or create one, on the Jobs page." : "Create one on the Jobs page."}
                   </Text>
@@ -148,9 +158,13 @@ export function DashboardPage() {
                 )
               }
             >
-              {withFindings.map((job) => (
-                <Findings key={job.slug} findings={job.last_run?.findings ?? []} runId={job.last_run?.id} source={withFindings.length > 1 && job.last_run ? <RunRef slug={job.slug} id={job.last_run.id}>{job.name}</RunRef> : undefined} />
-              ))}
+              <Findings
+                runs={withFindings.map((job) => ({
+                  findings: job.last_run?.findings ?? [],
+                  runId: job.last_run?.id,
+                  source: withFindings.length > 1 && job.last_run ? <RunRef slug={job.slug} id={job.last_run.id}>{job.name}</RunRef> : undefined,
+                }))}
+              />
             </Panel>
           </Pane>
         )}
@@ -219,7 +233,9 @@ function SummaryCard({ job, state, running, paused, now }: { job: Job; state: Su
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const run = job.last_run ?? null;
-  const result = state?.status ?? null;
+  // the status's state of the summary, or else its last finished run: a summary that ran never reads "has not run yet"
+  // beside "ran 5m ago"
+  const result = state?.status ?? (run?.finished && run.status !== "running" ? run.status : null);
   const finished = state?.finished ?? run?.finished ?? null;
   const tone: Tone = result ? STATUS_LEVEL[result] : "off";
   const counts = findingCounts(run?.findings);

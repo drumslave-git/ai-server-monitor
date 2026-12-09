@@ -15,6 +15,10 @@ async function stray(page: Page): Promise<string[]> {
     for (const el of document.querySelectorAll<HTMLElement>("main *")) {
       const r = el.getBoundingClientRect();
       if (!r.width || !el.checkVisibility()) continue;
+      // a name kept for a screen reader only (clipped to nothing, as .fd-sr) is not on the screen
+      let unseen = false;
+      for (let a: Element | null = el; a && !unseen; a = a.parentElement) unseen = getComputedStyle(a).clipPath === "inset(50%)";
+      if (unseen) continue;
       const name = `${el.tagName.toLowerCase()}.${el.className}`.slice(0, 60);
       if (r.right > window.innerWidth + 1 || r.left < -1) out.push(`${name} stands outside the window (${Math.round(r.left)}..${Math.round(r.right)})`);
       const css = getComputedStyle(el);

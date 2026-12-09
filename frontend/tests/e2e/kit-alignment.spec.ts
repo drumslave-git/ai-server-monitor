@@ -58,7 +58,8 @@ test.describe("Kit alignment", () => {
   });
 
   test("the checkboxes of a group stand closer than a form's fields do", async ({ page }) => {
-    await page.goto("/#/benchmarks/new");
+    // the area boxes of a note's form: a group of boxes under each other (the setup's level boxes stand in a row)
+    await page.goto("/#/memory/1/edit");
     const rows = page.locator(".fd-field[role=group] > .fd-check");
     await expect(rows.nth(1)).toBeVisible();
     const a = (await rows.nth(0).boundingBox())!;

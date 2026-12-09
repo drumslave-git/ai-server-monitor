@@ -1,6 +1,6 @@
 // The Logs page picks its view from the address after #/logs: the list of LLM calls (the default), one call, the
 // calls of a chat or job, or the app log.
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { LogsPage } from "../../../src/pages/Logs";
@@ -49,8 +49,9 @@ describe("LogsPage", () => {
 
   it("reads any first word but app as llm: whatever/12 is call 12", async () => {
     render(<LogsPage params={["whatever", "12"]} />);
-    expect(await screen.findByRole("heading", { level: 1, name: "Chat" })).toBeInTheDocument();
-    expect(screen.getByText("call #12")).toBeInTheDocument();
+    // the call loaded (its purpose under the title), not the heading of the page while it loads
+    await waitFor(() => expect(screen.queryByText("Loading…")).not.toBeInTheDocument());
+    expect(screen.getByRole("heading", { level: 1, name: "LLM call #12" })).toBeInTheDocument();
   });
 
   it("shows the list, not the call, for llm/12abc", async () => {
@@ -61,8 +62,8 @@ describe("LogsPage", () => {
 
   it("shows one call for llm/<number>", async () => {
     render(<LogsPage params={["llm", "12"]} />);
-    expect(await screen.findByRole("heading", { level: 1, name: "Chat" })).toBeInTheDocument();
-    expect(screen.getByText("call #12")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Loading…")).not.toBeInTheDocument());
+    expect(screen.getByRole("heading", { level: 1, name: "LLM call #12" })).toBeInTheDocument();
     expect(screen.queryByLabelText("Search in messages")).not.toBeInTheDocument();
   });
 
@@ -77,7 +78,7 @@ describe("LogsPage", () => {
     render(<LogsPage params={["llm", "345"]} />);
     expect(await screen.findByText("gone")).toBeInTheDocument();
     expect(ids).toEqual(["345"]);
-    expect(screen.getByText("call #345")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "LLM call #345" })).toBeInTheDocument();
   });
 
   it("shows the app log for app", async () => {

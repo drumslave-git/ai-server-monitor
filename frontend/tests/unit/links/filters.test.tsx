@@ -140,17 +140,15 @@ describe("the approvals page", () => {
 });
 
 describe("the approvals page opened with a filter", () => {
-  it("brings the audit log into view once, and not when it is opened without a filter", async () => {
+  it("shows the audit log first, so nothing has to bring it into view", async () => {
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
     try {
-      const first = open("#/approvals?status=queued");
+      open("#/approvals?status=queued");
       await screen.findByRole("combobox", { name: "Status" });
-      await waitFor(() => expect(scroll.mock.contexts.some((el) => (el as Element).id === "audit-log")).toBe(true));
-      first.unmount();
-      scroll.mockClear();
-      open("#/approvals");
-      await screen.findByRole("combobox", { name: "Status" });
+      const panes = [...document.querySelectorAll("main [id]")].filter((el) => el.closest(".fd-pane, [class*='fd-pane']") === el);
+      expect(document.getElementById("audit-log")).not.toBeNull();
+      expect(panes[0]?.id).toBe("audit-log");
       expect(scroll.mock.contexts.some((el) => (el as Element).id === "audit-log")).toBe(false);
     } finally {
       delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;

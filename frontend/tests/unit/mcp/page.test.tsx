@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { McpToolsPage } from "../../../src/pages/McpTools";
 import { makeDomain, makeServer, makeTool, mcpPage } from "../../mocks/fixtures/mcp";
 import { server } from "../../mocks/server";
-import { OPENED_KEY, header, mockApi, openAll, panel, renderLoaded, row, setupBrowser, waitForLoads } from "./helpers";
+import { OPENED_KEY, groupRow, header, mockApi, openAll, panel, renderLoaded, row, setupBrowser, waitForLoads } from "./helpers";
 
 setupBrowser();
 
@@ -134,28 +134,30 @@ describe("McpToolsPage: domains and tool rows", () => {
     await renderLoaded();
     const monitoring = panel("monitoring");
     expect(monitoring.getByText("Which hosts and services are up")).toBeInTheDocument();
-    const meta = screen.getByRole("heading", { level: 3, name: "monitoring" }).parentElement;
-    expect(meta).toHaveTextContent("2 of 2 on · 1 read · 1 write · used by Example job Other job");
+    // the counts under the name, the jobs that use it under the description
+    expect(groupRow("monitoring")).toHaveTextContent("monitoring2 of 2 on · 1 read · 1 write");
+    expect(groupRow("monitoring")).toHaveTextContent("Which hosts and services are upused by Example job Other job");
     expect(monitoring.getByRole("link", { name: "Example job" })).toHaveAttribute("href", "#/jobs/example-job");
     expect(monitoring.getByRole("link", { name: "Other job" })).toHaveAttribute("href", "#/jobs/other-job");
-    expect(within(screen.getByRole("heading", { level: 3, name: "storage" }).parentElement!).queryByText(/used by/)).not.toBeInTheDocument();
+    expect(within(groupRow("storage")).queryByText(/used by/)).not.toBeInTheDocument();
   });
 
-  it("shows a domain without tools as its own panel: no tools, its description, a way to rename it", async () => {
+  it("shows a domain without tools as its own heading row: no tools, its description, a way to rename it", async () => {
     mockApi();
     await renderLoaded();
     const idle = panel("idle");
     expect(idle.getByText("Reserved for later")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 3, name: "idle" }).parentElement).toHaveTextContent("no tools");
+    expect(groupRow("idle")).toHaveTextContent("idleno tools");
     expect(idle.getByRole("button", { name: "Rename or describe idle" })).toBeInTheDocument();
-    expect(idle.queryByRole("table")).not.toBeInTheDocument();
+    expect(idle.getAllByRole("row")).toHaveLength(1);
+    expect(idle.queryByRole("switch")).not.toBeInTheDocument();
   });
 
   it("names the jobs that use a domain without tools", async () => {
     mockApi(mcpPage({ domains: [makeDomain({ id: 3, name: "idle", tools: 0, used_by: [{ slug: "example-job", name: "Example job" }] })], tools: [] }));
     openAll();
     render(<McpToolsPage />);
-    const idle = within((await screen.findByRole("heading", { level: 3, name: "idle" })).closest("section")!);
+    const idle = within((await screen.findByRole("heading", { level: 3, name: "idle" })).closest("tbody")!);
     expect(idle.getByRole("link", { name: "Example job" })).toHaveAttribute("href", "#/jobs/example-job");
   });
 
@@ -453,7 +455,7 @@ describe("McpToolsPage: search and filters", () => {
     await renderLoaded();
     await userEvent.setup().type(screen.getByRole("searchbox", { name: "Search tools and descriptions" }), "disk");
     expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["storage"]);
-    expect(screen.getByRole("heading", { level: 3, name: "storage" }).parentElement).toHaveTextContent("1 shown · 0 of 2 on in this domain");
+    expect(groupRow("storage")).toHaveTextContent("1 shown · 0 of 2 on in this domain");
     expect(screen.queryByRole("heading", { name: "idle" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "monitoring" })).not.toBeInTheDocument();
   });
@@ -462,7 +464,7 @@ describe("McpToolsPage: search and filters", () => {
     mockApi();
     await renderLoaded();
     await userEvent.setup().type(screen.getByRole("searchbox", { name: "Search tools and descriptions" }), "ping");
-    expect(screen.getByRole("heading", { level: 3, name: "Not sorted" }).parentElement).toHaveTextContent("1 shown · 1 of 2 on in this group");
+    expect(groupRow("Not sorted")).toHaveTextContent("1 shown · 1 of 2 on in this group");
   });
 
   it("makes the bulk buttons act on the shown tools only", async () => {
@@ -503,7 +505,9 @@ describe("McpToolsPage: search and filters", () => {
 describe("McpToolsPage: sections", () => {
   const search = () => screen.getByRole("searchbox", { name: "Search tools and descriptions" });
   const sections = ["Not sorted", "monitoring", "storage", "idle"];
-  const expanded = () => sections.filter((t) => screen.queryByRole("heading", { level: 3, name: t }) && header(t).getAttribute("aria-expanded") === "true");
+  // a domain without tools has nothing to open: its description stands in its heading row
+  const openable = ["Not sorted", "monitoring", "storage"];
+  const expanded = () => openable.filter((t) => screen.queryByRole("heading", { level: 3, name: t })?.querySelector("button")?.getAttribute("aria-expanded") === "true");
 
   it("has no list of domains beside the tools: the sections are the page", async () => {
     mockApi();
@@ -512,24 +516,27 @@ describe("McpToolsPage: sections", () => {
     expect(screen.queryByRole("region", { name: "Domains" })).not.toBeInTheDocument();
   });
 
-  it("starts with every section closed: the heads show, the tools do not", async () => {
+  it("starts with every section closed: the heading rows show, the tools do not", async () => {
     mockApi();
     await renderLoaded({ collapsed: true });
     expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(sections);
-    for (const t of sections) expect(header(t)).toHaveAttribute("aria-expanded", "false");
+    for (const t of openable) expect(header(t)).toHaveAttribute("aria-expanded", "false");
+    expect(header("idle")).toBeNull();
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
-    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    // closed, the table is a table of the domains: a heading row each
+    expect(screen.getAllByRole("table")).toHaveLength(1);
+    expect(document.querySelectorAll("tr.fd-group")).toHaveLength(4);
     expect(localStorage.getItem(OPENED_KEY)).toBeNull();
   });
 
   it("shows the counts in the head of a closed section", async () => {
     mockApi();
     await renderLoaded({ collapsed: true });
-    const head = (title: string) => screen.getByRole("heading", { level: 3, name: title }).closest(".fd-card-head");
-    expect(head("Not sorted")).toHaveTextContent("1 of 2 on · 1 read · 1 write");
-    expect(head("monitoring")).toHaveTextContent("2 of 2 on · 1 read · 1 write · used by Example job Other job");
-    expect(head("storage")).toHaveTextContent("0 of 2 on · 1 read · 1 write");
-    expect(head("idle")).toHaveTextContent("no tools");
+    expect(groupRow("Not sorted")).toHaveTextContent("1 of 2 on · 1 read · 1 write");
+    expect(groupRow("monitoring")).toHaveTextContent("2 of 2 on · 1 read · 1 write");
+    expect(groupRow("monitoring")).toHaveTextContent("used by Example job Other job");
+    expect(groupRow("storage")).toHaveTextContent("0 of 2 on · 1 read · 1 write");
+    expect(groupRow("idle")).toHaveTextContent("no tools");
   });
 
   it("opens a section from its header and closes it from there, and remembers which are open by name", async () => {
@@ -557,20 +564,18 @@ describe("McpToolsPage: sections", () => {
     expect(JSON.parse(localStorage.getItem(OPENED_KEY)!)).toEqual(["(not sorted)"]);
   });
 
-  it("opens a domain without tools to its description", async () => {
+  it("shows a domain without tools with its description, and nothing to open", async () => {
     mockApi();
     await renderLoaded({ collapsed: true });
-    expect(screen.getByText("Reserved for later")).not.toBeVisible();
-    await userEvent.setup().click(header("idle"));
-    expect(screen.getByText("Reserved for later")).toBeVisible();
-    expect(JSON.parse(localStorage.getItem(OPENED_KEY)!)).toEqual(["idle"]);
+    expect(within(groupRow("idle")).getByText("Reserved for later")).toBeVisible();
+    expect(header("idle")).toBeNull();
+    expect(localStorage.getItem(OPENED_KEY)).toBeNull();
   });
 
   it("says so when a domain without tools has no description either", async () => {
     mockApi(mcpPage({ domains: [makeDomain({ id: 3, name: "idle", description: "", tools: 0 })], tools: [] }));
     await renderLoaded({ collapsed: true });
-    await userEvent.setup().click(header("idle"));
-    expect(screen.getByText("No tools in this domain.")).toBeInTheDocument();
+    expect(within(groupRow("idle")).getByText("No tools in this domain.")).toBeVisible();
   });
 
   it("starts with the sections the owner opened before still open, and a section it does not know closed", async () => {
@@ -613,9 +618,9 @@ describe("McpToolsPage: sections", () => {
     const user = userEvent.setup();
     expect(screen.queryByRole("button", { name: "collapse all" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "expand all" }));
-    expect(expanded()).toEqual(sections);
+    expect(expanded()).toEqual(openable);
     expect(screen.getAllByRole("switch")).toHaveLength(6);
-    expect(JSON.parse(localStorage.getItem(OPENED_KEY)!).sort()).toEqual(["(not sorted)", "idle", "monitoring", "storage"]);
+    expect(JSON.parse(localStorage.getItem(OPENED_KEY)!).sort()).toEqual(["(not sorted)", "monitoring", "storage"]);
     await user.click(screen.getByRole("button", { name: "collapse all" }));
     expect(expanded()).toEqual([]);
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
@@ -625,7 +630,7 @@ describe("McpToolsPage: sections", () => {
   });
 
   it("offers expand all as long as one section is closed", async () => {
-    localStorage.setItem(OPENED_KEY, JSON.stringify(["(not sorted)", "monitoring", "storage"]));
+    localStorage.setItem(OPENED_KEY, JSON.stringify(["(not sorted)", "monitoring"]));
     mockApi();
     await renderLoaded();
     expect(screen.queryByRole("button", { name: "collapse all" })).not.toBeInTheDocument();
@@ -727,12 +732,19 @@ describe("McpToolsPage: sections", () => {
     expect(localStorage.getItem(OPENED_KEY)).toBeNull();
   });
 
-  it("does not toggle a domain without tools when its rename button is pressed, and the dialog opens", async () => {
+  it("opens the dialog of a domain without tools from its rename button", async () => {
     mockApi();
     await renderLoaded({ collapsed: true });
     await userEvent.setup().click(panel("idle").getByRole("button", { name: "Rename or describe idle" }));
     expect(await screen.findByRole("dialog", { name: "Domain idle" })).toBeInTheDocument();
-    expect(header("idle")).toHaveAttribute("aria-expanded", "false");
+    expect(localStorage.getItem(OPENED_KEY)).toBeNull();
+  });
+
+  it("offers collapse all once every domain with tools is open: a domain without tools has nothing to open", async () => {
+    localStorage.setItem(OPENED_KEY, JSON.stringify(["(not sorted)", "monitoring", "storage"]));
+    mockApi();
+    await renderLoaded();
+    expect(screen.getByRole("button", { name: "collapse all" })).toBeEnabled();
   });
 
   it("works when the browser has no storage", async () => {

@@ -82,7 +82,7 @@ describe("TimelineView", () => {
 
   it("shows a row for each entry in the order it came, naming the step of an LLM call", () => {
     view(twoSeconds());
-    expect(screen.getAllByText(whole(/^(LLM · step \d|LLM|tool)$/)).map((e) => e.textContent)).toEqual(["LLM · step 1", "tool", "LLM · step 2"]);
+    expect(screen.getAllByText(whole(/^(LLM · step \d|tool)$/)).map((e) => e.textContent)).toEqual(["LLM · step 1", "tool", "LLM · step 2"]);
   });
 
   it("names an LLM call with no step just 'LLM'", () => {
@@ -112,7 +112,11 @@ describe("TimelineView", () => {
   it("says 'tools' for several tool calls asked for and nothing for no reason given", () => {
     view({ selected: 0, entries: [llm({ tool_calls_count: 3 }), llm({ id: 12, ts: T0 + 1, finish_reason: null })] });
     expect(screen.getByText(whole("900 → 30 tokens · asked for 3 tools"))).toBeInTheDocument();
-    expect(screen.getByText("900 → 30 tokens")).toBeInTheDocument();
+    // the second call's line is the tokens alone
+    expect(screen.getAllByText("900 → 30 tokens").map((e) => e.closest(".fd-parts")!.textContent)).toEqual([
+      "900 → 30 tokens · asked for 3 tools",
+      "900 → 30 tokens",
+    ]);
   });
 
   it("shows dashes for tokens that were not counted", () => {

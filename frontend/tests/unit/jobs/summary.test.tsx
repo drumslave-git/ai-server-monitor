@@ -7,6 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AutomationProvider } from "../../../src/automation";
+import { takeExplain } from "../../../src/components/Explain";
 import { JobsPage } from "../../../src/pages/Jobs";
 import { makeJob, makeRun, nowSeconds } from "../../mocks/fixtures/dashboard";
 import { detailedRun, jobsList, summaryRun, type RunItem } from "../../mocks/fixtures/jobs";
@@ -50,6 +51,14 @@ const serveRuns = (items: RunItem[]) =>
 
 const runRegion = () => screen.getByRole("region", { name: "Run" });
 const runsPane = () => screen.getByRole("heading", { name: "Runs" }).closest("section")!;
+/** The cell of a fact of the shown run: the facts are one row, each cell under its name. */
+const fact = (name: string) => {
+  const table = within(runRegion()).getAllByRole("table")[0];
+  const index = within(table).getAllByRole("columnheader").findIndex((h) => h.textContent === name);
+  expect(index, `a fact named ${name}`).toBeGreaterThanOrEqual(0);
+  return within(table).getAllByRole("cell")[index];
+};
+const runRows = (root: HTMLElement) => within(root).getAllByRole("row").slice(1);
 const hrefs = (root: HTMLElement) => within(root).getAllByRole("link").map((a) => a.getAttribute("href"));
 
 /** A finished summary run of "daily": warning, with findings and a summary. The runs below are its history. */
@@ -114,7 +123,7 @@ describe("header", () => {
   it("tells the schedule, the model, who reports, where it comes from and when it runs next", async () => {
     renderDetail("daily");
     await named("Example daily");
-    const meta = screen.getByRole("heading", { level: 1 }).parentElement!;
+    const meta = screen.getByRole("heading", { level: 1 }).closest("header")!.querySelector<HTMLElement>(".fd-head-under")!;
     expect(meta).toHaveTextContent("at 06:00");
     expect(within(meta).getByRole("link", { name: "main model" })).toHaveAttribute("href", "#/settings/llm");
     // when it notifies is a sentence under the title (sans), not a phrase in the mono meta line
@@ -130,7 +139,7 @@ describe("header", () => {
   it("a job that is off says off, and no next run", async () => {
     renderDetail("test:solo");
     await named("Solo check");
-    const meta = screen.getByRole("heading", { level: 1 }).parentElement!;
+    const meta = screen.getByRole("heading", { level: 1 }).closest("header")!.querySelector<HTMLElement>(".fd-head-under")!;
     expect(meta).toHaveTextContent("off");
     expect(meta).not.toHaveTextContent("next");
     expect(meta).not.toHaveTextContent("every 2 hours");
@@ -206,14 +215,29 @@ describe("runs", () => {
     await named("Example daily");
     const pane = await waitFor(() => runsPane());
     expect(hrefs(pane)).toEqual(["#/jobs/daily/runs/41", "#/jobs/daily/runs/31"]);
-    const [first, second] = within(pane).getAllByRole("link");
+    expect(within(pane).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["started", "status", "trigger", "duration", "tokens"]);
+    const [first, second] = runRows(pane);
     expect(first).toHaveTextContent("7m ago");
-    expect(first).toHaveTextContent("warning · 1m 40s · 1,540 tokens");
+    expect(first).toHaveTextContent("warning");
     expect(first).toHaveTextContent("scheduled");
+    expect(first).toHaveTextContent("1m 40s");
+    expect(first).toHaveTextContent("1,540");
     expect(second).toHaveTextContent("5h ago");
-    expect(second).toHaveTextContent("error · 20s");
-    expect(second).not.toHaveTextContent("tokens");
+    expect(second).toHaveTextContent("error");
+    expect(second).toHaveTextContent("20s");
     expect(second).toHaveTextContent("manual");
+    // a run without tokens says a dash
+    const cells = within(second).getAllByRole("cell");
+    expect(cells[cells.length - 1]).toHaveTextContent("—");
+    // the duration is a meter of 10 cells, the longest run of the list (the first) filling all of them, the shorter fewer
+    const filled = (row: HTMLElement) => row.querySelectorAll(".fd-cell[class*=\"fd-cell-\"]").length;
+    expect(first.querySelectorAll(".fd-cell")).toHaveLength(10);
+    expect(filled(first)).toBe(10);
+    expect(filled(second)).toBeLessThan(10);
+    // as wide as its column (the meters of the LLM calls list), over the figure: a narrow stacked cell never cuts it
+    const meter = first.querySelector(".fd-cells")!;
+    expect(meter).not.toHaveClass("fd-cells-fixed");
+    expect(meter.nextElementSibling).toHaveTextContent("1m 40s");
   });
 
   it("marks the shown run in the list", async () => {
@@ -221,9 +245,9 @@ describe("runs", () => {
     renderDetail("daily");
     await named("Example daily");
     const pane = await waitFor(() => runsPane());
-    const [first, second] = within(pane).getAllByRole("link");
-    expect(first).toHaveAttribute("aria-current", "true");
-    expect(second).not.toHaveAttribute("aria-current");
+    const [first, second] = runRows(pane);
+    expect(first).toHaveAttribute("aria-selected", "true");
+    expect(second).not.toHaveAttribute("aria-selected");
   });
 
   it("shows the newest run when no run is named, and the named one when it is", async () => {
@@ -236,9 +260,9 @@ describe("runs", () => {
     await named("Example daily");
     await waitFor(() => expect(runRegion()).toHaveTextContent("Model unreachable"));
     expect(runRegion()).not.toHaveTextContent("Disk almost full");
-    const [first, second] = within(runsPane()).getAllByRole("link");
-    expect(second).toHaveAttribute("aria-current", "true");
-    expect(first).not.toHaveAttribute("aria-current");
+    const [first, second] = runRows(runsPane());
+    expect(second).toHaveAttribute("aria-selected", "true");
+    expect(first).not.toHaveAttribute("aria-selected");
   });
 
   it("says a run is not among the last 50 when its id is not in the list, and still lists the runs", async () => {
@@ -275,15 +299,20 @@ describe("the run", () => {
     await waitFor(() => expect(runRegion()).toHaveTextContent("Disk at 91 % on host-a."));
     const region = runRegion();
     expect(within(region).getByText("warning")).toBeInTheDocument();
-    expect(region).toHaveTextContent("started");
-    expect(region).toHaveTextContent("22m ago · by the LLM");
-    expect(region).toHaveTextContent("duration1m 35s");
-    expect(region).toHaveTextContent("modeltest-worker · 4 steps · 1,200 in, 340 out");
-    expect(region).toHaveTextContent("MCPdocker");
-    // each part whole, the dot ending the part before it: a narrow place breaks only between parts, never opens a line
-    // with a dot and never splits "1,200 in, 340 out"
+    expect(within(region).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["started", "trigger", "duration", "model", "MCP"]);
+    expect(fact("started")).toHaveTextContent("22m ago");
+    expect(fact("trigger")).toHaveTextContent("by the LLM");
+    expect(fact("duration")).toHaveTextContent("1m 35s");
+    expect(fact("model")).toHaveTextContent("test-worker · 4 steps · 1,200 in, 340 out");
+    expect(fact("MCP")).toHaveTextContent("docker");
+    // the last fact is the one that takes the rest of the row
+    expect(fact("MCP")).toHaveClass("fd-fill");
+    expect(fact("duration")).not.toHaveClass("fd-fill");
+    // each part whole, the dot starting the part after it: a narrow place breaks only between parts (the dot of a part
+    // that starts a line hidden) and never splits "1,200 in, 340 out"
     const wholes = Array.from(region.querySelectorAll(".fd-whole")).map((e) => e.textContent);
-    expect(wholes).toEqual(expect.arrayContaining(["22m ago ·", "test-worker ·", "4 steps ·", "1,200 in, 340 out"]));
+    expect(wholes).toEqual(expect.arrayContaining(["test-worker", " · 4 steps", " · 1,200 in, 340 out"]));
+    expect(wholes.map((w) => w?.replace(/^ · /, ""))).toContain("22m ago");
   });
 
   it("counts one step in the singular and leaves the tokens out when there are none", async () => {
@@ -300,9 +329,9 @@ describe("the run", () => {
     renderDetail("daily");
     await named("Example daily");
     await waitFor(() => expect(runRegion()).toHaveTextContent("Fine."));
-    expect(runRegion()).toHaveTextContent("duration—");
-    expect(runRegion()).toHaveTextContent("model—");
-    expect(runRegion()).not.toHaveTextContent("MCP");
+    expect(fact("duration")).toHaveTextContent("—");
+    expect(fact("model")).toHaveTextContent("—");
+    expect(within(runRegion()).queryByRole("columnheader", { name: "MCP" })).not.toBeInTheDocument();
   });
 
   it("names an MCP server that was unreachable as a link, and the tools that were not sorted", async () => {
@@ -316,7 +345,8 @@ describe("the run", () => {
     ]);
     renderDetail("daily");
     await named("Example daily");
-    await waitFor(() => expect(runRegion()).toHaveTextContent("MCP—"));
+    await waitFor(() => expect(within(runRegion()).getByRole("columnheader", { name: "MCP" })).toBeInTheDocument());
+    expect(fact("MCP")).toHaveTextContent("—");
     expect(within(runRegion()).getByRole("link", { name: "fake-host" })).toHaveAttribute("href", "#/settings/mcp/fake-host");
     expect(runRegion()).toHaveTextContent("unreachable: connection refused");
     expect(runRegion()).toHaveTextContent("not sorted, not given: fake_tool_a, fake_tool_b");
@@ -378,8 +408,25 @@ describe("the run", () => {
     await named("Example daily");
     expect(await screen.findByText("The model is working on it. This view updates when it ends.")).toBeInTheDocument();
     expect(within(runRegion()).queryByRole("button", { name: "explain" })).not.toBeInTheDocument();
-    expect(runRegion()).toHaveTextContent("duration still running".replace(" ", ""));
+    expect(fact("duration")).toHaveTextContent("still running");
     expect(runRegion()).not.toHaveTextContent("The run left no summary.");
+  });
+
+  it("with a severity in the address shows only those findings, and Explain still names the stored index", async () => {
+    serveRuns(dailyRuns());
+    location.hash = "#/jobs/daily?severity=crit";
+    renderDetail("daily");
+    await named("Example daily");
+    await waitFor(() => expect(runRegion()).toHaveTextContent("Disk almost full"));
+    expect(runRegion()).not.toHaveTextContent("Kernel update waiting");
+    expect(runRegion()).not.toHaveTextContent("Backup is old");
+    // a finding is a row of a table with its own Explain button
+    const row = within(runRegion()).getByText("Disk almost full").closest("tr")!;
+    const user = userEvent.setup();
+    await user.click(within(row).getByRole("button", { name: "explain" }));
+    expect(location.hash).toBe("#/chat/new");
+    // the critical finding is the second one stored: the request names that index, not its place in the shown list
+    expect(takeExplain()).toEqual({ runId: 41, finding: 1 });
   });
 
   it("a summary that is running says the model is working on it", async () => {
@@ -425,8 +472,9 @@ describe("a summary run that read a period of check runs", () => {
     serveRuns([summaryRun()]);
     renderDetail("daily");
     await named("Example daily");
-    await waitFor(() => expect(runRegion()).toHaveTextContent("chunks3 reused, 1 written"));
-    expect(runRegion()).toHaveTextContent(/period.* to /);
+    await waitFor(() => expect(within(runRegion()).getByRole("columnheader", { name: "chunks" })).toBeInTheDocument());
+    expect(fact("chunks")).toHaveTextContent("3 reused, 1 written");
+    expect(fact("period")).toHaveTextContent(/ to /);
   });
 });
 
@@ -481,9 +529,11 @@ describe("live events", () => {
     const seen = watch("get", "/api/jobs/runs/:id", () => HttpResponse.json({ ...detailedRun({ id: 41, job_slug: "daily" }) }));
     renderDetail("daily");
     await named("Example daily");
-    await waitFor(() => expect(seen).toHaveLength(1));
+    // under a loaded run of the whole suite the page may have read the run more than once before the event: count from there
+    await waitFor(() => expect(seen.length).toBeGreaterThan(0));
+    const before = seen.length;
     act(() => FakeEventSource.current().emit("job.finished", { slug: "test:services", run_id: 32 }));
-    await waitFor(() => expect(seen.length).toBeGreaterThan(1));
+    await waitFor(() => expect(seen.length).toBeGreaterThan(before));
   });
 });
 

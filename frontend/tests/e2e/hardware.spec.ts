@@ -21,7 +21,7 @@ const shot = async (page: Page, name: string, project: string) => {
 /** A shot of one part of the page: the panes scroll, so a shot of the window shows only what is on top. */
 const shotOf = async (el: Locator, name: string, project: string) => {
   if (!process.env.SHOT_DIR) return;
-  await el.page().addStyleTag({ content: ".fd-bottom, .fd-head-sticky, .fd-pane-foot, .fd-savebar { visibility: hidden !important; }" });
+  await el.page().addStyleTag({ content: ".fd-bottom, .fd-head-sticky, .fd-pane-foot { visibility: hidden !important; }" });
   await el.screenshot({ path: `${process.env.SHOT_DIR}/hardware-${name}-${project}.png` });
 };
 

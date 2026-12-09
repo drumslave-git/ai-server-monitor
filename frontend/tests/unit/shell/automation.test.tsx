@@ -340,16 +340,22 @@ describe("staying current", () => {
 describe("sinceText", () => {
   it("writes only the time for a moment of today", () => {
     const ts = Date.now() / 1000;
-    expect(sinceText(ts)).toBe(new Date(ts * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }));
+    expect(sinceText(ts)).toBe(new Date(ts * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }));
   });
 
   it("adds the day for another day", () => {
     const ts = Date.now() / 1000 - 3 * 86_400;
     const d = new Date(ts * 1000);
-    const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+    const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
     const text = sinceText(ts);
     expect(text).toBe(`${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${time}`);
     expect(text).toContain(",");
     expect(sinceText(Date.now() / 1000)).not.toContain(",");
+  });
+
+  it("writes the time on the 24-hour clock", () => {
+    const d = new Date();
+    d.setHours(17, 42, 0, 0);
+    expect(sinceText(d.getTime() / 1000)).toBe("17:42");
   });
 });

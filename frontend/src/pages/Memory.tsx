@@ -8,7 +8,6 @@ import {
   Actions,
   Button,
   Checkbox,
-  Cols,
   Confirm,
   Empty,
   ErrorText,
@@ -26,7 +25,6 @@ import {
   Pane,
   Panes,
   Parts,
-  SaveBar,
   Select,
   Tag,
   Text,
@@ -37,8 +35,8 @@ import { useStream } from "../live";
 import { Markdown, useMatchMedia, useNow, usePoll } from "../ui";
 
 /* The notes the chat model keeps (and the owner may edit): they outlive a conversation, the model reads and writes them
-   in the chat and in summaries, and a job reads the notes filed under its domains. The list is on the left, the open
-   note on the right (on a phone one of the two, as in the chat); a note the owner edits stays the owner's: the model
+   in the chat and in summaries, and a job reads the notes filed under its domains. The list is a side on the left, the open
+   note the main column (on a phone one of the two, as in the chat); a note the owner edits stays the owner's: the model
    can read it but not change it. Nothing here limits how many notes there are or how long they are.
      #/memory             the list
      #/memory/<id>        a note
@@ -50,6 +48,9 @@ type NoteList = Schemas["NoteList"];
 /** Below this width the page shows the list or the note, not both (the width where the panes stand under each other). */
 const ONE_PANE = "(max-width: 760px)";
 
+/** A tablet window: the list is the narrow side there, so the open note keeps room beside it. */
+const TABLET = "(max-width: 1023px)";
+
 const noteHref = (id: number, sub?: string) => `#/memory/${id}${sub ? `/${sub}` : ""}`;
 
 export function MemoryPage({ params }: { params: string[] }) {
@@ -59,6 +60,7 @@ export function MemoryPage({ params }: { params: string[] }) {
   useStream(["memory"], notes.reload);
   const now = useNow(30_000);
   const onePane = useMatchMedia(ONE_PANE);
+  const tablet = useMatchMedia(TABLET);
   // the list's filters are in the address (`#/memory?area=chat`, also with a note open: `#/memory/4?area=chat`)
   const [filter, setFilter] = useUrlFilters(["q", "area"] as const);
   const [query, setQuery] = useSearchBox(filter.q, (text) => setFilter({ q: text }));
@@ -78,7 +80,7 @@ export function MemoryPage({ params }: { params: string[] }) {
     return (
       <>
         <PageHeader title="Memory" />
-        {notes.error ? <ErrorText>{notes.error}</ErrorText> : <Text dim>Loading…</Text>}
+        {notes.error ? <ErrorText>{notes.error}</ErrorText> : <Text>Loading…</Text>}
       </>
     );
   }
@@ -90,13 +92,10 @@ export function MemoryPage({ params }: { params: string[] }) {
   const detailOnly = onePane && id !== null;
 
   const filters = (
-    <Toolbar
-      side={
-        <Field label="search">
-          <Input type="search" placeholder="Search titles and notes" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search titles and notes" />
-        </Field>
-      }
-    >
+    <Toolbar>
+      <Field label="search">
+        <Input type="search" placeholder="Search titles and notes" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search titles and notes" />
+      </Field>
       <Field label="area">
         <Select value={area} onChange={(e) => setFilter({ area: e.target.value === "all" ? "" : e.target.value })} aria-label="Area">
           <option value="all">all areas</option>
@@ -128,9 +127,10 @@ export function MemoryPage({ params }: { params: string[] }) {
           </Pane>
         </Panes>
       ) : (
-        <Cols from="l" records>
+        // beside each other from a tablet up; on a tablet the list is the narrow side (300px), so the note keeps ~400px of 712
+        <Panes>
           {!detailOnly && (
-            <Pane label="Notes" meta={filtering ? `${shown.length} of ${plural(items!.length, "note")}` : plural(items!.length, "note")} title="Notes">
+            <Pane side={tablet ? true : "wide"} label="Notes" meta={filtering ? `${shown.length} of ${plural(items!.length, "note")}` : plural(items!.length, "note")} title="Notes">
               {shown.length === 0 ? (
                 <Empty>No note matches.</Empty>
               ) : (
@@ -141,8 +141,8 @@ export function MemoryPage({ params }: { params: string[] }) {
                       href={withQuery(noteHref(n.id), { q: filter.q, area: filter.area })}
                       selected={n.id === id}
                       title={n.title}
-                      meta={<Parts>{n.domains.join(", ") || "no area"}{ago(n.updated, now)}</Parts>}
-                      trailing={n.author === "owner" ? "yours" : undefined}
+                      // "yours" ends the meta line, by the note's words: at the row's end it stood 150px from them on a phone
+                      meta={<Parts>{n.domains.join(", ") || "no area"}{ago(n.updated, now)}{n.author === "owner" && "yours"}</Parts>}
                     />
                   ))}
                 </List>
@@ -157,11 +157,11 @@ export function MemoryPage({ params }: { params: string[] }) {
                 <NoteView key={open.id} note={open} now={now} onDeleted={notes.reload} />
               )
             ) : (
-              <Pane assist label="Note" title="Note">
+              <Pane label="Note" title="Note">
                 <Empty>{id === null ? "Pick a note." : "No such note."}</Empty>
               </Pane>
             ))}
-        </Cols>
+        </Panes>
       )}
     </>
   );
@@ -190,7 +190,6 @@ function NoteView({ note, now, onDeleted }: { note: Note; now: number; onDeleted
   };
   return (
     <Pane
-      assist
       label="Note"
       title={note.title}
       aside={
@@ -245,30 +244,34 @@ function NoteForm({ note, domains, onSaved }: { note: Note; domains: string[]; o
   const toggle = (d: string, on: boolean) => setPicked(domains.filter((x) => (x === d ? on : picked.includes(x))));
   return (
     <Pane
-      assist
       label="Edit note"
       title="Edit note"
       onSubmit={(e) => {
         e.preventDefault();
         void save();
       }}
-      foot={
-        <SaveBar>
+      // a form's buttons, discard then save, at the right of the head of what the form is (here its pane, where edit and
+      // delete stand on the note); discard drops the changes and shows the note
+      aside={
+        <Actions>
+          <Button icon="discard" onClick={() => (location.hash = noteHref(note.id))} disabled={busy}>
+            discard
+          </Button>
           <Button variant="primary" icon="save" type="submit" disabled={busy || !changed || !title.trim() || !body.trim()}>
             save
           </Button>
-          <Button icon="discard" onClick={() => (location.hash = noteHref(note.id))}>
-            cancel
-          </Button>
-        </SaveBar>
+        </Actions>
       }
     >
       <Pad>
         <FormGroups>
           <FormCols>
-            <Field label="title">
-              <Input value={title} onChange={(e) => setTitle(e.target.value)} />
-            </Field>
+            {/* the title is a line of the note: as wide as its text */}
+            <FormWide>
+              <Field label="title">
+                <Input value={title} onChange={(e) => setTitle(e.target.value)} />
+              </Field>
+            </FormWide>
             <FormWide>
               <Field label="note">
                 <Textarea rows={12} value={body} onChange={(e) => setBody(e.target.value)} />

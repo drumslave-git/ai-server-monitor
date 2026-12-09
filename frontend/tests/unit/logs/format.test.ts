@@ -108,9 +108,14 @@ describe("stamp and clockTime", () => {
     expect(stamp(ts)).toBe(`${parts.day}, ${parts.time}`);
   });
 
+  it("stampParts writes the time on the 24-hour clock, so a day and its time share a phone's column", () => {
+    const afternoon = new Date(2026, 11, 9, 14, 5, 9).getTime() / 1000;
+    expect(stampParts(afternoon).time).toBe("14:05:09");
+  });
+
   it("clockTime is the time of day with seconds in 24 hours", () => {
     expect(clockTime(ts)).toMatch(/^\d{2}:\d{2}:\d{2}$/);
-    expect(clockTime(ts)).toBe(new Date(ts * 1000).toLocaleTimeString(undefined, { hour12: false }));
+    expect(clockTime(ts)).toBe(new Date(ts * 1000).toLocaleTimeString(undefined, { hourCycle: "h23" }));
   });
 });
 

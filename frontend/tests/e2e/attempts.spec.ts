@@ -22,7 +22,7 @@ const shot = async (page: Page, name: string, project: string) => {
 /** A shot of one part of the page: the panes scroll, so a shot of the window shows only what is on top. */
 const shotOf = async (el: Locator, name: string, project: string) => {
   if (!process.env.SHOT_DIR) return;
-  await el.page().addStyleTag({ content: ".fd-bottom, .fd-head-sticky, .fd-pane-foot, .fd-savebar { visibility: hidden !important; }" });
+  await el.page().addStyleTag({ content: ".fd-bottom, .fd-head-sticky, .fd-pane-foot { visibility: hidden !important; }" });
   await el.screenshot({ path: `${process.env.SHOT_DIR}/attempts-${name}-${project}.png` });
 };
 
@@ -67,7 +67,8 @@ test("a scenario opens into its attempts inside the window", async ({ page, netw
   network.use(...routes());
   await page.goto("/#/benchmarks/7/71");
   await expect(page.getByRole("heading", { name: "test-large" })).toBeVisible();
-  const auto = page.getByRole("region", { name: "played at auto" });
+  // the scenarios of the model, one panel; the model played one level, so a fold does not name it
+  const auto = page.getByRole("region", { name: "scenarios", exact: true });
   const disk = auto.locator("details").first(); // the scenario played three times with different scores
   const count = disk.locator("summary > .fd-meta").first();
   await expect(count).toHaveText("3 attempts");
@@ -83,8 +84,8 @@ test("a scenario opens into its attempts inside the window", async ({ page, netw
 test("the picker lists the runs to tick and the comparison fits the window", async ({ page, network }, info) => {
   network.use(...routes());
   await page.goto("/#/benchmarks/compare");
-  await page.getByRole("checkbox", { name: /^Run #1 / }).check();
-  await page.getByRole("checkbox", { name: /^Run #7 / }).check();
+  await page.getByRole("checkbox", { name: "Run #1", exact: true }).check();
+  await page.getByRole("checkbox", { name: "Run #7", exact: true }).check();
   await noSidewaysScroll(page);
   await shot(page, "pick", info.project.name);
   await page.getByRole("link", { name: "compare", exact: true }).click();

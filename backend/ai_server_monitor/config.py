@@ -151,6 +151,9 @@ class _Model(BaseModel):
 
 
 class GeneralSettings(_Model):
+    """The service itself: its log, language, time zone and text size, and your standing
+    instructions for the model."""
+
     log_level: Literal["debug", "info", "warning", "error"] = "info"
     """Log verbosity of the service."""
     language: str = "en"
@@ -323,6 +326,9 @@ class ChatSettings(_Model):
 
 
 class StorageSettings(_Model):
+    """How long the monitor keeps chat messages and job runs, and how often it deletes what is
+    older."""
+
     retention: Duration = timedelta(days=30)
     """How long chat messages and job runs are kept. The action log is permanent."""
     prune_interval: Duration = timedelta(hours=1)
@@ -508,6 +514,9 @@ class McpServerSettings(_Model):
 
 
 class McpSettings(_Model):
+    """The MCP servers whose tools the chat and the summaries may use: how to reach each one and
+    which of its tools are on."""
+
     servers: list[McpServerSettings] = Field(
         default_factory=list, json_schema_extra={"test": "mcp"}
     )

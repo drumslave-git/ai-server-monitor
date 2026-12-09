@@ -39,11 +39,17 @@ export function InlineChat({
       },
     });
   };
-  // a conversation reads at the prose measure wherever it stands (stacked under the script it would run across the page)
+  // the conversation fills its pane: the pane beside the script is a share of the row already (a prose measure in it left the
+  // composer short of the pane's edge), and stacked under the script it is never wider than the tablet. Beside the script it
+  // is as tall as its messages up to the window's height, then scrolls in what its column leaves with the composer at the
+  // foot (Scroll fill); stacked it stays within its limit
   return (
-    <Column gap={3} measure="prose">
-      <Scroll max="min(36rem, 65vh)" endOn={c.turns} label="Conversation">
-        <ThreadTurns conversation={c} script={script} />
+    <Column gap={3}>
+      <Scroll max="min(36rem, 65vh)" fill endOn={c.turns} label="Conversation">
+        {/* the messages a panel's gap apart, as in Chat's thread (its Pad): a name chip never touches the message above it */}
+        <Column gap={4}>
+          <ThreadTurns conversation={c} script={script} />
+        </Column>
       </Scroll>
       {refusal && <ErrorText>{refusal}</ErrorText>}
       <Composer

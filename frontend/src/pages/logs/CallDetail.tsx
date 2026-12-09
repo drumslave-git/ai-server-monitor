@@ -3,7 +3,7 @@ import { api } from "../../api";
 import { OwnerRef, callsOfHref, llmCallsHref, mcpToolsHref } from "../../components/EntityRefs";
 import { attachmentUrl, type CallImage } from "../../chat/attachments";
 import { bytes } from "../../fmt";
-import { Actions, AssistSlot, AttachmentChip, AttachmentImage, AttachmentRow, Bar, Button, Code, Cols, Empty, ErrorText, Fold, IconButton, IconLink, KeyValue, Labeled, Legend, Link, Meta, Notice, PageHeader, Pad, Pane, Panel, Parts, Row, Status, Text } from "../../kit";
+import { Actions, Address, AssistSlot, AttachmentChip, AttachmentImage, AttachmentRow, Bar, Button, Code, Cols, Empty, ErrorText, Fold, KeyValue, Labeled, Legend, Link, LinkButton, Meta, Notice, PageHeader, Pad, Pane, Panel, Parts, Row, Status, Text } from "../../kit";
 import { approxTokensText, messageText, ms, prettyJson, purposeLabel, stamp, tokens } from "./format";
 import { CallStatus } from "./parts";
 import { TimelinePanel } from "./Timeline";
@@ -24,7 +24,7 @@ export function CallDetail({ id }: { id: number }) {
   if (error) {
     return (
       <>
-        <PageHeader title="Logs" back={BACK} meta={`call #${id}`} />
+        <PageHeader title={`LLM call #${id}`} back={BACK} />
         <ErrorText>{error}</ErrorText>
       </>
     );
@@ -32,8 +32,8 @@ export function CallDetail({ id }: { id: number }) {
   if (!call) {
     return (
       <>
-        <PageHeader title="Logs" back={BACK} meta={`call #${id}`} />
-        <Text dim>Loading…</Text>
+        <PageHeader title={`LLM call #${id}`} back={BACK} />
+        <Text>Loading…</Text>
       </>
     );
   }
@@ -60,12 +60,12 @@ function Loaded({ call }: { call: LlmCall }) {
   const facts: [ReactNode, ReactNode][] = [
     ["when", stamp(call.ts)],
     ["model", call.model ? <Link href={llmCallsHref({ model: call.model })}>{call.model}</Link> : "—"],
-    ["endpoint", <Parts>{call.base_url ?? "—"}{call.stream && "streamed"}</Parts>],
+    ["endpoint", <Parts>{call.base_url ? <Address>{call.base_url}</Address> : "—"}{call.stream && "streamed"}</Parts>],
     [
       "tokens",
       <Parts>
         {tokens(call)}
-        {call.tokens_per_s ? <Text dim>{call.tokens_per_s} tokens/s</Text> : null}
+        {call.tokens_per_s ? <Text>{call.tokens_per_s} tokens/s</Text> : null}
       </Parts>,
     ],
     ["finish", call.finish_reason ?? "—"],
@@ -81,12 +81,23 @@ function Loaded({ call }: { call: LlmCall }) {
 
   return (
     <>
-      <PageHeader title={purposeLabel(call.purpose)} back={BACK} meta={`call #${call.id}`}>
+      {/* the page names what it shows, an LLM call (its purpose under it): a title "Chat" read as the Chat page */}
+      <PageHeader title={`LLM call #${call.id}`} back={BACK} meta={purposeLabel(call.purpose)}>
         <CallStatus status={call.status} href={llmCallsHref({ status: call.status })} />
-        <IconButton icon="expandAll" label="expand all" onClick={() => setFold({ open: true, n: (fold?.n ?? 0) + 1 })} />
-        <IconButton icon="collapseAll" label="collapse all" onClick={() => setFold({ open: false, n: (fold?.n ?? 0) + 1 })} />
-        <IconButton icon={copied ? "copied" : "copy"} label={copied ? "copied" : "copy as JSON"} onClick={copy} />
-        <IconLink icon="download" label="download" hint="Download as JSON" href={`/api/logs/llm/${call.id}/export`} download />
+        {/* the head's buttons say what they do in words where there is room (a head's buttons, PageHeader), so
+            expand and collapse, copy and download are not four icons to guess at */}
+        <Button icon="expandAll" onClick={() => setFold({ open: true, n: (fold?.n ?? 0) + 1 })}>
+          expand all
+        </Button>
+        <Button icon="collapseAll" onClick={() => setFold({ open: false, n: (fold?.n ?? 0) + 1 })}>
+          collapse all
+        </Button>
+        <Button icon={copied ? "copied" : "copy"} onClick={copy}>
+          {copied ? "copied" : "copy as JSON"}
+        </Button>
+        <LinkButton icon="download" href={`/api/logs/llm/${call.id}/export`} download>
+          download JSON
+        </LinkButton>
       </PageHeader>
 
       {call.error && (
@@ -100,8 +111,8 @@ function Loaded({ call }: { call: LlmCall }) {
       {call.truncated.length > 0 && <Notice>Stored with a size cap: {call.truncated.join(", ")} cut off. The marker “chars cut” shows where.</Notice>}
 
       <Cols from="m">
-        {/* the messages keep the form's reading width; the facts stand right beside them */}
-        <Pane bare narrow label="Request and answer">
+        {/* the messages take the room; the facts stand beside them as the assist */}
+        <Pane bare label="Request and answer">
           {/* stacked, the facts and the timeline stand here, before the request */}
           <AssistSlot />
           <Panel title="Sent to the model" meta={`${call.messages?.length ?? 0} ${call.messages?.length === 1 ? "message" : "messages"}`}>
@@ -173,7 +184,7 @@ function Timing({ call }: { call: LlmCall }) {
   );
 }
 
-/** The parameters a call was sent with (each its name, dim, and its value; a value that is not text as JSON), as one line of
+/** The parameters a call was sent with (each its name in sans, then its value in mono; a value that is not text as JSON), as one line of
  *  parts. */
 function Params({ params }: { params: [string, unknown][] }) {
   const shown = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
@@ -181,7 +192,7 @@ function Params({ params }: { params: [string, unknown][] }) {
     <Parts>
       {params.map(([k, v]) => (
         <Text key={k} kind="data" wrap>
-          <Text dim>{k}</Text> {shown(v)}
+          <Text>{k}</Text> {shown(v)}
         </Text>
       ))}
     </Parts>

@@ -7,7 +7,7 @@ import { submitOnEnter, ThreadTurns } from "../chat/thread";
 import { ago, bytes } from "../fmt";
 import { takeExplain, type ExplainRequest } from "../components/Explain";
 import { openInEditor } from "../components/Author";
-import { AttachmentChip, AttachmentRow, Cols, Composer, Empty, ErrorText, IconButton, KeyValue, LinkButton, List, ListItem, PageHeader, Pad, Parts, Pane, Panes, Select, Text } from "../kit";
+import { AttachmentChip, AttachmentRow, Cols, Composer, Empty, ErrorText, IconButton, LinkButton, List, ListItem, PageHeader, Pad, Parts, Pane, Panes, Select } from "../kit";
 import { useMatchMedia, useNow, usePoll } from "../ui";
 import { parseHash, useUrlFilters } from "../route";
 
@@ -16,8 +16,10 @@ type SessionList = Schemas["ChatSessionList"];
 // (the address may carry a filter of the list: `#/chat?channel=telegram`; the path is what names the conversation)
 const chatRoute = () => parseHash(location.hash).path.slice(1);
 
-/** Below this width the page shows the conversations or the thread, not both. */
-const ONE_PANE = "(max-width: 820px)";
+/** A phone (the window the page scrolls in): the conversations or the thread, not both. A tablet shows both. */
+const ONE_PANE = "(max-width: 760px)";
+/** Below a desktop window (the rail a band over main) the list is the narrow side, so the thread keeps about 400px at 768. */
+const NARROW_LIST = "(max-width: 1023px)";
 
 export function ChatPage() {
   // The page follows the hash itself: starting a conversation rewrites it (replaceState)
@@ -30,6 +32,7 @@ export function ChatPage() {
   }, []);
   const now = useNow(30_000);
   const onePane = useMatchMedia(ONE_PANE);
+  const narrowList = useMatchMedia(NARROW_LIST);
   const [{ channel }, setChannel] = useUrlFilters(["channel"] as const);
   const sessions = usePoll(() => api.get<SessionList>(`/api/chat/sessions?${new URLSearchParams({ limit: "50", ...(channel && { channel }) })}`), 60_000, [channel]);
   const routeId = params[0] && params[0] !== "new" ? params[0] : null;
@@ -86,47 +89,30 @@ export function ChatPage() {
     if (id === routeId) location.hash = "#/chat/new";
   };
 
-  // Files dropped anywhere on the conversation are attached; the button opens the file dialog.
+  // Files dropped anywhere on the conversation are attached, and so are files pasted into it (a screenshot pasted into the
+  // message box: react-dropzone takes a paste that carries files and leaves one of text alone); the button opens the file
+  // dialog.
   const dz = useDropzone({ onDrop: (files) => attach.add(files), noClick: true, noKeyboard: true });
 
   const items = sessions.data?.items ?? [];
-  // The context of the open conversation: what the list says of it and the files it carries. It repeats what the list and
-  // the thread show, so it stands only beside the thread (from XL), never under it. It is there for every conversation, a new
-  // one and one the list does not hold too, so the thread stands at one place whichever is open.
+  // What the list says of the open conversation (its channel, messages, when it changed) stands in the thread's head, so the
+  // thread has the whole room: a column of its own held a line or two that the list and the thread already show.
   const current = items.find((s) => s.id === routeId);
-  const files = turns.flatMap((t) => (t.role === "user" ? (t.attachments ?? []) : []));
-  const context = (
-    <Pane assist="beside" label="Conversation context" title="Context">
-      <Pad>
-        {current ? (
-          <KeyValue
-            items={[
-              ["channel", current.channel === "telegram" ? "Telegram" : "web"],
-              ["messages", String(current.messages)],
-              ["updated", ago(current.updated, now)],
-            ]}
-          />
-        ) : (
-          <Text dim block>
-            {routeId ? "Not among the conversations listed." : "A new conversation: it is saved with its first message."}
-          </Text>
-        )}
-        {files.length > 0 && (
-          <AttachmentRow>
-            {files.map((a) => (
-              <AttachmentChip key={a.key} name={a.name} kind={a.kind} href={a.href} detail={bytes(a.size)} hint={a.hint ?? undefined} />
-            ))}
-          </AttachmentRow>
-        )}
-      </Pad>
-    </Pane>
-  );
 
   const thread = (
     <Pane
       label="Conversation"
       // its head names the conversation open in it, as the panes beside it name theirs
       title={current ? current.title || "Untitled" : routeId ? "Conversation" : "New conversation"}
+      meta={
+        current && (
+          <Parts>
+            {current.channel === "telegram" ? "Telegram" : "web"}
+            {`${current.messages} ${current.messages === 1 ? "message" : "messages"}`}
+            {ago(current.updated, now)}
+          </Parts>
+        )
+      }
       endOn={turns}
       drop={{ root: dz.getRootProps(), over: dz.isDragActive, label: "Drop files to attach" }}
       foot={
@@ -182,13 +168,6 @@ export function ChatPage() {
           value={draft}
           placeholder="Ask about the server"
           onChange={(e) => setDraft(e.target.value)}
-          onPaste={(e) => {
-            // a file on the clipboard (a screenshot) is attached; text pastes as it always did
-            const files = Array.from(e.clipboardData.files);
-            if (files.length === 0) return;
-            e.preventDefault();
-            attach.add(files);
-          }}
           onKeyDown={submitOnEnter}
           aria-label="Message"
         />
@@ -224,11 +203,7 @@ export function ChatPage() {
       </PageHeader>
       <Panes>
         {(!onePane || !showThread) && (
-          <Pane
-            side
-            label="Conversations"
-            title="Conversations"
-          >
+          <Pane side={narrowList ? true : "wide"} label="Conversations" title="Conversations">
             {/* the channel filter stands at the top of the list, so the head is one band: the title */}
             <Pad>
               <Select aria-label="Channel" value={channel} onChange={(e) => setChannel({ channel: e.target.value })}>
@@ -259,10 +234,7 @@ export function ChatPage() {
           </Pane>
         )}
         {(!onePane || showThread) && (
-          <Cols from="xl">
-            {thread}
-            {context}
-          </Cols>
+          <Cols from="xl">{thread}</Cols>
         )}
       </Panes>
     </>

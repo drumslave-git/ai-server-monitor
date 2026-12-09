@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api";
 import { ActiveFilters, type ActiveFilter } from "../../components/ActiveFilters";
 import { OwnerRef, callHref, llmCallsHref } from "../../components/EntityRefs";
-import { Actions, Button, Cols, Empty, ErrorText, Field, Input, Legend, Link, Meta, Meter, Notice, Pane, Panel, Parts, Row, Select, Stack, Stamp, Status, Table, Td, Text, TitleLink, Toolbar } from "../../kit";
+import { Actions, Button, Cols, Empty, ErrorText, Field, Inline, Input, Legend, Link, Meta, Meter, Notice, Pane, Panel, Parts, Row, Select, Stack, Stamp, Status, Table, Td, Text, TitleLink, Toolbar } from "../../kit";
 import { useStream } from "../../live";
 import { useUrlFilters } from "../../route";
+import { useMatchMedia } from "../../ui";
 import { ms, purposeLabel, stampParts, tokens } from "./format";
 import { CallStatus, LogsHead, type CallsLink } from "./parts";
 import type { LlmCallList, LlmCallSummary, TraceStats } from "./types";
@@ -19,6 +20,8 @@ const RANGES: { key: string; label: string; seconds: number | null }[] = [
 /** Cells of the two meters of a row. */
 const TOKEN_CELLS = 12;
 const TIME_CELLS = 16;
+/** A phone: the table stacks, so a call is told in fewer, denser lines (no meters, the status beside the time). */
+const PHONE = "(max-width: 639px)";
 
 /** The filters of the list, in the address (`#/logs/llm?status=error&model=x`). `since` and `until` (seconds) are one day,
  *  from a day link; `link_kind` and `link_id` are the chat or job the calls belong to. */
@@ -105,6 +108,7 @@ export function LlmCallsList({ link: pathLink }: { link: CallsLink | null }) {
   // The meters of every row share one maximum, so the rows of a page compare.
   const maxTokens = Math.max(0, ...items.map((c) => c.prompt_tokens ?? 0));
   const maxMs = Math.max(0, ...items.map((c) => c.total_ms ?? 0));
+  const phone = useMatchMedia(PHONE);
   return (
     <>
       <LogsHead
@@ -113,10 +117,13 @@ export function LlmCallsList({ link: pathLink }: { link: CallsLink | null }) {
         active={[purpose, status, q, model, since || range !== "all"].filter(Boolean).length}
         tools={
       <Toolbar>
-        <Field label="search" flex="3 1 280px">
+        <Field label="search">
           <Input type="search" placeholder="Search prompts and answers" value={text} onChange={(e) => setText(e.target.value)} aria-label="Search in messages" />
         </Field>
-        <Field label="purpose" flex="1 1 180px">
+        {/* the three selects keep together: where they do not fit beside the search field they take the next row together (at
+            768 and 1024 "range" stood alone on a row of its own) */}
+        <Inline gap={4} align="end">
+        <Field label="purpose">
           <Select value={purpose} onChange={(e) => setFilters({ purpose: e.target.value })} aria-label="Purpose">
             <option value="">all purposes</option>
             {(stats?.purposes ?? []).map((p) => (
@@ -124,7 +131,7 @@ export function LlmCallsList({ link: pathLink }: { link: CallsLink | null }) {
             ))}
           </Select>
         </Field>
-        <Field label="status" flex="1 1 150px">
+        <Field label="status">
           <Select value={status} onChange={(e) => setFilters({ status: e.target.value })} aria-label="Status">
             <option value="">any status</option>
             <option value="ok">OK</option>
@@ -132,7 +139,7 @@ export function LlmCallsList({ link: pathLink }: { link: CallsLink | null }) {
             <option value="cancelled">cancelled</option>
           </Select>
         </Field>
-        <Field label="range" flex="1 1 180px">
+        <Field label="range">
           <Select
             value={since ? "day" : range}
             onChange={(e) => setFilters({ range: e.target.value === "all" ? "" : e.target.value, since: "", until: "" })}
@@ -142,11 +149,12 @@ export function LlmCallsList({ link: pathLink }: { link: CallsLink | null }) {
             {RANGES.map((r) => (<option key={r.key} value={r.key}>{r.label}</option>))}
           </Select>
         </Field>
+        </Inline>
         <ActiveFilters items={[model && { label: "model", value: model, onClear: () => setFilters({ model: "" }) }].filter((x): x is ActiveFilter => Boolean(x))} />
       </Toolbar>
         }
       />
-      <Cols from="l" records="wide">
+      <Cols from="l">
       <Pane bare label="LLM calls">
       {stats && !stats.enabled && <Notice>LLM call logging is switched off. New calls are not recorded.</Notice>}
       {stats && stats.enabled && !stats.store_bodies && (
@@ -174,24 +182,26 @@ export function LlmCallsList({ link: pathLink }: { link: CallsLink | null }) {
             stickyHead
             head={[
               { label: "time", role: "time" },
-              { label: "purpose · model", head: <Parts>{"purpose"}{"model"}</Parts>, role: "source" },
+              // the purpose and the tokens and times are whole parts (breaks): where the row is tight they go under each
+              // other in their columns ("first 420 ms" over "total 12.5 s") and a call stays one row with its prompt beside
+              // it, not two lines with the prompt under the facts (1280 beside the rail); where the table's place is 64rem or
+              // more (line) the two times share one line
+              { label: "purpose · model", head: <Parts>{"purpose"}{"model"}</Parts>, role: "source", breaks: true },
               { label: "status", role: "status" },
-              // its share: the two times on one line ("first 420 ms · total 12.5 s": 28 characters of Meta and the padding,
-              // 17rem) where the table is about 1500px wide; narrower, a line each, and the text keeps the room
-              { label: "tokens · time", role: "number", share: 0.18 },
-              // the text last, as in every log: a row's facts stand together and a short text leaves the row's end empty
+              { label: "tokens · time", role: "number", line: true, breaks: true },
+              // the text last, as in every log: it takes the rest of the row, so a row's facts stand together at its start
               { label: "prompt or answer · where it ran", head: <Parts>{"prompt or answer"}{"where it ran"}</Parts> },
             ]}
           >
             <tbody>
-              {items.map((c) => (<CallRow key={c.id} call={c} maxTokens={maxTokens} maxMs={maxMs} />))}
+              {items.map((c) => (<CallRow key={c.id} call={c} maxTokens={maxTokens} maxMs={maxMs} phone={phone} />))}
             </tbody>
           </Table>
           <Row>
             <Meta>
               {offset + 1}–{offset + items.length} of {data?.total}
             </Meta>
-            {data && !data.complete && <Text dim>Search covers the newest 2,000 calls.</Text>}
+            {data && !data.complete && <Text>Search covers the newest 2,000 calls.</Text>}
             <Actions toEnd>
               <Button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>newer</Button>
               <Button disabled={!data || offset + PAGE >= data.total} onClick={() => setOffset(offset + PAGE)}>older</Button>
@@ -205,7 +215,7 @@ export function LlmCallsList({ link: pathLink }: { link: CallsLink | null }) {
   );
 }
 
-function CallRow({ call: c, maxTokens, maxMs }: { call: LlmCallSummary; maxTokens: number; maxMs: number }) {
+function CallRow({ call: c, maxTokens, maxMs, phone }: { call: LlmCallSummary; maxTokens: number; maxMs: number; phone: boolean }) {
   const preview = c.status !== "ok" && c.error ? c.error : c.response_preview || c.request_preview || "";
   const when = stampParts(c.ts);
   // the whole local day of the call, for the link on its date
@@ -217,7 +227,15 @@ function CallRow({ call: c, maxTokens, maxMs }: { call: LlmCallSummary; maxToken
   return (
     <tr>
       <Td nowrap>
-        <Stamp day={<Link href={llmCallsHref({ since: day.start, until: day.end })}>{when.day}</Link>} time={when.time} />
+        {phone ? (
+          // the status a gap after the time, as the stamp's day and time are apart (side by side they touched)
+          <Inline gap={2}>
+            <Stamp day={<Link href={llmCallsHref({ since: day.start, until: day.end })}>{when.day}</Link>} time={when.time} />
+            <CallStatus status={c.status} href={llmCallsHref({ status: c.status })} />
+          </Inline>
+        ) : (
+          <Stamp day={<Link href={llmCallsHref({ since: day.start, until: day.end })}>{when.day}</Link>} time={when.time} />
+        )}
       </Td>
       <Td>
         <Stack>
@@ -237,10 +255,17 @@ function CallRow({ call: c, maxTokens, maxMs }: { call: LlmCallSummary; maxToken
           <Meta>{c.model ? <Link href={llmCallsHref({ model: c.model })}>{c.model}</Link> : "—"}</Meta>
         </Stack>
       </Td>
-      <Td>
-        <CallStatus status={c.status} href={llmCallsHref({ status: c.status })} />
-      </Td>
+      <Td>{!phone && <CallStatus status={c.status} href={llmCallsHref({ status: c.status })} />}</Td>
       <Td right>
+        {phone ? (
+          <Meta>
+            <Parts>
+              {tokens(c)}
+              {`first ${ms(c.ttft_ms)}`}
+              {`total ${ms(c.total_ms)}`}
+            </Parts>
+          </Meta>
+        ) : (
         <Stack gap={1}>
           <Meter value={c.prompt_tokens ?? 0} max={maxTokens} count={TOKEN_CELLS} tone="text" fluid />
           <Meta>
@@ -255,11 +280,12 @@ function CallRow({ call: c, maxTokens, maxMs }: { call: LlmCallSummary; maxToken
             </Parts>
           </Meta>
         </Stack>
+        )}
       </Td>
       <Td fill tone={c.status === "error" ? "crit" : undefined}>
         <Stack>
-          {/* The row's way into the call: its preview, or its number when nothing was stored to preview. */}
-          <TitleLink truncate href={`#/logs/llm/${c.id}`}>
+          {/* The row's way into the call: its preview, whole, or its number when nothing was stored to preview. */}
+          <TitleLink href={`#/logs/llm/${c.id}`}>
             {preview || `call #${c.id}`}
           </TitleLink>
           {c.link_kind && (

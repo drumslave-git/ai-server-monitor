@@ -44,6 +44,12 @@ describe("LLM calls list: rows", () => {
     renderList();
     await screen.findByRole("table");
     expect(screen.getByRole("heading", { level: 1, name: "Logs" })).toBeInTheDocument();
+    // the kit's filter bar: the search field first, no field given a width of its own by the page
+    const bar = document.querySelector(".fd-head-tools > .fd-toolbar")!;
+    expect(bar.className).toBe("fd-toolbar");
+    const fields = [...bar.querySelectorAll(".fd-field")];
+    expect(fields[0].querySelector("input[type=search]")).not.toBeNull();
+    for (const f of fields) expect(f.getAttribute("style") ?? "").not.toMatch(/flex/);
     expect(screen.getByRole("tab", { name: "LLM calls" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "App log" })).toHaveAttribute("href", "#/logs/app");
   });
@@ -71,6 +77,8 @@ describe("LLM calls list: rows", () => {
     expect(legend).toHaveTextContent("first token");
     expect(legend).toHaveTextContent("total");
     expect(table.querySelector("thead .fd-legend")).toBeNull();
+    // the panel has no title: the key is the head's first part, which kit.css starts at the band's start (where the rows start)
+    expect(panel.querySelector(".fd-panel-head > .fd-panel-aside:first-child")).toBe(legend!.parentElement);
   });
 
   it("gives each column its role: time, source, status, number; the text column has none", async () => {
@@ -82,19 +90,24 @@ describe("LLM calls list: rows", () => {
     expect(classes[2]).toContain("fd-th-status");
     expect(classes[3]).toContain("fd-th-number");
     expect(classes[4]).not.toMatch(/fd-th-(time|source|status|number)/);
-    // no width of its own on any column; the numbers keep their role's room and a share of the table (the two times on
-    // one line where the table is about 1500 px wide), the text takes the rest
+    // no width or share of its own on any column: each keeps its role's room, the text takes the rest
     const heads = screen.getAllByRole("columnheader");
-    for (const h of [...heads.slice(0, 3), heads[4]]) expect(h).not.toHaveAttribute("style");
-    expect(heads[3].getAttribute("style")).toBe("--fd-th-room: max(10rem, 18cqi);");
+    for (const h of heads) expect(h).not.toHaveAttribute("style");
     expect(heads[3]).not.toHaveClass("fd-th-wrap");
   });
 
-  it("stands the table in a wide records layout: a row opens a page of its own, so the table takes the detail's room too", async () => {
+  it("lets the purpose and the tokens and times break between their parts where the row is tight, so a call stays one row", async () => {
+    renderList();
+    await screen.findByRole("table");
+    const heads = screen.getAllByRole("columnheader");
+    expect(heads.map((h) => h.hasAttribute("data-breaks"))).toEqual([false, true, false, true, false]);
+  });
+
+  it("stands the table alone in a Cols that fills main: a row opens a page of its own, so the table takes the whole width", async () => {
     renderList();
     const table = await screen.findByRole("table");
     const cols = table.closest(".fd-cols");
-    expect(cols).toHaveClass("fd-cols-l", "fd-cols-records", "fd-cols-records-wide");
+    expect(cols!.className).toBe("fd-cols fd-cols-l");
     expect(cols!.querySelector(":scope > .fd-pane")).toContainElement(table);
     expect(document.querySelector(".fd-panes")).toBeNull();
   });
@@ -118,11 +131,12 @@ describe("LLM calls list: rows", () => {
     await screen.findByRole("table");
     const row = rowOf("The disk on host-a is 61 percent full.");
     expect(row.getByRole("link", { name: "The disk on host-a is 61 percent full." })).toHaveAttribute("href", "#/logs/llm/4");
-    expect(row.getByText("chat")).toBeInTheDocument();
+    // the purpose links to the calls of that purpose (the source beside it is "chat #…")
+    expect(row.getByRole("link", { name: "chat" })).toBeInTheDocument();
     expect(row.getByText("test-model")).toBeInTheDocument();
     expect(row.getByText("OK")).toBeInTheDocument();
     expect(row.getByText(`${(1200).toLocaleString()} → 300`)).toBeInTheDocument();
-    expect(row.getByText("first 400 ms ·")).toBeInTheDocument();
+    expect(row.getByText("first 400 ms")).toBeInTheDocument();
     expect(row.getByText("total 2.50 s")).toBeInTheDocument();
   });
 
@@ -133,10 +147,12 @@ describe("LLM calls list: rows", () => {
     const cell = row.getByText("total 2.50 s").closest("td")!;
     // the cell may wrap (its column is no wider than its room), each part may not
     expect(cell).not.toHaveClass("fd-nowrap");
-    expect(row.getByText("first 400 ms ·")).toHaveClass("fd-whole", "fd-whole-more");
+    expect(row.getByText("first 400 ms")).toHaveClass("fd-whole");
     expect(row.getByText("total 2.50 s")).toHaveClass("fd-whole");
     expect(row.getByText(`${(1200).toLocaleString()} → 300`)).toHaveClass("fd-whole");
-    expect(row.getByText("first 400 ms ·").parentElement).toBe(row.getByText("total 2.50 s").parentElement);
+    expect(row.getByText("first 400 ms").parentElement).toBe(row.getByText("total 2.50 s").parentElement);
+    // the dot starts the second time (in a cell that stands right, it ends the first and is hidden at a line's end)
+    expect(row.getByText("total 2.50 s").firstElementChild).toHaveClass("fd-parts-sep");
   });
 
   it("shows the time stamp of a call on two lines, the date above the time", async () => {
@@ -169,14 +185,16 @@ describe("LLM calls list: rows", () => {
     const row = rowOf("I will list the folder first.");
     const purpose = row.getByRole("link", { name: "job" });
     const tools = row.getByRole("link", { name: "1 tool call" });
-    // each part is a whole (the dot ends the part before it), the line breaks only between them
+    // each part is a whole (the dot starts the part after it), the line breaks only between them
     expect(purpose.parentElement).toHaveClass("fd-whole");
     expect(tools.parentElement).toHaveClass("fd-whole");
-    expect(tools.parentElement).toHaveTextContent("1 tool call");
-    expect(purpose.parentElement).toHaveTextContent("job ·");
+    expect(tools.parentElement!.textContent).toBe(" · 1 tool call");
+    expect(purpose.parentElement!.textContent).toBe("job");
     // the line itself may break (one unbreakable line widened the table past its pane at 1100 px)
-    expect(purpose.parentElement!.parentElement).toHaveClass("fd-label");
-    expect(purpose.parentElement!.parentElement).not.toHaveClass("fd-nowrap");
+    const line = purpose.parentElement!.parentElement!;
+    expect(line).toHaveClass("fd-parts");
+    expect(line.parentElement).toHaveClass("fd-label");
+    expect(line.parentElement).not.toHaveClass("fd-nowrap");
   });
 
   it("links the chat a call belongs to", async () => {
@@ -194,7 +212,7 @@ describe("LLM calls list: rows", () => {
     expect(row.getByText(/retry 2/)).toBeInTheDocument();
     // no tokens were counted: a dash, and no first token
     expect(row.getByText("—", { selector: ".fd-meta > .fd-whole" })).toBeInTheDocument();
-    expect(row.getByText("first — ·")).toBeInTheDocument();
+    expect(row.getByText("first —")).toBeInTheDocument();
     expect(row.getByText("total 90 ms")).toBeInTheDocument();
   });
 
@@ -319,6 +337,19 @@ describe("LLM calls list: counting", () => {
 });
 
 describe("LLM calls list: filters", () => {
+  it("keeps the three selects together in one group after the search field, so they take a row together", async () => {
+    const { container } = renderList();
+    const purpose = await screen.findByRole("combobox", { name: "Purpose" });
+    const group = purpose.closest(".fd-inline");
+    expect(group, "the selects stand in an Inline").not.toBeNull();
+    expect(group!.parentElement).toHaveClass("fd-toolbar");
+    expect(within(group as HTMLElement).getAllByRole("combobox").map((s) => s.getAttribute("aria-label"))).toEqual(["Purpose", "Status", "Time range"]);
+    // the search field stays a field of the bar itself, first
+    const bar = container.querySelector(".fd-toolbar")!;
+    expect(bar.firstElementChild).toContainElement(screen.getByRole("searchbox", { name: "Search in messages" }));
+    expect(bar.firstElementChild).not.toContainElement(purpose);
+  });
+
   it("offers the purposes the log holds, with their counts", async () => {
     renderList();
     const purpose = await screen.findByRole("combobox", { name: "Purpose" });
@@ -582,5 +613,24 @@ describe("LLM calls list: staying current", () => {
     expect(poll).toBeDefined();
     act(() => (poll![0] as () => void)());
     await waitFor(() => expect(seen).toHaveLength(2));
+  });
+});
+
+describe("LLM calls on a phone", () => {
+  it("tells a call in fewer lines: the status beside the time, the numbers on one line without meters", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(max-width: 639px)", media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
+    renderList();
+    const call = defaultCalls()[0];
+    const row = (await screen.findByRole("link", { name: call.response_preview || call.request_preview || `call #${call.id}` })).closest("tr")!;
+    const cells = row.querySelectorAll("td");
+    expect(cells[0].textContent, "the status stands in the time's cell").toMatch(/OK|failed|cancelled/);
+    // a gap after the time: the stamp and the status side by side in one line that keeps them apart (they touched at 390)
+    const line = cells[0].querySelector(".fd-inline.fd-gap-2");
+    expect(line?.querySelector(".fd-stamp"), "the time in the line").toBeTruthy();
+    expect(line?.textContent).toMatch(/(OK|failed|cancelled)$/);
+    expect(cells[2], "the status cell is empty, so the stacked row shows no block for it").toBeEmptyDOMElement();
+    expect(row.querySelector(".fd-meter"), "no meters on a phone").toBeNull();
+    expect(cells[3].textContent).toMatch(/first .*total /);
+    vi.unstubAllGlobals();
   });
 });

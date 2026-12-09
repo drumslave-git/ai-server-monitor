@@ -8,7 +8,7 @@ import ReactCodeMirror, { EditorState, EditorView, type Extension } from "@uiw/r
 import { unifiedMergeView } from "@codemirror/merge";
 import CodeMirrorMerge from "react-codemirror-merge";
 import { rootPx } from "./index";
-import { type CSSProperties, type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 
 /** What a script is written in, read from its first line: `#!/usr/bin/env python3` is python, `#!/bin/bash` (or sh, dash,
  *  zsh, ksh) is shell, anything else (awk, perl, no shebang) is plain text. */
@@ -32,7 +32,7 @@ const look = EditorView.theme({
   ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "1.5" },
   ".cm-content": { caretColor: "var(--text)" },
   ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--text)" },
-  ".cm-gutters": { backgroundColor: "var(--panel)", color: "var(--dim)", border: "none", borderRight: "1px solid var(--line)" },
+  ".cm-gutters": { backgroundColor: "var(--panel)", color: "var(--text)", border: "none", borderRight: "1px solid var(--line)" },
   ".cm-activeLine": { backgroundColor: "color-mix(in srgb, var(--raised) 60%, transparent)" },
   ".cm-activeLineGutter": { backgroundColor: "var(--raised)", color: "var(--text)" },
   "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, ::selection": {
@@ -54,10 +54,10 @@ const colours = HighlightStyle.define([
   { tag: [tags.keyword, tags.controlKeyword, tags.operatorKeyword, tags.definitionKeyword, tags.moduleKeyword], color: "var(--info-text)" },
   { tag: [tags.string, tags.special(tags.string), tags.regexp], color: "var(--ok-text)" },
   { tag: [tags.number, tags.bool, tags.null, tags.atom], color: "var(--warn-text)" },
-  { tag: [tags.comment, tags.lineComment, tags.blockComment], color: "var(--dim)", fontStyle: "italic" },
+  { tag: [tags.comment, tags.lineComment, tags.blockComment], color: "var(--text)", fontStyle: "italic" },
   { tag: [tags.function(tags.variableName), tags.function(tags.propertyName), tags.definition(tags.variableName)], color: "var(--text)", fontWeight: "600" },
   { tag: [tags.variableName, tags.propertyName, tags.attributeName], color: "var(--text)" },
-  { tag: [tags.operator, tags.punctuation, tags.separator], color: "var(--dim)" },
+  { tag: [tags.operator, tags.punctuation, tags.separator], color: "var(--text)" },
   { tag: [tags.className, tags.typeName, tags.namespace], color: "var(--warn-text)" },
   { tag: [tags.invalid], color: "var(--crit-text)" },
 ]);
@@ -68,32 +68,36 @@ const named = (label: string): Extension => EditorView.contentAttributes.of({ "a
 const SETUP = { foldGutter: false, autocompletion: false, highlightActiveLine: false, highlightActiveLineGutter: false } as const;
 
 /** A script editor (CodeMirror 6): line numbers, the language of the shebang line, the kit's colours. `label` is its accessible
- *  name. readOnly: shows a script that cannot be changed (the gallery, a stored run). maxHeight scrolls inside that height.
+ *  name. readOnly: shows a script that cannot be changed (the gallery, a stored run). maxHeight scrolls inside that height;
+ *  a script's editor has none, so the whole script is in sight and its pane scrolls (README.md, "Scripts and numbers").
  *  A line longer than the box wraps (its number marks where it starts), so no part of a script is out of sight at the side.
- *  grow: where its column has height to spare (the Workbench's script from XXL, beside the settings), the editor takes the
- *  height the column leaves free, at least minHeight, and a longer script scrolls inside it; elsewhere maxHeight holds. */
+ *  It is as tall as its script, never a box of its own lines inside a pane.
+ *  fill: the script being written is the page's work: in a column of Cols that stands beside another (a check's script
+ *  beside Write with AI) the editor also takes the height its column leaves under the rest, so a short script is no
+ *  strip over an empty column (the starter script of a new check took a third of a 3440x1440 window, the rest of its
+ *  column bare); a longer script makes it as tall as the script and its column scrolls (README.md, "Layout system"). */
 export function CodeEditor({
   value,
   onChange,
   label,
   readOnly,
+  fill,
   minHeight = "12rem",
   maxHeight,
-  grow,
 }: {
   value: string;
   onChange?: (value: string) => void;
   label: string;
   readOnly?: boolean;
+  fill?: boolean;
   /** CSS lengths. */
   minHeight?: string;
   maxHeight?: string;
-  grow?: boolean;
 }) {
   const kind = scriptLanguage(value);
   const extensions = useMemo(() => [...BASE, ...language(value), EditorView.lineWrapping, named(label), ...(readOnly ? READ_ONLY : [])], [kind, label, readOnly]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <div className={grow ? "fd-editor fd-editor-grow" : "fd-editor"} data-language={kind} style={grow ? ({ "--fd-editor-min": minHeight } as CSSProperties) : undefined}>
+    <div className={fill ? "fd-editor fd-editor-fill" : "fd-editor"} data-language={kind}>
       <ReactCodeMirror
         value={value}
         onChange={onChange}
@@ -109,8 +113,8 @@ export function CodeEditor({
   );
 }
 
-/** Side by side, each version needs a whole line of code: the prose measure (--measure-prose, 46rem, the width every block of
- *  code is at least). Under twice that width of its box the diff is one column, so a line is not cut into short pieces. */
+/** Side by side, each version needs a whole line of code: 46rem of code (the prose measure, --measure-prose, as wide as a
+ *  line of code reads whole). Under twice that width of its box the diff is one column, so a line is not cut into short pieces. */
 const SIDE_BY_SIDE_MIN_REM = 2 * 46;
 
 /** The width of a box as it changes; 0 until it is measured. */

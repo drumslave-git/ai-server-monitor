@@ -9,8 +9,6 @@ import { errorText } from "../jobs";
 import {
   Actions,
   Button,
-  Card,
-  Overview,
   Cells,
   Checkbox,
   Clamp,
@@ -23,6 +21,8 @@ import {
   EntityList,
   ErrorText,
   Field,
+  GroupHead,
+  GroupRows,
   IconButton,
   Inline,
   Input,
@@ -32,7 +32,6 @@ import {
   Notice,
   PageHeader,
   Pane,
-  Pad,
   Panel,
   Parts,
   partsText,
@@ -49,12 +48,13 @@ import {
   type Cell,
 } from "../kit";
 
-/* All tools of the configured MCP servers, organised by domain (the area a person asks about).
-   Every domain is a card under the others ("Not sorted" on top when a sorting failed): its head shows the
-   counts and the bulk buttons, its header opens it to the tools; on/off goes to the server's tool_filter
-   (the same value as the Settings table). Domains start closed; the ones the owner opened are remembered
-   in this browser by domain name (a new or renamed domain starts closed). While a search or filter is on,
-   every domain with matches is open and what is remembered stays as it was. */
+/* All tools of the configured MCP servers, organised by domain (the area a person asks about), in one table.
+   Every domain is a heading row ("Not sorted" on top when a sorting failed): its bulk buttons in the on column, its name and
+   counts in the tool column, its description in the description column, its rename button in the domain column; its name
+   opens it to its tools, rows of the same columns under it. On/off goes to the server's tool_filter (the same value as the
+   Settings table). Domains start closed; the ones the owner opened are remembered in this browser by domain name (a new or
+   renamed domain starts closed). While a search or filter is on, every domain with matches is open and what is remembered
+   stays as it was. */
 
 type Page = components["schemas"]["McpToolsPage"];
 type Tool = components["schemas"]["McpTool"];
@@ -178,7 +178,9 @@ export function McpToolsPage() {
     if (filtering && rows.length === 0) continue;
     entries.push({ key: String(d.id), name: d.name, domain: d, rows, all: tools.filter((t) => t.domain_id === d.id) });
   }
-  const anyClosed = entries.some((e) => !opened.has(e.name));
+  // a domain without tools has nothing to open (its description stands in its heading row): expand all leaves it out
+  const openable = entries.filter((e) => e.all.length > 0);
+  const anyClosed = openable.some((e) => !opened.has(e.name));
 
   /** One cell per tool: read and on, then write and on, then off. */
   const cells: Cell[] = [...Array<Cell>(on - writesOn).fill("ok"), ...Array<Cell>(writesOn).fill("warn"), ...Array<Cell>(tools.length - on).fill("")];
@@ -188,13 +190,10 @@ export function McpToolsPage() {
     toolFilter && { label: "tool", value: toolFilter, onClear: () => setFilter({ tool: "" }) },
   ].filter((x): x is ActiveFilter => Boolean(x));
   const filters = (
-    <Toolbar
-      side={
-        <Field label="search">
-          <Input type="search" placeholder="Search tools" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search tools and descriptions" />
-        </Field>
-      }
-    >
+    <Toolbar>
+      <Field label="search">
+        <Input type="search" placeholder="Search tools" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search tools and descriptions" />
+      </Field>
       <Field label="server">
         <Select value={server} onChange={(e) => setFilter({ server: e.target.value === "all" ? "" : e.target.value })} aria-label="Server">
           <option value="all">all servers</option>
@@ -223,7 +222,7 @@ export function McpToolsPage() {
           label={anyClosed ? "expand all" : "collapse all"}
           hint={filtering ? "Matches stay open while filtering" : undefined}
           disabled={filtering}
-          onClick={() => setOpened(anyClosed ? new Set(entries.map((e) => e.name)) : new Set())}
+          onClick={() => setOpened(anyClosed ? new Set(openable.map((e) => e.name)) : new Set())}
         />
         {/* the number says what it counts: the tools (shown, under a filter) that the button switches */}
         <Button icon="selectAll" disabled={toOn.length === 0} onClick={() => switchAll(toOn, true)}>
@@ -246,9 +245,7 @@ export function McpToolsPage() {
       {servers.length === 0 ? (
         <Notice title="No MCP server is configured.">Add one under Settings → MCP servers.</Notice>
       ) : (
-        // a domain opens to a table of its tools: the page is a records list as wide as a wide one (the summary, its notices
-        // and the cards share one edge, and an open domain takes that width), not cards across an ultra-wide window
-        <Cols from="l" records="wide">
+        <Cols from="l">
           <Pane bare label="Tools">
             <Panel pad>
               <Counters
@@ -291,28 +288,45 @@ export function McpToolsPage() {
                 <Empty>No tool matches.</Empty>
               </Panel>
             )}
-            <Overview label="Domains">
-              {entries.map((e) =>
-                e.domain && e.all.length === 0 ? (
-                  <EmptyDomain key={e.key} domain={e.domain} open={isOpen(e.name)} onOpenChange={(to) => toggled(e.name, to)} act={act} />
-                ) : (
-                  <Section
-                    key={e.key}
-                    title={e.domain ? e.name : "Not sorted"}
-                    description={e.domain ? e.domain.description : "These tools have no domain: they are not offered to the chat or to jobs."}
-                    count={e.rows}
-                    total={e.all}
-                    onSwitch={(to) => switchAll(e.rows, to)}
-                    domain={e.domain}
-                    open={isOpen(e.name)}
-                    onOpenChange={(to) => toggled(e.name, to)}
-                    act={act}
-                  >
-                    {e.rows.map((t) => <ToolRow key={t.name} tool={t} domains={page.domains} servers={servers} act={act} reason={!e.domain} />)}
-                  </Section>
-                ),
-              )}
-            </Overview>
+            {entries.length > 0 && (
+              <Panel>
+                {/* one table for every domain and its tools: the tools of all domains read down the same columns, and a
+                    closed list is a table of the domains (their counts under their names, their descriptions beside) */}
+                <Table
+                  stack
+                  stickyHead
+                  head={[
+                    { label: "on", room: "4.5rem" },
+                    // the tool's name and its server, the domain it is in (the move select beside the switch and the name: "move
+                    // to…" whole, 8rem, and the cell's padding), then what it does: the text, which takes the rest of the row
+                    { label: "tool", room: "7rem", name: true },
+                    { label: "domain", room: "10rem" },
+                    "what it does",
+                  ]}
+                >
+                  {entries.map((e) =>
+                    e.domain && e.all.length === 0 ? (
+                      <EmptyDomain key={e.key} domain={e.domain} act={act} />
+                    ) : (
+                      <DomainRows
+                        key={e.key}
+                        title={e.domain ? e.name : "Not sorted"}
+                        description={e.domain ? e.domain.description : "These tools have no domain: they are not offered to the chat or to jobs."}
+                        count={e.rows}
+                        total={e.all}
+                        onSwitch={(to) => switchAll(e.rows, to)}
+                        domain={e.domain}
+                        open={isOpen(e.name)}
+                        onOpenChange={(to) => toggled(e.name, to)}
+                        act={act}
+                      >
+                        {e.rows.map((t) => <ToolRow key={t.name} tool={t} domains={page.domains} servers={servers} act={act} reason={!e.domain} />)}
+                      </DomainRows>
+                    ),
+                  )}
+                </Table>
+              </Panel>
+            )}
           </Pane>
         </Cols>
       )}
@@ -335,8 +349,9 @@ function toggle(set: Set<string>, key: string, open: boolean): Set<string> {
   return next;
 }
 
-/** A domain (or the tools without one) as a card: the counts and the bulk buttons in its head, its tools when it is open. */
-function Section({
+/** A domain (or the tools without one) as rows of the tools table: its heading row (the bulk buttons, its name and counts,
+ *  its description and who uses it, its rename button), then its tools while it is open. */
+function DomainRows({
   title, description, count, total, onSwitch, domain, open, onOpenChange, act, children,
 }: {
   title: string; description: string; count: Tool[]; total: Tool[];
@@ -349,78 +364,77 @@ function Section({
   // Under a search or filter the buttons act on the tools shown; the "on" count is the domain's.
   const part = count.length !== total.length;
   return (
-    <>
-      <Card
-        flush
-        keepMeta
-        open={open}
-        onOpenChange={onOpenChange}
-        title={title}
-        meta={
-          <Parts>
-            <Meta tone={domain ? (on ? "ok" : "off") : "warn"}>
-              {domain ? (
-                <Link href={mcpToolsHref({ domain: domain.name, state: "on" })}>
-                  {part ? partsText(`${count.length} shown`, `${on} of ${total.length} on in this domain`) : `${on} of ${total.length} on`}
-                </Link>
-              ) : part ? (
-                partsText(`${count.length} shown`, `${on} of ${total.length} on in this group`)
-              ) : (
-                `${on} of ${total.length} on`
-              )}
-            </Meta>
-            <Link href={mcpToolsHref({ domain: domain?.name, kind: "read" })}>{total.length - writes} read</Link>
-            <Link href={mcpToolsHref({ domain: domain?.name, kind: "write" })}>{writes} write</Link>
-            {domain && domain.used_by.length > 0 && <>used by <UsedBy jobs={domain.used_by} /></>}
-          </Parts>
-        }
-        aside={
-          <>
+    <tbody>
+      <Tr group>
+        <Td>
+          <Inline nowrap gap={1}>
             <IconButton small icon="selectAll" label={part ? "select shown" : "select all"} disabled={count.every((t) => t.enabled)} onClick={() => onSwitch(true)} />
             <IconButton small icon="deselectAll" label={part ? "deselect shown" : "deselect all"} disabled={!count.some((t) => t.enabled)} onClick={() => onSwitch(false)} />
-            {domain && <IconButton small icon="rename" label={`Rename or describe ${domain.name}`} onClick={() => setEditing(true)} />}
-          </>
-        }
-      >
-        {description && (
-          <Pad>
-            <Text block dim={Boolean(domain)} tone={domain ? undefined : "warn"}>
-              {description}
-            </Text>
-          </Pad>
-        )}
-        <Table stack stickyHead head={[{ label: "on", role: "status" }, { label: "tool", role: "source" }, "what it does", "domain"]}>
-          <tbody>{children}</tbody>
-        </Table>
-      </Card>
-      {editing && domain && <DomainEdit domain={domain} act={act} onClose={() => setEditing(false)} />}
-    </>
+          </Inline>
+        </Td>
+        <Td>
+          <Stack gap={1}>
+            <GroupHead open={open} onToggle={onOpenChange}>{title}</GroupHead>
+            <Meta>
+              <Parts>
+                <Text tone={domain ? (on ? "ok" : undefined) : "warn"}>
+                  {domain ? (
+                    <Link href={mcpToolsHref({ domain: domain.name, state: "on" })}>
+                      {part ? partsText(`${count.length} shown`, `${on} of ${total.length} on in this domain`) : `${on} of ${total.length} on`}
+                    </Link>
+                  ) : part ? (
+                    partsText(`${count.length} shown`, `${on} of ${total.length} on in this group`)
+                  ) : (
+                    `${on} of ${total.length} on`
+                  )}
+                </Text>
+                <Link href={mcpToolsHref({ domain: domain?.name, kind: "read" })}>{total.length - writes} read</Link>
+                <Link href={mcpToolsHref({ domain: domain?.name, kind: "write" })}>{writes} write</Link>
+              </Parts>
+            </Meta>
+          </Stack>
+        </Td>
+        <Td>
+          {domain && <IconButton small icon="rename" label={`Rename or describe ${domain.name}`} onClick={() => setEditing(true)} />}
+          {editing && domain && <DomainEdit domain={domain} act={act} onClose={() => setEditing(false)} />}
+        </Td>
+        <Td fill>
+          <Stack gap={1}>
+            {description && <Text block tone={domain ? undefined : "warn"}>{description}</Text>}
+            {domain && domain.used_by.length > 0 && <Text block>used by <UsedBy jobs={domain.used_by} /></Text>}
+          </Stack>
+        </Td>
+      </Tr>
+      <GroupRows open={open}>{children}</GroupRows>
+    </tbody>
   );
 }
 
-function EmptyDomain({ domain, open, onOpenChange, act }: { domain: Domain; open: boolean; onOpenChange: (open: boolean) => void; act: Act }) {
+/** A domain without tools: its heading row alone (nothing opens). */
+function EmptyDomain({ domain, act }: { domain: Domain; act: Act }) {
   const [editing, setEditing] = useState(false);
   return (
-    <>
-      <Card
-        flush
-        keepMeta
-        open={open}
-        onOpenChange={onOpenChange}
-        title={domain.name}
-        meta={<Parts>{"no tools"}{domain.used_by.length > 0 && <>used by <UsedBy jobs={domain.used_by} /></>}</Parts>}
-        aside={
+    <tbody>
+      <Tr group>
+        <Td />
+        <Td>
+          <Stack gap={1}>
+            <GroupHead>{domain.name}</GroupHead>
+            <Meta>no tools</Meta>
+          </Stack>
+        </Td>
+        <Td>
           <IconButton small icon="rename" label={`Rename or describe ${domain.name}`} onClick={() => setEditing(true)} />
-        }
-      >
-        <Pad>
-          <Text block dim>
-            {domain.description || "No tools in this domain."}
-          </Text>
-        </Pad>
-      </Card>
-      {editing && <DomainEdit domain={domain} act={act} onClose={() => setEditing(false)} />}
-    </>
+          {editing && <DomainEdit domain={domain} act={act} onClose={() => setEditing(false)} />}
+        </Td>
+        <Td fill>
+          <Stack gap={1}>
+            <Text block>{domain.description || "No tools in this domain."}</Text>
+            {domain.used_by.length > 0 && <Text block>used by <UsedBy jobs={domain.used_by} /></Text>}
+          </Stack>
+        </Td>
+      </Tr>
+    </tbody>
   );
 }
 
@@ -505,7 +519,7 @@ function ToolRow({
       <Td>
         <Switch checked={tool.enabled} onChange={(to) => void act(api.patch(path, { enabled: to }))} label={`${tool.name} on`} title={tool.enabled ? "Turn off" : "Turn on"} />
       </Td>
-      <Td fill>
+      <Td>
         <Stack gap={1}>
           <Text kind="label" wrap>
             {tool.tool}
@@ -519,21 +533,21 @@ function ToolRow({
         </Stack>
       </Td>
       <Td>
-        <Clamp>{tool.description}</Clamp>
-        {reason && (
-          <Text block wrap tone="warn">
-            {tool.sort_error ?? "Not sorted yet: it is sorted at the next listing."}
-          </Text>
-        )}
-      </Td>
-      <Td>
-        <Select width="190px" value="" onChange={(e) => move(e.target.value)} aria-label={`Move ${tool.tool} to another domain`}>
+        <Select width="8rem" value="" onChange={(e) => move(e.target.value)} aria-label={`Move ${tool.tool} to another domain`}>
           <option value="">move to…</option>
           {domains.filter((d) => d.id !== tool.domain_id).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           <option value={NEW_DOMAIN}>new domain…</option>
         </Select>
         {creating && (
           <DomainEdit act={act} onClose={() => setCreating(false)} onCreated={(d) => api.patch(path, { domain_id: d.id })} />
+        )}
+      </Td>
+      <Td fill>
+        <Clamp>{tool.description}</Clamp>
+        {reason && (
+          <Text block wrap tone="warn">
+            {tool.sort_error ?? "Not sorted yet: it is sorted at the next listing."}
+          </Text>
         )}
       </Td>
     </Tr>
@@ -560,7 +574,7 @@ function SortDialog({ page, onClose, onDone, onStart }: { page: Page; onClose: (
   };
   return (
     <Dialog title="Sort into domains" onClose={onClose}>
-        <Text block dim>
+        <Text block>
           The main model sorts the tools again; domain names and descriptions you wrote stay.
         </Text>
         <Field label="servers">

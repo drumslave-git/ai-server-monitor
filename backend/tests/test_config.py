@@ -97,6 +97,16 @@ def test_secrets_masked_publicly_but_stored_in_clear() -> None:
     assert Settings.model_validate(s.storage_dict()) == s  # storage round-trips
 
 
+def test_every_settings_section_says_what_it_is() -> None:
+    """The line over a Settings section's form is its schema's description (Outputs: the bot's)."""
+    schema = settings_json_schema()
+    for name, prop in schema["properties"].items():
+        if name == "outputs":
+            continue
+        section = schema["$defs"][prop["$ref"].rsplit("/", 1)[-1]]
+        assert section.get("description"), name
+
+
 def test_schema_has_help_text_and_widgets() -> None:
     schema = settings_json_schema()
     llm = schema["$defs"]["MainLLMSettings"]["properties"]

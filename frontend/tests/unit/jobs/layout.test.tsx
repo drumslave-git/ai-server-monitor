@@ -1,5 +1,5 @@
 // The layout of the Jobs pages: which template parts wrap what (Records: `Cols records`; a summary's detail and its form:
-// `Cols`, the detail first, the schedule as an assist column), and the role class of a table column's `th`.
+// `Cols`, the detail first; its form as a check's, the prompt in the lead column, the jobs and settings in the assist), and the role class of a table column's `th`.
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -18,15 +18,17 @@ afterEach(() => {
 });
 
 const colsOf = (el: Element) => el.closest(".fd-cols") as HTMLElement;
+// a Panel with a title: a section named by its heading
+const panel = (name: string) => screen.getByRole("heading", { name }).closest("section") as HTMLElement;
 const th = (table: HTMLElement, name: string) => within(table).getByRole("columnheader", { name });
 
 describe("the list of jobs is the Records template", () => {
-  it("holds both tables in a `Cols records` from L, with no Panes", async () => {
+  it("holds both tables in a `Cols` from L that fills main, with no Panes", async () => {
     server.use(http.get("/api/jobs", () => HttpResponse.json(jobsList(nowSeconds()))));
     const { container } = renderJobs();
     const [checks, summaries] = await screen.findAllByRole("table", {}, { timeout: 3000 });
     const cols = colsOf(checks);
-    expect(cols).toHaveClass("fd-cols-l", "fd-cols-records");
+    expect(cols.className).toBe("fd-cols fd-cols-l");
     expect(cols).toContainElement(summaries);
     expect(container.querySelector(".fd-panes")).toBeNull();
   });
@@ -38,31 +40,35 @@ describe("the list of jobs is the Records template", () => {
     expect(th(checks, "check")).toHaveClass("fd-th-source");
     expect(th(summaries, "summary")).toHaveClass("fd-th-source");
     const rooms = (table: HTMLElement) => within(table).getAllByRole("columnheader").map((h) => h.style.getPropertyValue("--fd-th-room"));
-    // the name keeps 22 % of a wide table and its 16rem where that is more; the schedule 18 % and its 12rem; whom it
-    // notifies 19 % and its 10rem
-    expect(rooms(checks)).toEqual(["5.5rem", "max(16rem, 22cqi)", "max(12rem, 18cqi)", "max(10rem, 19cqi)", "", "4.5rem"]);
+    // the rooms are the name's, the schedule's and whom it notifies: each its own, the last result takes the rest
+    expect(rooms(checks)).toEqual(["5.5rem", "16rem", "12rem", "10rem", "4.5rem", ""]);
     expect(rooms(summaries)).toEqual(rooms(checks));
     // 56rem: the rooms fit the 63rem of a 1280px window's main, and the last result takes the rest (about 15rem there)
     expect(checks.style.getPropertyValue("--fd-rooms")).toBe("56rem");
     for (const table of [checks, summaries]) {
       expect(th(table, "last result").className).not.toMatch(/fd-th-(status|source|time|number)/);
-      // the last result is the cell that takes the rest of the row, just before the buttons
-      const cells = within(table).getAllByRole("row").find((r) => r.querySelector(".fd-fill"))!.querySelectorAll("td");
-      expect(cells[cells.length - 2]).toHaveClass("fd-fill");
+      // the last result is the cell that takes the rest of the row, the row's last: run stands right before it, so on a
+      // wide window the button is beside the result it makes, not at the row's far end
+      const row = within(table).getAllByRole("row").find((r) => r.querySelector(".fd-fill"))!;
+      const cells = row.querySelectorAll("td");
+      expect(cells[cells.length - 1]).toHaveClass("fd-fill");
+      expect(within(cells[cells.length - 2] as HTMLElement).getByRole("button", { name: /^Run / })).toBeInTheDocument();
     }
   });
 
-  it("stacked, the name and the schedule each take two tracks (a phone's whole line); the switch and whom it notifies one", async () => {
+  it("stacked, a job is a record headed by its switch, its name and its run button, its schedule on a line of its own under them", async () => {
     server.use(http.get("/api/jobs", () => HttpResponse.json(jobsList(nowSeconds()))));
     renderJobs();
     const [checks, summaries] = await screen.findAllByRole("table", {}, { timeout: 3000 });
     for (const table of [checks, summaries]) {
-      // the second and third columns: the name, and the schedule with the next run under it
-      expect([1, 2, 3, 4, 5, 6].map((n) => table.style.getPropertyValue(`--fd-w${n}`))).toEqual(["", "span 2", "span 2", "", "", ""]);
+      // the name heads the record (the second column), the run button (the fifth) at its end, the schedule a line under them
+      expect(table).toHaveAttribute("data-name", "2");
+      expect(table.style.getPropertyValue("--fd-o5")).toBe("2");
+      expect([1, 2, 3, 4, 5, 6].map((n) => table.style.getPropertyValue(`--fd-w${n}`))).toEqual(["", "", "100%", "", "", ""]);
     }
   });
 
-  it("writes a row's last result as one line, its state then its time, and the run's first line in at most three", async () => {
+  it("writes a row's last result as one line, its state then its time, and the run's first line whole", async () => {
     server.use(http.get("/api/jobs", () => HttpResponse.json(jobsList(nowSeconds()))));
     renderJobs();
     const [checks] = await screen.findAllByRole("table", {}, { timeout: 3000 });
@@ -73,37 +79,30 @@ describe("the list of jobs is the Records template", () => {
     expect(within(status as HTMLElement).getByRole("link", { name: /ago$/ })).toHaveAttribute("href", "#/jobs/test%3Adisk/runs/31");
     expect(within(result).getByRole("link", { name: "warning" })).toHaveAttribute("href", expect.stringContaining("status=warn"));
     expect(result.querySelectorAll(".fd-status")).toHaveLength(1);
-    // the run's first line is a clamped Meta: three lines at most, the whole text a tooltip
-    expect(within(result).getByText(/^DISK WARNING - \/data on host-a at 91%/)).toHaveClass("fd-meta", "fd-meta-clamp");
+    // the run's first line in the text colour, whole: never clamped, never cut
+    const first = within(result).getByText(/^DISK WARNING - \/data on host-a at 91%/);
+    expect(first).not.toHaveClass("fd-meta-clamp");
+    expect(first.closest(".fd-meta-clamp, .fd-clamp, .fd-text-cut")).toBeNull();
   });
 
-  it("says what each panel holds as a dim sentence, not as meta", async () => {
+  it("says what each panel holds as a sentence in the text colour, not as meta", async () => {
     server.use(http.get("/api/jobs", () => HttpResponse.json(jobsList(nowSeconds()))));
     renderJobs();
     await screen.findAllByRole("table", {}, { timeout: 3000 });
-    expect(screen.getByText("Grouped by the part of the slug before the colon.")).toHaveClass("fd-dim");
-    expect(screen.getByText("Each reads its checks' runs, then sums them up.")).toHaveClass("fd-dim");
+    expect(screen.getByText("Grouped by the part of the slug before the colon.")).not.toHaveClass("fd-meta");
+    expect(screen.getByText("Each reads its checks' runs, then sums them up.")).not.toHaveClass("fd-meta");
   });
 });
 
-describe("the gallery is an Overview of its examples", () => {
-  it("stands its cards in an Overview (as many columns as fit), in a pane of its own, with no Cols", async () => {
-    location.hash = "#/jobs?view=gallery";
+describe("the gallery is a Records page", () => {
+  it("stands its table and the chosen example in a `Cols` from L, in a bare pane, with no Overview", async () => {
+    location.hash = "#/jobs?view=gallery&example=disk";
     const { container } = renderJobs();
-    await screen.findByText("Disk space");
-    const overview = screen.getByRole("group", { name: "Examples" });
-    expect(overview).toHaveClass("fd-overview");
-    expect(overview).toContainElement(screen.getByRole("heading", { name: "Disk space" }));
-    expect(overview.closest(".fd-pane")).toHaveAttribute("aria-label", "Examples");
-    expect(container.querySelector(".fd-cols")).toBeNull();
-  });
-
-  it("writes a note for the LLM and the needed secrets as dim paragraphs", async () => {
-    location.hash = "#/jobs?view=gallery";
-    renderJobs();
-    await screen.findByText("Disk space");
-    expect(screen.getByText("Note for the LLM: Look at the trend.")).toHaveClass("fd-dim");
-    expect(screen.getByText(/^Needs TOKEN/)).toHaveClass("fd-dim");
+    await screen.findByRole("region", { name: "Example Disk space" });
+    const cols = container.querySelector(".fd-cols") as HTMLElement;
+    expect(cols.className).toBe("fd-cols fd-cols-l");
+    expect(cols).toContainElement(screen.getByRole("region", { name: "Examples" }));
+    expect(container.querySelector(".fd-overview")).toBeNull();
   });
 });
 
@@ -113,7 +112,7 @@ describe("a check's numbers", () => {
     const chart = await screen.findByRole("img", { name: /^used \(%\)/ }, { timeout: 3000 });
     const pad = chart.parentElement as HTMLElement;
     expect(pad).toHaveClass("fd-panel-pad");
-    expect(pad.parentElement).toHaveClass("fd-overview");
+    expect(pad.parentElement).toHaveClass("fd-overview", "fd-overview-fill");
     const panel = screen.getByRole("heading", { name: "Numbers" }).closest("section") as HTMLElement;
     expect(panel).toContainElement(pad);
     expect(panel).not.toHaveClass("fd-panel-cards");
@@ -122,10 +121,10 @@ describe("a check's numbers", () => {
 });
 
 describe("a run of a check is a Records page", () => {
-  it("puts the result in a `Cols records` with no assist column while the script did not fail", async () => {
+  it("puts the result in a `Cols` that fills main, with no assist column while the script did not fail", async () => {
     renderJobs("script:disk", "runs", "51");
     const result = await screen.findByRole("region", { name: "Run" });
-    expect(colsOf(result)).toHaveClass("fd-cols-l", "fd-cols-records");
+    expect(colsOf(result).className).toBe("fd-cols fd-cols-l");
     expect(screen.queryByRole("region", { name: "Fix with AI" })).not.toBeInTheDocument();
   });
 
@@ -169,20 +168,48 @@ describe("a summary's form", () => {
     await screen.findByRole("heading", { level: 1, name: /Edit Example daily|New summary/ });
   };
 
-  it("is groups of fields (FormGroups) in the lead column, with the jobs it sums up as the assist column", async () => {
+  it("is a check's page: the prompt in the lead column, the jobs it sums up and its settings in the assist column", async () => {
     await openForm("daily", "edit");
-    const lead = screen.getByRole("region", { name: "Summary form" });
-    const groups = lead.querySelector(".fd-form-groups") as HTMLElement;
-    expect(groups).not.toBeNull();
-    for (const name of ["Basics", "Schedule", "Result"]) expect(within(groups).getByRole("region", { name })).toBeInTheDocument();
-    // the schedule's inputs are inside the form, so required and Enter work on them
-    const form = lead.querySelector("form") as HTMLFormElement;
-    expect(form).toContainElement(within(groups).getByRole("group", { name: "schedule" }));
-    const assist = screen.getByRole("region", { name: "Jobs in this summary" });
-    expect(assist).toHaveClass("fd-pane", "fd-col-assist");
-    expect(colsOf(assist)).toHaveClass("fd-cols-m");
-    expect(colsOf(assist)).toBe(colsOf(lead));
-    expect(lead.compareDocumentPosition(assist) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const lead = panel("Prompt");
+    const form = lead.closest("form") as HTMLFormElement;
+    expect(form).toHaveClass("fd-col");
+    expect(form.parentElement).toHaveClass("fd-cols", "fd-cols-m");
+    // the name and slug in the field grid over the prompt, which takes the height its column leaves
+    expect(lead.querySelector(".fd-form-cols #job-name")).not.toBeNull();
+    expect(lead.querySelector("#job-prompt")).toHaveClass("fd-textarea", "fd-textarea-fill");
+    const jobs = screen.getByRole("region", { name: "Jobs in this summary" });
+    const settings = panel("Settings");
+    const assist = jobs.parentElement as HTMLElement;
+    expect(assist).toHaveClass("fd-col", "fd-col-assist");
+    expect(assist).toContainElement(settings);
+    expect(assist.parentElement).toBe(form.parentElement);
+    expect(form.compareDocumentPosition(assist) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(jobs.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const groups = settings.querySelector(".fd-form-groups") as HTMLElement;
+    for (const name of ["Schedule", "Result"]) expect(within(groups).getByRole("region", { name })).toBeInTheDocument();
+    // the settings stand outside the form and name it, so required and Enter work on them ("daily" is a cron job)
+    expect(form).not.toContainElement(settings);
+    const owned = [...settings.querySelectorAll("input"), settings.querySelector("#job-notify") as HTMLSelectElement];
+    expect(owned.map((c) => c.getAttribute("aria-label") ?? c.id)).toEqual(["Cron expression", "job-notify"]);
+    for (const control of owned) expect(control.form, `${control.getAttribute("aria-label") ?? control.id} is part of the form`).toBe(form);
+  });
+
+  it("checks the schedule's required inputs on save though they stand outside the form", async () => {
+    const user = userEvent.setup();
+    await openForm("daily", "edit");
+    const settings = panel("Settings");
+    const form = panel("Prompt").closest("form") as HTMLFormElement;
+    const cron = within(settings).getByRole("textbox", { name: "Cron expression" });
+    expect(form.checkValidity()).toBe(true);
+    await user.clear(cron);
+    expect(form.checkValidity(), "an empty cron expression keeps the form from saving").toBe(false);
+    await user.click(within(settings).getByRole("radio", { name: "interval" }));
+    const interval = within(settings).getByRole("spinbutton", { name: "Interval" });
+    expect(interval).toHaveAttribute("form", form.id);
+    await user.clear(interval);
+    expect(form.checkValidity(), "an empty interval keeps the form from saving").toBe(false);
+    // (Enter in them saves in a browser: jobs-summary-layout.fixed.spec.ts; user-event looks for a submit button only inside
+    // the form, and the save button stands in the page head)
   });
 
   it("shows the cron help only while the schedule is a cron expression", async () => {
@@ -197,13 +224,13 @@ describe("a summary's form", () => {
     expect(within(group).queryByText(help)).not.toBeInTheDocument();
     await user.click(within(group).getByRole("radio", { name: "none" }));
     expect(within(group).queryByText(help)).not.toBeInTheDocument();
-    expect(within(group).getByText("No schedule: it runs only when started by hand or by the LLM.")).toHaveClass("fd-dim");
+    expect(within(group).getByText("No schedule: it runs only when started by hand or by the LLM.")).not.toHaveClass("fd-meta");
   });
 
-  it("explains the domains and the order of the jobs as dim sentences", async () => {
+  it("explains the domains and the order of the jobs as sentences in the text colour", async () => {
     await openForm("daily", "edit");
-    expect(screen.getByText("They run in this order, then the summary sums them up.")).toHaveClass("fd-dim");
-    expect(screen.getByText(/^Drag a row by its number/)).toHaveClass("fd-dim");
-    expect(screen.getByText("This job uses only the shell.", { exact: false })).toHaveClass("fd-dim");
+    expect(screen.getByText("They run in this order, then the summary sums them up.")).not.toHaveClass("fd-meta");
+    expect(screen.getByText(/^Drag a row by its number/)).not.toHaveClass("fd-meta");
+    expect(screen.getByText("This job uses only the shell.", { exact: false })).not.toHaveClass("fd-meta");
   });
 });

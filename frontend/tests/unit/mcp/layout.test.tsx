@@ -1,26 +1,45 @@
-// The MCP tools page on the Overview template: the domain cards are one Overview, the tables carry column roles, and the
-// toolbar fields and the summary carry no flex of their own.
-import { screen } from "@testing-library/react";
+// The MCP tools page: every domain and its tools in one table (a heading row each, its tools under it), the columns carry
+// their roles, and the toolbar fields and the summary carry no flex of their own.
+import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { mockApi, renderLoaded, setupBrowser } from "./helpers";
+import { groupRow, mockApi, renderLoaded, setupBrowser } from "./helpers";
 
 setupBrowser();
 
 describe("McpToolsPage layout", () => {
-  it("puts the domain cards in one Overview group", async () => {
+  it("puts every domain and its tools in one table: no tiles, a heading row each with its tools under it", async () => {
     mockApi();
     await renderLoaded();
-    const overview = screen.getByRole("group", { name: "Domains" });
-    expect(overview).toHaveClass("fd-overview");
-    expect(overview.querySelectorAll("section").length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("table")).toHaveLength(1);
+    expect(document.querySelector(".fd-overview")).toBeNull();
+    expect(document.querySelectorAll("section.fd-card")).toHaveLength(0);
+    const table = screen.getByRole("table");
+    // a tbody to a domain: its heading row first, then its tools
+    const bodies = [...table.querySelectorAll("tbody")];
+    expect(bodies.map((b) => b.querySelector("h3")?.textContent)).toEqual(["Not sorted", "monitoring", "storage", "idle"]);
+    for (const b of bodies) expect(b.querySelector("tr")).toHaveClass("fd-group");
+    expect(within(bodies[1]).getAllByRole("row")).toHaveLength(3);
   });
 
-  it("gives the tool table's on and tool columns their roles", async () => {
+  it("gives a domain's description the wide column, as a tool's description has it", async () => {
     mockApi();
     await renderLoaded();
-    const heads = [...document.querySelectorAll("th")];
-    expect(heads.some((th) => th.classList.contains("fd-th-status"))).toBe(true);
-    expect(heads.some((th) => th.classList.contains("fd-th-source"))).toBe(true);
+    const cells = [...groupRow("monitoring").querySelectorAll("td")];
+    expect(cells).toHaveLength(4);
+    expect(cells[3]).toHaveClass("fd-fill");
+    expect(cells[3]).toHaveTextContent("Which hosts and services are up");
+    const tool = screen.getByRole("switch", { name: "test-main_list_hosts on" }).closest("tr")!;
+    expect(tool.querySelectorAll("td")[3]).toHaveClass("fd-fill");
+    // the domain select stands beside the switch and the name, not past the text at the row's far end
+    expect(within(tool.querySelectorAll("td")[2]).getByRole("combobox", { name: /^Move .* to another domain$/ })).toBeInTheDocument();
+  });
+
+  it("keeps the on, tool and domain columns narrow so the table fits a tablet's 712px beside the 20rem text", async () => {
+    mockApi();
+    await renderLoaded();
+    const heads = [...document.querySelectorAll("th")].filter((th) => th.textContent);
+    expect(heads.map((th) => th.textContent)).toEqual(["on", "tool", "domain", "what it does"]);
+    expect(heads.some((th) => th.classList.contains("fd-th-status") || th.classList.contains("fd-th-source"))).toBe(false);
     expect(heads.every((th) => !th.style.minWidth)).toBe(true);
   });
 
@@ -37,7 +56,7 @@ describe("McpToolsPage readability", () => {
     mockApi();
     await renderLoaded();
     const summary = document.querySelector<HTMLElement>(".fd-panel")!;
-    expect(summary.querySelector(".fd-meta .fd-whole:last-child")).toHaveTextContent(/^from \d+ servers?$/);
+    expect(summary.querySelector(".fd-meta .fd-parts > .fd-whole:last-child")!.textContent).toMatch(/^ · from \d+ servers?$/);
     // the key of the strip: the explanation on a line of its own, the three marks as one legend
     expect(summary.querySelectorAll(".fd-legend .fd-status")).toHaveLength(3);
   });
@@ -61,15 +80,34 @@ describe("McpToolsPage readability", () => {
     expect(beside?.querySelector(".fd-legend")).not.toBeNull();
   });
 
-  it("keeps the dots of a card's meta line with Parts", async () => {
+  it("keeps the dots of a domain's meta line with Parts", async () => {
     mockApi();
     await renderLoaded();
-    expect(document.querySelectorAll(".fd-card-meta .fd-whole").length).toBeGreaterThan(0);
+    expect(groupRow("monitoring").querySelectorAll(".fd-meta .fd-whole").length).toBeGreaterThan(0);
+  });
+
+  it("writes a domain's name as a heading in the type of a card's title, with no muted colour", async () => {
+    mockApi();
+    await renderLoaded();
+    const h = screen.getByRole("heading", { level: 3, name: "monitoring" });
+    expect(h).toHaveClass("fd-group-head");
+    expect(groupRow("monitoring").querySelector(".fd-dim")).toBeNull();
   });
 
   it("keeps the search placeholder short enough for its box", async () => {
     mockApi();
     await renderLoaded();
     expect(screen.getByRole("searchbox", { name: "Search tools and descriptions" })).toHaveAttribute("placeholder", "Search tools");
+  });
+
+  it("filters in the kit's filter bar, as every page does: the search field first in one row with the selects", async () => {
+    mockApi();
+    await renderLoaded();
+    const bar = document.querySelector(".fd-head-tools > .fd-toolbar")!;
+    expect(bar.className).toBe("fd-toolbar");
+    const first = bar.firstElementChild!;
+    expect(first).toHaveClass("fd-field");
+    expect(within(first as HTMLElement).getByRole("searchbox", { name: "Search tools and descriptions" })).toBeInTheDocument();
+    expect(within(bar as HTMLElement).getByRole("combobox", { name: "Server" }).closest(".fd-field")!.parentElement).toBe(bar);
   });
 });

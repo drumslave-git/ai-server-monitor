@@ -69,7 +69,7 @@ const TITLES = {
   unmarked: "Run as root (may change the server)",
 };
 
-/** One command in the markup of the kit's `Command`: its leading comment lines dim, the
+/** One command in the markup of the kit's `Command`: its leading comment lines in italics, the
  *  command, and its buttons (run when it can be run, copy) at its corner. */
 function shellCommandHtml(group: string, buttons: string): string {
   const lines = group.split("\n");
@@ -77,8 +77,8 @@ function shellCommandHtml(group: string, buttons: string): string {
   while (lead < lines.length && /^\s*#/.test(lines[lead])) lead += 1;
   const comment = lines.slice(0, lead).join("\n");
   const rest = lines.slice(lead).join("\n");
-  const dim = comment ? `<span class="fd-dim">${escape(comment)}${rest ? "\n" : ""}</span>` : "";
-  return commandHtml(`${dim}${escape(rest)}`, buttons);
+  const comments = comment ? `<span class="fd-code-comment">${escape(comment)}${rest ? "\n" : ""}</span>` : "";
+  return commandHtml(`${comments}${escape(rest)}`, buttons);
 }
 
 /** `runnableNow`: the commands get their run buttons (not while the answer is still written

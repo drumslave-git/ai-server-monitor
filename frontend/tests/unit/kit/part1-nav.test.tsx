@@ -21,10 +21,10 @@ describe("Rail", () => {
     expect(screen.getAllByTitle("Live updates on").length).toBeGreaterThan(0);
   });
 
-  it("keeps each part of the version line whole, the dot ending the part before it (no line starts with a dot)", () => {
+  it("keeps each part of the version line whole, the dot starting the part after it (hidden where that part starts a line)", () => {
     render(<Rail items={items} active="dashboard" live={false} version={["v0.9.1", "abc1234"]} />);
     const parts = [...line("v0.9.1 · abc1234 · reconnecting").querySelectorAll(".fd-whole")].map((p) => p.textContent);
-    expect(parts).toEqual(["v0.9.1 ·", "abc1234 ·", "reconnecting"]);
+    expect(parts).toEqual(["v0.9.1", " · abc1234", " · reconnecting"]);
   });
 
   it("leaves out an empty commit", () => {
@@ -148,6 +148,38 @@ describe("Rail", () => {
 });
 
 describe("BottomBar", () => {
+  it("leaves the strip where it is while the current page is in view, and brings one out of view in at the nearer side", () => {
+    // the strip: 300px wide, four items of 100px from 0; jsdom lays nothing out, so the boxes are given here
+    const scrolled = new WeakMap<Element, number>();
+    const props = {
+      offsetLeft: { get(this: HTMLElement) { return this.parentElement ? [...this.parentElement.children].indexOf(this) * 100 : 0; } },
+      offsetWidth: { get: () => 100 },
+      clientWidth: { get(this: HTMLElement) { return this.tagName === "NAV" ? 300 : 100; } },
+      scrollLeft: { get(this: Element) { return scrolled.get(this) ?? 0; }, set(this: Element, v: number) { scrolled.set(this, v); } },
+    };
+    const saved = Object.fromEntries(Object.keys(props).map((k) => [k, Object.getOwnPropertyDescriptor(HTMLElement.prototype, k)]));
+    for (const [k, d] of Object.entries(props)) Object.defineProperty(HTMLElement.prototype, k, { configurable: true, ...d });
+    try {
+      const { rerender } = render(<BottomBar items={items} active="dashboard" />);
+      const nav = screen.getByRole("navigation", { name: "Main" });
+      expect(nav.scrollLeft).toBe(0);
+      // the fourth page is out of view (300-400): the strip rests on the second item's edge, so it is whole at the right
+      rerender(<BottomBar items={items} active={items[3].key} />);
+      expect(nav.scrollLeft).toBe(100);
+      // the third page is in view (200-300 of 100-400): the strip stays
+      rerender(<BottomBar items={items} active={items[2].key} />);
+      expect(nav.scrollLeft).toBe(100);
+      // the first page is out of view at the left: it is brought in at the left
+      rerender(<BottomBar items={items} active={items[0].key} />);
+      expect(nav.scrollLeft).toBe(0);
+    } finally {
+      for (const [k, d] of Object.entries(saved)) {
+        if (d) Object.defineProperty(HTMLElement.prototype, k, d);
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];
+      }
+    }
+  });
+
   it("is a navigation named Main with a link per page", () => {
     render(<BottomBar items={items} active="approvals" />);
     const nav = screen.getByRole("navigation", { name: "Main" });

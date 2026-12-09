@@ -47,4 +47,15 @@ describe("MetricChart", () => {
     render(<MetricChart label="load1" points={POINTS} />);
     expect(screen.getByRole("img", { name: "load1: 2 readings" })).toBeInTheDocument();
   });
+
+  it("writes its axes' numbers in the colour of the chart, not recharts' inline grey", () => {
+    // recharts puts a tick's colour in its inline style, where the kit's CSS cannot reach it: the colour must come in as a prop
+    const { container } = render(<MetricChart label="used" unit="%" points={POINTS} min={0} max={100} />);
+    const ticks = [...container.querySelectorAll<SVGTextElement>(".recharts-cartesian-axis-tick-value")];
+    expect(ticks.length).toBeGreaterThan(2);
+    for (const tick of ticks) {
+      expect(tick.getAttribute("fill")).toBe("currentColor");
+      expect(tick.style.fill).toBe("currentColor");
+    }
+  });
 });

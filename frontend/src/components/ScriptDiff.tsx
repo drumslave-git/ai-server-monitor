@@ -7,10 +7,10 @@ export function ScriptDiff({ before, after }: { before: string; after: string })
   if (!before.trim())
     return (
       <Column gap={1}>
-        <Text dim>New script</Text>
+        <Text>New script</Text>
         <CodeEditor value={after} label="New script" readOnly minHeight="4rem" />
       </Column>
     );
-  if (before === after) return <Text dim>The script is unchanged.</Text>;
+  if (before === after) return <Text>The script is unchanged.</Text>;
   return <DiffView before={before} after={after} labels={["Script before", "Script after"]} />;
 }

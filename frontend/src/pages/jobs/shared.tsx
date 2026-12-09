@@ -5,7 +5,7 @@ import { api } from "../../api";
 import type { components } from "../../api-types";
 import { ago, clock, until } from "../../fmt";
 import { cronText, errorText, STATUS_LEVEL, STATUS_WORD, UNITS, whereWord, type Job, type JobRun } from "../../jobs";
-import { Axis, Button, Column, EntityList, Field, IconButton, Inline, Input, Link, Meta, Parts, Schedule, Segmented, Select, Stack, Status, Text, type Choice, type Tone } from "../../kit";
+import { Button, Column, EntityList, Field, IconButton, Inline, Input, Link, Meta, Parts, Segmented, Select, Status, Text, type Choice, type Tone } from "../../kit";
 import { useNow } from "../../ui";
 
 export type JobListResponse = components["schemas"]["JobList"];
@@ -30,7 +30,7 @@ export const SLUG_RENAME_HELP = "Its id in links and logs. Changing it keeps its
 /** What whereWord says, with the summaries a job is in as links. */
 export function Where({ job, names }: { job: Pick<Job, "slug" | "kind" | "summaries" | "interval_s" | "cron">; names: Record<string, string> }) {
   if (job.kind === "check" && job.summaries.length)
-    // "with": it runs with them (the line under it says "in 10m"); the word stays on the line of the first summary's name
+    // "with": it runs with them (the part after it says "in 10m"); the word stays on the line of the first summary's name
     return <EntityList lead="with" items={job.summaries.map((slug) => <JobRef key={slug} summary slug={slug} name={names[slug]} />)} />;
   // its schedule: the words open the form that sets it
   return job.interval_s || job.cron ? <Link href={jobEditHref(job.slug)}>{whereWord(job, names)}</Link> : <>{whereWord(job, names)}</>;
@@ -64,18 +64,18 @@ export function LastResult({ job, running, now }: { job: Job; running: boolean; 
   );
 }
 
-/** When it runs next: its own schedule, or (a job in summaries) the soonest of its summaries, named when it is in more than
- *  one (the schedule above it names its summary). */
+/** When it runs next: its own schedule, or (a job in summaries) the soonest of its summaries, named after the time when it is
+ *  in more than one ("in 10m with Daily"; the schedule before it names its summary when it is in one). One part of a line. */
 export function NextRun({ job, paused, now, via = [] }: { job: Job; paused: boolean; now: number; via?: Job[] }) {
   if (!job.enabled)
     return (
-      <Text kind="data" dim>
+      <Text kind="data">
         off
       </Text>
     );
   if (paused && job.kind === "summary")
     return (
-      <Text kind="data" dim>
+      <Text kind="data">
         paused
       </Text>
     );
@@ -83,27 +83,30 @@ export function NextRun({ job, paused, now, via = [] }: { job: Job; paused: bool
   const at = job.next_run ?? soonest?.next_run ?? null;
   if (!at)
     return (
-      <Text kind="data" dim>
+      <Text kind="data">
         —
       </Text>
     );
   return (
-    <Stack>
+    <>
       <Text kind="data" title={clock(at)}>
         <Link href={jobEditHref(job.slug)}>{until(at, now)}</Link>
       </Text>
       {!job.next_run && soonest && via.length > 1 && (
-        <Meta>
-          with <JobRef summary slug={soonest.slug} name={soonest.name} />
-        </Meta>
+        <>
+          {" "}
+          <Meta>
+            with <JobRef summary slug={soonest.slug} name={soonest.name} />
+          </Meta>
+        </>
       )}
-    </Stack>
+    </>
   );
 }
 
 /** "run now" for a job on its own; "run alone" for a job in a summary, which runs it without the summary.
- *  In a row an icon with its hint; main: the page's main action, icon and word. */
-export function RunButton({ job, names, disabled, onRun, main }: { job: Job; names: Record<string, string>; disabled: boolean; onRun: () => void; main?: boolean }) {
+ *  In a row a small icon with its hint (big: the size of the page header's other icon buttons); main: the page's main action, icon and word. */
+export function RunButton({ job, names, disabled, onRun, main, big }: { job: Job; names: Record<string, string>; disabled: boolean; onRun: () => void; main?: boolean; big?: boolean }) {
   const where = job.summaries.map((s) => names[s] ?? s).join(", ");
   const { word, label, hint } =
     job.kind === "summary"
@@ -111,7 +114,7 @@ export function RunButton({ job, names, disabled, onRun, main }: { job: Job; nam
       : job.summaries.length === 0
         ? { word: "run now", label: `Run ${job.name} now`, hint: undefined }
         : { word: "run alone", label: `Run ${job.name} alone, without ${where}`, hint: "Run only this check" };
-  if (!main) return <IconButton small icon="run" label={label} hint={hint} disabled={disabled} onClick={onRun} />;
+  if (!main) return <IconButton small={!big} icon="run" label={label} hint={hint} disabled={disabled} onClick={onRun} />;
   return (
     <Button variant="primary" icon="run" onClick={onRun} disabled={disabled} title={hint} aria-label={label}>
       {word}
@@ -148,32 +151,25 @@ export function useAllJobs() {
   return { all, error, reload: () => setTick((t) => t + 1) };
 }
 
-/** The clock of the preview: half-hour cells over the next 24 hours. */
-const PREVIEW_SLOT_S = 1800;
-const PREVIEW_SLOTS = 48;
+/** How many of the next run times the preview names. */
+const PREVIEW_TIMES = 4;
+const DAY_S = 86_400;
 
-/** When an interval of `every` seconds fires in the next 24 hours, the first time one interval from now. */
+/** When an interval of `every` seconds fires: how many runs a day, and the next few times as text, the first one interval from now. */
 export function IntervalPreview({ every }: { every: number }) {
   const now = useNow();
   const valid = every > 0;
-  const count = valid ? Math.floor((PREVIEW_SLOTS * PREVIEW_SLOT_S) / every) : 0;
-  const runs = `${count} run${count === 1 ? "" : "s"}`;
+  const count = valid ? Math.floor(DAY_S / every) : 0;
+  const times = valid ? Array.from({ length: PREVIEW_TIMES }, (_, i) => clock(now + every * (i + 1))) : [];
   return (
     <Column gap={1}>
-      <Schedule
-        runs={[]}
-        now={now}
-        slot={PREVIEW_SLOT_S}
-        past={0}
-        future={PREVIEW_SLOTS}
-        next={valid ? now + every : null}
-        every={valid ? every : null}
-        label={`When this schedule fires in the next 24 hours: ${runs}`}
-      />
-      <Axis labels={["now", "+6 h", "+12 h", "+18 h", "+24 h"]} />
-      <Text dim>
-        <Parts>{`${runs} in the next 24 h`}{"one cell = 30 minutes"}</Parts>
-      </Text>
+      <Text>{`${count} run${count === 1 ? "" : "s"} in the next 24 h`}</Text>
+      {/* "next:" is the first time's part: the line breaks between the times, never after "next:" alone */}
+      {times.length > 0 && (
+        <Text kind="data">
+          <Parts>{times.map((time, i) => (i === 0 ? `next: ${time}` : time))}</Parts>
+        </Text>
+      )}
     </Column>
   );
 }
@@ -241,8 +237,10 @@ export function useSchedule(job: Pick<Job, "interval_s" | "cron"> | null) {
   };
 }
 
-/** The schedule field: the kind, the interval or the cron expression, and what it means in words. */
-export function ScheduleField({ schedule }: { schedule: ReturnType<typeof useSchedule> }) {
+/** The schedule field: the kind, the interval or the cron expression, and what it means in words.
+ *  form: the id of the form it is part of, where it stands outside it (a job's settings in the assist column), so its
+ *  required inputs are checked on save and Enter in them saves. */
+export function ScheduleField({ schedule, form }: { schedule: ReturnType<typeof useSchedule>; form?: string }) {
   const { mode, setMode, n, setN, unit, setUnit, cron, setCron, intervalS } = schedule;
   const cronWords = mode === "cron" ? cronText(cron) : null;
   return (
@@ -252,8 +250,8 @@ export function ScheduleField({ schedule }: { schedule: ReturnType<typeof useSch
         {mode === "interval" ? (
           <Inline nowrap gap={2}>
             <Text kind="data">every</Text>
-            <Input type="number" min={1} step={1} value={n} onChange={(e) => setN(e.target.value)} required aria-label="Interval" width="76px" />
-            <Select value={unit} onChange={(e) => setUnit(e.target.value as Unit)} aria-label="Unit">
+            <Input type="number" min={1} step={1} value={n} onChange={(e) => setN(e.target.value)} required aria-label="Interval" width="76px" form={form} />
+            <Select form={form} value={unit} onChange={(e) => setUnit(e.target.value as Unit)} aria-label="Unit">
               {[...UNITS].reverse().map((u) => (
                 <option key={u.key} value={u.key}>
                   {Number(n) === 1 ? u.key.slice(0, -1) : u.key}
@@ -262,12 +260,12 @@ export function ScheduleField({ schedule }: { schedule: ReturnType<typeof useSch
             </Select>
           </Inline>
         ) : mode === "cron" ? (
-          <Input value={cron} onChange={(e) => setCron(e.target.value)} required aria-label="Cron expression" placeholder="0 6 * * *" invalid={!cronWords} />
+          <Input form={form} value={cron} onChange={(e) => setCron(e.target.value)} required aria-label="Cron expression" placeholder="0 6 * * *" invalid={!cronWords} />
         ) : null}
       </Inline>
-      {mode === "cron" && (cronWords ? <Text dim>{cronWords}</Text> : <Text tone="crit">Not a cron expression this page can read: minute hour day month weekday.</Text>)}
+      {mode === "cron" && (cronWords ? <Text>{cronWords}</Text> : <Text tone="crit">Not a cron expression this page can read: minute hour day month weekday.</Text>)}
       {mode === "interval" && <IntervalPreview every={intervalS} />}
-      {mode === "none" && <Text dim>No schedule: it runs only when started by hand or by the LLM.</Text>}
+      {mode === "none" && <Text>No schedule: it runs only when started by hand or by the LLM.</Text>}
     </Field>
   );
 }

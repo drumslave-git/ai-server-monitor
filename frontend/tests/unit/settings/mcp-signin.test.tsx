@@ -42,15 +42,16 @@ async function open(hash = "#/settings/mcp/second-server") {
   const user = userEvent.setup();
   render(<SettingsPage />);
   await screen.findByRole("heading", { name: "MCP servers" });
-  // the card the link names scrolls into view from an effect that runs after the page is shown: wait for it, or it can run after the test
+  // the form the link names scrolls into view from an effect that runs after the page is shown: wait for it, or it can run after the test
   // (and its afterEach, which takes scrollIntoView away) is over
   await waitFor(() => expect(Element.prototype.scrollIntoView).toHaveBeenCalled());
   return user;
 }
 
 const where = vi.fn();
-/** The bearer-token input of the open card, the one the link focused (a server that signs in with OAuth has none). */
-const card = () => document.querySelector<HTMLElement>(".fd-card-focus")!;
+/** The open form of the server the link named (a panel under the table of servers, titled with its name). */
+const card = () => screen.getByRole("heading", { level: 2, name: "second-server" }).closest("section")!;
+/** The bearer-token input of that form (a server that signs in with OAuth has none). */
 const tokenField = () => within(card()).queryByLabelText(/^token/, { selector: "input" });
 
 beforeEach(() => {

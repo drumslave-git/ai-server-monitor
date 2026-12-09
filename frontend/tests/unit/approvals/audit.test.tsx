@@ -50,10 +50,21 @@ describe("ApprovalsPage: audit log", () => {
     expect(logRows()[0]).toHaveTextContent("notify");
   });
 
-  it("shows the columns of the table", async () => {
+  it("shows the columns of the table in a log's order, the facts that go together in one column, the detail (the text) last", async () => {
     renderPage();
     await screen.findByRole("table");
-    expect(within(screen.getByRole("table")).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["time", "action", "status", "source"]);
+    expect(within(screen.getByRole("table")).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["time", "source", "approval · decided by", "status", "action · target", "detail"]);
+    await waitFor(() => expect(logRows().length).toBeGreaterThan(0));
+    const cells = logRows()[0].querySelectorAll("td");
+    expect(cells[cells.length - 1]).toHaveClass("fd-fill");
+  });
+
+  it("gives the action and its target (\"server · tool\") a line of its own in a stacked record, beside another fact it breaks into short lines", async () => {
+    renderPage();
+    const table = await screen.findByRole("table");
+    // the fifth column, action · target (kit.css reads --fd-w5 in a stacked row)
+    expect(table.style.getPropertyValue("--fd-w5")).toBe("100%");
+    expect(table.style.getPropertyValue("--fd-w4")).toBe("");
   });
 
   it("shows what an action did to which target, with its server as a link", async () => {
@@ -73,7 +84,7 @@ describe("ApprovalsPage: audit log", () => {
     await waitFor(() => expect(logRows().length).toBeGreaterThan(0));
     const executed = logRow("approval #46", "executed");
     expect(within(executed).getByRole("link", { name: "chat abc12345" })).toHaveAttribute("href", `#/chat/${CHAT_ID}`);
-    expect(executed).toHaveTextContent("user · approval #46");
+    expect(executed).toHaveTextContent("approval #46 · user");
     expect(within(executed).getByRole("link", { name: "approval #46" })).toHaveAttribute("href", "#/approvals/46");
     const restart = within(logRow("approval #42"));
     expect(restart.getByRole("link", { name: "example-job" })).toHaveAttribute("href", "#/jobs/example-job");

@@ -62,10 +62,12 @@ describe("the list", () => {
     const items = list().getAllByRole("link");
     expect(items.map((a) => a.getAttribute("href"))).toEqual(["#/memory/1", "#/memory/2", "#/memory/3", "#/memory/4"]);
     expect(within(items[0]).getByText("Backup window")).toBeInTheDocument();
-    expect(within(items[0]).getByText(/^monitoring ·$/)).toBeInTheDocument();
-    expect(within(items[1]).getByText(/^docker, monitoring ·$/)).toBeInTheDocument();
-    expect(within(items[2]).getByText(/^no area ·$/)).toBeInTheDocument();
-    expect(within(items[2]).getByText("yours")).toBeInTheDocument();
+    // the areas start the line, and how long ago follows after a dot
+    expect(within(items[0]).getByText("monitoring").closest(".fd-parts")).toHaveTextContent(/^monitoring · \S/);
+    expect(within(items[1]).getByText("docker, monitoring").closest(".fd-parts")).toHaveTextContent(/^docker, monitoring · \S/);
+    expect(within(items[2]).getByText("no area").closest(".fd-parts")).toHaveTextContent(/^no area · \S/);
+    // the owner's own mark ends the meta line, by the note's words (at the row's end it stood 150px from them on a phone)
+    expect(within(items[2]).getByText("yours").closest(".fd-parts")).toHaveTextContent(/^no area · \S.* · yours$/);
     expect(within(items[0]).queryByText("yours")).not.toBeInTheDocument();
     expect(screen.getByText("Pick a note.")).toBeInTheDocument();
   });
@@ -226,10 +228,14 @@ describe("editing", () => {
     expect(screen.getByRole("button", { name: "save" })).toBeEnabled();
   });
 
-  it("cancel goes back to the note", async () => {
+  it("discard, right before save at the right of the form's head (where edit and delete stand on the note), goes back to the note", async () => {
     mockApi();
     await renderPage(["1", "edit"]);
-    await userEvent.setup().click(screen.getByRole("button", { name: "cancel" }));
+    const form = screen.getByRole("form", { name: "Edit note" });
+    const names = [...form.querySelectorAll(".fd-panel-aside button")].map((b) => b.getAttribute("aria-label") ?? b.textContent);
+    expect(names).toEqual(["discard", "save"]);
+    expect(screen.queryByRole("button", { name: "cancel" })).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "discard" }));
     expect(location.hash).toBe("#/memory/1");
   });
 

@@ -28,7 +28,7 @@ export function HardwareCharts({ series }: { series: LevelSeries }) {
   ];
   const seen = (points: ChartPoint[], key: string) => points.some((p) => p[key] !== null && p[key] !== undefined);
   return (
-    <Overview>
+    <Overview fill>
       <Pad>
         <Chart label="Load" points={load} lines={lines.filter((l) => seen(load, l.key))} unit=" %" max={100} />
       </Pad>

@@ -1,9 +1,9 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMcpSignIn } from "./McpSignIn";
 import { McpToolPicker, McpToolSummary, mcpTools } from "./McpTools";
 import { TestLog, TestRunning, useTestSteps } from "./TestSteps";
 import { api, type ConnectionTestResult, type Json, type JsonObject, type JsonSchema } from "../api";
-import { AssistSlot, Button, Card, Cards, Column, ErrorText, Field as KitField, FieldError, FormGrid, FormGroup, FormGroups, FormWide, IconButton, Inline, Input, Joined, Pad, Panel, Segmented, Select, Status, Switch, TestLine, Text, Textarea } from "../kit";
+import { Actions, Address, Button, Card, Cards, Column, ErrorText, Field as KitField, FieldError, FormGrid, FormGroup, FormGroups, FormWide, IconButton, Inline, Input, Joined, Pad, Panel, Segmented, Select, Status, Switch, Table, TestLine, Td, Text, Textarea } from "../kit";
 
 /* Renders a form from the backend's pydantic JSON schema, so every setting the backend
    defines shows up here without UI changes. Field help comes from `description`.
@@ -73,17 +73,22 @@ export type FormContext = {
   groups?: Record<string, FieldGroup[]>;
   /** The entry of a list of objects a link points at, by its name: its card opens and scrolls into view. */
   focusEntry?: string;
+  /** A list of objects (by its path) that is a table on the page instead of cards: `columns` are the fields that stand in
+   *  a column each, in this order (a boolean as on / off; `name` opens the entry's form under the table); `text` is the one
+   *  of them that takes the rest of the row (Td fill), so the table spans its panel as every table of records does and the
+   *  buttons stand last, at the row's end. */
+  tables?: Record<string, { columns: string[]; text?: string }>;
 };
 
 /** A named row of an object's fields: fields by key, flowing; wide: those that take a whole row; optional lines under them.
  *  test: the buttons and the result of the object's connection test go in a row under this group's fields (the form
- *  gets them from `slots`); tools: the picker of an MCP server's tools goes in this group. assist: while the columns of
- *  the page stand under each other, the assist column (a model's connection test) comes right after this group, before the
- *  groups after it. */
+ *  gets them from `slots`); tools: the picker of an MCP server's tools goes in this group. assist: the part the page gives
+ *  the form (`slots.assist`: a model's Test connection) comes right after this group, a part of the form's columns as the
+ *  groups are, before the groups after it. */
 export type FieldGroup = { title: string; fields: string[]; wide?: string[]; notes?: string[]; test?: boolean; tools?: boolean; assist?: boolean };
 
 /** What an object's form is given to place in its groups: the buttons and the result of its connection test, the tool picker. */
-export type Slots = { test?: { actions: ReactNode; result: ReactNode; log?: ReactNode }; tools?: ReactNode };
+export type Slots = { test?: { actions: ReactNode; result: ReactNode; log?: ReactNode }; tools?: ReactNode; assist?: ReactNode };
 
 export function resolve(schema: JsonSchema, defs: Record<string, JsonSchema>): JsonSchema {
   if (!schema.$ref) return schema;
@@ -202,7 +207,7 @@ export function ObjectFields({ schema, value, onChange, path, ctx, inset, slots 
       named[key] = field;
     } else if (isBlock(kindOf(prop, ctx.defs))) {
       closeGrid();
-      if (note) blocks.push(<Text key={`${key}-note`} block dim>{note}</Text>);
+      if (note) blocks.push(<Text key={`${key}-note`} block>{note}</Text>);
       blocks.push(field);
     } else {
       cells.push(field);
@@ -223,10 +228,12 @@ export function ObjectFields({ schema, value, onChange, path, ctx, inset, slots 
         </FormGroup>
       );
     });
-    // the slot is a part of the page's lead pane, so only a form on the page has one (never one inside a panel)
+    // the page's part (a connection's test) is a part of the page's form, so only a form on the page has one (never one
+    // inside a panel): right after the group it belongs to, in the columns with the groups, so no column of the page is
+    // a test alone beside a column of groups
     const cut = inset ? 0 : layout.findIndex((g) => g.assist) + 1;
     if (inset) blocks.unshift(<FormGroups key="groups">{rows}</FormGroups>);
-    else if (cut > 0 && cut < rows.length) blocks.unshift(...rows.slice(0, cut), <AssistSlot key="assist-slot" />, ...rows.slice(cut));
+    else if (cut > 0 && slots?.assist) blocks.unshift(...rows.slice(0, cut), <Fragment key="assist">{slots.assist}</Fragment>, ...rows.slice(cut));
     else blocks.unshift(...rows);
   }
   closeGrid();
@@ -441,7 +448,7 @@ function Group({ title, description, error, actions, inset, children }: {
   return (
     <Panel inset={inset} title={title} aside={actions}>
       <Pad>
-        {description && <Text block dim>{description}</Text>}
+        {description && <Text block>{description}</Text>}
         {error && <ErrorText>{error}</ErrorText>}
         {children}
       </Pad>
@@ -473,7 +480,7 @@ function OptionalGroup({ title, spec, inner, value, onChange, path, ctx, inset }
             )
           }
         >
-          {enabled ? <ObjectFields schema={inner} value={value} onChange={onChange} path={path} ctx={ctx} inset slots={slots} /> : <Text block dim>Not configured.</Text>}
+          {enabled ? <ObjectFields schema={inner} value={value} onChange={onChange} path={path} ctx={ctx} inset slots={slots} /> : <Text block>Not configured.</Text>}
         </Group>
       )}
     </Tested>
@@ -505,7 +512,30 @@ function ListOfObjects({ title, spec, item, value, onChange, path, ctx, inset }:
       }}
     />
   );
-  const none = list.length === 0 && <Text block dim>None.</Text>;
+  const none = list.length === 0 && <Text block>None.</Text>;
+  const table = ctx.tables?.[path];
+  if (table && !inset) {
+    return (
+      <EntryTable
+        title={title}
+        spec={spec}
+        item={item}
+        table={table}
+        list={list}
+        keys={keys.current}
+        added={added}
+        add={add}
+        none={none}
+        path={path}
+        ctx={ctx}
+        update={update}
+        remove={(i) => {
+          keys.current.splice(i, 1);
+          onChange(list.filter((_, j) => j !== i));
+        }}
+      />
+    );
+  }
   const entries = list.length > 0 && (
     <Cards>
       {list.map((entry, i) => {
@@ -519,7 +549,7 @@ function ListOfObjects({ title, spec, item, value, onChange, path, ctx, inset }:
                 title={fields.name ? String(fields.name) : `#${i + 1}`}
                 // an entry with an on/off switch shows it, and one with an address shows that, while closed
                 status={typeof fields.enabled === "boolean" && <Status tone={fields.enabled ? "ok" : "off"}>{fields.enabled ? "on" : "off"}</Status>}
-                meta={typeof fields.url === "string" && fields.url}
+                meta={typeof fields.url === "string" && fields.url !== "" && <Address>{fields.url}</Address>}
                 reveal={added === keys.current[i] || failed}
                 focus={ctx.focusEntry !== undefined && fields.name === ctx.focusEntry}
                 aside={
@@ -547,7 +577,7 @@ function ListOfObjects({ title, spec, item, value, onChange, path, ctx, inset }:
       <KitField label={title.toLowerCase()} help={spec.description} error={ctx.errors[path]} group>
         {list.length === 0 ? (
           <Inline gap={3}>
-            <Text dim>None.</Text>
+            <Text>None.</Text>
             {add}
           </Inline>
         ) : (
@@ -574,7 +604,7 @@ function ListOfObjects({ title, spec, item, value, onChange, path, ctx, inset }:
   }
   const note = (spec.description || ctx.errors[path] || none) && (
     <Pad>
-      {spec.description && <Text block dim>{spec.description}</Text>}
+      {spec.description && <Text block>{spec.description}</Text>}
       {ctx.errors[path] && <ErrorText>{ctx.errors[path]}</ErrorText>}
       {none}
     </Pad>
@@ -587,6 +617,123 @@ function ListOfObjects({ title, spec, item, value, onChange, path, ctx, inset }:
   );
 }
 
+/** A list of objects as a table (see FormContext `tables`): a row for each entry with its facts in columns and its buttons
+ *  right after them, before its text column where it has one. The entry's name opens its form, a panel under the table with the title of the entry; the entry just
+ *  added, one with an error and the one a link points at open at once. */
+function EntryTable({ title, spec, item, table, list, keys, added, add, none, path, ctx, update, remove }: {
+  title: string;
+  spec: JsonSchema;
+  item: JsonSchema;
+  table: { columns: string[]; text?: string };
+  list: Json[];
+  keys: number[];
+  added: number | null;
+  add: ReactNode;
+  none: ReactNode;
+  path: string;
+  ctx: FormContext;
+  update: (i: number, v: Json) => void;
+  remove: (i: number) => void;
+}) {
+  const id = useId();
+  const [shown, setShown] = useState<Set<number>>(new Set());
+  const nameOf = (entry: Json, i: number) => String((entry as JsonObject | null)?.name ?? "") || `#${i + 1}`;
+  const failed = (i: number) => Object.keys(ctx.errors).some((p) => p === `${path}.${i}` || p.startsWith(`${path}.${i}.`));
+  const focused = ctx.focusEntry === undefined ? undefined : keys[list.findIndex((e) => (e as JsonObject | null)?.name === ctx.focusEntry)];
+  const wanted = list.flatMap((_, i) => (keys[i] === added || failed(i) || keys[i] === focused ? [keys[i]] : []));
+  const wantedKey = wanted.join();
+  useEffect(() => {
+    if (wanted.length > 0) setShown((now) => new Set([...now, ...wanted]));
+  }, [wantedKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const scrolled = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (focused === undefined) {
+      scrolled.current = undefined;
+      return;
+    }
+    if (scrolled.current === focused || !shown.has(focused)) return;
+    scrolled.current = focused;
+    document.getElementById(`${id}-${focused}`)?.scrollIntoView({ block: "start" });
+  }, [focused, shown, id]);
+  const toggle = (key: number, open: boolean) => setShown((now) => {
+    const next = new Set(now);
+    if (open) next.add(key);
+    else next.delete(key);
+    return next;
+  });
+  const fields = (item.properties ?? {}) as Record<string, JsonSchema>;
+  // the row's remove button stands right before its text column (a server's url), which takes the rest of the row, so it
+  // stays by the entry's words on a wide window; a table without a text column ends with it
+  const textAt = table.text === undefined ? -1 : table.columns.indexOf(table.text);
+  const order = textAt < 0 ? [...table.columns, ""] : [...table.columns.slice(0, textAt), "", ...table.columns.slice(textAt)];
+  const cell = (entry: JsonObject, key: string, i: number) => {
+    const value = entry[key];
+    const k = kindOf(fields[key] ?? {}, ctx.defs);
+    if (key === "name") {
+      const open = shown.has(keys[i]);
+      return <Button variant="link" cut aria-expanded={open} aria-controls={`${id}-${keys[i]}`} onClick={() => toggle(keys[i], !open)}>{nameOf(entry, i)}</Button>;
+    }
+    if (k.kind === "switch") return <Status tone={value ? "ok" : "off"}>{value ? "on" : "off"}</Status>;
+    return <Text kind="data">{value === null || value === undefined ? "" : String(value)}</Text>;
+  };
+  return (
+    <>
+      <Panel title={title} aside={add}>
+        {(spec.description || ctx.errors[path] || none) && (
+          <Pad>
+            {spec.description && <Text block>{spec.description}</Text>}
+            {ctx.errors[path] && <ErrorText>{ctx.errors[path]}</ErrorText>}
+            {none}
+          </Pad>
+        )}
+        {list.length > 0 && (
+          <Table
+            stack
+            head={order.map((key) => {
+              const label = key === "" ? "" : fieldLabel(key);
+              return key === "name" ? { label, role: "source" as const } : fields[key] && kindOf(fields[key], ctx.defs).kind === "switch" ? { label, role: "status" as const } : { label };
+            })}
+          >
+            <tbody>
+              {list.map((entry, i) => {
+                const obj = (entry ?? {}) as JsonObject;
+                return (
+                  <tr key={keys[i]}>
+                    {order.map((key) =>
+                      key === "" ? (
+                        <Td key="">
+                          <Actions>
+                            <IconButton small icon="remove" label={`remove ${nameOf(entry, i)}`} onClick={() => remove(i)} />
+                          </Actions>
+                        </Td>
+                      ) : (
+                        <Td key={key} fill={key === table.text}>{cell(obj, key, i)}</Td>
+                      ),
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </Table>
+        )}
+      </Panel>
+      {list.map((entry, i) =>
+        shown.has(keys[i]) ? (
+          <Tested key={keys[i]} spec={spec} value={entry} index={i} onEdit={(v) => update(i, v)}>
+            {(slots) => (
+              <Panel id={`${id}-${keys[i]}`} focus={keys[i] === focused} title={nameOf(entry, i)} aside={<IconButton small icon="close" label={`close ${nameOf(entry, i)}`} onClick={() => toggle(keys[i], false)} />}>
+                <Pad>
+                  <ObjectFields schema={item} value={entry} onChange={(v) => update(i, v)} path={`${path}.${i}`} ctx={ctx} inset slots={slots} />
+                </Pad>
+              </Panel>
+            )}
+          </Tested>
+        ) : null,
+      )}
+    </>
+  );
+}
+
 /** One entry of a short list inside a form, on one line: its fields, each with its visible label, and "remove". Text and numbers are inputs, a secret is a secret input; the server's error for a field stands under the line. */
 function EntryLine({ item, value, onChange, onRemove, path, ctx }: {
   item: JsonSchema; value: Json; onChange: (v: Json) => void; onRemove: () => void; path: string; ctx: FormContext;
@@ -595,13 +742,16 @@ function EntryLine({ item, value, onChange, onRemove, path, ctx }: {
   const obj = (value ?? {}) as JsonObject;
   const fields = Object.entries(s.properties ?? {}).filter(([key]) => !(ctx.hidden?.includes(`${path}.${key}`) || ctx.hide?.(`${path}.${key}`, obj)));
   const errors = fields.map(([key]) => ctx.errors[`${path}.${key}`]).filter((e): e is string => Boolean(e));
-  // the fields share their own box, which stacks them when they do not fit side by side, from a control's measure up;
-  // "remove" stands at the end of the line, and on its own line under the fields where they need the whole width (a
-  // phone), so a stored secret keeps its clear button beside its input
+  // the fields share their own box, each at its measure: a secret a control's, any other a number's. "remove" stands at the
+  // end of the line where the fields and it fit side by side; where they do not, it takes a line of its own under the fields
+  // (which stack once their box is narrower than their measures), never beside fields that stand under each other, so a
+  // stored secret keeps its clear button beside its input and remove is never mistaken for it
+  const measures = fields.map(([, prop]) => (kindOf(prop, ctx.defs).kind === "secret" ? "var(--measure-control)" : "var(--measure-number)"));
+  const room = measures.length ? `calc(${measures.join(" + ")} + ${measures.length - 1} * var(--space-2))` : "0px";
   return (
     <Column gap={1}>
       <Inline gap={2} align="end">
-        <Inline gap={2} align="end" flex="1 1 var(--measure-control)">
+        <Inline gap={2} align="end" flex="1 1 auto" width={room}>
           {fields.map(([key, prop]) => {
             const label = ctx.labels?.[`${path}.${key}`] ?? fieldLabel(key);
             const invalid = Boolean(ctx.errors[`${path}.${key}`]);
@@ -619,7 +769,7 @@ function EntryLine({ item, value, onChange, onRemove, path, ctx }: {
             // line from a number's measure up; a secret's field from a control's measure, the room of its input's
             // placeholder (the kit's Joined) and its clear button on one line
             return (
-              <KitField key={key} label={label} over flex={k.kind === "secret" ? "1 1 var(--measure-control)" : "1 1 var(--measure-number)"}>
+              <KitField key={key} label={label} flex={k.kind === "secret" ? "1 1 var(--measure-control)" : "1 1 var(--measure-number)"}>
                 {control}
               </KitField>
             );

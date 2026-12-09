@@ -38,6 +38,13 @@ for (const { width, height } of WIDTHS) {
       await expect(button).toBeVisible();
       await expect(page.getByRole("status")).toHaveCount(0);
       await expectInside(page, (await button.boundingBox())!, (await rail(page).boundingBox())!);
+      // the state stands with its button at every width, on a phone beside it in the top bar
+      const state = rail(page).getByText("LLM automatic");
+      await expect(state).toBeVisible();
+      const stateBox = (await state.boundingBox())!;
+      await expectInside(page, stateBox, (await rail(page).boundingBox())!);
+      const buttonBox = (await button.boundingBox())!;
+      if (width < 760) expect(Math.abs(stateBox.y + stateBox.height / 2 - (buttonBox.y + buttonBox.height / 2))).toBeLessThan(4);
       await expect(rail(page).getByRole("button", { name: /emergency/i })).toHaveCount(0);
       await expectNoSidewaysScroll(page);
       await shot(page, "rail-automatic", width, info);
@@ -55,6 +62,7 @@ for (const { width, height } of WIDTHS) {
       const resume = rail(page).getByRole("button", { name: "resume LLM" });
       await expect(resume).toBeVisible();
       await expectInside(page, (await resume.boundingBox())!, (await rail(page).boundingBox())!);
+      await expect(rail(page).getByText("LLM paused")).toBeVisible();
       await expectNoSidewaysScroll(page);
       await shot(page, "paused-notice", width, info);
     });

@@ -3,14 +3,14 @@
 import { http, HttpResponse } from "msw";
 import { action } from "../mocks/fixtures/approvals";
 import { expect, test } from "./fixtures";
-import { mainWidth } from "./layout-support";
+import { box, mainWidth } from "./layout-support";
 import { expectNoSidewaysScroll, LONG_DETAIL, withPairs } from "./polish-support";
 
 for (const width of [1100, 1280]) {
   test.describe(`${width} px`, () => {
     test.use({ viewport: { width, height: 900 } });
 
-    test(`Approvals audit log: the detail stays on one line under the action, is cut and has the whole text in a tooltip (${width})`, async ({ page, network }) => {
+    test(`Approvals audit log: the detail stands whole in its column, its lines wrapping inside the cell, nothing cut (${width})`, async ({ page, network }) => {
       network.use(
         http.get("/api/actions", () =>
           HttpResponse.json({
@@ -25,48 +25,55 @@ for (const width of [1100, 1280]) {
       await page.goto("/#/approvals");
       const rows = page.locator("#audit-log table tbody tr");
       await expect(rows).toHaveCount(2);
-      const cell = rows.first().locator(".fd-text-cut");
-      await expect(cell).toBeVisible();
-      const cut = await cell.evaluate((el) => ({
-        nowrap: getComputedStyle(el).whiteSpace === "nowrap",
-        ellipsis: getComputedStyle(el).textOverflow === "ellipsis",
-        more: el.scrollWidth > el.clientWidth,
-      }));
-      expect(cut, "one line, an ellipsis, more text than room").toEqual({ nowrap: true, ellipsis: true, more: true });
-      // a long detail does not make its row taller than a short one
-      const [tall, short] = await rows.evaluateAll((all) => all.map((r) => Math.round(r.getBoundingClientRect().height)));
-      expect(Math.abs(tall - short), "the row with the long detail is as tall as the short one (a pixel of baseline apart at most)").toBeLessThanOrEqual(1);
-
-      const tip = page.locator(".fd-trim-tip:popover-open");
-      await expect(async () => {
-        await page.mouse.move(0, 0);
-        await cell.hover();
-        await expect(tip).toBeVisible({ timeout: 1500 });
-      }).toPass({ timeout: 10000 });
-      await expect(tip).toHaveText(LONG_DETAIL);
+      // the detail is the text column, the row's last: all of its words, wrapped at the cell's edge, none cut or hidden
+      const cell = rows.first().locator("td.fd-fill");
+      const detail = cell.getByText(LONG_DETAIL, { exact: true });
+      await expect(detail).toBeVisible();
+      const m = await detail.evaluate((el) => {
+        const td = el.closest("td")!.getBoundingClientRect();
+        const r = el.getBoundingClientRect();
+        const line = parseFloat(getComputedStyle(el).lineHeight);
+        return { cut: el.scrollWidth > el.clientWidth, lines: Math.round(r.height / line), right: r.right, end: td.right, ellipsis: getComputedStyle(el).textOverflow };
+      });
+      expect(m.cut, "no word of it is cut").toBe(false);
+      expect(m.ellipsis, "no ellipsis").not.toBe("ellipsis");
+      expect(m.lines, "a long detail wraps to more lines").toBeGreaterThan(1);
+      expect(m.right, "inside its cell").toBeLessThanOrEqual(m.end + 1);
+      await expect(cell.locator(".fd-text-cut")).toHaveCount(0);
+      await expect(rows.nth(1).locator("td.fd-fill").getByText("short", { exact: true })).toBeVisible();
       await expectNoSidewaysScroll(page);
     });
 
-    test(`Logs: the time stamp stands on two lines (date above time), whole, and the prompt column gets the room (${width})`, async ({ page }) => {
+    test(`Logs: the time stamp is whole, its time beside its day or under it, and the prompt gets the room (${width})`, async ({ page }) => {
       await page.goto("/#/logs");
       const table = page.getByRole("table").first();
       await expect(table).toBeVisible();
-      const first = table.locator("tbody tr").first().locator("td").first();
-      const lines = await first.locator(".fd-meta").evaluateAll((all) => all.map((el) => ({ text: el.textContent, top: el.getBoundingClientRect().top, whole: el.scrollWidth <= el.clientWidth })));
-      expect(lines.length, "the date and the time are two lines").toBe(2);
-      expect(lines[1].top, "the time is under the date").toBeGreaterThan(lines[0].top);
+      const row = table.locator("tbody tr").first();
+      const first = row.locator("td").first();
+      const lines = await first.locator(".fd-meta").evaluateAll((all) =>
+        all.map((el) => {
+          const r = el.getBoundingClientRect();
+          return { text: el.textContent, top: r.top, bottom: r.bottom, left: r.left, right: r.right, whole: el.scrollWidth <= el.clientWidth };
+        }),
+      );
+      expect(lines.length, "the day and the time").toBe(2);
+      // the stamp in a table (kit Stamp): the day and the time on one line where the column holds them, the time under the day
+      // where it squeezes; never over each other
+      const [day, time] = lines;
+      const beside = Math.abs(time.top - day.top) <= 1 && time.left >= day.right - 1;
+      const under = time.top >= day.bottom - 1;
+      expect(beside || under, `the time ${JSON.stringify(time)} beside or under the day ${JSON.stringify(day)}`).toBe(true);
       for (const l of lines) expect(l.whole, `${l.text} is whole`).toBe(true);
-      // the time cells of every row are nowrap and whole; the prompt column is wider than the time stamp column
-      const cells = await table.locator("tbody tr").first().locator("td.fd-nowrap").evaluateAll((all) =>
+      // the time cells of every row are nowrap and whole
+      const cells = await row.locator("td.fd-nowrap").evaluateAll((all) =>
         all.map((el) => ({ white: getComputedStyle(el).whiteSpace, whole: el.scrollWidth <= el.clientWidth })),
       );
       expect(cells.length).toBeGreaterThan(0);
       for (const c of cells) expect(c).toEqual({ white: "nowrap", whole: true });
-      // the prompt column is the last ("prompt or answer · where it ran"): found by its head, not its place
-      const widths = await table.locator("thead th").evaluateAll((all) => all.map((el) => [el.textContent ?? "", Math.round(el.getBoundingClientRect().width)] as const));
-      const prompt = widths.find(([text]) => text.startsWith("prompt"));
-      expect(prompt, "a prompt column").toBeTruthy();
-      expect(prompt![1], "the prompt column is wider than the time stamp column").toBeGreaterThan(widths[0][1]);
+      // the prompt ("prompt or answer · where it ran", the row's text) takes the rest of the row: wider than the time stamp,
+      // whether it stands beside the facts or across the row under them (two lines a row, its column name not shown)
+      const prompt = await box(row.locator("td.fd-fill").first());
+      expect(prompt.width, "the prompt is wider than the time stamp").toBeGreaterThan((await box(first)).width);
       await expectNoSidewaysScroll(page);
     });
   });
@@ -149,7 +156,7 @@ test.describe("Settings, panes at set widths", () => {
     test(`a link to one MCP server brings its card into view below the head (${width} px)`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.goto("/#/settings/mcp/second-server");
-      const card = page.locator(".fd-card-focus");
+      const card = page.locator(".fd-panel-focus");
       await expect(card).toBeVisible();
       await expect(async () => {
         const [c, head] = await Promise.all([card.boundingBox(), page.locator("header.fd-head").first().boundingBox()]);

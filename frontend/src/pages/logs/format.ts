@@ -38,7 +38,8 @@ export function stampParts(ts: number): { day: string; time: string } {
   const d = new Date(ts * 1000);
   return {
     day: d.toLocaleDateString(undefined, { month: "short", day: "numeric" }),
-    time: d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+    // one clock in the whole app, 24 hours (as the charts and the app log): "14:05:09", never "02:05:09 PM"
+    time: d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }),
   };
 }
 
@@ -48,7 +49,7 @@ export function stamp(ts: number): string {
 }
 
 export function clockTime(ts: number): string {
-  return new Date(ts * 1000).toLocaleTimeString(undefined, { hour12: false });
+  return new Date(ts * 1000).toLocaleTimeString(undefined, { hourCycle: "h23" });
 }
 
 export function messageText(content: unknown): string {

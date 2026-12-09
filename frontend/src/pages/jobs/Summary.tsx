@@ -24,12 +24,13 @@ import {
 
 
   whereWord,
+  type Finding as JobFinding,
   type Job,
   type JobRun,
 } from "../../jobs";
 import {
-  Button, Chip, Code, Column, Cols, Confirm, Empty, EntityList, ErrorText, Field, FormGroup, FormGroups, FormWide, IconButton, IconLink, Inline, Input, KeyValue, Link, LinkButton, List, ListItem,
-  Meta, Meter, Notice, PageHeader, Pad, Pane, Panel, Parts, Picker, Row, Select, SortableList, Status, Switch, Text, Textarea, Toolbar, useFieldId,
+  Button, Chip, Code, Column, Cols, Confirm, Empty, EntityList, ErrorText, Field, FormCols, FormGroup, FormGroups, IconButton, Inline, Input, Link, LinkButton,
+  Meta, Meter, Notice, PageHeader, Pad, Pane, Panel, Parts, Picker, Row, Select, SortableList, Stack, Status, Switch, Table, Td, Text, Textarea, Toolbar, Tr, useFieldId,
   type PickerGroup,
 } from "../../kit";
 import { useStream } from "../../live";
@@ -55,6 +56,12 @@ export function SummaryForm({ job, all }: { job: Job | null; all: Job[] }) {
   const [asking, setAsking] = useState<"delete" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // what a save sends, as one text: on a summary that exists, save is pressed only when it differs from what it was (as on
+  // Settings and Memory)
+  const form = JSON.stringify([name.trim(), slug, enabled, prompt, domains, members, notify, schedule.body]);
+  const [savedForm] = useState(form);
+  const dirty = form !== savedForm;
 
   const bySlug = Object.fromEntries(all.map((j) => [j.slug, j]));
   const names = summaryNames(all);
@@ -125,124 +132,130 @@ export function SummaryForm({ job, all }: { job: Job | null; all: Job[] }) {
         back={{ label: creating ? "jobs" : job.name, href: back }}
       >
         {job && (
-          <IconButton icon="remove" variant="danger" label="delete" onClick={() => setAsking("delete")} disabled={busy} />
+          <Button icon="remove" variant="danger" onClick={() => setAsking("delete")} disabled={busy}>
+            delete
+          </Button>
         )}
-        <LinkButton href={back}>cancel</LinkButton>
-        <Button variant="primary" icon={creating ? "add" : "save"} type="submit" form={formId} disabled={busy}>
+        {/* discard, then save, as on every form: back where the form was opened from, nothing saved */}
+        <Button icon="discard" disabled={busy} onClick={() => (location.hash = back)}>
+          discard
+        </Button>
+        <Button variant="primary" icon={creating ? "add" : "save"} type="submit" form={formId} disabled={busy || (!creating && !dirty)}>
           {creating ? `create ${noun}` : "save"}
         </Button>
       </PageHeader>
       {error && <ErrorText>{error}</ErrorText>}
+      {/* as a check's page: the prompt being written in the lead column, as tall as the column; the jobs it sums up and its
+          settings beside it in the assist column (under it while the columns stack). The settings' controls stand outside
+          the form and name it, so required and Enter work on them */}
       <Cols from="m">
-        <Pane bare narrow label="Summary form">
-          <Column gap={4} id={formId} onSubmit={submit}>
-            <Panel pad>
-              <FormGroups>
-                <FormGroup title="Basics">
-                  <Field label="name">
-                    <Input id="job-name" value={name} onChange={(e) => onName(e.target.value)} required maxLength={80} />
-                  </Field>
-                  <Field label="slug" help={creating ? "Its id in links and logs." : SLUG_RENAME_HELP}>
-                    <Input
-                      id="job-slug"
-                      value={slug}
-                      onChange={(e) => {
-                        setSlug(e.target.value);
-                        setSlugTouched(true);
-                      }}
-                      required
-                      pattern={SLUG_PATTERN}
-                      title={SLUG_TITLE}
-                    />
-                  </Field>
-                  <FormWide>
-                    <Field label="prompt" help="How to sum up the runs of its checks: what matters most, what the headline says.">
-                      <Textarea id="job-prompt" value={prompt} onChange={(e) => setPrompt(e.target.value)} required rows={16} />
-                    </Field>
-                  </FormWide>
-                </FormGroup>
-                <FormGroup title="Schedule">
-                  <ScheduleField schedule={schedule} />
-                </FormGroup>
-                <FormGroup title="Result">
-                  <Field
-                    label="notify"
-                    help="When the result is sent to Telegram. “When the result changes”: the status or the list of warnings differs from the last run."
-                  >
-                    <Select id="job-notify" value={notify} onChange={(e) => setNotify(e.target.value as Job["notify"])}>
-                      {NOTIFY_CHOICES.map((c) => (
-                        <option key={c.value} value={c.value}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                  <DomainsField prompt={prompt} value={domains} onChange={setDomains} />
-                  <Field label="enabled" group>
-                    <Switch checked={enabled} onChange={setEnabled} label="Enabled" />
-                  </Field>
-                </FormGroup>
-              </FormGroups>
-              {job && (
-                <Text dim block>
-                  {job.created_by === "builtin" ? "Added with the app" : job.created_by === "llm" ? "Made by the LLM" : "Made by a user"}{" "}
-                  <span title={clock(job.created)}>{ago(job.created)}</span>, changed <span title={clock(job.updated)}>{ago(job.updated)}</span>.
+        <Column gap={4} id={formId} onSubmit={submit}>
+          <Panel title="Prompt" pad>
+            <FormCols>
+              <Field label="name">
+                <Input id="job-name" value={name} onChange={(e) => onName(e.target.value)} required maxLength={80} />
+              </Field>
+              <Field label="slug" help={creating ? "Its id in links and logs." : SLUG_RENAME_HELP}>
+                <Input
+                  id="job-slug"
+                  value={slug}
+                  onChange={(e) => {
+                    setSlug(e.target.value);
+                    setSlugTouched(true);
+                  }}
+                  required
+                  pattern={SLUG_PATTERN}
+                  title={SLUG_TITLE}
+                />
+              </Field>
+            </FormCols>
+            <Field label="prompt" help="How to sum up the runs of its checks: what matters most, what the headline says.">
+              <Textarea id="job-prompt" value={prompt} onChange={(e) => setPrompt(e.target.value)} required rows={16} fill />
+            </Field>
+            {job && (
+              <Text block>
+                {job.created_by === "builtin" ? "Added with the app" : job.created_by === "llm" ? "Made by the LLM" : "Made by a user"}{" "}
+                <span title={clock(job.created)}>{ago(job.created)}</span>, changed <span title={clock(job.updated)}>{ago(job.updated)}</span>.
+              </Text>
+            )}
+          </Panel>
+        </Column>
+        <Column assist gap={4}>
+          <Pane
+            title="Jobs in this summary"
+            label="Jobs in this summary"
+            meta={plural(members.length, "job")}
+            aside={<IconButton icon="add" label="add job" onClick={() => setPicking(true)} disabled={busy} />}
+          >
+            {/* the order is said over the list it is about: an empty summary says only that it has no jobs yet, so the empty line
+                is never read as a second line of a description */}
+            {members.length > 0 && (
+              <Pad>
+                <Text block>
+                  They run in this order, then the summary sums them up.
                 </Text>
-              )}
-            </Panel>
-          </Column>
-        </Pane>
-        {/* the jobs it sums up stand beside the form from L, under it below */}
-        <Pane
-          assist
-          title="Jobs in this summary"
-          label="Jobs in this summary"
-          meta={plural(members.length, "job")}
-          aside={<IconButton icon="add" label="add job" onClick={() => setPicking(true)} disabled={busy} />}
-        >
-          {/* the order is said over the list it is about: an empty summary says only that it has no jobs yet, so the empty line
-              is never read as a second line of a description */}
-          {members.length > 0 && (
-            <Pad>
-              <Text dim block>
-                They run in this order, then the summary sums them up.
-              </Text>
-            </Pad>
-          )}
-          {members.length === 0 ? (
-            <Empty>No jobs yet. Add the jobs this summary runs.</Empty>
-          ) : (
-            <SortableList
-              label={`Jobs of ${name || "this summary"}, in the order they run`}
-              items={members.map((m) => {
-                const member = bySlug[m];
-                const elsewhere = (member?.summaries ?? []).filter((s) => s !== job?.slug).map((s) => names[s] ?? s);
-                const joins = !job?.members.includes(m);
-                return {
-                  id: m,
-                  name: member?.name ?? m,
-                  title: member?.name ?? m,
-                  meta: (
-                    <Parts>
-                      {m}
-                      {elsewhere.length ? `also in ${elsewhere.join(", ")}` : null}
-                      {joins && hasSchedule(member) ? `its schedule (${scheduleWord(member)}) is removed on save` : joins ? "added, not saved yet" : null}
-                    </Parts>
-                  ),
-                };
-              })}
-              onMove={move}
-              onRemove={(id) => setMembers(members.filter((m) => m !== id))}
-            />
-          )}
-          {members.length > 0 && (
-            <Pad>
-              <Text dim block>
-                Drag a row by its number, or focus the number and press space, the arrow keys and space again; or use up and down.
-              </Text>
-            </Pad>
-          )}
-        </Pane>
+              </Pad>
+            )}
+            {members.length === 0 ? (
+              <Empty>No jobs yet. Add the jobs this summary runs.</Empty>
+            ) : (
+              <SortableList
+                label={`Jobs of ${name || "this summary"}, in the order they run`}
+                items={members.map((m) => {
+                  const member = bySlug[m];
+                  const elsewhere = (member?.summaries ?? []).filter((s) => s !== job?.slug).map((s) => names[s] ?? s);
+                  const joins = !job?.members.includes(m);
+                  return {
+                    id: m,
+                    name: member?.name ?? m,
+                    title: member?.name ?? m,
+                    meta: (
+                      <Parts>
+                        {m}
+                        {elsewhere.length ? `also in ${elsewhere.join(", ")}` : null}
+                        {joins && hasSchedule(member) ? `its schedule (${scheduleWord(member)}) is removed on save` : joins ? "added, not saved yet" : null}
+                      </Parts>
+                    ),
+                  };
+                })}
+                onMove={move}
+                onRemove={(id) => setMembers(members.filter((m) => m !== id))}
+              />
+            )}
+            {members.length > 0 && (
+              <Pad>
+                <Text block>
+                  Drag a row by its number, or focus the number and press space, the arrow keys and space again; or use up and down.
+                </Text>
+              </Pad>
+            )}
+          </Pane>
+          <Panel title="Settings" pad>
+            <FormGroups>
+              <FormGroup title="Schedule">
+                <ScheduleField schedule={schedule} form={formId} />
+              </FormGroup>
+              <FormGroup title="Result">
+                <Field
+                  label="notify"
+                  help="When the result is sent to Telegram. “When the result changes”: the status or the list of warnings differs from the last run."
+                >
+                  <Select id="job-notify" form={formId} value={notify} onChange={(e) => setNotify(e.target.value as Job["notify"])}>
+                    {NOTIFY_CHOICES.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <DomainsField prompt={prompt} value={domains} onChange={setDomains} />
+                <Field label="enabled" group>
+                  <Switch checked={enabled} onChange={setEnabled} label="Enabled" />
+                </Field>
+              </FormGroup>
+            </FormGroups>
+          </Panel>
+        </Column>
       </Cols>
 
       {picking && (
@@ -331,7 +344,7 @@ function DomainsField({ prompt, value, onChange }: { prompt: string; value: stri
           {busy ? "classifying…" : "classify"}
         </Button>
       </Inline>
-      <Text dim block>
+      <Text block>
         {value.length === 0
           ? "This job uses only the shell."
           : `This job can use ${tools.length} tool${tools.length === 1 ? "" : "s"}: ${tools.length - writes} read, ${writes} write.`}
@@ -425,7 +438,9 @@ export function SummaryPage({ slug, runId }: { slug: string; runId: number | nul
           </Parts>
         }
       >
-        <IconLink icon="rename" label="edit" href={`#/jobs/${slug}/edit`} />
+        <LinkButton icon="rename" href={`#/jobs/${slug}/edit`}>
+          edit
+        </LinkButton>
         <RunButton job={j} names={names} main disabled={isRunning} onRun={() => void start()} />
       </PageHeader>
       {error && <ErrorText>{error}</ErrorText>}
@@ -449,9 +464,9 @@ export function SummaryPage({ slug, runId }: { slug: string; runId: number | nul
         </Panel>
       ) : (
         <Cols from="l">
-          {/* the run reads at a form's width (its findings and its text), the list of runs beside it */}
+          {/* the run takes the room (its findings and its text), the list of runs is the assist beside it */}
           {shown ? (
-            <Pane bare narrow label="Run" resetOn={shown.id}>
+            <Pane bare label="Run" resetOn={shown.id}>
               <RunView
                 run={shown}
                 now={now}
@@ -460,42 +475,41 @@ export function SummaryPage({ slug, runId }: { slug: string; runId: number | nul
               />
             </Pane>
           ) : runId !== null && runs.data ? (
-            <Pane bare narrow label="Run">
+            <Pane bare label="Run">
               <Panel>
                 <Empty>This run is not among the last 50.</Empty>
               </Panel>
             </Pane>
           ) : null}
-          <Pane assist title="Runs" label="Runs">
-              <Pad>
-                <Text dim block>
-                  The bar is how long the run took.
-                </Text>
-              </Pad>
-              <List>
+          <Pane assist title="Runs" label="Runs" meta={plural(items.length, "run")}>
+            {/* a table of records: a row a run, the chosen one marked; the cells of the duration are how long it took, the longest of
+                the list being all of them, as wide as the column (the meters of the LLM calls list: a line over the figure) */}
+            <Table stack head={[{ label: "started", name: true }, { label: "status", role: "status" }, "trigger", { label: "duration", role: "number" }, { label: "tokens", role: "number" }]}>
+              <tbody>
                 {items.map((r) => (
-                  <ListItem
-                    key={r.id}
-                    href={`#/jobs/${slug}/runs/${r.id}`}
-                    selected={selected?.id === r.id}
-                    title={
+                  <Tr key={r.id} selected={selected?.id === r.id}>
+                    <Td>
+                      <Link href={`#/jobs/${slug}/runs/${r.id}`} title={clock(r.started)}>
+                        {ago(r.started, now)}
+                      </Link>
+                    </Td>
+                    <Td>
                       <Status tone={STATUS_LEVEL[r.status]} blink={r.status === "running"}>
-                        <span title={clock(r.started)}>{ago(r.started, now)}</span>
-                      </Status>
-                    }
-                    meta={
-                      <Parts>
                         {STATUS_WORD[r.status]}
-                        {r.duration_s != null ? seconds(r.duration_s) : null}
-                        {tokenSum(r) > 0 ? `${tokenSum(r).toLocaleString()} tokens` : null}
-                      </Parts>
-                    }
-                    trailing={TRIGGER_WORD[r.trigger]}
-                  >
-                    <Meter value={r.duration_s ?? 0} max={longest} count={12} tone={cellTone(STATUS_LEVEL[r.status])} />
-                  </ListItem>
+                      </Status>
+                    </Td>
+                    <Td>{TRIGGER_WORD[r.trigger]}</Td>
+                    <Td>
+                      <Stack gap={1}>
+                        <Meter value={r.duration_s ?? 0} max={longest} count={10} tone={cellTone(STATUS_LEVEL[r.status])} fluid />
+                        <Text kind="data">{r.duration_s != null ? seconds(r.duration_s) : "—"}</Text>
+                      </Stack>
+                    </Td>
+                    <Td right>{tokenSum(r) > 0 ? tokenSum(r).toLocaleString() : "—"}</Td>
+                  </Tr>
                 ))}
-              </List>
+              </tbody>
+            </Table>
           </Pane>
         </Cols>
       )}
@@ -518,17 +532,10 @@ function RunView({
   severity: string;
 }) {
   const running = run.status === "running";
+  // the facts of the run are one row of a table: each under its name, the last one (the longest text) taking the rest of the row
   const facts: [ReactNode, ReactNode][] = [
-    [
-      "started",
-      <Parts>
-        <span title={new Date(run.started * 1000).toLocaleString()}>{clock(run.started)}</span>
-        <Text dim>{ago(run.started, now)}</Text>
-        <Text dim>
-          <Link href={jobRunsHref(run.job_slug, { trigger: run.trigger })}>{TRIGGER_WORD[run.trigger]}</Link>
-        </Text>
-      </Parts>,
-    ],
+    ["started", <Parts><span title={new Date(run.started * 1000).toLocaleString()}>{clock(run.started)}</span><Text>{ago(run.started, now)}</Text></Parts>],
+    ["trigger", <Link href={jobRunsHref(run.job_slug, { trigger: run.trigger })}>{TRIGGER_WORD[run.trigger]}</Link>],
     ["duration", run.duration_s != null ? <Link href={logsHref(run)}>{seconds(run.duration_s)}</Link> : running ? "still running" : "—"],
   ];
   if (run.period_start != null && run.period_end != null)
@@ -544,9 +551,9 @@ function RunView({
     "model",
     <Parts>
       {run.model ? <Link href={logsHref(run)}>{run.model}</Link> : "—"}
-      {run.steps != null ? <Text dim>{run.steps} step{run.steps === 1 ? "" : "s"}</Text> : null}
+      {run.steps != null ? <Text>{run.steps} step{run.steps === 1 ? "" : "s"}</Text> : null}
       {tokenSum(run) > 0 ? (
-        <Text dim>
+        <Text>
           <Link href={logsHref(run)}>
             {(run.prompt_tokens ?? 0).toLocaleString()} in, {(run.completion_tokens ?? 0).toLocaleString()} out
           </Link>
@@ -560,11 +567,11 @@ function RunView({
       <Parts>
         {run.mcp.domains.length ? <EntityList items={run.mcp.domains.map((d) => <Link key={d} href={mcpToolsHref({ domain: d })}>{d}</Link>)} /> : "—"}
         {Object.entries(run.mcp.unreachable ?? {}).map(([server, why]) => (
-          <Text key={server} dim>
+          <Text key={server}>
             server <ServerRef name={server} /> unreachable: {why}
           </Text>
         ))}
-        {(run.mcp.unsorted ?? []).length > 0 ? <Text dim>not sorted, not given: {(run.mcp.unsorted ?? []).join(", ")}</Text> : null}
+        {(run.mcp.unsorted ?? []).length > 0 ? <Text>not sorted, not given: {(run.mcp.unsorted ?? []).join(", ")}</Text> : null}
       </Parts>,
     ]);
   return (
@@ -583,23 +590,31 @@ function RunView({
         </>
       }
     >
-      <Row column gap={4}>
-        <KeyValue items={facts} />
-        {detailError && <ErrorText>This run could not be loaded: {detailError}</ErrorText>}
-        {run.output && <Code wrap>{run.output}</Code>}
-        {run.error && <Code wrap>{run.error}</Code>}
-        {running && (
-          <Text block dim>
-            The model is working on it. This view updates when it ends.
-          </Text>
-        )}
-        {run.summary && <Markdown text={run.summary} />}
-      </Row>
+      <Table stack head={facts.map(([name]) => String(name))}>
+        <tbody>
+          <Tr>
+            {facts.map(([name, value], i) => (
+              <Td key={String(name)} fill={i === facts.length - 1}>
+                {value}
+              </Td>
+            ))}
+          </Tr>
+        </tbody>
+      </Table>
+      {(detailError || run.output || run.error || running || run.summary) && (
+        <Row column gap={4}>
+          {detailError && <ErrorText>This run could not be loaded: {detailError}</ErrorText>}
+          {run.output && <Code wrap>{run.output}</Code>}
+          {run.error && <Code wrap>{run.error}</Code>}
+          {running && <Text block>The model is working on it. This view updates when it ends.</Text>}
+          {run.summary && <Markdown text={run.summary} />}
+        </Row>
+      )}
       {run.findings.length > 0 &&
         (severity && !run.findings.some((f) => f.severity === severity) ? (
           <Empty>This run has no {SEVERITY_WORD[severity] ?? severity} finding.</Empty>
         ) : (
-          <Findings findings={severity ? run.findings.filter((f) => f.severity === severity) : run.findings} runId={run.id} />
+          <Findings findings={run.findings} only={(severity || undefined) as JobFinding["severity"] | undefined} runId={run.id} />
         ))}
       {!running && !run.summary && !run.error && run.findings.length === 0 && <Empty>The run left no summary.</Empty>}
     </Panel>

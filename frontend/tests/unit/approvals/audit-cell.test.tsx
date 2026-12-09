@@ -47,8 +47,8 @@ describe("the action cell of the audit log with a very long server name", () => 
     expect(row).toHaveTextContent("· list_everything");
   });
 
-  it("the detail of an action is a line of the action cell, cut to one line, the whole text in it for the tooltip", async () => {
-    const reason = "This is a very long reason that the audit log must cut with an ellipsis instead of wrapping over several lines of the table";
+  it("the detail of an action is a line of the action cell, whole: it wraps, never cut", async () => {
+    const reason = "This is a very long reason that the audit log shows whole, wrapping over several lines of the table where it must";
     server.use(
       http.get("/api/actions", () =>
         HttpResponse.json({
@@ -66,15 +66,16 @@ describe("the action cell of the audit log with a very long server name", () => 
     await waitFor(() => expect(within(table).getAllByRole("row")).toHaveLength(2));
     const row = table.querySelectorAll("tbody tr")[0] as HTMLElement;
     const line = within(row).getByText(reason);
-    expect(line).toHaveClass("fd-text-cut");
+    expect(line).not.toHaveClass("fd-text-cut");
     expect(line).toHaveTextContent(reason);
-    // it stands in the action cell (the one that takes the row's room), under the call it is about
+    // it stands in the detail cell (the last one, which takes the rest of the row); the action and its target share the cell before it
     const cell = line.closest("td")!;
     expect(cell).toHaveClass("fd-fill");
-    expect(cell).toHaveTextContent("list_things");
+    expect(cell).toBe(row.querySelectorAll("td")[5]);
+    expect(row.querySelectorAll("td")[4]).toHaveTextContent("list_things");
   });
 
-  it("the time is the date above the time of day; the source stands on a line of its own, who decided and the approval under it", async () => {
+  it("the time is the date above the time of day; the source has a cell of its own, the approval and who decided it share one", async () => {
     server.use(
       http.get("/api/actions", () =>
         HttpResponse.json({
@@ -96,16 +97,26 @@ describe("the action cell of the audit log with a very long server name", () => 
     const lines = time.querySelectorAll(".fd-meta");
     expect(lines).toHaveLength(2);
     expect(lines[1].textContent).toMatch(/\d{1,2}:\d{2}:\d{2}/);
-    // the source: its link alone in its line
-    const chat = within(row).getByRole("link", { name: /^chat / });
-    const sourceLine = chat.closest(".fd-data")!;
-    expect(sourceLine.textContent).toMatch(/^chat \S+$/);
-    // under it, in one Meta of parts: who decided, then the approval
-    const who = within(row).getByText(/^user/);
-    expect(who).toHaveClass("fd-whole");
-    expect(who.textContent).toBe("user ·");
-    const meta = who.closest(".fd-meta")!;
-    expect(sourceLine.contains(who)).toBe(false);
-    expect(within(meta as HTMLElement).getByRole("link", { name: /approval #46/ })).toBeInTheDocument();
+    // the source: its link alone in its cell
+    const cells = row.querySelectorAll("td");
+    expect(cells[1].textContent).toMatch(/^chat \S+$/);
+    expect(within(cells[1]).getByRole("link", { name: /^chat / })).toBeInTheDocument();
+    // the approval, then who decided it, as parts of one cell
+    expect(within(cells[2]).getByRole("link", { name: /approval #46/ })).toBeInTheDocument();
+    expect(cells[2].textContent).toMatch(/approval #46 · user$/);
+    expect(cells[2].querySelectorAll(".fd-parts > .fd-whole")).toHaveLength(2);
+  });
+
+  it("with no approval and no one who decided, that cell is empty, so a stacked row leaves it out instead of its name over nothing", async () => {
+    server.use(http.get("/api/actions", () => HttpResponse.json({ items: [action({ id: 10, status: "dry_run", decided_by: null, batch_id: null })], total: 1 })));
+    render(
+      <AutomationProvider>
+        <ApprovalsPage />
+      </AutomationProvider>,
+    );
+    const table = await screen.findByRole("table");
+    await waitFor(() => expect(within(table).getAllByRole("row")).toHaveLength(2));
+    const cells = table.querySelectorAll("tbody tr")[0].querySelectorAll("td");
+    expect(cells[2]).toBeEmptyDOMElement();
   });
 });

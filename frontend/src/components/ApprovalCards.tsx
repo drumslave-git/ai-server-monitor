@@ -146,7 +146,7 @@ function ApprovalCard({ batch, onChange }: { batch: ApprovalBatch; onChange: () 
               <Text kind="data" wrap>
                 {callArguments(item, perItem ? shared : []) || item.target}
               </Text>
-              {many && !["pending", "executed"].includes(item.status) && !failure(item) && <Text dim>{STATUS_TEXT[item.status] ?? item.status}</Text>}
+              {many && !["pending", "executed"].includes(item.status) && !failure(item) && <Text>{STATUS_TEXT[item.status] ?? item.status}</Text>}
               {failure(item) && <ErrorText>{failure(item)}</ErrorText>}
             </Stack>
           </Inline>
@@ -201,7 +201,7 @@ function ApprovalCard({ batch, onChange }: { batch: ApprovalBatch; onChange: () 
     >
       {perItem && (
         <Text block>
-          <Text dim>Each with </Text>
+          <Text>Each with </Text>
           <Code inline>{callArguments(batch.items[0], Object.keys(given(batch.items[0])).filter((k) => !shared.includes(k)))}</Code>
         </Text>
       )}

@@ -35,7 +35,7 @@ export function McpToolSummary({ value }: { value: JsonObject }) {
       <Status tone={on ? "ok" : "off"} hollow={!on}>
         {on ? `${on} ${on === 1 ? "tool" : "tools"} on` : "no tool on"}
       </Status>
-      <Text dim>
+      <Text>
         {own ? `${own} with a setting of ${own === 1 ? "its" : "their"} own. ` : ""}
         {on ? "Load tools to see and change them." : "Load tools to choose them."}
       </Text>
@@ -86,13 +86,15 @@ export function McpToolPicker({ tools, value, onChange }: {
           </Status>
           {bulk(tools.map((t) => t.name), "tools of this server")}
         </Inline>
-        <Text block dim>A tool is read only if the server says so (or you set it); anything else is a write and goes through the policy.</Text>
+        <Text block>A tool is read only if the server says so (or you set it); anything else is a write and goes through the policy.</Text>
       </Pad>
-      <Table dense stack head={["tool", "treat as", "policy"]}>
+      {/* the MCP tools page's order: the tool and its settings beside its switch, then what it does (the text, which takes
+          the rest of the row) */}
+      <Table dense stack head={[{ label: "tool", role: "source" }, "treat as", "policy", "what it does"]}>
         {groups.filter((g) => g.rows.length).map(({ kind, rows }) => (
           <tbody key={kind} aria-label={kind === "read" ? "Read tools" : "Write tools"}>
             <Tr group>
-              <Td colSpan={3}>
+              <Td colSpan={4}>
                 <Inline between gap={2}>
                   <Inline gap={2}>
                     <Status tone={kind === "read" ? "info" : "warn"}>{kind}</Status>
@@ -111,7 +113,6 @@ export function McpToolPicker({ tools, value, onChange }: {
                 <Tr key={t.name} off={!used}>
                   <Td>
                     <Switch checked={used} onChange={(v) => setChosen([t.name], v)} label={`Use ${t.name}`} text={t.name} />
-                    <Clamp>{t.description}</Clamp>
                   </Td>
                   <Td>
                     <Select width={KIND_WIDTH} aria-label={`Treat ${t.name} as`} value={String(o?.kind ?? "auto")} onChange={(e) => setOverride(t.name, "kind", e.target.value)}>
@@ -124,6 +125,9 @@ export function McpToolPicker({ tools, value, onChange }: {
                         {POLICIES.map((p) => <option key={p} value={p}>{p === "inherit" ? "policy: server's" : p}</option>)}
                       </Select>
                     )}
+                  </Td>
+                  <Td fill>
+                    <Clamp>{t.description}</Clamp>
                   </Td>
                 </Tr>
               );

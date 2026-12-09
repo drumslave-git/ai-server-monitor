@@ -49,7 +49,7 @@ describe("a stored conversation", () => {
     renderChat("#/chat/s-disk");
     const trace = await screen.findByRole("link", { name: "trace" });
     expect(trace).toHaveAttribute("href", "#/logs/llm/for/chat/s-disk/t-1");
-    expect(trace.closest("p, span.fd-dim")).toHaveTextContent("trace · domains: files (picked), torrents (loaded) · server test-server unreachable");
+    expect(trace.closest(".fd-parts")).toHaveTextContent("trace · domains: files (picked), torrents (loaded) · server test-server unreachable");
   });
 
   it("says when the model did not mark commands read-only or write, and why labelling failed", async () => {

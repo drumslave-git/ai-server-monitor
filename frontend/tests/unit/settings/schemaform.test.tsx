@@ -7,12 +7,12 @@ import { http, HttpResponse } from "msw";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Json, JsonObject, JsonSchema } from "../../../src/api";
-import { defaultFor, humanize, ObjectFields, resolve, type FormContext } from "../../../src/components/SchemaForm";
+import { defaultFor, humanize, ObjectFields, resolve, type FormContext, type Slots } from "../../../src/components/SchemaForm";
 import { server } from "../../mocks/server";
 
 type Rig = { value: Json; emitted: Json[] };
 
-function Harness({ schema, initial, ctx, rig }: { schema: JsonSchema; initial: Json; ctx: FormContext; rig: Rig }) {
+function Harness({ schema, initial, ctx, rig, slots }: { schema: JsonSchema; initial: Json; ctx: FormContext; rig: Rig; slots?: Slots }) {
   const [value, setValue] = useState<Json>(initial);
   return (
     <ObjectFields
@@ -20,6 +20,7 @@ function Harness({ schema, initial, ctx, rig }: { schema: JsonSchema; initial: J
       value={value}
       path=""
       ctx={ctx}
+      slots={slots}
       onChange={(v) => {
         rig.value = v;
         rig.emitted.push(v);
@@ -30,11 +31,11 @@ function Harness({ schema, initial, ctx, rig }: { schema: JsonSchema; initial: J
 }
 
 /** A form of `properties` holding `initial`; `rig.value` is the last value the form emitted. */
-function setup(properties: Record<string, JsonSchema>, initial: JsonObject = {}, ctx: Partial<FormContext> = {}) {
+function setup(properties: Record<string, JsonSchema>, initial: JsonObject = {}, ctx: Partial<FormContext> = {}, slots?: Slots) {
   const rig: Rig = { value: initial, emitted: [] };
   const schema: JsonSchema = { type: "object", properties };
   const full: FormContext = { defs: {}, errors: {}, suggestions: {}, ...ctx };
-  const view = render(<Harness schema={schema} initial={initial} ctx={full} rig={rig} />);
+  const view = render(<Harness schema={schema} initial={initial} ctx={full} rig={rig} slots={slots} />);
   return { rig, user: userEvent.setup(), ...view };
 }
 
@@ -814,7 +815,7 @@ describe("list of objects", () => {
     const panel = screen.getByRole("heading", { level: 2, name: "Servers" }).closest("section")!;
     expect(panel).toHaveClass("fd-panel");
     expect(within(panel).getByRole("button", { name: "add" })).toBeInTheDocument();
-    expect(within(panel).getByText("The servers.")).toHaveClass("fd-dim");
+    expect(within(panel).getByText("The servers.")).not.toHaveClass("fd-meta");
     expect(within(panel).getByRole("button", { name: "alpha" })).toBeInTheDocument();
     // the cards are the panel's rows: straight in the panel, not in its padding, so they have no frame in a frame
     expect(panel.querySelector(":scope > .fd-cards > .fd-card")).not.toBeNull();
@@ -861,16 +862,16 @@ describe("list of objects", () => {
       expect(names[0]).not.toHaveAttribute("placeholder");
       expect(names[0].closest("label")).toHaveClass("fd-field");
       expect(within(names[0].closest("label")!).getByText("name")).toHaveClass("fd-field-label");
-      // fields side by side keep each label over its control (not a form row's label column) and share the line: a text
-      // from a number's measure up, a secret from a control's (its placeholder's room and its clear button on one line)
+      // fields side by side keep each label over its control (as every field does) and share the line: a text from a
+      // number's measure up, a secret from a control's (its placeholder's room and its clear button on one line)
       const field = (input: HTMLElement) => input.closest(".fd-field") as HTMLElement;
-      for (const input of [names[0], screen.getAllByLabelText("value")[1]]) expect(field(input)).toHaveClass("fd-field-over");
+      for (const input of [names[0], screen.getAllByLabelText("value")[1]]) expect(field(input).firstElementChild).toHaveClass("fd-field-label");
       expect(field(names[0]).style.flex).toBe("1 1 var(--measure-number)");
       expect(field(screen.getAllByLabelText("value")[1]).style.flex).toBe("1 1 var(--measure-control)");
       expect(screen.getAllByRole("button", { name: "remove" })).toHaveLength(2); // one per entry
     });
 
-    it("puts remove at the end of an entry's line: the fields share a box of their own that stacks them; where they need the whole width, remove takes the next line", () => {
+    it("puts remove at the end of an entry's line: the fields share a box of their own, the sum of their measures, that stacks them; where it and remove do not fit side by side, remove takes the next line", () => {
       setup({ outer }, { outer: { headers: rows } });
       const remove = screen.getAllByRole("button", { name: "remove" })[0];
       const line = remove.parentElement!;
@@ -884,7 +885,10 @@ describe("list of objects", () => {
       expect(more).toHaveLength(0);
       expect(fields).toHaveClass("fd-inline");
       expect(fields).not.toHaveClass("fd-flex-nowrap");
-      expect(fields.style.flex).toBe("1 1 var(--measure-control)");
+      // the box's basis is its fields' measures (a name's a number's, a secret value's a control's) and the gap between
+      // them: remove wraps under the fields before they stack, never standing beside fields under each other
+      expect(fields.style.flex).toBe("1 1 auto");
+      expect(fields.style.width).toBe("calc(var(--measure-number) + var(--measure-control) + 1 * var(--space-2))");
       expect(fields).toContainElement(screen.getAllByLabelText("name")[0]);
       expect(fields).toContainElement(screen.getAllByLabelText("value")[0]);
       expect(fields).not.toContainElement(remove);
@@ -941,10 +945,14 @@ describe("rows of a group", () => {
     expect(second.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("on the page makes every group a panel of its own, the assist column's slot right after the group marked assist", () => {
-    const { container } = setup(properties, values, {
-      groups: { "": [{ title: "Connection", fields: ["alpha"], assist: true }, { title: "Output", fields: ["bravo"] }, { title: "Sampling", fields: ["charlie"] }] },
-    });
+  it("on the page makes every group a panel of its own, the page's part right after the group marked assist", () => {
+    const part = <section aria-label="Test connection" className="fd-panel" />;
+    setup(
+      properties,
+      values,
+      { groups: { "": [{ title: "Connection", fields: ["alpha"], assist: true }, { title: "Output", fields: ["bravo"] }, { title: "Sampling", fields: ["charlie"] }] } },
+      { assist: part },
+    );
     const [connection, output, sampling] = ["Connection", "Output", "Sampling"].map((name) => screen.getByRole("region", { name }));
     for (const group of [connection, output, sampling]) {
       expect(group).toHaveClass("fd-panel");
@@ -952,19 +960,29 @@ describe("rows of a group", () => {
       expect(group.querySelector(":scope > .fd-panel-head h3")).not.toBeNull();
       expect(group.parentElement?.closest(".fd-panel")).toBeNull();
     }
-    const slot = container.querySelector(".fd-assist-slot")!;
-    expect(slot.previousElementSibling).toBe(connection);
-    expect(slot.nextElementSibling).toBe(output);
+    const test = screen.getByRole("region", { name: "Test connection" });
+    expect(test.previousElementSibling).toBe(connection);
+    expect(test.nextElementSibling).toBe(output);
     expect(output.nextElementSibling).toBe(sampling);
+    // no slot for an assist column: the part is in the form's columns itself
+    expect(document.querySelector(".fd-assist-slot")).toBeNull();
   });
 
-  it("has no slot when the group marked assist is the last, or the groups are inside a panel", () => {
-    const last = setup(properties, values, { groups: { "": [{ title: "Only", fields: ["alpha"], assist: true }] } });
-    expect(last.container.querySelector(".fd-assist-slot")).toBeNull();
+  it("puts the page's part after the group marked assist also when it is the last, and never inside a panel", () => {
+    const part = <section aria-label="Test connection" className="fd-panel" />;
+    const last = setup(properties, values, { groups: { "": [{ title: "Only", fields: ["alpha"], assist: true }] } }, { assist: part });
+    expect(screen.getByRole("region", { name: "Test connection" }).previousElementSibling).toBe(screen.getByRole("region", { name: "Only" }));
     last.unmount();
     const inner: JsonSchema = { type: "object", properties };
-    const nested = setup({ inner }, { inner: values }, { groups: { inner: [{ title: "Connection", fields: ["alpha"], assist: true }, { title: "Output", fields: ["bravo"] }] } });
-    expect(nested.container.querySelector(".fd-assist-slot")).toBeNull();
+    setup({ inner }, { inner: values }, { groups: { inner: [{ title: "Connection", fields: ["alpha"], assist: true }, { title: "Output", fields: ["bravo"] }] } }, { assist: part });
+    expect(screen.queryByRole("region", { name: "Test connection" })).not.toBeInTheDocument();
+  });
+
+  it("has no part where the page gives none", () => {
+    const { container } = setup(properties, values, { groups: { "": [{ title: "Connection", fields: ["alpha"], assist: true }, { title: "Output", fields: ["bravo"] }] } });
+    const connection = screen.getByRole("region", { name: "Connection" });
+    expect(connection.nextElementSibling).toBe(screen.getByRole("region", { name: "Output" }));
+    expect(container.querySelector(".fd-assist-slot")).toBeNull();
   });
 
   it("leaves out the fields whose path is hidden", () => {

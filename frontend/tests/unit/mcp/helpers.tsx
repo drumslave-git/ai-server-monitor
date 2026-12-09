@@ -90,11 +90,18 @@ export async function renderLoaded({ collapsed }: { collapsed?: boolean } = {}) 
   return view;
 }
 
-/** A section (a domain's, or "Not sorted") by its title. */
+/** A domain (or "Not sorted") by its title: its rows of the tools table, the heading row and its tools under it (one tbody). */
 export function panel(title: string) {
-  const section = screen.getByRole("heading", { level: 3, name: title }).closest("section");
-  if (!section) throw new Error(`no panel ${title}`);
-  return within(section);
+  const rows = screen.getByRole("heading", { level: 3, name: title }).closest("tbody");
+  if (!rows) throw new Error(`no domain ${title}`);
+  return within(rows);
+}
+
+/** The heading row of a domain (or "Not sorted"): its bulk buttons, its name and counts, its description, its rename button. */
+export function groupRow(title: string) {
+  const tr = screen.getByRole("heading", { level: 3, name: title }).closest("tr");
+  if (!tr) throw new Error(`no domain ${title}`);
+  return tr;
 }
 
 /** The table row of a tool, by the name the model sees (server_tool). */
@@ -104,7 +111,7 @@ export function row(name: string) {
   return within(tr);
 }
 
-/** The button in a section's header that opens and closes it (its title). */
+/** The button in a domain's heading row that opens and closes it (its title). */
 export const header = (title: string) => screen.getByRole("heading", { level: 3, name: title }).querySelector("button")!;
 
 /** The (method, path, body) of what the page sent, without the GETs. */

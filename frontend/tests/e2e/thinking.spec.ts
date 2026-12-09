@@ -130,11 +130,13 @@ test.describe("Chat, thinking", () => {
     const [t, l] = await Promise.all([tail.boundingBox(), last.boundingBox()]);
     expect(l!.y, "the newest text starts inside the window").toBeGreaterThanOrEqual(t!.y);
     expect(l!.y + l!.height, "and ends at its bottom").toBeLessThanOrEqual(t!.y + t!.height);
-    // it reads as secondary: its text (bold too) is in another colour than the text of a message, and a 2 px rule stands at its left
+    // no text is dimmed (src/kit/README.md, "Type"): its text (bold too) is in the colour of a message's; what sets it apart
+    // is the 2 px rule at its left, its frame of ten lines and the fade at its edges
     const colour = (loc: Locator) => loc.evaluate((el) => getComputedStyle(el).color);
     const message = await colour(page.getByText("why is the disk full?").first());
-    expect(await colour(tail), "dimmer than a message").not.toBe(message);
-    expect(await colour(tail.locator("strong").first()), "bold is dim too").not.toBe(message);
+    expect(await colour(tail), "the text colour of a message").toBe(message);
+    expect(await colour(tail.locator("strong").first()), "bold in the same colour").toBe(message);
+    expect(await tail.evaluate((el) => getComputedStyle(el).opacity), "not see-through").toBe("1");
     expect(await tail.evaluate((el) => getComputedStyle(el).borderLeftWidth)).toBe("2px");
     await expectInside(page, preview);
     await expectNoSidewaysScroll(page);

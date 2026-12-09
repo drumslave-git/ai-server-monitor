@@ -30,6 +30,27 @@ describe("CheckResult", () => {
     expect(screen.getByText("Disk is filling")).toBeInTheDocument();
   });
 
+  it("stands its numbers right, under columns of the number role, so their digits stand under each other", () => {
+    render(<CheckResult result={result()} />);
+    const heads = screen.getAllByRole("columnheader");
+    expect(heads.map((h) => h.textContent)).toEqual(["number", "value", "warn", "crit", "min", "max"]);
+    heads.slice(1).forEach((h) => expect(h).toHaveClass("fd-th-number"));
+    const cells = [...screen.getByRole("row", { name: /used 91%/ }).querySelectorAll("td")];
+    expect(cells[0]).not.toHaveClass("fd-right");
+    cells.slice(1).forEach((c) => expect(c).toHaveClass("fd-right"));
+  });
+
+  it("shares the row among the numbers' columns: a comparison, a table at every width, never blocks of a name over each value", () => {
+    render(<CheckResult result={result()} />);
+    const table = screen.getByRole("table");
+    // a comparison: a table that spans its place; under 640px each number's name takes a line over its value and limits,
+    // which share the width under their names in the head (kit.css), never stacked blocks
+    expect(table).toHaveClass("fd-table-fit");
+    expect(table).not.toHaveClass("fd-table-stack");
+    // the five things compared share the width under the name (kit.css reads --fd-compared)
+    expect(table.style.getPropertyValue("--fd-compared")).toBe("5");
+  });
+
   it("writes the limits as the script printed them when it gave no number, and a dash for a missing one", () => {
     render(<CheckResult result={result({ perf: [{ label: "load", uom: "", value: 1, warn: "10:20", crit: null, warn_value: null, crit_value: null, min: null, max: null }] })} />);
     expect(screen.getByRole("row", { name: /load 1 10:20 — — —/ })).toBeInTheDocument();
@@ -105,8 +126,8 @@ describe("CheckResult", () => {
 describe("ScriptDiff", () => {
   it("shows a new script as it is when there is nothing before", async () => {
     render(<ScriptDiff before="" after={"#!/bin/bash\necho new"} />);
-    // a caption, not data: dim text at the body size, not Meta
-    expect(screen.getByText("New script", { selector: ".fd-dim" })).toBeInTheDocument();
+    // a caption, not data: text at the body size in the text colour, not Meta
+    expect(screen.getByText("New script", { selector: "span" })).not.toHaveClass("fd-meta");
     expect(await screen.findByRole("textbox", { name: "New script" })).toHaveTextContent("echo new");
   });
 

@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PageHeader } from "../../../src/kit";
+import { Button, LinkButton, PageHeader } from "../../../src/kit";
 
 describe("PageHeader", () => {
   it("shows the title as the first-level heading inside a banner", () => {
@@ -24,6 +24,107 @@ describe("PageHeader", () => {
     const back = screen.getByRole("link", { name: /jobs/ });
     expect(back).toHaveAttribute("href", "#/jobs");
     expect(back).toHaveTextContent("← jobs");
+  });
+
+  it("puts the back link before the title on its line, and the meta and note on the line under it", () => {
+    render(<PageHeader title="Run 7" meta="finished 2 min ago" note="A run of a job" back={{ label: "jobs", href: "#/jobs" }}><button>run again</button></PageHeader>);
+    const line = screen.getByRole("heading", { level: 1 }).parentElement!;
+    expect(line).toHaveClass("fd-head-line");
+    expect(line.firstElementChild).toBe(screen.getByRole("link", { name: /jobs/ }));
+    expect(line).toContainElement(screen.getByRole("button", { name: "run again" }));
+    const under = line.nextElementSibling!;
+    expect(under).toHaveClass("fd-head-under");
+    expect(under).toContainElement(screen.getByText("finished 2 min ago"));
+    expect(under).toContainElement(screen.getByText("A run of a job"));
+  });
+
+  it("keeps the back link's word beside its arrow at every width: a phone hides it no more", () => {
+    render(<PageHeader title="Run 7" back={{ label: "jobs", href: "#/jobs" }} />);
+    expect(screen.getByRole("link", { name: "← jobs" })).toHaveAttribute("href", "#/jobs");
+    expect(screen.getByText("jobs")).toHaveClass("fd-head-back-label");
+    const kit = readFileSync(resolve(process.cwd(), "src/kit/kit.css"), "utf8");
+    expect(kit).not.toContain(".fd-head-back-label {");
+    expect(kit).toContain(".fd-head-back { margin: -12px 0 -12px -14px; padding: 12px 14px; }");
+  });
+
+  it("lets a head's button with an icon that is not the main action show its icon alone on a phone, its word its name and hint", () => {
+    render(
+      <PageHeader title="Jobs">
+        <LinkButton icon="gallery" href="#/jobs?view=gallery">gallery</LinkButton>
+        <Button icon="filter">filters</Button>
+        <Button>cancel</Button>
+        <LinkButton variant="primary" icon="add" href="#/jobs/new">new check</LinkButton>
+      </PageHeader>,
+    );
+    const gallery = screen.getByRole("link", { name: "gallery" });
+    expect(gallery).toHaveClass("fd-btn-head");
+    expect(screen.getByText("gallery")).toHaveClass("fd-btn-word");
+    // the hint names it from an attribute, so the word is on the page once; it is the button's hint, not read out twice
+    const hint = document.getElementById(gallery.getAttribute("interestfor")!)!;
+    expect(hint).toHaveClass("fd-hint", "fd-hint-word");
+    expect(hint).toHaveAttribute("data-word", "gallery");
+    expect(hint).toHaveAttribute("aria-hidden", "true");
+    expect(hint).toBeEmptyDOMElement();
+    expect(screen.getByRole("button", { name: "filters" })).toHaveClass("fd-btn-head");
+    // a button without an icon keeps its word
+    const plain = screen.getByRole("button", { name: "cancel" });
+    expect(plain).not.toHaveClass("fd-btn-head");
+    expect(plain).not.toHaveClass("fd-btn-head-main");
+    expect(plain).not.toHaveAttribute("interestfor");
+    expect(plain.querySelector(".fd-btn-word")).toBeNull();
+    // the page's main action shows its icon alone on a phone only: its own class, its hint marked as the main action's
+    const main = screen.getByRole("link", { name: "new check" });
+    expect(main).toHaveClass("fd-btn-head-main");
+    expect(main).not.toHaveClass("fd-btn-head");
+    expect(screen.getByText("new check")).toHaveClass("fd-btn-word");
+    const mainHint = document.getElementById(main.getAttribute("interestfor")!)!;
+    expect(mainHint).toHaveAttribute("data-word", "new check");
+    expect(mainHint).toHaveAttribute("data-main", "");
+    expect(hint).not.toHaveAttribute("data-main");
+  });
+
+  it("keeps the words of buttons with an icon outside a page head", () => {
+    render(
+      <>
+        <LinkButton icon="gallery" href="#/jobs?view=gallery">gallery</LinkButton>
+        <Button icon="filter">filters</Button>
+      </>,
+    );
+    for (const el of [screen.getByRole("link", { name: "gallery" }), screen.getByRole("button", { name: "filters" })]) {
+      expect(el).not.toHaveClass("fd-btn-head");
+      expect(el).not.toHaveAttribute("interestfor");
+    }
+    expect(document.querySelector(".fd-hint")).toBeNull();
+  });
+
+  it("shows the icon alone in a main part narrower than L (1024px), and the word's hint only there", () => {
+    const kit = readFileSync(resolve(process.cwd(), "src/kit/kit.css"), "utf8");
+    // the block of a main part narrower than L, the room main has, not the window (a window of 1024 has a main of 756px):
+    // it holds the tablet's title and the head buttons' rules
+    const narrow = kit.slice(kit.lastIndexOf("@container fd-main (width < 1024px) {", kit.indexOf(".fd-head .fd-head-actions > .fd-btn.fd-btn-head")));
+    const block = narrow.slice(0, narrow.indexOf("\n}\n"));
+    expect(block).toContain(".fd-head h1 { flex-basis: 12rem; font-size: 2.5rem; }");
+    expect(block).toContain(".fd-head .fd-head-actions > .fd-btn.fd-btn-head { position: relative; width: var(--control); padding-inline: 0; }");
+    expect(block).toContain(".fd-btn-head > .fd-btn-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }");
+    // no rule of the head asks the window below 1024px any more
+    expect(kit).not.toContain("@media (max-width: 1023px) { .fd-head h1");
+    // the phone's own block keeps its large title: 2rem, where a tablet's is 2.5rem
+    const phone = kit.slice(kit.lastIndexOf("@media (max-width: 760px) {", kit.indexOf(".fd-head h1 { flex-basis: 6rem;")));
+    const phoneBlock = phone.slice(0, phone.indexOf("\n}\n"));
+    expect(phoneBlock).toContain(".fd-head h1 { flex-basis: 6rem; font-size: 2rem; }");
+    expect(phoneBlock).not.toContain(".fd-btn.fd-btn-head {");
+    // on a phone the main action shows its icon alone too, so the buttons stand beside the title on every page alike
+    expect(phoneBlock).toContain(".fd-head .fd-head-actions > .fd-btn.fd-btn-head-main { position: relative; width: var(--control); padding-inline: 0; }");
+    expect(phoneBlock).toContain(".fd-btn-head-main > .fd-btn-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }");
+    expect(kit).toContain(".fd-hint-word::before { content: attr(data-word); }");
+    expect(kit).toContain("@container fd-main (width >= 1024px) { .fd-hint-word { display: none; } }");
+    expect(kit).toContain("@media (min-width: 761px) { .fd-hint-word[data-main] { display: none; } }");
+    expect(readFileSync(resolve(process.cwd(), "src/kit/README.md"), "utf8")).toContain("the head asks the\n  room main has, not the window");
+  });
+
+  it("has no line under the title without meta or note", () => {
+    render(<PageHeader title="Jobs" />);
+    expect(document.querySelector(".fd-head-under")).toBeNull();
   });
 
   it("shows meta beside the back link, or alone", () => {
@@ -116,7 +217,8 @@ describe("PageHeader on a page with little to scroll", () => {
     const head = screen.getByRole("banner");
     Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 500 + range });
     Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 500 });
-    vi.spyOn(screen.getByText("Prompts that run on a schedule"), "getBoundingClientRect").mockReturnValue({ height: note } as DOMRect);
+    // the line under the title, which folds away with its margin (none here)
+    vi.spyOn(head.querySelector(".fd-head-under")!, "getBoundingClientRect").mockReturnValue({ height: note } as DOMRect);
     const tokens: Record<string, string> = { "--space-3": "12px", "--head-shrink": "64px" };
     vi.spyOn(window, "getComputedStyle").mockImplementation((el: Element) => {
       if (el === scroller) return { scrollTimelineName: name } as CSSStyleDeclaration;
@@ -155,9 +257,36 @@ describe("PageHeader on a page with little to scroll", () => {
     expect(head).not.toHaveClass("fd-head-still");
   });
 
+  it("holds the compact head by its class once the page has scrolled past the shrink, and runs the compaction again under it", () => {
+    const { scroller, head } = page({ range: 200, note: 40 });
+    Object.defineProperty(scroller, "scrollTop", { configurable: true, writable: true, value: 200 });
+    fireEvent.scroll(scroller);
+    expect(head).toHaveClass("fd-head-done");
+    scroller.scrollTop = 30;
+    fireEvent.scroll(scroller);
+    expect(head).not.toHaveClass("fd-head-done");
+  });
+
+  it("a head kept full is never held compact", () => {
+    const { scroller, head } = page({ range: 100, note: 40 });
+    Object.defineProperty(scroller, "scrollTop", { configurable: true, value: 100 });
+    fireEvent.scroll(scroller);
+    expect(head).toHaveClass("fd-head-still");
+    expect(head).not.toHaveClass("fd-head-done");
+  });
+
+  it("the head held compact runs no compaction and stands as its end in the stylesheet", () => {
+    const kit = readFileSync(resolve(process.cwd(), "src/kit/kit.css"), "utf8");
+    const supports = kit.slice(kit.indexOf("@supports ((animation-timeline: scroll())"));
+    const block = supports.slice(0, supports.indexOf("\n}\n"));
+    const end = (name: string) => kit.slice(kit.indexOf(`@keyframes ${name} { to { `) + `@keyframes ${name} { to { `.length).split(" } }")[0];
+    expect(block).toContain(`.fd-head-sticky.fd-head-done { animation: none; ${end("fd-head-compact")} }`);
+    expect(block).toContain(`.fd-head-sticky.fd-head-done > .fd-head-under { animation: none; ${end("fd-head-note")} }`);
+  });
+
   it("the still head runs no compaction in the stylesheet", () => {
     const kit = readFileSync(resolve(process.cwd(), "src/kit/kit.css"), "utf8");
     const supports = kit.slice(kit.indexOf("@supports ((animation-timeline: scroll())"));
-    expect(supports.slice(0, supports.indexOf("\n}\n"))).toContain(".fd-head-sticky.fd-head-still, .fd-head-sticky.fd-head-still :is(.fd-head-note, .fd-head-over .fd-meta) { animation: none; }");
+    expect(supports.slice(0, supports.indexOf("\n}\n"))).toContain(".fd-head-sticky.fd-head-still, .fd-head-sticky.fd-head-still > .fd-head-under { animation: none; }");
   });
 });

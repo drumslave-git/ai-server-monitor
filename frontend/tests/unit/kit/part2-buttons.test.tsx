@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -159,6 +161,15 @@ describe("IconButton", () => {
     await user.keyboard("{Enter}");
     await user.keyboard(" ");
     expect(onClick).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not show its hint while what it opened is open, so the hint never lies over the filters it opened", () => {
+    render(<IconButton icon="filter" label="filters" aria-expanded={true} onClick={() => undefined} />);
+    const button = screen.getByRole("button", { name: "filters" });
+    // the hint is the button's next sibling, which the rule hides while the button is expanded
+    expect(button.nextElementSibling).toHaveClass("fd-hint");
+    const kit = readFileSync(resolve(process.cwd(), "src/kit/kit.css"), "utf8");
+    expect(kit).toContain('[aria-expanded="true"] + .fd-hint { display: none; }');
   });
 
   it("shows its label as the hint when no hint is given", () => {

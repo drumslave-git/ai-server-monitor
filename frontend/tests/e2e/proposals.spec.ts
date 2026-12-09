@@ -83,16 +83,17 @@ test.describe("Proposals", () => {
     await settle(page);
   });
 
-  test("from 1024px the status filter stands on the title's line, at the right end of the page's block", async ({ page }) => {
+  test("from 1024px the status filter is the filter bar under the title, at the start of the page's block, inside the cards' width", async ({ page }) => {
     test.skip((page.viewportSize()?.width ?? 0) < 1024, "below 1024px the filters fold behind one button");
     await page.goto("/#/proposals");
     const title = await page.getByRole("heading", { level: 1 }).boundingBox();
     const select = await page.getByRole("combobox", { name: "Status" }).boundingBox();
     const card = await page.locator("main .fd-card").first().boundingBox();
     expect(title && select && card).toBeTruthy();
-    expect(select!.y, "the select on the title's line, not on a row under it").toBeLessThan(title!.y + title!.height);
-    expect(select!.y + select!.height).toBeLessThanOrEqual(title!.y + title!.height + 1);
-    expect(Math.abs(select!.x + select!.width - (card!.x + card!.width)), "the select ends where the cards end").toBeLessThanOrEqual(1);
+    // the head's tools are a row of their own under the title, on every page (src/kit/README.md, "Toolbar")
+    expect(select!.y, "the select on the row under the title").toBeGreaterThanOrEqual(title!.y + title!.height - 1);
+    expect(Math.abs(select!.x - card!.x), "the filter bar starts where the cards start").toBeLessThanOrEqual(1);
+    expect(select!.x + select!.width, "the select inside the cards' width").toBeLessThanOrEqual(card!.x + card!.width + 1);
     await settle(page);
   });
 

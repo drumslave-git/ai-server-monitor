@@ -12,7 +12,6 @@
   --scroll-edge: color-mix(in srgb, var(--line-strong) 85%, transparent);
   --line-strong: #5d7068;
   --text: #e8f1ec;
-  --dim: #93a69d;
   --ok: #b8f04a;
   --ok-text: #b8f04a;
   --warn: #ffb224;
@@ -43,26 +42,28 @@
   /* the narrow pane beside the main one (a list of conversations, of sections, of domains) */
   --pane-side: 300px;
   --pane-side-wide: 440px;
-  /* the reading width of a form, and of a pane marked narrow */
-  --form-max: 60rem;
-  /* Measures (the layout system in README.md): a line of prose or a message; one control, and one for a number;
-     a text cell of a table; the column beside the main one (Write with AI, a row's detail, context) at least and at most;
-     the main column of a records page (its table stops there) */
+  /* Measures (the layout system in README.md). Content fills the main area at every width: no table, pane, form, panel or
+     text stops at a width of its own. Prose keeps a reading measure in four places only: a page head's note, a notice, the
+     line over a page's columns and the reading column of a conversation. A one-line control standing alone (a filter over a
+     list) keeps the control measure, a number the number measure; in a form's field grid a control fills its cell */
   --measure-prose: 46rem;
   --measure-control: 26rem;
   --measure-number: 10rem;
   /* a button of a row whose lines it shares with others (Actions fill): the longest decision of an approval ("approve for
      the whole run") with its padding, so the buttons of a line are equal, none wider for its word */
   --fill-button: 17rem;
-  /* the label column of a form row: the longest label of the app ("no progress for (minutes)") on one line */
-  --label-col: 15rem;
-  /* the narrowest column of a flowing form (Pane flow): a group panel whose fields are still rows (36rem) with its padding */
-  --form-col: 40rem;
+  /* the narrowest cell of a form's field grid: a label, its control and its help; a form holds as many as fit */
+  --field-min: 24rem;
+  /* an assist column (Write with AI, the detail of a row, a connection's test, a conversation's context): a share of the
+     columns, never under its least */
   --assist-min: 24rem;
-  --assist-max: 40rem;
-  --records-lead: 54rem;
-  /* the table's column gives up room to its detail down to this width (L: a table of 36rem and more beside a detail) */
-  --records-lead-min: 36rem;
+  --assist-share: 30%;
+  /* an assist that holds a table (the runs of a job, a benchmark's runs, the findings beside the dashboard) is as wide as its
+     table needs to stand its cells on one line (Table measures it), never under its least (--assist-min); a table not
+     measured on one line (in a closed fold) asks for this: 40rem, where kit.css lays a table's cells on one line, and the
+     two 1px sides of the panel it is in. Where the lead keeps less than the assist it is half the row, and where the row
+     does not hold two such columns it takes its share */
+  --assist-table: calc(40rem + 2px);
   /* the height of a region's head band */
   --band-height: 48px;
   /* the phone's bar of pages at the foot of the screen (without the safe area under it) */
@@ -86,9 +87,8 @@
     --scroll-edge: color-mix(in srgb, var(--text) 22%, transparent);
     --line-strong: #6b7a72;
     --text: #111a16;
-    --dim: #4c5a53;
     --ok-text: #3a6a00;
-    --warn-text: #8a5200;
+    --warn-text: #7a4800;
     --crit-text: #c01f3a;
     --info-text: #0b5e9e;
     --off: #7d8a83;
@@ -112,9 +112,8 @@
   --scroll-edge: color-mix(in srgb, var(--text) 22%, transparent);
   --line-strong: #6b7a72;
   --text: #111a16;
-  --dim: #4c5a53;
   --ok-text: #3a6a00;
-  --warn-text: #8a5200;
+  --warn-text: #7a4800;
   --crit-text: #c01f3a;
   --info-text: #0b5e9e;
   --off: #7d8a83;
@@ -142,4 +141,4 @@ body { margin: 0; background: var(--bg); }
 .label { font-family: var(--font-mono); font-size: 0.9375rem; line-height: 1.5; font-weight: 500; }
 .data { font-family: var(--font-mono); font-size: 0.9375rem; line-height: 1.5; font-weight: 400; }
 .help { font-family: var(--font-sans); font-size: 0.9375rem; line-height: 1.5; font-weight: 400; }
-.meta { font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.5; font-weight: 400; }
+.meta { font-family: var(--font-mono); font-size: 0.9375rem; line-height: 1.5; font-weight: 400; }

@@ -196,8 +196,40 @@ describe("EntityLink", () => {
     expect(screen.getByRole("link", { name: "a job" })).toHaveClass("fd-name");
     expect(screen.getByRole("link", { name: "a summary" })).toHaveClass("fd-name");
     expect(screen.getByRole("link", { name: "a chat" })).not.toHaveClass("fd-name");
-    expect(screen.getByText("a chat")).toHaveClass("fd-truncate");
+    expect(screen.getByRole("link", { name: "a chat" }).querySelector(".fd-entity-text")).toHaveClass("fd-truncate");
     expect(screen.getByText("a job")).not.toHaveClass("fd-truncate");
+  });
+
+  it("a cut name of several words is a span a word, so a squeezed table can wrap it between them (kit.css); one word stays whole", () => {
+    render(
+      <>
+        <EntityLink kind="approval" href="#/a">
+          approval #{12}
+        </EntityLink>
+        <EntityLink kind="chat" href="#/c" mono>
+          {"chat 1a2b3c4d"}
+        </EntityLink>
+        <EntityLink kind="server" href="#/s">
+          example-infrastructure-gateway
+        </EntityLink>
+        <EntityLink kind="job" href="#/j">
+          a daily job
+        </EntityLink>
+        <EntityLink kind="run" href="#/r">
+          <b>run</b> 3
+        </EntityLink>
+      </>,
+    );
+    const words = (name: string) =>
+      [...screen.getByRole("link", { name }).querySelectorAll(".fd-entity-word")].map((w) => w.textContent);
+    expect(words("approval #12")).toEqual(["approval", "#12"]);
+    expect(words("chat 1a2b3c4d")).toEqual(["chat", "1a2b3c4d"]);
+    // the text reads the same: the words with a space between them
+    expect(screen.getByRole("link", { name: "approval #12" }).querySelector(".fd-entity-text")?.textContent).toBe("approval #12");
+    // one word, a name that wraps on its own, and a name with markup in it are left as they are
+    expect(words("example-infrastructure-gateway")).toEqual([]);
+    expect(words("a daily job")).toEqual([]);
+    expect(words("run 3")).toEqual([]);
   });
 
   it("mono is for ids", () => {
@@ -359,11 +391,11 @@ describe("Meta, Text, Heading, ErrorText", () => {
 
   it("Text maps its options to classes", () => {
     render(
-      <Text kind="data" dim tone="crit" wrap nowrap keep>
+      <Text kind="data" tone="crit" wrap nowrap keep>
         output
       </Text>,
     );
-    expect(screen.getByText("output")).toHaveClass("fd-data", "fd-dim", "fd-t-crit", "fd-wrap", "fd-nowrap", "fd-keep");
+    expect(screen.getByText("output")).toHaveClass("fd-data", "fd-t-crit", "fd-wrap", "fd-nowrap", "fd-keep");
   });
 
   it("Text whole marks a name that is not broken at its hyphens", () => {

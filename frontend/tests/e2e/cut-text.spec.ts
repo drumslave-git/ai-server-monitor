@@ -1,5 +1,6 @@
 // Cases of cut text that need a real browser's layout: a "server · tool" unit (EntityTail) wider than its room.
-// The link is cut with an ellipsis and shows a tooltip with the full name; the tool text stays whole.
+// The link is cut with an ellipsis and shows a tooltip with the full name; the tool text stays whole, under the link
+// (a link as wide as the whole line leaves no room beside it).
 import { http, HttpResponse } from "msw";
 import { action } from "../mocks/fixtures/approvals";
 import { expect, test } from "./fixtures";
@@ -20,7 +21,7 @@ test.describe("Approvals, audit log", () => {
     );
   });
 
-  test("a very long server name in the action cell is cut with a tooltip, the tool text stays whole", async ({ page }) => {
+  test("a very long server name in the target cell is cut with a tooltip, the tool text stays whole", async ({ page }) => {
     await page.goto("/#/approvals");
     const table = page.getByRole("table");
     const link = table.getByRole("link", { name: LONG_SERVER });
@@ -35,13 +36,15 @@ test.describe("Approvals, audit log", () => {
     expect(cut.ellipsis, "the link text has an ellipsis").toBe(true);
     expect(cut.more, "the name is wider than its room").toBe(true);
 
-    // the tool text next to it is not cut and stays on the same line as the link
+    // the tool text after it is not cut: it stands under the link, from the link's start, inside the cell
     const tail = table.locator(".fd-entity-tail-text");
     expect((await tail.textContent())?.trim()).toBe(`· ${TOOL}`);
     const whole = await tail.evaluate((el) => el.scrollWidth <= el.clientWidth);
     expect(whole, "the tool text is whole").toBe(true);
-    const [linkBox, tailBox] = await Promise.all([link.boundingBox(), tail.boundingBox()]);
-    expect(Math.abs(linkBox!.y + linkBox!.height / 2 - (tailBox!.y + tailBox!.height / 2)), "same line").toBeLessThan(linkBox!.height);
+    const [linkBox, tailBox, cellBox] = await Promise.all([link.boundingBox(), tail.boundingBox(), link.locator("xpath=ancestor::td[1]").boundingBox()]);
+    expect(tailBox!.y, "under the link").toBeGreaterThanOrEqual(linkBox!.y + linkBox!.height - 1);
+    expect(Math.abs(tailBox!.x - linkBox!.x), "from the link's start").toBeLessThanOrEqual(1);
+    expect(tailBox!.x + tailBox!.width, "inside the cell").toBeLessThanOrEqual(cellBox!.x + cellBox!.width + 1);
 
     // the tooltip carries the full name, inside the window
     await link.scrollIntoViewIfNeeded();

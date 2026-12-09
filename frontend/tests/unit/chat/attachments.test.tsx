@@ -93,13 +93,21 @@ describe("adding files", () => {
     expect(screen.queryByText("Drop files to attach")).not.toBeInTheDocument();
   });
 
-  it("a file on the clipboard is attached and not pasted; plain text pastes as it did", async () => {
+  it("a screenshot pasted into the message box is attached once and not pasted; plain text pastes as it did", async () => {
     renderChat("#/chat/new");
-    const withFile = createEvent.paste(box(), { clipboardData: { files: [picture("screenshot.png")], types: ["Files"] } });
+    // (a browser gives a pasted screenshot both as a file item and in `files`)
+    const shot = picture("screenshot.png");
+    const withFile = createEvent.paste(box(), {
+      clipboardData: { files: [shot], items: [{ kind: "file", type: shot.type, getAsFile: () => shot }], types: ["Files"] },
+    });
     fireEvent(box(), withFile);
     expect(withFile.defaultPrevented).toBe(true);
     expect(await screen.findByText("screenshot.png")).toBeInTheDocument();
-    const text = createEvent.paste(box(), { clipboardData: { files: [], types: ["text/plain"], getData: () => "hello" } });
+    // one chip: the paste reaches the composer and the drop area around it, and only one of them attaches it
+    await new Promise((done) => setTimeout(done, 50));
+    expect(screen.getAllByText("screenshot.png")).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^remove / })).toHaveLength(1);
+    const text = createEvent.paste(box(), { clipboardData: { files: [], items: [{ kind: "string", type: "text/plain" }], types: ["text/plain"], getData: () => "hello" } });
     fireEvent(box(), text);
     expect(text.defaultPrevented).toBe(false);
   });
@@ -282,7 +290,6 @@ describe("the thread after a reload", () => {
 
   it("a message of only a file renders without text, and its tooltip names the path the model was given", async () => {
     renderChat("#/chat/s-files");
-    // the context column beside the thread lists the conversation's files too: the chip checked here is the bubble's
     const inBubble = (links: HTMLElement[]) => links.find((l) => l.closest(".fd-msg"))!;
     const chip = inBubble(await screen.findAllByRole("link", { name: /nightly-backup/ }));
     expect(chip).toHaveAttribute("href", "/api/chat/sessions/s-files/attachments/att-3");

@@ -24,7 +24,7 @@ const shot = async (page: Page, name: string, project: string) => {
 /** A shot of one part of the page: the panes scroll, so a shot of the window shows only what is on top. */
 const shotOf = async (el: Locator, name: string, project: string) => {
   if (!process.env.SHOT_DIR) return;
-  await el.page().addStyleTag({ content: ".fd-bottom, .fd-head-sticky, .fd-pane-foot, .fd-savebar { visibility: hidden !important; }" });
+  await el.page().addStyleTag({ content: ".fd-bottom, .fd-head-sticky, .fd-pane-foot { visibility: hidden !important; }" });
   await el.screenshot({ path: `${process.env.SHOT_DIR}/export-${name}-${project}.png` });
 };
 
@@ -67,7 +67,7 @@ test("the run has its save controls beside 'save as' and they download the file"
   expect(download.url()).toContain("/api/benchmarks/runs/7/export?format=json");
 });
 
-test("the comparison has its save links in its head; picking other runs is the page head's back link", async ({ page, network }, info) => {
+test("the comparison has its save links in its head; picking other runs is the page head's compare runs", async ({ page, network }, info) => {
   network.use(...routes());
   await page.goto("/#/benchmarks/compare/1,7");
   const heading = page.getByRole("heading", { name: "Runs side by side" });
@@ -75,7 +75,8 @@ test("the comparison has its save links in its head; picking other runs is the p
   const head = heading.locator("xpath=ancestor::div[contains(@class,'fd-panel-head')][1]");
   await checkHead(page, head);
   await expect(head.getByRole("link", { name: "pick other runs" })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: /pick runs$/ })).toHaveAttribute("href", "#/benchmarks/compare");
+  await expect(page.getByRole("link", { name: "compare runs" })).toHaveAttribute("href", "#/benchmarks/compare");
+  await expect(page.getByRole("link", { name: /all runs$/ })).toHaveAttribute("href", "#/benchmarks");
   await noSidewaysScroll(page);
   await shot(page, "compare", info.project.name);
   await shotOf(head, "compare-head", info.project.name);

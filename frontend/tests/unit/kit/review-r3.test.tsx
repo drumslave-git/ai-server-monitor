@@ -2,7 +2,7 @@
 // parts of a dotted line, the buttons of a stacked row, the toolbar over panes, the title band of a dialog and the help
 // under a switch. (happy-dom applies no layout, so the rules are pinned in kit.css and the markup the rules hang on is
 // checked here; how they look is measured in a browser.)
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -29,8 +29,39 @@ describe("review r3 (kit)", () => {
     expect(led.firstElementChild).toHaveTextContent("Where the logs are kept and for how long.");
     expect(led.querySelector(":scope > p")).not.toBeNull();
     expect(led.lastElementChild).toHaveClass("fd-cols", "fd-cols-l");
-    expect(rule(".fd-cols-led > p")).toContain("max-width: var(--measure-prose)");
+    // the line runs the whole row: no measure wraps it at a quarter of a wide row
+    expect(rule(".fd-cols-led > p")).not.toContain("max-width");
     expect(rule(".fd-cols-led > .fd-cols")).toContain("flex: 1 1 0");
+  });
+
+  it("Cols with a title heads its columns with a SectionHead, the lead its note beside the title on the title's line", () => {
+    const { container } = render(
+      <Cols from="xl" title="General" lead="What applies to the whole service.">
+        <Pane label="Lead">a</Pane>
+      </Cols>,
+    );
+    const led = container.querySelector(".fd-cols-led")!;
+    const head = led.firstElementChild!;
+    expect(head).toHaveClass("fd-section-head");
+    expect(within(head as HTMLElement).getByRole("heading", { level: 2, name: "General" })).toBeInTheDocument();
+    expect(within(head as HTMLElement).getByText("What applies to the whole service.")).toHaveClass("fd-head-note");
+    expect(led.querySelector(":scope > p")).toBeNull();
+    expect(led.lastElementChild).toHaveClass("fd-cols", "fd-cols-xl");
+    // the note stands beside the title where 20rem are left for it, else it wraps under the title
+    expect(rule(".fd-section-text")).toContain("flex-wrap: wrap");
+    expect(rule(".fd-section-text")).toContain("align-items: baseline");
+    expect(rule(".fd-section-text > .fd-head-note")).toContain("flex: 1 1 20rem");
+  });
+
+  it("Cols with a title and no lead is the heading over the columns", () => {
+    const { container } = render(
+      <Cols from="xl" title="Chat">
+        <Pane label="Lead">a</Pane>
+      </Cols>,
+    );
+    const head = container.querySelector(".fd-cols-led > .fd-section-head")!;
+    expect(head).toHaveTextContent("Chat");
+    expect(head.querySelector("p")).toBeNull();
   });
 
   it("Cols without a lead is the columns alone", () => {
@@ -43,21 +74,15 @@ describe("review r3 (kit)", () => {
     expect(container.firstElementChild).toHaveClass("fd-cols");
   });
 
-  it('Cols records="short": a short list keeps its least width, so the assist beside it takes the rest', () => {
+  it("Cols has no widths of its own: the same columns at every width class, whatever they hold", () => {
     const { container } = render(
-      <Cols from="l" records="short">
+      <Cols from="l" assist>
         <Pane label="Lead">a</Pane>
       </Cols>,
     );
-    expect(container.firstElementChild).toHaveClass("fd-cols-records", "fd-cols-records-short");
-    expect(container.firstElementChild).not.toHaveClass("fd-cols-records-wide");
-    // once for each width class that stands its columns side by side (m, l, xl, xxl)
-    expect(kit.split("&.fd-cols-records-short > :first-child { flex-basis: var(--records-lead-min); min-width: min(calc(40rem + 2px), calc(100% - var(--space-4) - var(--assist-min))); }")).toHaveLength(5);
-    // the least width is the one at which a table in a pane does not stack: the stacking query is at 640px (40rem) and the
-    // pane's frame takes 1px at each side, so the two numbers move together
-    expect(kit).toMatch(/@container \(width < 640px\) \{\s*\.fd-table-stack, \.fd-table-stack tbody \{ display: block; \}/);
-    expect(kit).toContain(".fd-pane { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--frame); }");
-    expect(kit.split("&.fd-cols-records-short > .fd-col-assist { flex: 1 1 var(--assist-max); min-width: var(--assist-min); }")).toHaveLength(5);
+    expect(container.firstElementChild!.className).toBe("fd-cols fd-cols-l fd-col-assist");
+    expect(kit).not.toContain("fd-cols-records");
+    expect(kit).not.toContain("--records-lead");
   });
 
   it("Parts: every part but the last carries its dot, and a link in it leaves the dot room on its line", () => {
@@ -71,15 +96,27 @@ describe("review r3 (kit)", () => {
         </Parts>
       </p>,
     );
-    const parts = [...container.querySelectorAll(".fd-whole")];
-    expect(parts.map((p) => p.textContent)).toEqual(["ran 5m ago ·", "next in 3h ·", "2 messages"]);
-    expect(parts.map((p) => p.classList.contains("fd-whole-more"))).toEqual([true, true, false]);
-    // the link gives way to its dot (a flex row whose dot never shrinks), never a room for the dot taken from the part's own
-    // width, which cut a short link ("tr…")
-    expect(rule(".fd-whole-more:has(> .fd-entity-link)")).toContain("display: inline-flex");
-    expect(rule(".fd-whole-more:has(> .fd-entity-link)")).toContain("white-space: pre");
-    expect(rule(".fd-whole-more > .fd-entity-link")).toContain("flex: 0 1 auto");
-    expect(kit).not.toContain("100% - 2ch");
+    // one line of parts; every part after the first starts with its dot, the text stays "a · b · c"
+    const line = container.querySelector("p > .fd-parts")!;
+    const parts = [...line.children];
+    expect(parts.map((p) => p.className)).toEqual(["fd-whole", "fd-whole", "fd-whole"]);
+    expect(parts.map((p) => p.querySelector(":scope > .fd-parts-sep")?.textContent ?? null)).toEqual([null, " · ", " · "]);
+    expect(line.textContent).toBe("ran 5m ago · next in 3h · 2 messages");
+    // the dot stands out of the flow in the room at its part's start (a line never breaks between a dot and its part); the
+    // line starts that room before its place and hides it, so the dot of a part that starts a line is hidden
+    expect(kit).toContain(
+      "\n.fd-parts { --fd-sep: 0.875rem; display: inline-block; max-width: calc(100% + var(--fd-sep)); margin-inline: calc(-1 * var(--fd-sep)) 0; vertical-align: top; clip-path: inset(-100vmax -100vmax -100vmax calc(var(--fd-sep) - 4px)); }",
+    );
+    expect(kit).toContain("\n.fd-parts > .fd-whole { position: relative; padding-inline: var(--fd-sep) 0; }");
+    expect(kit).toContain("\n.fd-parts-sep, .fd-parts > .fd-whole::after { position: absolute; inset-inline: 0 auto; width: var(--fd-sep); text-align: center; }");
+    // a line that stands right hides the dot at its end: the dot ends the part before it there
+    expect(kit).toContain("\n:is(.fd-right, .fd-th-number) .fd-parts { margin-inline: 0 calc(-1 * var(--fd-sep)); clip-path: inset(-100vmax calc(var(--fd-sep) - 4px) -100vmax -100vmax); }");
+    expect(kit).toContain("\n:is(.fd-right, .fd-th-number) .fd-parts-sep { display: none; }");
+    expect(kit).toContain('\n:is(.fd-right, .fd-th-number) .fd-parts > .fd-whole:not(:last-child)::after { content: "·"; inset-inline: auto 0; }');
+    // a line cut with an ellipsis runs its parts on as text, so the ellipsis ends the text where it is cut
+    expect(kit).toMatch(/\n:is\(\.fd-text-cut, .*\) \.fd-parts \{ display: inline; margin: 0; clip-path: none; \}/);
+    // no part carries its dot at its end any more
+    expect(kit).not.toContain("fd-whole-more");
   });
 
   it("Table: a last column with no name holds the row's buttons, which stand at the end of a stacked row", () => {
@@ -94,7 +131,7 @@ describe("review r3 (kit)", () => {
       </Table>,
     );
     expect(container.querySelector("table")).toHaveClass("fd-table-stack", "fd-table-act");
-    expect(kit).toContain(".fd-table-act.fd-table-stack td:last-child:not(:only-child) { grid-column-end: -1; justify-self: end; }");
+    expect(kit).toContain(".fd-table-act.fd-table-stack tr:not(.fd-group) > td:last-child:not(:only-child) { margin-inline-start: auto; }");
   });
 
   it("Table: named columns, or one column alone, hold no buttons", () => {
@@ -112,17 +149,15 @@ describe("review r3 (kit)", () => {
     expect(alone.container.querySelector("table")).not.toHaveClass("fd-table-act");
   });
 
-  it("Toolbar side: its two parts start at one top line, the side one as wide as the side pane", () => {
+  it("Toolbar: one filter bar pattern, no part of it set to a side pane's width", () => {
     const { container } = render(
-      <Toolbar side={<input aria-label="search" />}>
+      <Toolbar>
+        <input aria-label="search" />
         <button type="button">new</button>
       </Toolbar>,
     );
-    const bar = container.firstElementChild!;
-    expect(bar).toHaveClass("fd-toolbar", "fd-toolbar-panes");
-    expect(bar.querySelector(":scope > .fd-toolbar-side")).toContainElement(screen.getByRole("textbox", { name: "search" }));
-    expect(bar.querySelector(":scope > .fd-toolbar-main")).toContainElement(screen.getByRole("button", { name: "new" }));
-    expect(rule(".fd-toolbar-panes")).toContain("align-items: flex-start");
+    expect(container.firstElementChild!.className).toBe("fd-toolbar");
+    expect(kit).not.toMatch(/fd-toolbar-(panes|side|main)/);
   });
 
   it("Dialog: its title stands on a head band across the dialog, as a panel's does", () => {

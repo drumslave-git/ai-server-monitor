@@ -65,6 +65,12 @@ describe("clock", () => {
     expect(text).toMatch(/May/);
     expect(text).toMatch(/0?5/);
   });
+
+  it("writes the time on the 24-hour clock, as every time in the app", () => {
+    const ts = new Date(2026, 4, 3, 14, 5).getTime() / 1000;
+    expect(clock(ts)).toContain("14:05");
+    expect(clock(ts)).not.toMatch(/[AP]M/);
+  });
 });
 
 describe("seconds", () => {

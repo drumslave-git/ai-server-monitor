@@ -117,7 +117,7 @@ describe("a card by kind", () => {
     expect(within(section).queryByRole("link", { name: /Backup age/ })).not.toBeInTheDocument();
     expect(within(section).getByRole("link", { name: "chat s-disk" })).toHaveAttribute("href", "#/chat/s-disk");
     // the new script names itself once: no "script" label over its own "New script" caption
-    expect(within(section).getByText("New script", { selector: ".fd-dim" })).toBeInTheDocument();
+    expect(within(section).getByText("New script", { selector: "span" })).not.toHaveClass("fd-meta");
     expect(within(section).queryByText("script", { exact: true })).not.toBeInTheDocument();
   });
 
@@ -250,5 +250,55 @@ describe("live", () => {
     const before = lists;
     act(() => FakeEventSource.current().emit("proposal.created", { id: 1 }));
     await waitFor(() => expect(lists).toBeGreaterThan(before));
+  });
+});
+
+describe("the layout of a card", () => {
+  it("ends in two labelled buttons in its body (none in its head), approve first", async () => {
+    open();
+    await screen.findByRole("button", { name: /better script/ });
+    const section = card(/better script/);
+    const head = section.querySelector(".fd-card-head")!;
+    expect(head.querySelector(".fd-card-aside")).toBeNull();
+    const buttons = within(section).getAllByRole("button", { name: /^(approve|reject)$/ });
+    expect(buttons.map((b) => b.textContent)).toEqual(["approve", "reject"]);
+    for (const b of buttons) {
+      expect(head.contains(b)).toBe(false);
+      expect(section.querySelector(".fd-card-body")!.contains(b)).toBe(true);
+    }
+  });
+
+  it("puts the change and the rest side by side where they fit: the change first, then the test run, the facts and the decisions", async () => {
+    open();
+    await screen.findByRole("button", { name: /better script/ });
+    const section = card(/better script/);
+    const split = section.querySelector(".fd-card-body .fd-split")!;
+    const [change, rest] = Array.from(split.children) as HTMLElement[];
+    expect(split.children).toHaveLength(2);
+    // the change takes twice the share of the rest and wants 80rem, a script's two versions side by side; the rest 48rem,
+    // its facts on one line with a new check's name
+    expect(change.style.flex).toBe("2 1 80rem");
+    expect(rest.style.flex).toBe("1 1 48rem");
+    expect(within(change).getByText("script, now → proposed")).toBeTruthy();
+    expect(within(rest).getByText("test run by the model")).toBeTruthy();
+    expect(within(rest).getByRole("columnheader", { name: "check" })).toBeTruthy();
+    expect(within(rest).getAllByRole("button", { name: /^(approve|reject)$/ })).toHaveLength(2);
+    // the reason stands over both
+    expect(split.previousElementSibling!.textContent).toBe("The script printed the whole df table, so the summary could not tell how full the disk is.");
+  });
+
+  it("states its facts as one table row, the check (the long fact) last, taking the rest of the row", async () => {
+    open("#/proposals?status=all");
+    await screen.findByRole("button", { name: /switch off/ });
+    const section = screen.getAllByRole("button", { name: /better script/ })[0].closest("section")!;
+    const facts = within(section).getAllByRole("table").find((t) => within(t).queryByRole("columnheader", { name: "check" }))!;
+    expect(within(facts).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["proposal", "from", "proposed", "check"]);
+    expect(within(facts).getAllByRole("row")).toHaveLength(2); // the head row and one row of values
+    expect(facts.querySelector("tbody td:last-child")!.className).toMatch(/fill/);
+    expect(facts.className).toMatch(/stack/);
+    // a decided proposal's "decided" fact comes after the short ones, before the check
+    // (a decided card is shut, so it is found by its markup)
+    const decided = Array.from(document.querySelectorAll("th")).find((th) => th.textContent === "decided")!.closest("table")!;
+    expect(Array.from(decided.querySelectorAll("th")).slice(-2).map((th) => th.textContent)).toEqual(["decided", "check"]);
   });
 });

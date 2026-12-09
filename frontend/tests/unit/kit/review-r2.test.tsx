@@ -15,7 +15,7 @@ const rule = (selector: string) => {
 };
 
 describe("review r2 (kit)", () => {
-  it("Actions fill: the buttons of each line share its width in equal parts, a link keeps its own", () => {
+  it("Actions fill: the decisions stand in tracks of one width that a wide card does not stretch, a link keeps its own", () => {
     render(
       <Actions fill>
         <Button variant="primary">approve all</Button>
@@ -24,8 +24,11 @@ describe("review r2 (kit)", () => {
       </Actions>,
     );
     expect(screen.getByRole("button", { name: "approve all" }).parentElement).toHaveClass("fd-actions", "fd-actions-fill");
-    // each asks for one width, the longest decision's, so the buttons of a line are equal whatever their words
-    expect(rule(".fd-actions-fill > .fd-btn:not(.fd-btn-link)")).toContain("flex: 1 1 var(--fill-button);");
+    // a track is the longest decision's width and its share of the spare room; the tracks a card has room for stay, empty
+    // ones too, so three buttons in a 1400px card are not three thirds of it (v0.20.0 stretched them to 530-800px)
+    expect(rule(".fd-actions-fill")).toContain("grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--fill-button)), 1fr));");
+    expect(rule(".fd-actions-fill > .fd-btn-link")).toContain("justify-self: start;");
+    expect(readFileSync(resolve(process.cwd(), "src/kit/kit.css"), "utf8")).not.toContain("flex: 1 1 var(--fill-button)");
     expect(readFileSync(resolve(process.cwd(), "src/kit/tokens.css"), "utf8")).toContain("--fill-button: 17rem;");
   });
 

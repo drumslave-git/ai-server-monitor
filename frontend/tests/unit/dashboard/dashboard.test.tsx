@@ -95,6 +95,19 @@ describe("summary card", () => {
     expect(within(section).queryByRole("button", { name: "explain" })).not.toBeInTheDocument();
   });
 
+  it("takes the state of a summary that ran from its last run where the status names none, never 'has not run yet' beside 'ran'", async () => {
+    serve({
+      status: (s) => ({ ...s, overall: null }),
+      jobs: changeJob("daily", { last_run: makeRun({ id: 42, job_slug: "daily", status: "warn", summary: "Disk is filling up on host-a", finished: Date.now() / 1000 - 300 }) }),
+    });
+    renderDashboard();
+    const heading = await screen.findByRole("heading", { level: 2, name: "Disk is filling up on host-a" });
+    const section = heading.closest("section")!;
+    expect(section).not.toHaveTextContent("has not run yet");
+    expect(section).toHaveTextContent("ran 5m ago");
+    expect(within(section).getByText("Warning")).toBeInTheDocument();
+  });
+
   it("shows the error text of a failed run under the headline", async () => {
     serve({
       status: (s) => ({ ...s, overall: { status: "error", summaries: [{ ...s.overall!.summaries[0], status: "error", headline: "The summary failed" }] } }),
@@ -311,7 +324,7 @@ describe("the arrangement", () => {
   it("with no summary on, the hero stands over the clock in the lead", async () => {
     serve({ jobs: changeJob("daily", { enabled: false }) });
     const { container } = renderDashboard();
-    await screen.findByRole("heading", { level: 1, name: "Nothing sums up the checks yet" });
+    await screen.findByRole("heading", { level: 2, name: "Nothing sums up the checks yet" });
     const lead = container.querySelector(".fd-cols > .fd-col")!;
     expect(lead.querySelector(".fd-overview-wide")).toBeNull();
     expect(lead).toHaveTextContent("Checks and summaries on the clock");
@@ -364,7 +377,7 @@ describe("findings", () => {
     const user = userEvent.setup();
     renderDashboard();
     await card();
-    const finding = screen.getByRole("heading", { level: 3, name: "Disk almost full" }).closest("article")!;
+    const finding = screen.getByRole("heading", { level: 3, name: "Disk almost full" }).closest("tr")!;
     await user.click(within(finding).getByRole("button", { name: "explain" }));
     expect(location.hash).toBe("#/chat/new");
     // the crit finding is the second one as stored by the server
@@ -408,7 +421,7 @@ describe("notices, empty and error states", () => {
   it("asks to create a summary when there is none, with a link to the Jobs page", async () => {
     serve({ jobs: (list) => ({ ...list, jobs: list.jobs.filter((j) => j.kind !== "summary") }) });
     renderDashboard();
-    expect(await screen.findByRole("heading", { level: 1, name: "Nothing sums up the checks yet" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 2, name: "Nothing sums up the checks yet" })).toBeInTheDocument();
     expect(screen.getByText(/Create one on the Jobs page\./)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "open jobs" })).toHaveAttribute("href", "#/jobs");
     // the lanes of the topics are still there
@@ -418,17 +431,25 @@ describe("notices, empty and error states", () => {
   it("asks to turn a summary on when all of them are off", async () => {
     serve({ jobs: changeJob("daily", { enabled: false }) });
     renderDashboard();
-    expect(await screen.findByRole("heading", { level: 1, name: "Nothing sums up the checks yet" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 2, name: "Nothing sums up the checks yet" })).toBeInTheDocument();
     expect(screen.getByText(/Turn one on, or create one, on the Jobs page\./)).toBeInTheDocument();
   });
 
   it("shows no lanes but a link to create a job when there are no jobs", async () => {
     serve({ jobs: () => ({ jobs: [] }) });
     renderDashboard();
-    await screen.findByRole("heading", { level: 1, name: "Nothing sums up the checks yet" });
+    await screen.findByRole("heading", { level: 2, name: "Nothing sums up the checks yet" });
     expect(screen.getByText(/No jobs yet\./)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Create one" })).toHaveAttribute("href", "#/jobs/new");
     expect(laneNames()).toEqual([]);
+  });
+
+  it("has the page head of every page, its one first-level heading, while it loads and after", async () => {
+    serve();
+    renderDashboard();
+    expect(screen.getByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
+    await card();
+    expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual(["Dashboard"]);
   });
 
   it("shows Loading… until the status and the jobs have come", async () => {

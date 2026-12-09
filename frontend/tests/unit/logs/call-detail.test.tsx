@@ -63,9 +63,8 @@ describe("CallDetail: waiting and failing", () => {
   it("shows the way back, the call's number and Loading… while the call is on its way", () => {
     server.use(http.get("/api/logs/llm/:id", () => new Promise<Response>(() => undefined)));
     render(<CallDetail id={12} />);
-    expect(screen.getByRole("heading", { level: 1, name: "Logs" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "LLM call #12" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /all LLM calls/ })).toHaveAttribute("href", "#/logs/llm");
-    expect(screen.getByText("call #12")).toBeInTheDocument();
     expect(screen.getByText("Loading…")).toBeInTheDocument();
   });
 
@@ -74,14 +73,14 @@ describe("CallDetail: waiting and failing", () => {
     render(<CallDetail id={12} />);
     expect(await screen.findByText("Call 12 was cleaned up")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /all LLM calls/ })).toHaveAttribute("href", "#/logs/llm");
-    expect(screen.getByText("call #12")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "LLM call #12" })).toBeInTheDocument();
     expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
   });
 
   it("asks for the call by its number", async () => {
     const ids = serveCall();
     render(<CallDetail id={12} />);
-    await screen.findByRole("heading", { level: 1, name: "Chat" });
+    await screen.findByRole("heading", { level: 1, name: "LLM call #12" });
     expect(ids).toEqual(["12"]);
   });
 
@@ -97,10 +96,11 @@ describe("CallDetail: waiting and failing", () => {
     );
     view.rerender(<CallDetail id={13} />);
     expect(screen.getByText("Loading…")).toBeInTheDocument();
-    expect(screen.getByText("call #13")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "LLM call #13" })).toBeInTheDocument();
     release();
-    expect(await screen.findByRole("heading", { level: 1, name: "Job" })).toBeInTheDocument();
-    expect(screen.getByText("call #13")).toBeInTheDocument();
+    // the loaded call has a head of its own: look for its purpose in the head that stands then, not the loading one
+    await waitFor(() => expect(within(screen.getByRole("banner")).getByText("Job")).toBeInTheDocument());
+    expect(screen.getByRole("heading", { level: 1, name: "LLM call #13" })).toBeInTheDocument();
   });
 });
 
@@ -142,10 +142,12 @@ describe("CallDetail: the layout", () => {
 });
 
 describe("CallDetail: the header", () => {
-  it("names the purpose, the number and the status, with the way back", async () => {
+  it("names the call by its number, its purpose under it, its status, with the way back", async () => {
     await open();
-    expect(screen.getByRole("heading", { level: 1, name: "Chat" })).toBeInTheDocument();
-    expect(screen.getByText("call #12")).toBeInTheDocument();
+    // the title says what the page shows, an LLM call (a title "Chat" read as the Chat page)
+    expect(screen.getByRole("heading", { level: 1, name: "LLM call #12" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 1, name: "Chat" })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("banner")).getByText("Chat")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /all LLM calls/ })).toHaveAttribute("href", "#/logs/llm");
     expect(within(screen.getByRole("banner")).getByText("OK")).toBeInTheDocument();
   });
@@ -155,9 +157,23 @@ describe("CallDetail: the header", () => {
     expect(within(screen.getByRole("banner")).getByText("failed")).toBeInTheDocument();
   });
 
+  it("names its head buttons in words, shown where the head has room, not four icons to guess at", async () => {
+    await open();
+    const head = screen.getByRole("banner");
+    for (const name of ["expand all", "collapse all", "copy as JSON"]) {
+      const b = within(head).getByRole("button", { name });
+      expect(b).toHaveClass("fd-btn-head");
+      expect(b).not.toHaveClass("fd-btn-icon");
+      expect(b).toHaveTextContent(name);
+    }
+    const download = within(head).getByRole("link", { name: "download JSON" });
+    expect(download).toHaveClass("fd-btn-head");
+    expect(download).toHaveTextContent("download JSON");
+  });
+
   it("downloads the call as JSON from the export address", async () => {
     await open();
-    const link = screen.getByRole("link", { name: "download" });
+    const link = screen.getByRole("link", { name: "download JSON" });
     expect(link).toHaveAttribute("href", "/api/logs/llm/12/export");
     expect(link).toHaveAttribute("download");
   });
@@ -337,7 +353,7 @@ describe("CallDetail: parameters", () => {
     const name = screen.getByText("parameters", { selector: "dt" });
     const value = name.nextElementSibling as HTMLElement;
     expect(value.tagName).toBe("DD");
-    expect([...value.querySelectorAll(":scope > .fd-whole")].map((p) => p.textContent?.replace(/ ·$/, ""))).toEqual(["temperature 0.2", "max_tokens 1024", "tool_choice auto"]);
+    expect([...value.querySelectorAll(":scope > .fd-parts > .fd-whole")].map((p) => p.textContent?.replace(/^ · /, ""))).toEqual(["temperature 0.2", "max_tokens 1024", "tool_choice auto"]);
   });
 
   it("writes a value that is not text as JSON", async () => {
@@ -384,7 +400,7 @@ describe("CallDetail: what was sent", () => {
     // the peek is a part of its own after the size line, whose parts are kept whole
     expect(fold(/^#2$/).querySelector("summary .fd-fold-peek")).toHaveTextContent("Is host-a healthy?");
     const parts = [...fold(/^#2$/).querySelectorAll("summary .fd-meta .fd-whole")].map((p) => p.textContent?.replace(/\s/g, " "));
-    expect(parts).toEqual(["18 chars ·", "~5 tokens"]);
+    expect(parts).toEqual(["18 chars", " · ~5 tokens"]);
     expect(screen.getByText("Thanks, and the disk?")).toBeInTheDocument();
   });
 

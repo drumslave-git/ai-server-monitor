@@ -3,7 +3,7 @@ import { decodeSegment } from "../ui";
 import { api, ApiError, type FieldError, type Json, type JsonObject, type JsonSchema, type LlmTestResult, type SettingsDoc } from "../api";
 import { ObjectFields, resolve, useConnectionTest, type FieldGroup, type FormContext } from "../components/SchemaForm";
 import { TestLog, TestRunning, useTestSteps } from "../components/TestSteps";
-import { Actions, Button, Cols, Count, ErrorText, IconButton, type IconName, List, ListItem, ListPicker, Live, PageHeader, Pad, Pane, Panes, SectionHead, setRootFontSize, Status, TestLine, Text } from "../kit";
+import { Button, Cols, Count, ErrorText, FormGroup, type IconName, List, ListItem, ListPicker, PageHeader, Pane, Panes, setRootFontSize, Status, TestLine, Text } from "../kit";
 
 /** What each settings section is, as an icon (the sections that are also pages use those pages' icons). */
 const SECTION_ICONS: Record<string, IconName> = {
@@ -89,7 +89,7 @@ const GROUPS: Record<string, FieldGroup[]> = {
     { title: "Runs", fields: ["max_concurrent_runs"] },
     { title: "Advanced", fields: ["max_steps"] },
   ],
-  // the judge is a model too: its test is the assist column beside the form, right after the Judge group while they stack (see BenchmarkForm)
+  // the judge is a model too: its Test connection comes right after the Judge group (see BenchmarkForm)
   benchmark: [
     { title: "Judge", fields: ["judge_base_url", "judge_api_key", "judge_model"], assist: true },
     { title: "Fit", fields: ["pass_score"] },
@@ -103,12 +103,15 @@ const GROUPS: Record<string, FieldGroup[]> = {
     { title: "Recording", fields: ["llm_trace", "store_bodies", "keep_app_log"] },
     { title: "Retention", fields: ["retention", "max_total_mb"] },
   ],
-  // the bot is a connection like a model's: its test is the assist column beside the form, right after the Telegram group
-  // while they stack (see OutputsForm, which shows the bot's fields as the form itself, not as a panel inside it)
+  // the bot is a connection like a model's: its Test connection comes right after the Telegram group (see OutputsForm,
+  // which shows the bot's fields as the form itself, not as a panel inside it)
   "outputs.telegram": [
     { title: "Telegram", fields: ["enabled", "token", "allowed_chat_ids", "api_url"], assist: true },
     { title: "Messages", fields: ["new_session_after", "web_url"] },
   ],
+  // the servers are a table panel of their own; the one switch of the section says what it is about, never a panel with
+  // no title under the table
+  mcp: [{ title: "Write calls", fields: ["dry_run"] }],
   // an MCP server: how to reach it (its test, or sign-in and loading the tools, ends the group), then the tools it gave
   "mcp.servers.*": [
     { title: "Connection", fields: ["name", "enabled", "url", "transport", "auth", "token", "headers", "timeout"], wide: ["headers"], test: true },
@@ -143,16 +146,13 @@ function ModelForm({ profile, schema, value, onChange, ctx, onModels, frame }: {
     // the context size is typed, never read from the server: a model without one is not configured (the decision model needs none)
     notes: contextMissing ? { [`${section}.context_size`]: CONTEXT_REQUIRED } : {},
   };
-  return frame(
-    <ObjectFields schema={schema} value={value} onChange={onChange} path={section} ctx={form} />,
-    <TestAssist note={TEST_NOTE[profile]} test={test} />,
-  );
+  return frame(<ObjectFields schema={schema} value={value} onChange={onChange} path={section} ctx={form} slots={{ assist: <TestPart note={TEST_NOTE[profile]} test={test} /> }} />);
 }
 
-/** The Section form's frame, which Settings makes: the form's pane, then (for a form with a connection to test) the assist column. */
-type Frame = (form: ReactNode, assist?: ReactNode) => ReactNode;
+/** The Section form's frame, which Settings makes: the form's pane, its groups (and a connection's test) in its columns. */
+type Frame = (form: ReactNode) => ReactNode;
 
-/** What Test connection does, for the assist column. The decision model makes no tool calls, so its test is one structured answer. */
+/** What Test connection does, over its button. The decision model makes no tool calls, so its test is one structured answer. */
 const TEST_NOTE: Record<ModelProfile | "judge" | "telegram", string> = {
   main: "Checks the endpoint and model, then runs one tool call and one structured answer with the values in the form (saved or not).",
   worker: "Checks the endpoint and model, then runs one tool call and one structured answer with the values in the form (saved or not).",
@@ -161,18 +161,11 @@ const TEST_NOTE: Record<ModelProfile | "judge" | "telegram", string> = {
   telegram: "Checks the bot token with the values in the form (saved or not); send test message also sends one to every allowed chat.",
 };
 
-/** The connection test of a form, beside it from XL (below, right after the group it tests): what it does, the button, what it said and the steps it took. */
-function TestAssist({ note, test }: { note: string; test: { actions: ReactNode; result: ReactNode; log?: ReactNode } }) {
-  return (
-    <Pane assist title="Test connection" label="Test connection">
-      <Pad gap={3}>
-        <Text block dim>{note}</Text>
-        <Actions>{test.actions}</Actions>
-        <Live>{test.result}</Live>
-        {test.log}
-      </Pad>
-    </Pane>
-  );
+/** The connection test of a form: a part of the form's columns as its groups are, right after the group it tests (at
+    1920 an assist column beside the form held the test alone over an empty column while the form's groups stood in one
+    long column): what it does, the button, what it said and the steps it took. */
+function TestPart({ note, test }: { note: string; test: { actions: ReactNode; result: ReactNode; log?: ReactNode } }) {
+  return <FormGroup panel title="Test connection" notes={[note]} actions={test.actions} result={test.result} log={test.log} />;
 }
 
 /** The Benchmarks form: the judge is a model, so its connection has the Test connection of a model (the judge's URL and
@@ -187,37 +180,40 @@ function BenchmarkForm({ schema, value, onChange, ctx, onModels, frame }: {
 }) {
   const judge = { judge_base_url: value.judge_base_url ?? "", judge_api_key: value.judge_api_key ?? "", judge_model: value.judge_model ?? "" };
   const test = useLlmTest("judge", judge, onModels);
-  return frame(
-    <ObjectFields schema={schema} value={value} onChange={onChange} path="benchmark" ctx={ctx} />,
-    <TestAssist note={TEST_NOTE.judge} test={test} />,
-  );
+  return frame(<ObjectFields schema={schema} value={value} onChange={onChange} path="benchmark" ctx={ctx} slots={{ assist: <TestPart note={TEST_NOTE.judge} test={test} /> }} />);
 }
 
 /** The bot's part of the Outputs section's schema. */
 const telegramSpec = (schema: JsonSchema, defs: Record<string, JsonSchema>) => resolve(resolve(schema, defs).properties?.telegram ?? {}, defs);
 
-/** The line over a section's form and its assist: what the section is (its schema's description). The Outputs form is the
+/** The line over a section's form: what the section is (its schema's description). The Outputs form is the
     bot's fields (see OutputsForm), so what the bot is, is what that section is: the line over the form, as every section's,
     not a note inside its first group. */
 function sectionLead(section: string, schema: JsonSchema, defs: Record<string, JsonSchema>): string | undefined {
   return schema.description ?? (section === "outputs" ? telegramSpec(schema, defs).description : undefined);
 }
 
-/** The Outputs form: the Telegram bot is a connection, so its tests (test connection, send test message) are the assist
-    column of a connection, as a model's are. Its fields are the groups of the form itself (Telegram, Messages), not a
-    panel inside it: a panel has no place for the assist column while the columns stack, the form does (after the
-    Telegram group). What the bot is (its schema's description) is the section's line over the form (sectionLead). */
+/** The Outputs form: the Telegram bot is a connection, so its tests (test connection, send test message) are the Test
+    connection of a connection, as a model's are. Its fields are the groups of the form itself (Telegram, Messages), not a
+    panel inside it: a panel has no place for the test, the form does (after the Telegram group). What the bot is (its
+    schema's description) is the section's line over the form (sectionLead). */
 function OutputsForm({ schema, value, onChange, ctx, frame }: { schema: JsonSchema; value: JsonObject; onChange: (v: Json) => void; ctx: FormContext; frame: Frame }) {
   const spec = telegramSpec(schema, ctx.defs);
   const telegram = (value.telegram ?? {}) as JsonObject;
-  const slots = useConnectionTest(spec, telegram);
+  const bot = useConnectionTest(spec, telegram);
   return frame(
     <>
-      <ObjectFields schema={spec} value={telegram} onChange={(v) => onChange({ ...value, telegram: v })} path="outputs.telegram" ctx={ctx} />
+      <ObjectFields
+        schema={spec}
+        value={telegram}
+        onChange={(v) => onChange({ ...value, telegram: v })}
+        path="outputs.telegram"
+        ctx={ctx}
+        slots={{ assist: bot.test && <TestPart note={TEST_NOTE.telegram} test={bot.test} /> }}
+      />
       {/* any other output stays a field of the section as before */}
       <ObjectFields schema={schema} value={value} onChange={onChange} path="outputs" ctx={{ ...ctx, hidden: [...(ctx.hidden ?? []), "outputs.telegram"] }} />
     </>,
-    slots.test && <TestAssist note={TEST_NOTE.telegram} test={slots.test} />,
   );
 }
 
@@ -298,7 +294,7 @@ export function SettingsPage() {
     return (
       <>
         <PageHeader title="Settings" />
-        <Text dim>Loading…</Text>
+        <Text>Loading…</Text>
       </>
     );
   }
@@ -314,6 +310,8 @@ export function SettingsPage() {
     groups: GROUPS,
     placeholders: URL_PLACEHOLDERS,
     focusEntry,
+    // the servers are a table: its facts in columns, the address taking the rest of the row, the buttons last; a server's form opens under it
+    tables: { "mcp.servers": { columns: ["enabled", "name", "transport", "auth", "url"], text: "url" } },
     // a server that signs in with OAuth has no bearer token (its headers stay: a server may want both);
     // the tools of a server are chosen in its tool picker, not typed as names and JSON
     hide: (path, holder) =>
@@ -356,37 +354,34 @@ export function SettingsPage() {
   const buttons = (
     <>
       {status ? <Status tone={status.kind === "ok" ? "ok" : "crit"}>{status.text}</Status> : dirty && <Status tone="warn">unsaved changes</Status>}
-      <IconButton icon="discard" label="discard" disabled={!dirty || saving} onClick={() => { setValues(doc.values); setErrors({}); setStatus(null); }} />
+      <Button icon="discard" disabled={!dirty || saving} onClick={() => { setValues(doc.values); setErrors({}); setStatus(null); }}>
+        discard
+      </Button>
       <Button type="submit" form={formId} variant="primary" icon="save" disabled={!dirty || saving}>
         {saving ? "saving…" : "save"}
       </Button>
     </>
   );
 
-  // the form's groups are panels that flow side by side where there is room (what the section is, its schema's
-  // description, is the line over the form and its assist: Cols lead)
-  const frame: Frame = (form, assist) => (
-    <>
-      <Pane
-        bare
-        flow
-        label={doc.sections[section]}
-        id={formId}
-        resetOn={section}
-        onSubmit={(e) => { e.preventDefault(); void save(); }}
-      >
-        {form}
-      </Pane>
-      {assist}
-    </>
+  // the form's groups (and a connection's test) are panels in columns, as many as fit and never more than there are
+  // panels, each whole in one column (Pane flow), their fields in the field grid (what the section is, its schema's
+  // description, is the line over the form: Cols lead)
+  const frame: Frame = (form) => (
+    <Pane
+      bare
+      flow
+      label={doc.sections[section]}
+      id={formId}
+      resetOn={section}
+      onSubmit={(e) => { e.preventDefault(); void save(); }}
+    >
+      {form}
+    </Pane>
   );
 
   return (
     <>
       <PageHeader title="Settings">{buttons}</PageHeader>
-      {/* the section's title stands over the list, the form and its assist (one line whatever the section: its note is the
-          line over the form and its assist, which start at one line under it) */}
-      <SectionHead title={doc.sections[section]} />
       <Panes>
         <Pane side label="Settings sections">
           <ListPicker
@@ -417,8 +412,9 @@ export function SettingsPage() {
           </ListPicker>
         </Pane>
 
-        {/* the Section form template: the groups flow side by side where there is room; a connection to test is the assist column beside the form from XL */}
-        <Cols from="xl" lead={sectionLead(section, sectionSchema, defs)}>
+        {/* the Section form template: the section's name over the form with what the section is beside it on its line, then
+            the groups side by side as many as fit, a connection's test right after the group it tests */}
+        <Cols from="xl" title={doc.sections[section]} lead={sectionLead(section, sectionSchema, defs)}>
           {modelProfile ? (
             <ModelForm
               key={section}

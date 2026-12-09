@@ -90,7 +90,7 @@ describe("the list of jobs in a summary", () => {
     const panel = screen.getByRole("heading", { level: 2, name: "Jobs in this summary" }).closest("section")!;
     // the count says what it counts
     expect(panel.querySelector(".fd-meta")).toHaveTextContent(/^2 jobs$/);
-    expect(within(panel).getByText("They run in this order, then the summary sums them up.")).toHaveClass("fd-dim");
+    expect(within(panel).getByText("They run in this order, then the summary sums them up.")).not.toHaveClass("fd-meta");
     const rows = within(list(DAILY_LIST)).getAllByRole("listitem");
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent("Disk usage");
@@ -125,7 +125,11 @@ describe("the list of jobs in a summary", () => {
   it("the edit of a summary sends its schedule and notify but no summaries", async () => {
     const bodies = captureSave("patch", "/api/jobs/:slug");
     await openForm(["daily", "edit"], "Edit Example daily");
-    await userEvent.setup().click(screen.getByRole("button", { name: "save" }));
+    const user = userEvent.setup();
+    // save is pressed only when the summary differs from what it was
+    expect(screen.getByRole("button", { name: "save" })).toBeDisabled();
+    await user.type(screen.getByLabelText(/^name/), " 2");
+    await user.click(screen.getByRole("button", { name: "save" }));
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({ members: ["test:disk", "test:services"], interval_s: null, cron: "0 6 * * *", notify: "changed" });
     expect(bodies[0]).not.toHaveProperty("summaries");
@@ -154,6 +158,20 @@ describe("the list of jobs in a summary", () => {
     await user.click(screen.getByRole("button", { name: "save" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("the job is running: change its slug when the run has finished");
     expect(location.hash).toBe("#/jobs/daily/edit");
+  });
+
+  it("discard, right before save, leaves the form for the summary, nothing saved", async () => {
+    const bodies = captureSave("patch", "/api/jobs/:slug");
+    location.hash = "#/jobs/daily/edit";
+    await openForm(["daily", "edit"], "Edit Example daily");
+    const names = [...document.querySelectorAll(".fd-head-actions button")].map((b) => b.getAttribute("aria-label") ?? b.textContent);
+    expect(names.slice(-2)).toEqual(["discard", "save"]);
+    expect(screen.queryByRole("link", { name: "cancel" })).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "remove Services" }));
+    await user.click(screen.getByRole("button", { name: "discard" }));
+    expect(location.hash).toBe("#/jobs/daily");
+    expect(bodies).toHaveLength(0);
   });
 
   it("removes a job from the list and counts the rest", async () => {

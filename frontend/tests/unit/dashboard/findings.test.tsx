@@ -33,7 +33,7 @@ describe("Findings", () => {
         findings={[finding({ severity: "info", title: "Info A" }), finding({ severity: "warn", title: "Warn A" }), finding({ severity: "crit", title: "Crit A" })]}
       />,
     );
-    const word = (title: string) => screen.getByRole("heading", { name: title }).closest("article")!.querySelector(".fd-status")!.textContent;
+    const word = (title: string) => screen.getByRole("heading", { name: title }).closest("tr")!.querySelector(".fd-status")!.textContent;
     expect(word("Crit A")).toBe("critical");
     expect(word("Warn A")).toBe("warning");
     expect(word("Info A")).toBe("info");
@@ -41,17 +41,17 @@ describe("Findings", () => {
 
   it("shows the detail and the evidence lines in one block", () => {
     render(<Findings findings={[finding({ severity: "crit", title: "Disk full", detail: "No space left.", evidence: ["line one", "line two"] })]} />);
-    const article = screen.getByRole("heading", { name: "Disk full" }).closest("article")!;
-    expect(within(article).getByText("No space left.")).toBeInTheDocument();
-    expect(article.querySelector("pre")).toHaveTextContent("line one line two");
-    expect(article.querySelector("pre")!.textContent).toBe("line one\nline two");
+    const row = screen.getByRole("heading", { name: "Disk full" }).closest("tr")!;
+    expect(within(row).getByText("No space left.")).toBeInTheDocument();
+    expect(row.querySelector("pre")).toHaveTextContent("line one line two");
+    expect(row.querySelector("pre")!.textContent).toBe("line one\nline two");
   });
 
   it("shows no evidence block and no detail when there are none", () => {
     render(<Findings findings={[finding({ severity: "info", title: "Plain" })]} />);
-    const article = screen.getByRole("heading", { name: "Plain" }).closest("article")!;
-    expect(article.querySelector("pre")).toBeNull();
-    expect(article.querySelector(".fd-dim")).toBeNull();
+    const row = screen.getByRole("heading", { name: "Plain" }).closest("tr")!;
+    expect(row.querySelector("pre")).toBeNull();
+    expect(row.querySelector(".fd-dim")).toBeNull();
   });
 
   it("adds the unconfirmed note only when the finding says it was not verified", () => {
@@ -86,12 +86,59 @@ describe("Findings", () => {
     const user = userEvent.setup();
     render(<Findings runId={5} findings={[finding({ severity: "info", title: "Stored first" }), finding({ severity: "crit", title: "Stored second" })]} />);
     // on screen the critical one comes first, the Explain button still means index 1
-    const first = screen.getAllByRole("heading", { level: 3 })[0].closest("article")!;
+    const first = screen.getAllByRole("heading", { level: 3 })[0].closest("tr")!;
     expect(first).toHaveTextContent("Stored second");
     await user.click(within(first).getByRole("button", { name: "explain" }));
     expect(location.hash).toBe("#/chat/new");
     expect(takeExplain()).toEqual({ runId: 5, finding: 1 });
     expect(takeExplain()).toBeNull();
+  });
+
+  it("is one table: severity, the Explain buttons, then the finding (the text column that takes the rest)", () => {
+    render(<Findings runId={3} findings={[finding({ severity: "warn", title: "One" }), finding({ severity: "crit", title: "Two" })]} />);
+    expect(screen.getAllByRole("table")).toHaveLength(1);
+    expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["severity", "", "finding"]);
+    const cells = screen.getByRole("heading", { name: "Two" }).closest("tr")!.querySelectorAll("td");
+    // explain stands before the finding it explains, never past its text at the row's far end
+    expect(within(cells[1]).getByRole("button", { name: "explain" })).toBeInTheDocument();
+    expect(cells[2]).toHaveClass("fd-fill");
+  });
+
+  it("without a run id there is no column for buttons", () => {
+    render(<Findings findings={[finding({ severity: "warn", title: "One" })]} />);
+    expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["severity", "finding"]);
+  });
+
+  it("the findings of several runs share one table, worst first across them, each with its run and its own Explain", async () => {
+    const user = userEvent.setup();
+    render(
+      <Findings
+        runs={[
+          { findings: [finding({ severity: "info", title: "A info" }), finding({ severity: "warn", title: "A warn" })], runId: 7, source: <a href="#/a">Job A</a> },
+          { findings: [finding({ severity: "crit", title: "B crit" })], runId: 9, source: <a href="#/b">Job B</a> },
+        ]}
+      />,
+    );
+    expect(screen.getAllByRole("table")).toHaveLength(1);
+    expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["severity", "from", "", "finding"]);
+    expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["B crit", "A warn", "A info"]);
+    const warn = screen.getByRole("heading", { name: "A warn" }).closest("tr")!;
+    expect(within(warn).getByRole("link", { name: "Job A" })).toBeInTheDocument();
+    await user.click(within(warn).getByRole("button", { name: "explain" }));
+    expect(takeExplain()).toEqual({ runId: 7, finding: 1 });
+  });
+
+  it("only: just the findings of one severity, the Explain button still naming the stored index", async () => {
+    const user = userEvent.setup();
+    render(<Findings runId={4} only="warn" findings={[finding({ severity: "crit", title: "Crit" }), finding({ severity: "warn", title: "Warn" })]} />);
+    expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Warn"]);
+    await user.click(screen.getByRole("button", { name: "explain" }));
+    expect(takeExplain()).toEqual({ runId: 4, finding: 1 });
+  });
+
+  it("shows nothing when no finding has the severity asked for", () => {
+    const { container } = render(<Findings only="crit" findings={[finding({ severity: "info", title: "Info" })]} />);
+    expect(container).toBeEmptyDOMElement();
   });
 
   it("shows nothing for an empty list", () => {

@@ -88,7 +88,8 @@ export const STATES: CheckState[] = [
     name: "gallery-open",
     run: async (page) => {
       await load(page, "#/jobs?view=gallery");
-      await page.getByRole("button", { name: /Disk space/ }).first().click();
+      // the gallery is a table of records: the example's name opens it beside the table
+      await page.getByRole("link", { name: /Disk space/ }).first().click();
       await expect(page.getByRole("textbox", { name: "Script of Disk space" })).toBeVisible();
     },
   },

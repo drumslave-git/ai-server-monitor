@@ -1,11 +1,12 @@
 // Chat and Logs at the widths that broke: the conversations head is one 48px band, the call list's token header and
-// purpose cell stay whole, the tool name stands under "call #N", the live toggle sits in the strip with no gap above it,
-// the chat messages share one x, the thread keeps its measure before its context, a command's buttons stand at its
+// purpose cell stay whole, its colour key starts its head, the tool name stands under "call #N", each timeline row is one line over its bar, the live toggle sits in the strip with no gap above it,
+// the chat messages share one x, the thread and its composer fill their pane, a command's buttons stand at its
 // frame's corner and beside its code, a command keeps its lines, and at 390 the head stands over the thread and a short
 // thread fills the screen; a conversation opens at its end but never past its last question. Fixed-size: it sets its own window.
 import { http, HttpResponse } from "msw";
 import { diskSession } from "../mocks/fixtures/chat";
 import { expect, test } from "./fixtures";
+import { partsDots } from "./layout-support";
 import { expectNoSidewaysScroll } from "./polish-support";
 
 const boxOf = async (loc: import("@playwright/test").Locator) => (await loc.first().boundingBox())!;
@@ -49,6 +50,9 @@ for (const width of [1280, 1920]) {
         .filter((p) => {
           const range = document.createRange();
           range.selectNodeContents(p);
+          // the part's own text, not the dot before it (which stands out of the flow at the part's start)
+          const dot = p.querySelector(":scope > .fd-parts-sep");
+          if (dot) range.setStartAfter(dot);
           return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1;
         })
         .map((p) => p.textContent),
@@ -57,8 +61,36 @@ for (const width of [1280, 1920]) {
   });
 }
 
-// A link among the parts of a line (an answer's "trace · domains: …") is whole where its line holds it: the dot after it is
-// never paid for with the link's last letters ("tr…").
+// The key of the number column's colours stands at the start of the list's head, over where the rows start, not at the
+// band's far end (at 3440 it stood 2100px right of the tokens column it explains).
+for (const width of [1280, 3440]) {
+  test(`Logs at ${width}: the colour key starts the list's head, left of the tokens column's end`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await page.goto("/#/logs/llm");
+    await expect(page.getByRole("table").first()).toBeVisible();
+    const panel = page.locator(".fd-panel").filter({ has: page.getByRole("table") }).first();
+    const head = await boxOf(panel.locator(".fd-panel-head"));
+    const key = await boxOf(panel.locator(".fd-panel-head .fd-legend"));
+    const tokens = await boxOf(panel.locator("thead th").filter({ hasText: "tokens" }));
+    expect(key.x - head.x, "the key starts at the band's start (its padding)").toBeLessThanOrEqual(25);
+    expect(key.x, "the key starts left of the tokens column's end").toBeLessThan(tokens.x + tokens.width);
+  });
+}
+
+// On a phone a call's status stands in its time's cell, a gap after the time (at 390 "10:25:04" and the lamp touched).
+test("Logs at 390: a call's status stands a gap after its time", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/#/logs/llm");
+  const cell = page.locator("main tbody tr").first().locator("td").first();
+  await expect(cell.locator(".fd-status")).toBeVisible();
+  const time = await boxOf(cell.locator(".fd-stamp > *").last());
+  const status = await boxOf(cell.locator(".fd-status"));
+  expect(Math.abs(status.y + status.height / 2 - (time.y + time.height / 2)), "on the time's line").toBeLessThanOrEqual(6);
+  expect(status.x - (time.x + time.width), "a gap after the time").toBeGreaterThanOrEqual(6);
+});
+
+// A link among the parts of a line (an answer's "trace · domains: …") is whole where its line holds it: the dot beside it
+// is never paid for with the link's last letters ("tr…"), and a dot shows only between two parts on one line.
 for (const width of [390, 1280, 1920]) {
   test(`Chat at ${width}: a link among the parts of a line is whole`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -66,36 +98,69 @@ for (const width of [390, 1280, 1920]) {
     const trace = page.getByRole("link", { name: "trace" });
     await expect(trace.first()).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
-    const cut = await page.locator(".fd-whole-more > .fd-entity-link .fd-entity-text").evaluateAll((els) =>
+    const cut = await page.locator(".fd-parts > .fd-whole > .fd-entity-link .fd-entity-text").evaluateAll((els) =>
       els.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => `${el.textContent} ${el.scrollWidth} > ${el.clientWidth}`),
     );
     expect(cut, "no link among parts is cut").toEqual([]);
-    // the dot after it stays on the link's line
-    const [link, part] = await Promise.all([boxOf(trace), boxOf(page.locator(".fd-whole-more").filter({ has: trace }))]);
-    expect(part.height, "the link and its dot are one line").toBeLessThanOrEqual(link.height + 1);
+    // the link's part is one line
+    const [link, part] = await Promise.all([boxOf(trace), boxOf(page.locator(".fd-parts > .fd-whole").filter({ has: trace }))]);
+    expect(part.height, "the link's part is one line").toBeLessThanOrEqual(link.height + 1);
+    await partsDots(page);
   });
 }
 
-// The thread keeps its reading column (46rem + 2 x 20px padding) before its context column takes room: at 1740 the columns
-// beside the conversations list cannot hold both at their measures, so the context folds away; from 1920 it stands beside.
-for (const [width, context] of [[1740, false], [1920, true], [3440, true]] as const) {
-  test(`Chat at ${width}: the thread reads at its whole measure, the context ${context ? "beside it" : "folded away"}`, async ({ page }) => {
+// A wrapped line of parts neither ends nor starts with a dot: the token cell of a call ("first … · total …", which stands
+// right) and its purpose line ("job · 1 tool call") at the widths where they wrap.
+for (const width of [390, 768, 1024]) {
+  test(`Logs at ${width}: a wrapped line of parts shows its dots only between parts`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/#/logs/llm");
+    await expect(page.getByRole("table").first()).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const seen = await partsDots(page);
+    expect(seen.between + seen.hidden, "the page has dots to look at").toBeGreaterThan(0);
+    await expectNoSidewaysScroll(page);
+  });
+}
+
+// The thread has the whole column (no context column beside it), and its conversations list is wide enough for a title.
+for (const width of [1280, 1740, 1920, 3440]) {
+  test(`Chat at ${width}: no context column, the thread is the one column beside the list`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/#/chat/s-disk");
     await expect(page.locator(".fd-msg").first()).toBeVisible();
-    const column = await boxOf(page.locator(".fd-pane-thread > .fd-pane-scroll > :not(.fd-sr)"));
-    const measure = await page.evaluate(() => {
-      const probe = document.createElement("div");
-      probe.style.width = "calc(var(--measure-prose) + 2 * var(--space-5))";
-      document.body.append(probe);
-      const w = probe.getBoundingClientRect().width;
-      probe.remove();
-      return w;
-    });
-    expect(Math.abs(column.width - measure), `the reading column is ${column.width}px, its measure ${measure}px`).toBeLessThanOrEqual(1);
-    const pane = page.getByRole("region", { name: "Conversation context" });
-    if (context) await expect(pane).toBeVisible();
-    else await expect(pane).toBeHidden();
+    await expect(page.getByRole("region", { name: "Conversation context" })).toHaveCount(0);
+    const list = await boxOf(page.getByRole("region", { name: "Conversations" }));
+    const thread = await boxOf(page.locator(".fd-pane-thread"));
+    const main = await boxOf(page.locator(".fd-main"));
+    expect(thread.x, "the thread stands right of the list").toBeGreaterThan(list.x + list.width - 1);
+    expect(Math.abs(thread.x + thread.width - (main.x + main.width)), "the thread reaches main's right edge (within its padding)").toBeLessThanOrEqual(56);
+    // the messages and the composer fill the thread: no reading column in its middle
+    const scroll = await boxOf(page.locator(".fd-pane-thread > .fd-pane-scroll > :not(.fd-sr)"));
+    const composer = await boxOf(page.locator(".fd-pane-thread > .fd-pane-foot > *"));
+    expect(scroll.width, "the messages take the thread's width").toBeGreaterThan(thread.width - 4);
+    expect(composer.width, "the composer takes the thread's width (within its inset)").toBeGreaterThan(thread.width - 2 * 24 - 4);
+  });
+}
+
+for (const width of [1280, 1920, 3440]) {
+  test(`Chat at ${width}: a conversation's title in the list is whole, wrapping rather than cut`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/#/chat/s-disk");
+    const title = page.getByRole("region", { name: "Conversations" }).locator(".fd-item-title").filter({ hasText: "Example disk usage" });
+    await expect(title).toBeVisible();
+    const cut = await title.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+    expect(cut, "the title is not cut with an ellipsis").toBe(false);
+    expect(await title.evaluate((el) => getComputedStyle(el).whiteSpace), "the title wraps").not.toBe("nowrap");
+  });
+
+  test(`Chat at ${width}: the user's message starts where the assistant's does`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/#/chat/s-disk");
+    await expect(page.locator(".fd-msg").first()).toBeVisible();
+    const you = await boxOf(page.locator(".fd-msg-you").first());
+    const answer = await boxOf(page.locator(".fd-msg:not(.fd-msg-you)").first());
+    expect(Math.abs(you.x - answer.x), "one left edge").toBeLessThanOrEqual(1);
   });
 }
 
@@ -127,7 +192,7 @@ test("Logs at 1280: the live toggle stands in the strip with no gap above it", a
 test("Logs call detail at 1280: the tool name stands at the x of 'call #N'", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto("/#/logs/llm/3");
-  // the timeline loads after the page: wait for both rows (the page head's "call #3" is not one of them)
+  // the timeline loads after the page: wait for both rows (the page head's title, "LLM call #3", is not one of them)
   const call = page.locator(".fd-entity-link").filter({ hasText: /^call #\d+$/ }).first();
   const tool = page.locator(".fd-btn-link").filter({ hasText: "test-server__check_host" }).first();
   await expect(call).toBeVisible();
@@ -146,6 +211,28 @@ test("Logs call detail at 1280: the tool name stands at the x of 'call #N'", asy
   expect(Math.abs(a.icon - b.icon), `the icons start at ${a.icon} and ${b.icon}`).toBeLessThanOrEqual(1);
   expect(Math.abs(a.text - b.text), `the names start at ${a.text} and ${b.text}`).toBeLessThanOrEqual(1);
 });
+
+// The timeline beside a call holds bars on a shared scale, whose rows read as a table's: its column takes a table's room where
+// the call keeps as much, so each row is its line of kind, name, tokens and time over its bar (three lines a row at 496px).
+for (const width of [1920, 2560])
+  test(`Logs call detail at ${width}: each timeline row is one line over its bar`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1080 });
+    await page.goto("/#/logs/llm/3");
+    const timeline = page.locator(".fd-panel").filter({ has: page.getByRole("heading", { name: "Timeline", exact: true }) });
+    await expect(timeline.locator(".fd-btn-link").filter({ hasText: "test-server__check_host" })).toBeVisible();
+    const box = await boxOf(timeline);
+    expect(box.width, "the timeline's column takes a table's room").toBeGreaterThanOrEqual(640);
+    const lines = await timeline.locator(":scope > .fd-row:not(.fd-row-col)").evaluateAll((rows) =>
+      rows.map((row) => {
+        const tops = new Set(
+          [...row.children].filter((c) => !c.matches(".fd-bar")).map((c) => Math.round(c.getBoundingClientRect().top)),
+        );
+        return { text: (row.textContent ?? "").slice(0, 40), lines: tops.size };
+      }),
+    );
+    expect(lines.length).toBe(3);
+    for (const row of lines) expect(row.lines, `"${row.text}" stands on one line over its bar`).toBe(1);
+  });
 
 // On a phone the page scrolls and the head is sticky: the thread scrolls under the head, as every page's content does. At the
 // top of the page the head stands over the thread's frame, not on it.

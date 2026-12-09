@@ -109,6 +109,11 @@ describe("Write with AI on a check's page", () => {
     expect(fold).toHaveTextContent("What the owner wants:");
     // the conversation scrolls in its own box on the page
     expect(screen.getByRole("region", { name: "Conversation" })).toHaveClass("fd-scroll");
+    // its messages stand a panel's gap apart, as in Chat's thread: a name chip never touches the message above it
+    const messages = screen.getByRole("region", { name: "Conversation" }).querySelector(".fd-msg")!.parentElement!;
+    expect(messages).toHaveClass("fd-col", "fd-gap-4");
+    // and fills its pane, the composer to the pane's edge: no prose measure inside a pane that is a share of the row already
+    expect(screen.getByRole("region", { name: "Write with AI" }).querySelector(".fd-measure-prose")).toBeNull();
     expect(location.hash).toBe("#/jobs/script:disk");
     // the request box made way for the conversation; while the model works, its composer stops it
     expect(screen.queryByLabelText(/^what should change/)).not.toBeInTheDocument();
@@ -276,6 +281,7 @@ describe("Write with AI on a check's page", () => {
     // the card is open with the conversation, as it was left
     expect(await screen.findByText("Write with AI: also check inodes")).toBeInTheDocument();
     expect(await screen.findByText("The script passes.")).toBeInTheDocument();
+    await user.type(screen.getByLabelText(/^name/), " 2");
     await user.click(screen.getByRole("button", { name: "save" }));
     expect(await screen.findByText("saved")).toBeInTheDocument();
     expect(screen.getByText("The script passes.")).toBeInTheDocument();

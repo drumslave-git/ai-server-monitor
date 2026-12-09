@@ -9,9 +9,10 @@ import { useNow, usePoll } from "../ui";
 
 type Proposal = Schemas["Proposal"];
 
-/* What the model proposes and the owner decides. A proposal is a card: what it is and the two decisions in its head, why
-   and what would change in its body. The cards stand under each other in a list as wide as a wide records table (a
-   waiting one is open, and its two versions of a script read side by side).
+/* What the model proposes and the owner decides. A proposal is a card: what it is in its head; why, what would change, the
+   model's test run, the facts and the two decisions in its body, the change beside the rest where the card has the room
+   for both. The cards stand under each other as wide as the page (a waiting one is open, and its two versions of a
+   script read side by side).
      #/proposals                       the ones that wait (the filter: pending, approved, rejected, failed, all)
      #/proposals?status=all&check=x    every proposal about the check x
      #/proposals/<id>                  one proposal */
@@ -41,10 +42,10 @@ export function ProposalsPage({ params = [] }: { params?: string[] }) {
     return (
       <>
         <PageHeader title={`Proposal #${id}`} back={{ label: "all proposals", href: "#/proposals" }} />
-        <Cols from="xl" records="wide">
+        <Cols from="xl">
           <Pane bare label="Proposal">
             {one.error && <ErrorText>{one.error}</ErrorText>}
-            {one.data ? <Cards>{card(one.data)}</Cards> : !one.error && <Text dim>Loading…</Text>}
+            {one.data ? <Cards>{card(one.data)}</Cards> : !one.error && <Text>Loading…</Text>}
           </Pane>
         </Cols>
       </>
@@ -73,10 +74,10 @@ export function ProposalsPage({ params = [] }: { params?: string[] }) {
   return (
     <>
       <PageHeader title="Proposals" tools={toolbar} fold="filters" active={(filters.status ? 1 : 0) + (filters.check ? 1 : 0)} />
-      <Cols from="xl" records="wide">
+      <Cols from="xl">
         <Pane bare label="Proposals">
           {list.error && <ErrorText>{list.error}</ErrorText>}
-          {!list.data && !list.error && <Text dim>Loading…</Text>}
+          {!list.data && !list.error && <Text>Loading…</Text>}
           {list.data && shown.length === 0 && (
             <Empty>
               {status === "pending" && !filters.check ? (

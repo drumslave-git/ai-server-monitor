@@ -1,5 +1,5 @@
-// The Chat page's layout: the channel filter is in the conversations pane's head; the thread and the conversation's context
-// are the columns of a `Cols from="xl"`, the context an assist that stands only beside the thread (from XL), never under it.
+// The Chat page's layout: the channel filter is in the conversations pane's head; the thread is the one column of a
+// `Cols from="xl"` (the conversation's channel, size and age stand in its head).
 import { screen, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -33,36 +33,35 @@ describe("Chat layout", () => {
     expect(screen.getAllByRole("combobox", { name: "Channel" })).toHaveLength(1);
   });
 
-  it("the thread and the context are the columns of one Cols from=xl, the context an assist shown only beside the thread", async () => {
+  it("the thread is the only column of its Cols: no context column holds a line or two beside it", async () => {
     renderChat("#/chat/s-disk");
-    const context = await screen.findByRole("region", { name: "Conversation context" });
-    const thread = screen.getByRole("textbox", { name: "Message" }).closest(".fd-pane") as HTMLElement;
+    const thread = (await screen.findByRole("textbox", { name: "Message" })).closest(".fd-pane") as HTMLElement;
     expect(thread).toHaveClass("fd-pane-thread");
     expect(thread.parentElement).toHaveClass("fd-cols", "fd-cols-xl");
-    expect(thread.parentElement!.firstElementChild).toBe(thread);
-    expect(context.parentElement).toBe(thread.parentElement);
-    expect(context).toHaveClass("fd-col-assist", "fd-col-beside");
-    expect(within(context).getByText("messages").nextElementSibling).toHaveTextContent("4");
-    // below XL the context is not shown, and the thread fills the height with its composer at its foot
-    expect(kit).toMatch(/@container fd-main \(width < 1440px\) \{ \.fd-cols-xl > \.fd-col-beside \{ display: none; \} \}/);
+    expect(thread.parentElement!.children).toHaveLength(1);
+    expect(screen.queryByRole("region", { name: "Conversation context" })).not.toBeInTheDocument();
+    // the thread fills the height with its composer at its foot
     expect(kit).toMatch(/\.fd-cols > \.fd-pane-thread:first-child \{ flex: 1 1 0; min-height: 0; \}/);
   });
 
-  it("a new conversation has its context column too, so its thread stands where an open one's does", async () => {
-    renderChat("#/chat/new");
-    const thread = (await screen.findByRole("textbox", { name: "Message" })).closest(".fd-pane") as HTMLElement;
-    expect(thread.parentElement).toHaveClass("fd-cols", "fd-cols-xl");
-    const context = screen.getByRole("region", { name: "Conversation context" });
-    expect(context.parentElement).toBe(thread.parentElement);
-    expect(context).toHaveClass("fd-col-assist", "fd-col-beside");
-    expect(context).toHaveTextContent("A new conversation: it is saved with its first message.");
+  it("the conversations list is the wide side, so a title has the room", async () => {
+    renderChat("#/chat");
+    const pane = await screen.findByRole("region", { name: "Conversations" });
+    expect(pane).toHaveClass("fd-pane-side", "fd-pane-side-wide");
   });
 
-  it("a conversation the list does not hold keeps its context column, which says so", async () => {
-    renderChat("#/chat/s-author");
-    const context = await screen.findByRole("region", { name: "Conversation context" });
-    expect(context).toHaveTextContent("Not among the conversations listed.");
-    expect(within(context).queryByText("messages")).not.toBeInTheDocument();
+  it("the open conversation's channel, messages and age stand in the thread's head", async () => {
+    renderChat("#/chat/s-disk");
+    const thread = (await screen.findByRole("textbox", { name: "Message" })).closest(".fd-pane") as HTMLElement;
+    const head = thread.querySelector(".fd-panel-head") as HTMLElement;
+    await within(head).findByRole("heading", { name: "Example disk usage" });
+    expect(head.querySelector(".fd-meta")).toHaveTextContent(/web.*4 messages/);
+  });
+
+  it("a new conversation has no meta in its head", async () => {
+    renderChat("#/chat/new");
+    const thread = (await screen.findByRole("textbox", { name: "Message" })).closest(".fd-pane") as HTMLElement;
+    expect(thread.querySelector(".fd-panel-head .fd-meta")).toBeNull();
   });
 
   it.each([
@@ -75,7 +74,7 @@ describe("Chat layout", () => {
     expect(await within(thread.querySelector(".fd-panel-head") as HTMLElement).findByRole("heading", { name: title })).toBeInTheDocument();
   });
 
-  it("the thread's head starts its title where the messages start (the measure's edge)", () => {
-    expect(kit).toMatch(/\.fd-pane-thread > \.fd-panel-head \{ padding-inline: max\(var\(--space-5\), \(100% - var\(--measure-prose\)\) \/ 2\); \}/);
+  it("the thread's head has the panel's own inset (the messages start at the pane's start, not at a measure's edge)", () => {
+    expect(kit).not.toMatch(/\.fd-pane-thread > \.fd-panel-head \{ padding-inline/);
   });
 });

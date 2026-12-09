@@ -185,6 +185,7 @@ const llmProperties = (baseUrlHelp: string): Record<string, JsonSchema> => ({
 const defs: Record<string, JsonSchema> = {
   GeneralSettings: {
     type: "object",
+    description: "The service itself: its log, language, time zone and text size, and your standing instructions for the model.",
     properties: {
       log_level: choice(["debug", "info", "warning", "error"], "info", "Log verbosity of the service."),
       language: text("en", "Language of chat answers."),
@@ -266,12 +267,14 @@ const defs: Record<string, JsonSchema> = {
   },
   ChatSettings: {
     type: "object",
+    description: "The chat page: how the shell commands the model runs for you behave.",
     properties: {
       command_timeout: duration("5m", "How long one shell command may run."),
     },
   },
   StorageSettings: {
     type: "object",
+    description: "How long the monitor keeps chat messages and job runs, and how often it deletes what is older.",
     properties: {
       retention: duration("30d", "How long chat messages and job runs are kept."),
       prune_interval: duration("1h", "How often old data is deleted."),
@@ -339,6 +342,7 @@ const defs: Record<string, JsonSchema> = {
   },
   McpSettings: {
     type: "object",
+    description: "The MCP servers whose tools the chat and the summaries may use: how to reach each one and which of its tools are on.",
     properties: {
       servers: { type: "array", items: { $ref: "#/$defs/McpServerSettings" }, default: [], test: "mcp", description: "MCP servers whose tools the chat may use." },
       dry_run: flag(false, "Pretend: record write calls but send nothing to the servers."),

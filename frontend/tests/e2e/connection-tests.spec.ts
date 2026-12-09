@@ -1,6 +1,6 @@
 // The connection tests sit by the fields they test (Settings → Main model, Benchmarks' judge, MCP servers, Outputs), in real Chromium
-// at the width of each project: a model's and the Telegram bot's test is the Test connection column, which at these widths
-// stands right under the group it tests and above the next one; an MCP server's tests stay inside its Connection group (and
+// at the width of each project: a model's and the Telegram bot's test is the Test connection panel, a part of the form's
+// columns right after the group it tests (at these widths one column: right under that group and above the next one); an MCP server's tests stay inside its Connection group (and
 // the card), under the last field. Their buttons and result stay inside their place, and nothing pushes the page sideways.
 import { http, HttpResponse } from "msw";
 import { llmTestOk, llmTestSteps, makeSettingsDoc, mcpTestSteps, testStream } from "../mocks/fixtures/settings";
@@ -41,7 +41,7 @@ async function expectAbove(upper: Locator, lower: Locator) {
 }
 
 test.describe("Settings, connection tests under their fields", () => {
-  test("model: the Test connection column stands right under the Connection group, above Output, its result inside it", async ({ page }) => {
+  test("model: the Test connection panel stands right under the Connection group, above Output, its result inside it", async ({ page }) => {
     await page.goto("/#/settings/llm");
     const group = page.getByRole("region", { name: "Connection", exact: true });
     const assist = page.getByRole("region", { name: "Test connection" });
@@ -59,7 +59,7 @@ test.describe("Settings, connection tests under their fields", () => {
     await expectNoSidewaysScroll(page);
   });
 
-  test("judge: the Test connection column stands right under the Judge group, above the Fit group, its result inside it", async ({ page, network }) => {
+  test("judge: the Test connection panel stands right under the Judge group, above the Fit group, its result inside it", async ({ page, network }) => {
     network.use(http.post("/api/settings/test-llm", () => HttpResponse.json({ ok: true, reply: "check-ab12cd", latency_s: 0.4, tool_call: false, structured_output: { ok: true, text: "Structured answer OK." } })));
     await page.goto("/#/settings/benchmark");
     const group = page.getByRole("region", { name: "Judge" });
@@ -78,7 +78,7 @@ test.describe("Settings, connection tests under their fields", () => {
     await expectNoSidewaysScroll(page);
   });
 
-  test("judge: a failed test says so inside the Test connection column", async ({ page, network }) => {
+  test("judge: a failed test says so inside the Test connection panel", async ({ page, network }) => {
     network.use(http.post("/api/settings/test-llm", () => HttpResponse.json({ ok: false, error: "The endpoint has no model named 'test-judge'." })));
     await page.goto("/#/settings/benchmark");
     const assist = page.getByRole("region", { name: "Test connection" });
@@ -89,7 +89,7 @@ test.describe("Settings, connection tests under their fields", () => {
     await expectNoSidewaysScroll(page);
   });
 
-  test("telegram: the Test connection column stands right under the Telegram group, above Messages, both tests and the result inside it", async ({ page, network }) => {
+  test("telegram: the Test connection panel stands right under the Telegram group, above Messages, both tests and the result inside it", async ({ page, network }) => {
     network.use(http.post("/api/settings/test/telegram", () => HttpResponse.json({ ok: true, message: "Bot is reachable.", details: {} })));
     await page.goto("/#/settings/outputs");
     const group = page.getByRole("region", { name: "Telegram", exact: true });
@@ -114,7 +114,7 @@ test.describe("Settings, connection tests under their fields", () => {
   test("mcp, token: load tools ends the Connection group; the tools are chosen in the Tools group under it", async ({ page, network }) => {
     network.use(loadTools());
     await page.goto("/#/settings/mcp/test-server");
-    const card = page.locator(".fd-card-focus");
+    const card = page.locator(".fd-panel-focus");
     const connection = card.getByRole("region", { name: "Connection", exact: true });
     const tools = card.getByRole("region", { name: "Tools" });
     const load = connection.getByRole("button", { name: "load tools" });
@@ -137,7 +137,7 @@ test.describe("Settings, connection tests under their fields", () => {
     test(`mcp, oauth ${connected ? "connected" : "not connected"}: the sign-in and load tools are in one action row of the Connection group`, async ({ page, network }) => {
       network.use(...oauth(connected), loadTools());
       await page.goto("/#/settings/mcp/second-server");
-      const card = page.locator(".fd-card-focus");
+      const card = page.locator(".fd-panel-focus");
       const connection = card.getByRole("region", { name: "Connection", exact: true });
       const load = connection.getByRole("button", { name: "load tools" });
       const sign = connection.getByRole("button", { name: connected ? "disconnect" : "connect", exact: true });
@@ -169,7 +169,7 @@ async function expectSameLeft(start: Locator, what: Locator) {
 }
 
 test.describe("Settings, the log of a test", () => {
-  test("model: the log is under the result in the Test connection column, flush with the buttons, its long lines wrapped", async ({ page, network }) => {
+  test("model: the log is under the result in the Test connection panel, flush with the buttons, its long lines wrapped", async ({ page, network }) => {
     network.use(http.post("/api/settings/test-llm", () => testStream([...llmTestSteps, { t: 2.2, text: LONG_STEP }], { done: llmTestOk })));
     await page.goto("/#/settings/llm");
     const group = page.getByRole("region", { name: "Test connection" });
@@ -229,7 +229,7 @@ test.describe("Settings, the log of a test", () => {
 
   test("mcp: before load tools the Tools group says how many are on, with no typed tool fields", async ({ page }) => {
     await page.goto("/#/settings/mcp/test-server");
-    const card = page.locator(".fd-card-focus");
+    const card = page.locator(".fd-panel-focus");
     const tools = card.getByRole("region", { name: "Tools" });
     const summary = tools.getByText("1 tool on", { exact: true });
     await expect(summary).toBeVisible();
@@ -243,7 +243,7 @@ test.describe("Settings, the log of a test", () => {
 
   test("mcp: load tools keeps its log under the result, in the Connection group, above the Tools group", async ({ page }) => {
     await page.goto("/#/settings/mcp/test-server");
-    const card = page.locator(".fd-card-focus");
+    const card = page.locator(".fd-panel-focus");
     const connection = card.getByRole("region", { name: "Connection", exact: true });
     const tools = card.getByRole("region", { name: "Tools" });
     await connection.getByRole("button", { name: "load tools" }).click();
@@ -268,7 +268,7 @@ test.describe("Settings, the log of a test", () => {
       ),
     );
     await page.goto("/#/settings/mcp/test-server");
-    const card = page.locator(".fd-card-focus");
+    const card = page.locator(".fd-panel-focus");
     const connection = card.getByRole("region", { name: "Connection", exact: true });
     await connection.getByRole("button", { name: "load tools" }).click();
     const error = connection.getByText("Connection refused: mcp.example:8080.");

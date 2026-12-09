@@ -97,3 +97,23 @@ for (const [hash, width] of CASES)
       expect(Math.abs(end.max - end.top), `${short} px to scroll: the page is at its end`).toBeLessThanOrEqual(1);
     }
   });
+
+for (const [hash, width] of CASES)
+  test(`${hash} at ${width}: a page with room to scroll rests at its end whatever fraction of a pixel that end falls on`, async ({ page }) => {
+    // the end of a chat thread 532.42px tall fell on 167.58px: the head's compaction, running there, had the browser set the
+    // scroll back every frame (a scroll event each, a tooltip on the thread closed as it opened); past the shrink the head
+    // is held compact by its class (src/kit/README.md, PageHeader). The head is made a fraction of a pixel taller here, so
+    // the end falls on fractions on both sides of a half.
+    await page.setViewportSize({ width, height: 900 });
+    await load(page, hash);
+    expect(await fitRange(page, width, 400), "the page has room to scroll").toBeGreaterThan(300);
+    for (const nudge of [0, 0.2, 0.4, 0.6, 0.8]) {
+      await page.evaluate((px) => {
+        const line = document.querySelector<HTMLElement>("header.fd-head-sticky .fd-head-line")!;
+        line.style.marginBottom = `${px}px`;
+      }, nudge);
+      const end = await scrollAndWatch(page, null);
+      expect(end.pad, `${nudge}px more head: at its end the head is compact`).toBeLessThanOrEqual(12.5);
+      expect(end.events, `${nudge}px more head: the page rests at its end, nothing scrolls by itself`).toBe(0);
+    }
+  });

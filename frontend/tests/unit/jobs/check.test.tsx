@@ -103,10 +103,48 @@ describe("an existing check", () => {
     expect(screen.queryByText("The schedule moved to 10:00.")).not.toBeInTheDocument();
   });
 
+  it("save is pressed only when the check differs from what was saved, as on Settings and Memory", async () => {
+    const user = userEvent.setup();
+    const seen = capture("patch", "/api/jobs/script%3Adisk", () => HttpResponse.json(jobsList().jobs.find((j) => j.slug === "script:disk")));
+    await open();
+    const save = screen.getByRole("button", { name: "save" });
+    expect(save).toBeDisabled();
+    await user.type(screen.getByLabelText(/^name/), "!");
+    expect(save).toBeEnabled();
+    // taken back, it is as saved again
+    await user.type(screen.getByLabelText(/^name/), "{Backspace}");
+    expect(save).toBeDisabled();
+    await user.type(screen.getByLabelText(/^CRIT/), "97");
+    await user.click(save);
+    expect(await screen.findByText("saved")).toBeInTheDocument();
+    expect(seen).toHaveLength(1);
+    // what was saved is the new mark
+    expect(save).toBeDisabled();
+  });
+
+  it("discard, right before save, puts the form back as it was saved and is pressed only when something changed", async () => {
+    const user = userEvent.setup();
+    await open();
+    const names = [...document.querySelectorAll(".fd-head-actions button")].map((b) => b.getAttribute("aria-label") ?? b.textContent);
+    expect(names.slice(-2)).toEqual(["discard", "save"]);
+    // a head button with its word (its icon alone on a narrow window): disabled until something changed
+    const discard = screen.getByRole("button", { name: "discard" });
+    expect(discard).toHaveClass("fd-btn-head");
+    expect(discard).toBeDisabled();
+    await user.type(screen.getByLabelText(/^name/), " changed");
+    expect(discard).toBeEnabled();
+    await user.click(discard);
+    // the form opened anew, as saved: nothing to save and nothing to discard
+    await waitFor(() => expect(screen.getByLabelText(/^name/)).toHaveValue("Disk of the root volume"));
+    expect(screen.getByRole("button", { name: "discard" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "save" })).toBeDisabled();
+  });
+
   it("shows the message of a failed save", async () => {
     const user = userEvent.setup();
     server.use(http.patch("/api/jobs/:slug", () => HttpResponse.json({ detail: "Name taken" }, { status: 409 })));
     await open();
+    await user.type(screen.getByLabelText(/^name/), " 2");
     await user.click(screen.getByRole("button", { name: "save" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Name taken");
     expect(screen.queryByText("saved")).not.toBeInTheDocument();
@@ -244,17 +282,92 @@ describe("Write with AI", () => {
     expect(screen.getByRole("button", { name: "write with AI" })).toBeEnabled();
   });
 
-  it("is the assist column beside the check, whose script and settings are two columns of their own from XXL", async () => {
+  it("puts the numbers and the runs under the script, in that order, in the wide column", async () => {
     await open();
-    const assist = screen.getByRole("region", { name: "Write with AI" });
+    await screen.findByRole("heading", { name: "Runs" });
+    const lead = screen.getByRole("region", { name: "Write with AI" }).closest(".fd-cols")!.firstElementChild! as HTMLElement;
+    const order = ["Script", "Numbers", "Runs"].map((name) => within(lead).getByRole("heading", { name }));
+    for (let i = 1; i < order.length; i++) expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(lead).queryByRole("heading", { name: "Settings" })).toBeNull();
+  });
+
+  it("lists its runs with the short columns together and the result, the one text column, last", async () => {
+    await open();
+    const runs = (await screen.findByRole("heading", { name: "Runs" })).closest("section")!;
+    await within(runs).findByText("df: command not found");
+    expect(within(runs).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["started", "trigger", "status", "duration", "exit", "output", "result"]);
+    const row = within(runs).getByText("df: command not found").closest("tr")!;
+    const cells = row.querySelectorAll("td");
+    expect(cells[cells.length - 1]).toHaveClass("fd-fill");
+    expect(cells[cells.length - 1]).toHaveTextContent("df: command not found");
+    expect(row.querySelectorAll(".fd-fill")).toHaveLength(1);
+  });
+
+  it("makes the run button as big as the delete and save buttons, none of them the small icon", async () => {
+    await open();
+    const run = await screen.findByRole("button", { name: /^Run .* (now|alone)/ });
+    const del = screen.getByRole("button", { name: "delete" });
+    expect(run).not.toHaveClass("fd-btn-small");
+    expect(del).not.toHaveClass("fd-btn-small");
+    expect(run).toHaveClass("fd-btn-icon");
+    // delete says its word where the head has room (a head's button, its icon alone below 1024px)
+    expect(del).toHaveClass("fd-btn-head");
+    expect(del).toHaveTextContent("delete");
+  });
+
+  it("names the placeholder of a param as italics in the field, not as grey", async () => {
+    await open();
+    expect(screen.getByText(/shown in italics in the field/)).toBeInTheDocument();
+    expect(screen.queryByText(/shown grey/)).not.toBeInTheDocument();
+  });
+
+  it("says what an interval does as text: runs in the next 24 h and the next times, not a strip of cells", async () => {
+    await open();
+    const preview = await screen.findByText(/runs? in the next 24 h/);
+    expect(preview).toHaveTextContent("144 runs in the next 24 h");
+    // "next:" stands in the first time's part, so the line never breaks after it alone
+    const first = screen.getByText(/^next:/);
+    expect(first).toHaveClass("fd-whole");
+    expect(first.closest(".fd-parts")!).toHaveTextContent(/^next: .+ · .+ · .+ · .+$/);
+    expect(preview.closest(".fd-field, [role=group], div")!.querySelector(".fd-cells")).toBeNull();
+  });
+
+  it("is the assist column beside the check with the check's settings under it, its slot right after the script", async () => {
+    await open();
+    const pane = screen.getByRole("region", { name: "Write with AI" });
+    // the assist column is a Column assist: Write with AI, then the settings in their groups
+    const assist = pane.parentElement!;
+    expect(assist).toHaveClass("fd-col", "fd-col-assist");
+    expect(pane).not.toHaveClass("fd-col-assist");
+    const settings = within(assist).getByRole("heading", { name: "Settings" }).closest("section")!;
+    expect(assist.lastElementChild).toBe(settings);
+    expect(pane.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(settings.querySelector(".fd-form-groups.fd-flow")).not.toBeNull();
     const outer = assist.parentElement!;
     expect(outer).toHaveClass("fd-cols", "fd-cols-m");
-    const inner = outer.firstElementChild!;
-    expect(inner).toHaveClass("fd-cols", "fd-cols-xxl");
-    const [script, slot, settings] = [...inner.children];
-    expect(within(script as HTMLElement).getByRole("heading", { name: "Script" })).toBeInTheDocument();
-    expect(slot).toHaveClass("fd-assist-slot");
-    expect(within(settings as HTMLElement).getByRole("heading", { name: "Settings" })).toBeInTheDocument();
+    const lead = outer.firstElementChild!;
+    expect(lead.querySelector(".fd-cols")).toBeNull();
+    const parts = [...lead.children];
+    const at = (name: string) => parts.findIndex((p) => within(p as HTMLElement).queryByRole("heading", { name }) !== null);
+    const slot = parts.findIndex((p) => p.classList.contains("fd-assist-slot"));
+    // the script, then the slot of the assist column (where the columns stack); the editor fills its column beside the
+    // assist one (kit.css, CodeEditor fill)
+    expect(at("Script")).toBeGreaterThanOrEqual(0);
+    expect(slot).toBe(at("Script") + 1);
+    expect(lead.querySelector(".fd-editor")).toHaveClass("fd-editor-fill");
+    // the editor's least height is a CodeMirror theme rule (a style in the head), not an inline style
+    expect([...document.querySelectorAll("style")].map((s) => s.textContent).join("")).toMatch(/min-height:\s*6rem/);
+  });
+
+  it("ties the settings' controls to the check's form though they stand outside it, so required and Enter work on them", async () => {
+    await open();
+    const settings = screen.getByRole("heading", { name: "Settings" }).closest("section")!;
+    const form = document.querySelector(".fd-editor")!.closest("form")!;
+    expect(form).not.toContainElement(settings);
+    const owned = [...settings.querySelectorAll<HTMLInputElement>("input, select, textarea")];
+    // the interval or cron expression, the timeout, notify and the note at least
+    expect(owned.length).toBeGreaterThanOrEqual(4);
+    for (const control of owned) expect(control.form, `${control.getAttribute("aria-label") ?? control.outerHTML.slice(0, 60)} is part of the form`).toBe(form);
   });
 
   it("a script opened from the chat is in the editor, not saved", async () => {
@@ -286,10 +399,14 @@ describe("a new check", () => {
     expect(seen[0].body).toMatchObject({ name: "My disk!", slug: "my-disk", kind: "check", enabled: true, notify: "warn_crit", timeout_s: null });
   });
 
-  it("can be given up like a new summary: cancel goes back to the jobs", async () => {
+  it("can be given up like a new summary: discard, right before create, goes back to the jobs", async () => {
     renderJobs("new");
     await screen.findByRole("heading", { level: 1, name: "New check" });
-    expect(screen.getByRole("link", { name: "cancel" })).toHaveAttribute("href", "#/jobs");
+    const names = [...document.querySelectorAll(".fd-head-actions button")].map((b) => b.getAttribute("aria-label") ?? b.textContent);
+    expect(names.slice(-2)).toEqual(["discard", "create check"]);
+    expect(screen.queryByRole("link", { name: "cancel" })).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "discard" }));
+    expect(location.hash).toBe("#/jobs");
   });
 
   it("keeps a slug typed by hand, and asks the AI with the name and without a script", async () => {

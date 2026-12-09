@@ -1,6 +1,7 @@
 // The phone's bottom bar at the narrowest windows (320 and 390 px): all ten pages are there, every label stands whole in
 // its own item (none cut, none touching a neighbour or the window's edge). At both widths the ten do not stand in the window at once
-// (they did, with nine pages, at 390): the bar scrolls sideways to reach them all, with the current page already in view. A fixed-width spec: it sets its own window widths, so it runs in the two
+// (they did, with nine pages, at 390): the bar scrolls sideways to reach them all, with the current page already in view, and
+// a tab tapped while in view keeps its place. A fixed-width spec: it sets its own window widths, so it runs in the two
 // fixed-width projects (dark and light) only.
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
@@ -53,6 +54,25 @@ for (const width of WIDTHS) {
       expect(last.right, `"${last.name}" clear of the right edge`).toBeLessThanOrEqual(width - EDGE);
     });
 
+    // the strip rests on an item's edge at both edges of the window: a word is whole in view or out of it, never a letter of
+    // it at the edge (a strip of padding at the sides once let the "b" of benchmarks stand cut at the right edge at 390)
+    for (const hash of ["#/mcp", "#/memory", "#/chat", "#/proposals", "#/logs/llm"])
+      test(`on ${hash} no label stands partly in the window, as it opens and scrolled to either end`, async ({ page }) => {
+        await open(page, width, hash);
+        const whole = async (when: string) => {
+          for (const i of await items(page)) {
+            const out = i.right <= 0 || i.left >= width;
+            const inView = i.left >= 0 && i.right <= width;
+            expect(out || inView, `${when}: "${i.name}" (${Math.round(i.left)}–${Math.round(i.right)}) whole in view or out of it`).toBe(true);
+          }
+        };
+        await whole("as the page opens");
+        for (const end of ["start", "end"] as const) {
+          await scrollBar(page, end);
+          await whole(`scrolled to the ${end}`);
+        }
+      });
+
     if (width === 390) {
       test("the ten labels are wider than the window: the bar scrolls and no label runs past its box", async ({ page }) => {
         await open(page, width, "#/benchmarks");
@@ -62,6 +82,24 @@ for (const width of WIDTHS) {
         expect(cut, "labels wider than their box").toEqual([]);
       });
     }
+
+    test("a tab tapped while in view keeps its place: the strip does not move under the finger", async ({ page }) => {
+      for (const [hash, at] of [["#/dashboard", 2], ["#/settings", -2]] as const) {
+        await open(page, width, hash);
+        const nav = page.locator("nav.fd-bottom");
+        const before = await nav.evaluate((el) => el.scrollLeft);
+        const shown = await items(page);
+        const tapped = shown.at(at)!;
+        expect(tapped.itemLeft, `"${tapped.name}" is in view before the tap`).toBeGreaterThanOrEqual(0);
+        expect(tapped.itemRight, `"${tapped.name}" is in view before the tap`).toBeLessThanOrEqual(width);
+        await nav.getByRole("link", { name: tapped.name, exact: false }).first().click();
+        await expect(nav.locator('[aria-current="page"]')).toContainText(tapped.name);
+        await page.evaluate(() => document.fonts.ready);
+        expect(await nav.evaluate((el) => el.scrollLeft), "the strip stayed where it was").toBe(before);
+        const after = (await items(page)).find((i) => i.name === tapped.name)!;
+        expect(Math.abs(after.itemLeft - tapped.itemLeft), `"${tapped.name}" is where it was tapped`).toBeLessThanOrEqual(1);
+      }
+    });
 
     for (const [hash, name] of [["#/dashboard", "dashboard"], ["#/benchmarks", "benchmarks"], ["#/settings", "settings"]]) {
       test(`the current page (${name}) is whole in the window when the page opens`, async ({ page }) => {

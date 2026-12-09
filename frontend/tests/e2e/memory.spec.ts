@@ -61,13 +61,13 @@ test.describe("Memory", () => {
     await shot(page, info, "note");
   });
 
-  test("the edit form: fields and area boxes inside the window, save and cancel reachable", async ({ page, network }, info) => {
+  test("the edit form: fields and area boxes inside the window, discard and save reachable", async ({ page, network }, info) => {
     network.use(answer());
     await page.goto("/#/memory/1/edit");
     const title = page.getByRole("textbox", { name: "title" });
     await expect(title).toHaveValue(LONG_TITLE);
     await shot(page, info, "edit");
-    for (const control of [title, page.getByRole("textbox", { name: "note" }), page.getByRole("checkbox", { name: "storage" }), page.getByRole("button", { name: "cancel" })]) {
+    for (const control of [title, page.getByRole("textbox", { name: "note" }), page.getByRole("checkbox", { name: "storage" }), page.getByRole("button", { name: "discard" }), page.getByRole("button", { name: "save" })]) {
       await control.scrollIntoViewIfNeeded();
       const box = await control.boundingBox();
       expect(box!.x).toBeGreaterThanOrEqual(0);
@@ -110,5 +110,16 @@ test.describe("Memory", () => {
       expect(scrolls, "the window itself does not scroll beside the rail").toBe(true);
     }
     await expect(page.getByRole("heading", { name: "Memory" })).toBeInViewport();
+  });
+
+  test("from a tablet up the list and the open note stand side by side, the note keeping at least 380px", async ({ page, network }) => {
+    network.use(answer());
+    await page.goto("/#/memory/1");
+    if (isPhone(page)) return;
+    const list = await page.getByRole("navigation", { name: "Notes" }).boundingBox();
+    const note = await page.getByRole("button", { name: "delete" }).boundingBox();
+    expect(note!.x, "the note is beside the list, not under it").toBeGreaterThan(list!.x + list!.width);
+    const pane = await page.locator(".fd-pane-scroll").last().boundingBox();
+    expect(pane!.width).toBeGreaterThanOrEqual(380);
   });
 });
