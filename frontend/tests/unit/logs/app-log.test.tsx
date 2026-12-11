@@ -567,13 +567,16 @@ describe("app log: the live tail", () => {
     expect(screen.queryByText(/rate-limited/)).not.toBeInTheDocument();
   });
 
+  // The cap can only be seen with the 1,500 rows it keeps on the page: they are 18,000 elements, drawn in about a second
+  // on an idle core (the page's other tests draw a few dozen rows), and the four workers of a CPU-starved machine
+  // (`--cpus=1`) take four times that. No lighter test shows the cap, so this test is given 20 s instead of the 5 s.
   it("keeps at most 1,500 records", async () => {
     render(<AppLogView />);
     await loaded();
     await waitForTail();
     act(() => tail().emit("log", { records: manyRecords(1600, 2000), skipped: 0 }));
     expect(screen.getByText(`${(1500).toLocaleString()} loaded`)).toBeInTheDocument();
-  });
+  }, 20_000);
 
   it("stands Live under its own label right after the source, the two one group of the bar that never splits", async () => {
     render(<AppLogView />);

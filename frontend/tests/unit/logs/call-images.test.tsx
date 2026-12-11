@@ -28,6 +28,9 @@ async function openWith(images: unknown[] | undefined) {
   server.use(http.get("/api/logs/llm/:id", () => HttpResponse.json(makeFullCall(over))));
   render(<CallDetail id={12} />);
   await screen.findByRole("heading", { level: 1 });
+  // The timeline beside the call is fetched after it. Wait for it: a request still on its way when the file ends is
+  // sent to the real network (127.0.0.1:3000, refused) once the mock server closes.
+  await screen.findByRole("heading", { name: "Timeline" });
 }
 
 const stored = { sha256: HERE, session_id: "s-1", attachment_id: "att-1", name: "disk-graph.png", mime: "image/png", size: 49_152 };

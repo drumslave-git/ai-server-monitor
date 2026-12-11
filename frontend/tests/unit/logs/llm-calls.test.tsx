@@ -269,24 +269,25 @@ describe("LLM calls list: counting", () => {
     const user = userEvent.setup();
     const seen = recordList((q) => {
       const offset = Number(q.get("offset"));
-      return HttpResponse.json(callList(manyCalls(Math.min(50, 120 - offset), 120 - offset), { total: 120, offset }));
+      // the rows are not what is tested (the offset is), so a page is three of them, not fifty drawn again at each step
+      return HttpResponse.json(callList(manyCalls(Math.min(3, 120 - offset), 120 - offset), { total: 120, offset }));
     });
     renderList();
-    await screen.findByText("1–50 of 120");
+    await screen.findByText("1–3 of 120");
     expect(screen.getByRole("button", { name: "newer" })).toBeDisabled();
 
     await user.click(screen.getByRole("button", { name: "older" }));
-    await screen.findByText("51–100 of 120");
+    await screen.findByText("51–53 of 120");
     expect(seen.at(-1)?.get("offset")).toBe("50");
     expect(screen.getByRole("button", { name: "newer" })).toBeEnabled();
 
     await user.click(screen.getByRole("button", { name: "older" }));
-    await screen.findByText("101–120 of 120");
+    await screen.findByText("101–103 of 120");
     expect(seen.at(-1)?.get("offset")).toBe("100");
     expect(screen.getByRole("button", { name: "older" })).toBeDisabled();
 
     await user.click(screen.getByRole("button", { name: "newer" }));
-    await screen.findByText("51–100 of 120");
+    await screen.findByText("51–53 of 120");
     expect(seen.at(-1)?.get("offset")).toBe("50");
   });
 
@@ -306,14 +307,22 @@ describe("LLM calls list: counting", () => {
 
   it("goes back to the first page when the search text changes", async () => {
     const user = userEvent.setup();
-    const seen = recordList((q) => HttpResponse.json(callList(manyCalls(50, 120 - Number(q.get("offset"))), { total: 120, offset: Number(q.get("offset")) })));
+    // The rows are not what is tested (the page the list is on is), so a page is three of them: a page of 50 rows,
+    // drawn again by each keystroke, took seconds on a loaded machine. The search is made by one paste, not seven keys.
+    // The search reaches the server after the box's pause (350 ms): the test waits for that request itself, not for a time.
+    let searched!: (query: URLSearchParams) => void;
+    const request = new Promise<URLSearchParams>((resolve) => (searched = resolve));
+    recordList((q) => {
+      if (q.get("q") === "refused") searched(q);
+      return HttpResponse.json(callList(manyCalls(3, 120 - Number(q.get("offset"))), { total: 120, offset: Number(q.get("offset")) }));
+    });
     renderList();
-    await screen.findByText("1–50 of 120");
+    await screen.findByText("1–3 of 120");
     await user.click(screen.getByRole("button", { name: "older" }));
-    await screen.findByText("51–100 of 120");
-    await user.type(screen.getByRole("searchbox", { name: "Search in messages" }), "refused");
-    await waitFor(() => expect(seen.at(-1)?.get("q")).toBe("refused"));
-    expect(seen.at(-1)?.get("offset")).toBe("0");
+    await screen.findByText("51–53 of 120");
+    await user.click(screen.getByRole("searchbox", { name: "Search in messages" }));
+    await user.paste("refused");
+    expect((await request).get("offset")).toBe("0");
   });
 
   it("has nothing older when everything fits on one page", async () => {

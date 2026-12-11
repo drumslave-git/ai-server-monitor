@@ -4,12 +4,26 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http } from "msw";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { App } from "../../../src/App";
 import { server } from "../../mocks/server";
 import { installFakeEventSource } from "../shell/fake-event-source";
 
 installFakeEventSource();
+
+// App loads a page when it is first opened. Load the code of every page this file opens once here, so the first test
+// waits for its page, not for the transform of the modules of all of them (which a loaded machine takes seconds for).
+beforeAll(async () => {
+  await Promise.all([
+    import("../../../src/pages/Dashboard"),
+    import("../../../src/pages/Jobs"),
+    import("../../../src/pages/Approvals"),
+    import("../../../src/pages/Chat"),
+    import("../../../src/pages/Logs"),
+    import("../../../src/pages/McpTools"),
+    import("../../../src/pages/Memory"),
+  ]);
+});
 
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
 afterEach(settle);
