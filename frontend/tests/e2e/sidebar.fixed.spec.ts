@@ -97,10 +97,8 @@ async function edges(page: Page) {
 
 for (const [hash, name] of [["#/logs/llm", "logs"], ["#/settings", "settings"]] as const) {
   test(`at 1280x700 the active page (${name}) is in view inside the list, and the rail and the page stay where they are`, async ({ page }, info) => {
-    await page.setViewportSize({ width: 1280, height: 700 });
-    await page.goto(`/${hash}`);
+    await open(page, 1280, 700, hash);
     await expect(page.locator("aside.fd-rail nav.fd-nav a[aria-current='page']")).toBeVisible();
-    await page.evaluate(() => document.fonts.ready);
     const m = await page.evaluate(() => {
       const nav = document.querySelector<HTMLElement>("aside.fd-rail nav.fd-nav")!;
       const cur = nav.querySelector("a[aria-current='page']")!.getBoundingClientRect();
@@ -150,10 +148,8 @@ const foot = (page: Page) => page.evaluate(() => {
 
 for (const hover of [false, true]) {
   test(`at 1280x700 the foot's edge lies on the next page, not on the active one (logs)${hover ? ", with the mouse over that page's peek" : ""}`, async ({ page }, info) => {
-    await page.setViewportSize({ width: 1280, height: 700 });
-    await page.goto("/#/logs/llm");
+    await open(page, 1280, 700, "#/logs/llm");
     await expect(page.locator("aside.fd-rail nav.fd-nav a[aria-current='page']")).toBeVisible();
-    await page.evaluate(() => document.fonts.ready);
     const nav = page.locator("aside.fd-rail nav.fd-nav");
     const box = (await nav.boundingBox())!;
     // 6 px above the foot: inside the strip, on the start of the page that follows the active one
@@ -176,10 +172,8 @@ for (const hover of [false, true]) {
 }
 
 test("at 1280x700 moving to a page above the fold leaves room over it, so the top's edge lies on the page before it", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 700 });
-  await page.goto("/#/logs/llm");
+  await open(page, 1280, 700, "#/logs/llm");
   await expect(page.locator("aside.fd-rail nav.fd-nav a[aria-current='page']")).toBeVisible();
-  await page.evaluate(() => document.fonts.ready);
   await page.evaluate(() => { location.hash = "#/approvals"; });
   await expect(page.locator("aside.fd-rail nav.fd-nav a[aria-current='page']")).toHaveText(/approvals/);
   await expect.poll(async () => (await foot(page)).top).toBeGreaterThanOrEqual(14);
@@ -189,10 +183,8 @@ test("at 1280x700 moving to a page above the fold leaves room over it, so the to
 });
 
 test("at 1280x700 on the first page the list starts at its top: no edge there, one at the foot", async ({ page }, info) => {
-  await page.setViewportSize({ width: 1280, height: 700 });
-  await page.goto("/#/");
+  await open(page, 1280, 700, "#/");
   await expect(page.locator("aside.fd-rail nav.fd-nav a[aria-current='page']")).toBeVisible();
-  await page.evaluate(() => document.fonts.ready);
   const nav = page.locator("aside.fd-rail nav.fd-nav");
   const opacity = (w: string) => nav.evaluate((el, x) => getComputedStyle(el, x).opacity, w);
   expect(await opacity("::before"), "no edge at the top").toBe("0");
