@@ -804,9 +804,9 @@ export function useConnectionTest(spec: JsonSchema | undefined, value: Json, ind
   const mcp = kind === "mcp";
   const [running, setRunning] = useState<string | null>(null);
   const [result, setResult] = useState<ConnectionTestResult | null>(null);
-  // Choosing tools of an MCP server must not discard the test result that lists them.
+  // Choosing tools of an MCP server, or its default policy, must not discard the test result that lists them.
   const tested = mcp && value && typeof value === "object" && !Array.isArray(value)
-    ? { ...value, tool_filter: undefined, tool_overrides: undefined }
+    ? { ...value, default_policy: undefined, tool_filter: undefined, tool_overrides: undefined }
     : value;
   const snapshot = JSON.stringify(tested);
   const requestId = useRef(0);
