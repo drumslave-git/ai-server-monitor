@@ -509,7 +509,8 @@ describe("Sorting that is already running", () => {
     ticks[0]();
     await waitFor(() => expect(screen.queryByText("sorting tools into domains…")).not.toBeInTheDocument());
     expect(screen.getByRole("button", { name: "sort into domains…" })).toBeEnabled();
-    expect(cleared).toHaveBeenCalledWith(4242);
+    // the page stops the timer in the cleanup of an effect, which React runs after the page is drawn, not with it
+    await waitFor(() => expect(cleared).toHaveBeenCalledWith(4242));
     expect(screen.queryByRole("switch", { name: "test-down_ping on" })).not.toBeInTheDocument();
   });
 

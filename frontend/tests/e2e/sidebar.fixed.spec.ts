@@ -10,9 +10,11 @@ const shot = async (page: Page, name: string, project: string) => {
   if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/sidebar-${name}-${project}.png` });
 };
 
-async function open(page: Page, width: number, height: number) {
+/** The page at `hash`, once the rail is whole: the gauges and the automation box come with the first answers of the API and
+ *  shorten the list of pages, which then puts the current page back in view (Rail) and undoes a scroll made before. */
+async function open(page: Page, width: number, height: number, hash = "") {
   await page.setViewportSize({ width, height });
-  await page.goto("/");
+  await page.goto(`/${hash}`);
   await expect(page.locator("aside.fd-rail").getByRole("button", { name: /pause LLM/i })).toBeVisible();
   await expect(page.locator(".fd-gauge").first()).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
@@ -115,10 +117,8 @@ for (const [hash, name] of [["#/logs/llm", "logs"], ["#/settings", "settings"]] 
 }
 
 test("at 1280x700 a soft edge shows at the side of the list that has more, and not at its ends", async ({ page }, info) => {
-  await page.setViewportSize({ width: 1280, height: 700 });
-  await page.goto("/#/chat");
+  await open(page, 1280, 700, "#/chat");
   await expect(page.locator("aside.fd-rail nav.fd-nav a[aria-current='page']")).toBeVisible();
-  await page.evaluate(() => document.fonts.ready);
   const nav = page.locator("aside.fd-rail nav.fd-nav");
   for (const which of ["::before", "::after"]) {
     const strip = await nav.evaluate((el, w) => { const c = getComputedStyle(el, w); return { image: c.backgroundImage, events: c.pointerEvents, z: c.zIndex }; }, which);

@@ -111,6 +111,13 @@ async function open(hash = "", heading = "Main model") {
   return { user, ...view };
 }
 
+/** The LLM servers with the form of "gpu" open: the table shows first, and the form opens in an effect after it. */
+async function openGpu() {
+  const opened = await open("#/settings/servers/gpu", "LLM servers");
+  await screen.findByLabelText(/^api key/, { selector: "input,textarea,select" });
+  return opened;
+}
+
 const field = (name: string) =>
   screen.getByLabelText(new RegExp(`^${name}`), {
     selector: "input,textarea,select",
@@ -531,7 +538,7 @@ describe("edit, discard, save", () => {
 
   it("shows what the server answers: a typed secret comes back as saved", async () => {
     const api = mockApi();
-    const { user } = await open("#/settings/servers/gpu", "LLM servers");
+    const { user } = await openGpu();
     await user.type(field("api key"), "new-key");
     await user.click(save());
     await screen.findByText("Saved and applied.");
@@ -545,7 +552,7 @@ describe("edit, discard, save", () => {
 
   it("sends a secret that was not touched as the mask, and a cleared one as empty", async () => {
     const api = mockApi();
-    const { user } = await open("#/settings/servers/gpu", "LLM servers");
+    const { user } = await openGpu();
     await user.clear(field("max retries"));
     await user.type(field("max retries"), "4");
     await user.click(save());
