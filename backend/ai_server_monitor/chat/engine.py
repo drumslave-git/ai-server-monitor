@@ -98,6 +98,12 @@ class ChatEngine:
         self.cards = Cards(app.db)
         self._locks: dict[str, asyncio.Lock] = {}
         self._background: set[asyncio.Task[Any]] = set()
+        self._resuming: set[str] = set()
+        """Sessions whose stopped run goes on in the background (`_resume`)."""
+
+    def resuming(self, session_id: str) -> bool:
+        """The run of this session that waited for an approval or an answer is going on."""
+        return session_id in self._resuming
 
     def busy(self) -> bool:
         """A conversation is being answered right now."""
@@ -802,6 +808,12 @@ class ChatEngine:
         deleted = await db.write("DELETE FROM chat_pending_runs WHERE id = ?", (run_id,))
         if run is None or deleted == 0:
             return  # resumed by a concurrent notification
+        # From here the page shows the turn as running (it has no stream of its own, unlike a
+        # normal turn) until its `chat.message`; `_resume` ends it.
+        self._resuming.add(run["session_id"])
+        self.app.events.publish(
+            "chat.resumed", {"session_id": run["session_id"], "source": run["source"]}
+        )
         task = asyncio.create_task(self._resume(dict(run), [dict(i) for i in items], cards))
         self._background.add(task)
         task.add_done_callback(self._background.discard)
@@ -886,6 +898,20 @@ class ChatEngine:
         self, run: dict[str, Any], items: list[dict[str, Any]], cards: list[dict[str, Any]]
     ) -> None:
         session_id, source = run["session_id"], run["source"]
+        try:
+            message_id, text = await self._resume_run(run, items, cards)
+        finally:
+            self._resuming.discard(session_id)
+        self.app.events.publish(
+            "chat.message",
+            {"session_id": session_id, "message_id": message_id, "source": source, "text": text},
+        )
+
+    async def _resume_run(
+        self, run: dict[str, Any], items: list[dict[str, Any]], cards: list[dict[str, Any]]
+    ) -> tuple[int, str]:
+        """Continues the run; returns the id and text of what it ended with."""
+        session_id, source = run["session_id"], run["source"]
         suspended = Suspended.from_json(json.loads(run["state"]))
         records = [await self.app.actions.get(int(item["action_id"])) for item in items]
         unanswered = bool(records) and all(r.get("status") == "expired" for r in records)
@@ -935,15 +961,7 @@ class ChatEngine:
                 message_id = await self.store.add_message(
                     session_id, "assistant", failed, meta={"continued": True, "error": True}
                 )
-        self.app.events.publish(
-            "chat.message",
-            {
-                "session_id": session_id,
-                "message_id": message_id,
-                "source": source,
-                "text": failed or final,
-            },
-        )
+        return message_id, failed or final
 
 
 LOOKS = ("bash", "delegate")

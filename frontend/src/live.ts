@@ -21,6 +21,7 @@ const EVENT_TYPES = [
   "job.finished",
   "proposal.created",
   "proposal.decided",
+  "chat.resumed",
   "chat.message",
   "chat.message.updated",
   "chat.card",

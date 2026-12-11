@@ -1844,6 +1844,8 @@ export interface components {
             id: string;
             /** Messages */
             messages: components["schemas"]["ChatMessage"][];
+            /** Resuming */
+            resuming?: boolean | null;
             /** Title */
             title?: string | null;
             /** Updated */

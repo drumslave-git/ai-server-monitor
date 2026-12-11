@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useDropzone } from "react-dropzone";
 import { api, type Schemas } from "../api";
 import { useAttachments } from "../chat/attachments";
@@ -50,13 +50,15 @@ export function ChatPage() {
     onListChange: sessions.reload,
     onLoad: attach.sweep, // (the stored attachments replace the local files the thread showed)
   });
-  const { turns, busy } = conversation;
+  const { turns, busy, resuming } = conversation;
+  /** The thread scrolls to its end when it grows or when the answer that goes on after a decision starts to show. */
+  const threadEnd = useMemo(() => [turns, resuming], [turns, resuming]);
   useEffect(() => conversation.select(routeId), [routeId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const send = async () => {
     const message = draft.trim();
     const files = attach.items;
-    if ((!message && files.length === 0) || busy) return;
+    if ((!message && files.length === 0) || busy || resuming) return;
     setRefusal(null);
     setDraft("");
     if (files.length === 0) {
@@ -113,7 +115,7 @@ export function ChatPage() {
           </Parts>
         )
       }
-      endOn={turns}
+      endOn={threadEnd}
       drop={{ root: dz.getRootProps(), over: dz.isDragActive, label: "Drop files to attach" }}
       foot={
         <Composer
@@ -160,8 +162,8 @@ export function ChatPage() {
                 variant="primary"
                 icon="send"
                 label="send"
-                disabled={(!draft.trim() && attach.items.length === 0) || !!attach.refused}
-                hint={attach.refused ?? undefined}
+                disabled={(!draft.trim() && attach.items.length === 0) || !!attach.refused || resuming}
+                hint={attach.refused ?? (resuming ? "The model is still answering after the decision" : undefined)}
               />
             )
           }
@@ -185,7 +187,7 @@ export function ChatPage() {
           />
         </Pad>
       )}
-      {turns.length === 0 && !busy && (
+      {turns.length === 0 && !busy && !resuming && (
         <Empty>Ask about the server: what is using the disk, why a container restarted, what changed since yesterday.</Empty>
       )}
     </Pane>

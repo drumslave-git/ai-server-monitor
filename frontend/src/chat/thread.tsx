@@ -501,12 +501,14 @@ export function ThreadTurns({ conversation: c, script }: { conversation: Convers
           <AssistantMessage
             key={i}
             turn={t}
-            onRun={c.busy ? undefined : c.runCommand}
+            onRun={c.busy || c.resuming ? undefined : c.runCommand}
             onCardAnswered={c.reload}
-            script={c.busy || !script ? undefined : { label: script.label, hint: script.hint(target), use: (text) => script.use(text, target) }}
+            script={c.busy || c.resuming || !script ? undefined : { label: script.label, hint: script.hint(target), use: (text) => script.use(text, target) }}
           />
         ),
       )}
+      {/* the answer that goes on after a decision has no stream here: it shows as a running turn does, until its message */}
+      {c.resuming && <AssistantMessage turn={{ role: "assistant", text: "", tools: [], thinking: [], live: true }} />}
     </>
   );
 }

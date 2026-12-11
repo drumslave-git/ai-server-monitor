@@ -294,3 +294,40 @@ def test_a_command_running_at_a_stop_is_closed_as_failed_and_the_chat_is_told(
         note = next(m for m in messages if m["id"] == done["message_id"])
         assert note["content"].endswith(f"approved, but it failed ({INTERRUPTED}).")
         assert root_shell == []  # not run again
+
+
+def test_a_page_is_told_when_the_run_goes_on_after_the_decision(
+    bootstrap: Bootstrap, models: ScriptedModels, root_shell: list[str]
+) -> None:
+    """The resumed turn has no stream of its own: `chat.resumed` tells an open page that it
+    runs, the session says so while it does (a reload), and `chat.message` ends it."""
+    app = make_app(bootstrap)
+    with TestClient(app) as client:
+        resumed = app.state.ctx.events.subscribe("chat.resumed")
+        events = ask_for_restart(client, models)
+        session_id = events[-1]["session_id"]
+        assert not client.get(f"/api/chat/sessions/{session_id}").json().get("resuming")
+        [batch] = client.get("/api/approvals").json()["items"]
+
+        seen: list[Any] = []
+        engine = app.state.ctx.chat
+        original = engine._settle_note
+
+        async def spy(*args: Any, **kwargs: Any) -> Any:
+            # already running when the note is settled: no stretch where a new message could
+            # be stored ahead of the resumed answer
+            seen.append(engine.resuming(session_id))
+            return await original(*args, **kwargs)
+
+        engine._settle_note = spy  # type: ignore[method-assign]
+        models.script = ["Restarted: nginx is running again."]
+        client.post(f"/api/approvals/{batch['id']}", json={"decision": "approve"})
+        wait_for_answer(client, session_id, "Restarted: nginx is running again.")
+
+        event = client.portal.call(resumed.__anext__)  # type: ignore[union-attr]
+        assert event.data["session_id"] == session_id
+        assert seen == [True]  # running while the run goes on
+        deadline = time.monotonic() + 5
+        while client.get(f"/api/chat/sessions/{session_id}").json().get("resuming"):
+            assert time.monotonic() < deadline
+            time.sleep(0.05)

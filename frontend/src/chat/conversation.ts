@@ -39,6 +39,9 @@ export function useConversation(
   const [current, setCurrent] = useState<string | null>(options.initial ?? null);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false);
+  /** The run that waited for an approval or an answer goes on in the background: it has no stream of its own, so the
+   *  server says so (`chat.resumed`, and `resuming` of the stored session on a reload) until its `chat.message`. */
+  const [resuming, setResuming] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
   const sessionId = useRef<string | null>(null);
@@ -55,7 +58,9 @@ export function useConversation(
 
   const load = useCallback(async (id: string) => {
     try {
-      setTurns(toTurns(await api.get<SessionDoc>(`/api/chat/sessions/${id}`)));
+      const doc = await api.get<SessionDoc>(`/api/chat/sessions/${id}`);
+      setTurns(toTurns(doc));
+      setResuming(!!doc.resuming);
       hooks.current.onLoad?.();
       setLoadError(null);
     } catch (e) {
@@ -69,13 +74,18 @@ export function useConversation(
     keepThread.current = null;
     sessionId.current = current;
     if (current) void load(current);
-    else setTurns([]);
+    else {
+      setTurns([]);
+      setResuming(false);
+    }
   }, [current, busy, load]);
 
   // A run that waited for an approval continues on the server: its answer arrives as
   // chat.message, the rewritten waiting note as chat.message.updated (prefix match).
-  useStream(["chat.message", "chat.card"], (event) => {
+  useStream(["chat.message", "chat.card", "chat.resumed"], (event) => {
     if (busy || !sessionId.current || event.data.session_id !== sessionId.current) return;
+    if (event.type === "chat.resumed") return setResuming(true);
+    if (event.type === "chat.message") setResuming(false);
     void load(sessionId.current);
     hooks.current.onListChange?.();
   });
@@ -260,12 +270,15 @@ export function useConversation(
       keepThread.current = null;
       sessionId.current = null;
       setTurns([]);
+      setResuming(false);
       setCurrent(null);
     },
     /** The id of the conversation the next question goes to (null: a new one). */
     session: () => sessionId.current,
     turns,
     busy,
+    /** The answer goes on in the background after an approval or an answer (no stream of its own, so no stop). */
+    resuming,
     loadError,
     stream,
     /** A question in this conversation (a new one when there is none). */
@@ -289,7 +302,7 @@ export function useConversation(
      *  thread and the model answers the result at once. */
     runCommand: async (command: string) => {
       const id = sessionId.current;
-      if (!id || busy) return;
+      if (!id || busy || resuming) return;
       const placeholder: CommandRun = { command, exit_code: null, duration_s: 0, stopped: "running", truncated: false, output: "" };
       await stream(`/api/chat/sessions/${id}/run`, { command }, { role: "run", run: placeholder });
     },

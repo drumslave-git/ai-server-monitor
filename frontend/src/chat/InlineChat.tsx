@@ -1,6 +1,6 @@
 // A chat embedded in a page: Write with AI on a check, Fix with AI on a failed run. It is the same conversation as in Chat, which
 // lists it: the thread scrolls in its own box, the box under it asks the model more, a link opens the conversation in Chat.
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Column, Composer, ErrorText, IconButton, Inline, Link, Meta, Scroll } from "../kit";
 import type { Conversation } from "./conversation";
 import { submitOnEnter, ThreadTurns, type ScriptAction } from "./thread";
@@ -24,9 +24,10 @@ export function InlineChat({
 }) {
   const [draft, setDraft] = useState("");
   const [refusal, setRefusal] = useState<string | null>(null);
+  const end = useMemo(() => [c.turns, c.resuming], [c.turns, c.resuming]);
   const send = () => {
     const message = draft.trim();
-    if (!message || c.busy) return;
+    if (!message || c.busy || c.resuming) return;
     setDraft("");
     setRefusal(null);
     const extra = attach?.();
@@ -45,7 +46,7 @@ export function InlineChat({
   // foot (Scroll fill); stacked it stays within its limit
   return (
     <Column gap={3}>
-      <Scroll max="min(36rem, 65vh)" fill endOn={c.turns} label="Conversation">
+      <Scroll max="min(36rem, 65vh)" fill endOn={end} label="Conversation">
         {/* the messages a panel's gap apart, as in Chat's thread (its Pad): a name chip never touches the message above it */}
         <Column gap={4}>
           <ThreadTurns conversation={c} script={script} />
@@ -61,7 +62,7 @@ export function InlineChat({
           c.busy ? (
             <IconButton small icon="stop" label="stop" onClick={c.stop} />
           ) : (
-            <IconButton small type="submit" variant="primary" icon="send" label="send" disabled={!draft.trim()} />
+            <IconButton small type="submit" variant="primary" icon="send" label="send" disabled={!draft.trim() || c.resuming} hint={c.resuming ? "The model is still answering after the decision" : undefined} />
           )
         }
         value={draft}
@@ -80,7 +81,7 @@ export function InlineChat({
             "Listed in Chat once it starts."
           )}
         </Meta>
-        <IconButton small icon="add" label="new conversation" hint="Close this conversation here (it stays in Chat) and start another" disabled={c.busy} onClick={c.clear} />
+        <IconButton small icon="add" label="new conversation" hint="Close this conversation here (it stays in Chat) and start another" disabled={c.busy || c.resuming} onClick={c.clear} />
       </Inline>
     </Column>
   );

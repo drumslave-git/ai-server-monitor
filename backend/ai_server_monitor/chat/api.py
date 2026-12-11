@@ -129,6 +129,9 @@ class ChatSession(BaseModel):
     messages: list[ChatMessage]
     cards: list[ChatCard] = []
     """The question cards of the conversation, open or answered."""
+    resuming: bool | None = None
+    """True while the run that waited for an approval or an answer goes on in the background
+    (its answer arrives as `chat.message`)."""
 
 
 class AuditEntry(BaseModel):
@@ -375,7 +378,8 @@ async def get_session(session_id: str, request: Request) -> ChatSession:
     if session is None:
         raise HTTPException(status_code=404, detail=f"no session {session_id}")
     cards = await _ctx(request).chat.cards.of_session(session_id)
-    return ChatSession.model_validate({**session, "cards": cards})
+    resuming = _ctx(request).chat.resuming(session_id) or None
+    return ChatSession.model_validate({**session, "cards": cards, "resuming": resuming})
 
 
 @router.post(
