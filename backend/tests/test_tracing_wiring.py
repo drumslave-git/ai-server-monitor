@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from ai_server_monitor.config import Bootstrap, Settings
 
-from .conftest import CTX, LLM_URL
+from .conftest import CTX, LLM_URL, SERVER, model_body
 from .test_chat import FakeLLM, ask, call, completion, make_app, say, streamed
 
 
@@ -116,14 +116,13 @@ def test_the_settings_llm_test_is_recorded_as_a_test(
         ),
     )
     with TestClient(app) as client:
-        body = {"base_url": LLM_URL, "context_size": CTX, "model": "fake"}
-        assert client.post("/api/settings/test-llm", json=body).json()["ok"] is True
+        assert client.post("/api/settings/test-llm", json=model_body("fake")).json()["ok"] is True
         flush(client, app)
-        assert [c["purpose"] for c in calls(client)] == [
-            "test",
-            "test",
-            "test",
-        ]  # tool call, answer, structured
+        assert [(c["purpose"], c["server"]) for c in calls(client)] == [
+            ("test", SERVER),
+            ("test", SERVER),
+            ("test", SERVER),
+        ]  # tool call, answer, structured; each with the server it went to
     # it runs like a real run: the same date line in its instructions
     messages = json.loads(seen[0].content)["messages"]
     system = "\n".join(str(m["content"]) for m in messages if m["role"] == "system")
@@ -153,6 +152,7 @@ def test_llm_trace_can_be_switched_off_and_bodies_dropped(bootstrap: Bootstrap) 
         flush(client, app)
         (row,) = [c for c in calls(client) if c["purpose"] == "chat"]
         assert row["bodies"] is False and row["prompt_tokens"] == 10
+        assert row["server"] == SERVER
         assert client.get(f"/api/logs/llm/{row['id']}").json()["messages"] is None
         stats = client.get("/api/logs/llm/stats").json()
         assert (stats["enabled"], stats["store_bodies"]) == (True, False)

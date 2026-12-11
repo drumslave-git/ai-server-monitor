@@ -11,7 +11,7 @@ from ai_server_monitor.config import SECRET_MASK, Bootstrap, Settings
 from ai_server_monitor.jobs.examples import EXAMPLES
 from ai_server_monitor.main import create_app
 
-from .conftest import CTX, LLM_URL
+from .conftest import CTX, LLM_URL, model_body
 from .test_chat import call, streamed
 
 
@@ -40,7 +40,8 @@ def test_first_start_uses_defaults_and_llm_unconfigured(bootstrap: Bootstrap) ->
         info = client.get("/api/info").json()
         values = client.get("/api/settings").json()["values"]
     assert info["llm"]["configured"] is False
-    assert values["llm"]["base_url"] == "" and values["general"]["language"] == "en"
+    assert values["llm"]["server"] == "" and values["servers"] == {"servers": []}
+    assert values["general"]["language"] == "en"
     assert "report" not in values and "collectors" not in values
 
 
@@ -51,18 +52,25 @@ def test_settings_roundtrip_masks_secrets_and_applies_live(bootstrap: Bootstrap)
         assert doc["sections"]["llm"] == "Main model"
         assert doc["sections"]["worker"] == "Worker model"
         schema = doc["schema"]
-        assert "$defs" in schema and "llm" in schema["properties"]
+        assert doc["sections"]["servers"] == "LLM servers"
+        assert "$defs" in schema and {"llm", "servers"} <= set(schema["properties"])
         values = doc["values"]
 
-        values["llm"].update(
-            base_url="http://ollama:11434/v1", model="qwen3:8b", api_key="sk-1", context_size=CTX
-        )
+        values["servers"]["servers"] = [
+            {
+                "name": "ollama",
+                "base_url": "http://ollama:11434/v1",
+                "api_key": "sk-1",
+                "models": [{"name": "qwen3:8b", "context_size": CTX}],
+            }
+        ]
+        values["llm"].update(server="ollama", model="qwen3:8b")
         values["general"]["language"] = "de"
         values["mcp"]["servers"] = [{"name": "ha", "url": "http://ha:8123/mcp", "token": "rk"}]
         saved = client.put("/api/settings", json=values)
         assert saved.status_code == 200, saved.text
         out = saved.json()["values"]
-        assert out["llm"]["api_key"] == SECRET_MASK  # never returned
+        assert out["servers"]["servers"][0]["api_key"] == SECRET_MASK  # never returned
         assert out["mcp"]["servers"][0]["token"] == SECRET_MASK
         assert app.state.ctx.settings.general.language == "de"
 
@@ -70,7 +78,7 @@ def test_settings_roundtrip_masks_secrets_and_applies_live(bootstrap: Bootstrap)
         out["llm"]["temperature"] = 0.5
         assert client.put("/api/settings", json=out).status_code == 200
         stored = app.state.ctx.settings
-        assert stored.llm.api_key.get_secret_value() == "sk-1"
+        assert stored.servers.servers[0].api_key.get_secret_value() == "sk-1"
         assert stored.mcp.servers[0].token.get_secret_value() == "rk"
         assert stored.llm.temperature == 0.5
 
@@ -83,7 +91,8 @@ def test_settings_roundtrip_masks_secrets_and_applies_live(bootstrap: Bootstrap)
     # Persisted across restarts.
     with TestClient(create_app(bootstrap)) as client:
         again = client.get("/api/settings").json()["values"]
-    assert again["llm"]["model"] == "qwen3:8b" and again["llm"]["api_key"] == SECRET_MASK
+    assert again["llm"]["model"] == "qwen3:8b" and again["llm"]["server"] == "ollama"
+    assert again["servers"]["servers"][0]["api_key"] == SECRET_MASK
 
 
 def test_settings_rejects_incomplete_instances_with_readable_errors(bootstrap: Bootstrap) -> None:
@@ -94,13 +103,13 @@ def test_settings_rejects_incomplete_instances_with_readable_errors(bootstrap: B
             {"name": "", "url": "http://ok/mcp"},
             {"name": "home_assistant", "url": "http://ok/mcp"},
         ]
-        values["llm"]["base_url"] = "ollama:11434"
+        values["servers"]["servers"] = [{"name": "o", "base_url": "ollama:11434"}]
         resp = client.put("/api/settings", json=values)
         test = client.post("/api/settings/test/mcp", json={"name": " ", "url": "http://ok/mcp"})
     assert resp.status_code == 422
     errors = {".".join(e["loc"]): e["msg"] for e in resp.json()["detail"]}
     assert errors == {
-        "llm.base_url": "Must be a URL starting with http:// or https://",
+        "servers.servers.0.base_url": "Must be a URL starting with http:// or https://",
         "mcp.servers.0.url": "Must be a URL starting with http:// or https://",
         "mcp.servers.1.name": "Required",
         "mcp.servers.2.name": "May only use letters, digits and '-' (up to 24, starting with a "
@@ -124,19 +133,14 @@ def test_test_llm_endpoint(bootstrap: Bootstrap, shell: list[str]) -> None:
     with TestClient(create_app(bootstrap)) as client:
         result = client.post(
             "/api/settings/test-llm",
-            json={
-                "base_url": LLM_URL,
-                "context_size": CTX,
-                "model": "test-model",
-                "api_key": "sk-x",
-            },
+            json=model_body("test-model", api_key="sk-x"),
         ).json()
-        unconfigured = client.post("/api/settings/test-llm", json={"base_url": ""}).json()
+        unconfigured = client.post("/api/settings/test-llm", json={}).json()
     assert result["ok"] is True and shell == ["echo check-1"], result
     assert result["model_listed"] is True and result["models"] == ["test-model", "other"]
     assert result["tool_call"] is True
     assert json.loads(route.calls.last.request.content)["model"] == "test-model"
-    assert unconfigured["ok"] is False
+    assert unconfigured == {"ok": False, "error": "Pick a server and a model first."}
 
 
 def test_serves_spa_when_static_dir_exists(tmp_path: Path) -> None:
@@ -179,7 +183,10 @@ def test_settings_responses_are_typed_and_still_mask_secrets(bootstrap: Bootstra
         doc = client.get("/api/settings").json()
         assert set(doc) == {"values", "schema", "sections"}
         values = doc["values"]
-        values["llm"]["api_key"] = "sk-secret"
+        values["servers"]["servers"] = [
+            {"name": "llm", "base_url": LLM_URL, "api_key": "sk-secret"}
+        ]
         saved = client.put("/api/settings", json=values).json()
-        assert saved["values"]["llm"]["api_key"] == SECRET_MASK
-        assert client.get("/api/settings").json()["values"]["llm"]["api_key"] == SECRET_MASK
+        assert saved["values"]["servers"]["servers"][0]["api_key"] == SECRET_MASK
+        again = client.get("/api/settings").json()["values"]
+        assert again["servers"]["servers"][0]["api_key"] == SECRET_MASK

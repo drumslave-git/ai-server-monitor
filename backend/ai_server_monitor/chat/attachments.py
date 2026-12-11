@@ -119,16 +119,17 @@ def classify(name: str, data: bytes) -> Upload:
 
 
 def image_capability(app: AppContext) -> Capability:
-    """Whether the main model reads images: the owner's setting (Settings → Main model → Reads
-    images). The app does not ask the server."""
+    """Whether the main model reads images: the owner's setting (Reads images of the model in
+    Settings → LLM servers). The app does not ask the server."""
     cfg = app.models.config("main")
     if not app.models.configured("main"):
         return Capability(images=False, reason=NOT_CONFIGURED)
-    if getattr(cfg, "reads_images", False):
-        return Capability(images=True, reason="Settings → Main model → Reads images is ticked.")
+    where = f"{cfg.model} of {cfg.server} in Settings → LLM servers"
+    if cfg.reads_images:
+        return Capability(images=True, reason=f"Reads images is ticked for {where}.")
     return Capability(
         images=False,
-        reason="Tick Reads images in Settings → Main model if the model reads images.",
+        reason=f"Tick Reads images for {where} if the model reads images.",
     )
 
 

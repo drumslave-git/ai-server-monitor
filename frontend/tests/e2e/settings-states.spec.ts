@@ -63,6 +63,7 @@ test.describe("Settings states", () => {
   });
 
   for (const [name, hash] of [
+    ["LLM servers", "#/settings/servers"],
     ["worker model", "#/settings/worker"],
     ["jobs", "#/settings/jobs"],
     ["scripts", "#/settings/scripts"],
@@ -102,13 +103,13 @@ test.describe("Settings states", () => {
       http.get("/api/settings", () => HttpResponse.json(makeSettingsDoc())),
       http.put("/api/settings", () =>
         HttpResponse.json(
-          { detail: [{ loc: ["decision", "model"], msg: "Ollama refused: no such model", type: "value_error" }, { loc: ["llm", "timeout"], msg: "not a duration", type: "value_error" }] },
+          { detail: [{ loc: ["decision", "model"], msg: "Ollama refused: no such model", type: "value_error" }, { loc: ["llm", "max_output_tokens"], msg: "not a number", type: "value_error" }] },
           { status: 422 },
         ),
       ),
     );
     await page.goto("/#/settings/llm");
-    await page.getByLabel(/^model/).first().fill("test-main-x");
+    await page.getByLabel(/^model/).first().selectOption("test-worker");
     await page.getByRole("button", { name: "save" }).click();
     await expect(page.getByText("Ollama refused: no such model")).toBeVisible();
     expect(await stray(page)).toEqual([]);

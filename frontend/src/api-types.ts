@@ -164,7 +164,7 @@ export interface paths {
         };
         /**
          * Backends
-         * @description The endpoints of the main and the worker model with the models each offers.
+         * @description The servers of Settings → LLM servers with the models each offers.
          */
         get: operations["backends_api_benchmarks_backends_get"];
         put?: never;
@@ -1434,14 +1434,14 @@ export interface paths {
         put?: never;
         /**
          * Test Llm
-         * @description Try the given (possibly unsaved) model settings: endpoint reachable, model listed,
+         * @description Try the given (possibly unsaved) model settings: server reachable, model listed,
          *     one native tool-call round trip, one structured answer (the decision model: only the
-         *     structured answer, which is all it is asked for).
-         *     `profile=worker` tests the worker model as the agents would use it (endpoint and key
-         *     of the main model when its own base URL is empty); `profile=decision` the decision
-         *     model (endpoint and key of the worker model when its own base URL is empty);
-         *     `profile=judge` the benchmark judge (body: its base URL, key and model; the main
-         *     model's URL and key where they are empty), which makes only structured answers.
+         *     structured answer, which is all it is asked for). The body is the model's section;
+         *     `servers` in it, the form's server list (else the saved one).
+         *     `profile=worker` tests the worker model as the agents would use it (on the main
+         *     model's server when it names none); `profile=decision` the decision model (on the
+         *     worker model's server when it names none); `profile=judge` the benchmark judge (body:
+         *     the benchmark section), which makes only structured answers.
          *     With `Accept: text/event-stream` the steps come as they happen, then the result.
          */
         post: operations["test_llm_api_settings_test_llm_post"];
@@ -1462,11 +1462,12 @@ export interface paths {
         put?: never;
         /**
          * Test Connection
-         * @description Try one connection with the given (possibly unsaved) form values: Telegram or an
-         *     MCP server. Masked secrets are replaced by the stored ones. `mode=send`
-         *     (Telegram) sends a test message to every allowed chat; `index` is the position of a
-         *     list item in the form. With `Accept: text/event-stream` the steps come as they
-         *     happen (each request to the server, the sorting of new MCP tools), then the result.
+         * @description Try one connection with the given (possibly unsaved) form values: Telegram, an
+         *     MCP server or an LLM server (its models are listed in `details.models`). Masked
+         *     secrets are replaced by the stored ones. `mode=send` (Telegram) sends a test message to
+         *     every allowed chat; `index` is the position of a list item in the form. With
+         *     `Accept: text/event-stream` the steps come as they happen (each request to the server,
+         *     the sorting of new MCP tools), then the result.
          */
         post: operations["test_connection_api_settings_test__kind__post"];
         delete?: never;
@@ -1611,6 +1612,13 @@ export interface components {
             /** Base Url */
             base_url: string;
             /**
+             * Context Sizes
+             * @description The context size typed in Settings → LLM servers, by model name.
+             */
+            context_sizes?: {
+                [key: string]: number;
+            };
+            /**
              * Error
              * @description Why the models could not be listed.
              */
@@ -1618,8 +1626,13 @@ export interface components {
             /** Models */
             models: string[];
             /**
+             * Server
+             * @description The server's name in Settings → LLM servers.
+             */
+            server: string;
+            /**
              * Used By
-             * @description Which of the app's models use this endpoint.
+             * @description Which of the app's models use this server.
              */
             used_by: string[];
         };
@@ -1634,26 +1647,20 @@ export interface components {
          */
         BenchmarkSettings: {
             /**
-             * Judge Api Key
-             * Format: password
-             * @description API key of the judge endpoint. Empty = the main model's key.
-             * @default
-             */
-            judge_api_key: string;
-            /**
-             * Judge Base Url
-             * @description OpenAI-compatible API base URL of the judge model, which rates the quality of the answers
-             *     in the dialog scenarios. Empty = the main model's URL.
-             * @default
-             */
-            judge_base_url: string;
-            /**
              * Judge Model
-             * @description Model name of the judge as its endpoint knows it, e.g. qwen2.5:32b. Empty = no judge:
-             *     a benchmark cannot be started. Pick a model at least as capable as the ones it rates.
+             * @description The judge model, one of its server's models. Empty = no judge: a benchmark cannot be
+             *     started. Pick a model at least as capable as the ones it rates; it is called with the main
+             *     model's sampling settings.
              * @default
              */
             judge_model: string;
+            /**
+             * Judge Server
+             * @description The server of the judge model, which rates the quality of the answers in the dialog
+             *     scenarios, from Settings → LLM servers.
+             * @default
+             */
+            judge_server: string;
             /**
              * Pass Score
              * @description The score a category needs for a model to count as a fit for a role (0-100). A model
@@ -2028,31 +2035,6 @@ export interface components {
          */
         DecisionLLMSettings: {
             /**
-             * Api Key
-             * Format: password
-             * @description API key, if the endpoint needs one.
-             * @default
-             */
-            api_key: string;
-            /**
-             * Base Url
-             * @description OpenAI-compatible API base URL, e.g. http://ollama:11434/v1, http://llama:8080/v1,
-             *     https://openrouter.ai/api/v1. Empty = the worker model's endpoint and API key (which are the
-             *     main model's when the worker has none of its own).
-             * @default
-             */
-            base_url: string;
-            /**
-             * Context Size
-             * @description The model's context window in tokens, as configured on the server (Ollama:
-             *     OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). Required for the main model
-             *     and for a worker model that is on with a model of its own (off or without one, the worker
-             *     uses the main model's); the decision model needs none. The app never reads it from the
-             *     server: it sizes compaction, tool results and Explain with it. A model without it counts as
-             *     not configured.
-             */
-            context_size?: number | null;
-            /**
              * Enabled
              * @description Use the decision model. Off = the worker model makes these calls (the main model when the
              *     worker model is off); the other fields here are kept and used once you switch it on.
@@ -2074,18 +2056,8 @@ export interface components {
              */
             max_output_tokens: number;
             /**
-             * Max Retries
-             * @description How many times a failed model request is retried before giving up: no answer, a
-             *     timeout, a temporary error of the endpoint (HTTP 408, 409, 429, 5xx), or an answer that
-             *     breaks off part-way. A tool call the model asked for is never run again because of it. When
-             *     the chat's own answer breaks off after its first words are shown, the chat drops them and
-             *     the answer starts again.
-             * @default 2
-             */
-            max_retries: number;
-            /**
              * Model
-             * @description Model name as the endpoint knows it, e.g. qwen2.5:14b or gpt-4o-mini.
+             * @description The model, one of the server's models with a context size.
              * @default
              */
             model: string;
@@ -2109,18 +2081,11 @@ export interface components {
              */
             reasoning_effort: "auto" | "none" | "low" | "medium" | "high";
             /**
-             * Structured Output
-             * @description How the short helper calls get their structured answer: picking the MCP domains a chat
-             *     question needs, marking the commands of an answer read-only or write and sorting MCP tools
-             *     into domains (made by the decision model; by the worker model while none is set). json_schema
-             *     = the request carries the JSON schema (response_format) and the endpoint holds the model to
-             *     it; tool_call = the model is asked to call a final_result tool, which small models sometimes
-             *     skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test
-             *     connection button says so). Chat answers and job runs are not affected.
-             * @default json_schema
-             * @enum {string}
+             * Server
+             * @description The server the model runs on, from Settings → LLM servers.
+             * @default
              */
-            structured_output: "json_schema" | "tool_call";
+            server: string;
             /**
              * Temperature
              * @description Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent,
@@ -2128,17 +2093,6 @@ export interface components {
              * @default auto
              */
             temperature: number | "auto";
-            /**
-             * Timeout
-             * Format: duration
-             * @description Per-request timeout. Local models on CPU can be slow.
-             * @default 3m
-             * @example 30s
-             * @example 5m
-             * @example 6h
-             * @example 30d
-             */
-            timeout: string;
             /**
              * Top K
              * @description Only the this-many most likely words are considered at each step (0 = no limit). auto =
@@ -2249,7 +2203,11 @@ export interface components {
             /** Run Id */
             run_id: number;
         };
-        /** GeneralSettings */
+        /**
+         * GeneralSettings
+         * @description The service itself: its log, language, time zone and text size, and your standing
+         *     instructions for the model.
+         */
         GeneralSettings: {
             /**
              * Docker Url
@@ -2689,6 +2647,66 @@ export interface components {
             max_steps: number;
         };
         /**
+         * LLMServer
+         * @description One OpenAI-compatible server the models run on: a local Ollama or llama-server, or a
+         *     cloud API (OpenAI, Anthropic, OpenRouter) through its /v1 endpoint.
+         */
+        LLMServer: {
+            /**
+             * Api Key
+             * Format: password
+             * @description API key, if the server needs one.
+             * @default
+             */
+            api_key: string;
+            /**
+             * Base Url
+             * @description OpenAI-compatible API base URL, e.g. http://ollama:11434/v1, http://llama:8080/v1,
+             *     https://api.anthropic.com/v1, https://openrouter.ai/api/v1.
+             */
+            base_url: string;
+            /**
+             * Max Retries
+             * @description How many times a failed model request is retried before giving up: no answer, a
+             *     timeout, a temporary error of the server (HTTP 408, 409, 429, 5xx), or an answer that
+             *     breaks off part-way. A tool call the model asked for is never run again because of it. When
+             *     the chat's own answer breaks off after its first words are shown, the chat drops them and
+             *     the answer starts again.
+             * @default 2
+             */
+            max_retries: number;
+            /**
+             * Models
+             * @description The models of this server the app uses, with their context size. The server's own list
+             *     (GET /v1/models) is shown next to them; type a context size to add one.
+             */
+            models?: components["schemas"]["ServerModel"][];
+            /**
+             * Name
+             * @description A short name of your choice, unique among the servers; the roles pick a server by it.
+             */
+            name: string;
+            /**
+             * Pause During Benchmarks
+             * @description Pause the app's own use of the language model while a benchmark runs on this server, so
+             *     the measurements have the server to themselves. On for your own GPU servers, off for cloud
+             *     APIs.
+             * @default false
+             */
+            pause_during_benchmarks: boolean;
+            /**
+             * Timeout
+             * Format: duration
+             * @description Per-request timeout. Local models on CPU can be slow.
+             * @default 3m
+             * @example 30s
+             * @example 5m
+             * @example 6h
+             * @example 30d
+             */
+            timeout: string;
+        };
+        /**
          * LevelHardware
          * @description What the host did while a level was played (readings every few seconds, all programs
          *     together); a reading the host could not give is None (no GPU, no power report).
@@ -2874,6 +2892,8 @@ export interface components {
             response_chars?: number | null;
             /** Response Preview */
             response_preview?: string | null;
+            /** Server */
+            server?: string | null;
             /**
              * Size Bytes
              * @default 0
@@ -2990,6 +3010,8 @@ export interface components {
             response_chars?: number | null;
             /** Response Preview */
             response_preview?: string | null;
+            /** Server */
+            server?: string | null;
             /**
              * Size Bytes
              * @default 0
@@ -3080,33 +3102,10 @@ export interface components {
         };
         /**
          * MainLLMSettings
-         * @description The main model (the worker and decision models do not take images).
+         * @description The big model: it answers chat questions and decides when to hand a sub-task to the
+         *     worker model. It must support native tool calling (OpenAI `tools`).
          */
         MainLLMSettings: {
-            /**
-             * Api Key
-             * Format: password
-             * @description API key, if the endpoint needs one.
-             * @default
-             */
-            api_key: string;
-            /**
-             * Base Url
-             * @description OpenAI-compatible API base URL, e.g. http://ollama:11434/v1, http://llama:8080/v1,
-             *     https://openrouter.ai/api/v1. Empty = LLM not configured.
-             * @default
-             */
-            base_url: string;
-            /**
-             * Context Size
-             * @description The model's context window in tokens, as configured on the server (Ollama:
-             *     OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). Required for the main model
-             *     and for a worker model that is on with a model of its own (off or without one, the worker
-             *     uses the main model's); the decision model needs none. The app never reads it from the
-             *     server: it sizes compaction, tool results and Explain with it. A model without it counts as
-             *     not configured.
-             */
-            context_size?: number | null;
             /**
              * Extra Body
              * @description Extra provider-specific request fields (JSON), passed through verbatim.
@@ -3122,18 +3121,8 @@ export interface components {
              */
             max_output_tokens: number;
             /**
-             * Max Retries
-             * @description How many times a failed model request is retried before giving up: no answer, a
-             *     timeout, a temporary error of the endpoint (HTTP 408, 409, 429, 5xx), or an answer that
-             *     breaks off part-way. A tool call the model asked for is never run again because of it. When
-             *     the chat's own answer breaks off after its first words are shown, the chat drops them and
-             *     the answer starts again.
-             * @default 2
-             */
-            max_retries: number;
-            /**
              * Model
-             * @description Model name as the endpoint knows it, e.g. qwen2.5:14b or gpt-4o-mini.
+             * @description The model, one of the server's models with a context size.
              * @default
              */
             model: string;
@@ -3147,13 +3136,6 @@ export interface components {
              */
             no_progress_minutes: number;
             /**
-             * Reads Images
-             * @description Tick it if the model reads images (a vision model); the chat then takes image attachments.
-             *     The app does not ask the server.
-             * @default false
-             */
-            reads_images: boolean;
-            /**
              * Reasoning Effort
              * @description How much a thinking model reasons before answering chat questions, sent as the API's
              *     reasoning_effort (left out from then on if the endpoint rejects it). auto = not sent, the
@@ -3164,18 +3146,11 @@ export interface components {
              */
             reasoning_effort: "auto" | "none" | "low" | "medium" | "high";
             /**
-             * Structured Output
-             * @description How the short helper calls get their structured answer: picking the MCP domains a chat
-             *     question needs, marking the commands of an answer read-only or write and sorting MCP tools
-             *     into domains (made by the decision model; by the worker model while none is set). json_schema
-             *     = the request carries the JSON schema (response_format) and the endpoint holds the model to
-             *     it; tool_call = the model is asked to call a final_result tool, which small models sometimes
-             *     skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test
-             *     connection button says so). Chat answers and job runs are not affected.
-             * @default json_schema
-             * @enum {string}
+             * Server
+             * @description The server the model runs on, from Settings → LLM servers. Empty = LLM not configured.
+             * @default
              */
-            structured_output: "json_schema" | "tool_call";
+            server: string;
             /**
              * Temperature
              * @description Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent,
@@ -3183,17 +3158,6 @@ export interface components {
              * @default auto
              */
             temperature: number | "auto";
-            /**
-             * Timeout
-             * Format: duration
-             * @description Per-request timeout. Local models on CPU can be slow.
-             * @default 3m
-             * @example 30s
-             * @example 5m
-             * @example 6h
-             * @example 30d
-             */
-            timeout: string;
             /**
              * Top K
              * @description Only the this-many most likely words are considered at each step (0 = no limit). auto =
@@ -3363,7 +3327,11 @@ export interface components {
             /** Name */
             name: string;
         };
-        /** McpSettings */
+        /**
+         * McpSettings
+         * @description The MCP servers whose tools the chat and the summaries may use: how to reach each one and
+         *     which of its tools are on.
+         */
         McpSettings: {
             /**
              * Dry Run
@@ -4103,6 +4071,58 @@ export interface components {
             secrets?: components["schemas"]["ScriptSecret"][];
         };
         /**
+         * ServerModel
+         * @description One model of an LLM server, as the app uses it.
+         */
+        ServerModel: {
+            /**
+             * Context Size
+             * @description The model's context window in tokens, as configured on the server (Ollama:
+             *     OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). The app never reads it from
+             *     the server: it sizes compaction, tool results and Explain with it. A model without it cannot
+             *     be picked for a role.
+             */
+            context_size?: number | null;
+            /**
+             * Name
+             * @description Model name as the server lists it (GET /v1/models), e.g. qwen2.5:14b.
+             */
+            name: string;
+            /**
+             * Reads Images
+             * @description Tick it if the model reads images (a vision model); the chat then takes image attachments
+             *     when it is the main model. The app does not ask the server.
+             * @default false
+             */
+            reads_images: boolean;
+            /**
+             * Structured Output
+             * @description How the short helper calls get their structured answer from this model: picking the MCP
+             *     domains a chat question needs, marking the commands of an answer read-only or write, sorting
+             *     MCP tools into domains and the benchmark judge's ratings. json_schema = the request carries
+             *     the JSON schema (response_format) and the server holds the model to it; tool_call = the
+             *     model is asked to call a final_result tool, which small models sometimes skip by answering in
+             *     prose. Pick tool_call if the server rejects response_format (the Test connection button says
+             *     so). Chat answers and job runs are not affected.
+             * @default json_schema
+             * @enum {string}
+             */
+            structured_output: "json_schema" | "tool_call";
+        };
+        /**
+         * ServersSettings
+         * @description The OpenAI-compatible servers the language models run on, each with the models the app
+         *     uses. The main, worker and decision models and the benchmark judge pick a server and one of
+         *     its models.
+         */
+        ServersSettings: {
+            /**
+             * Servers
+             * @description Each server: its URL and key, and its models with their context size.
+             */
+            servers?: components["schemas"]["LLMServer"][];
+        };
+        /**
          * Settings
          * @description Everything configurable from the web UI.
          */
@@ -4116,9 +4136,8 @@ export interface components {
             approvals: components["schemas"]["ApprovalsSettings"];
             /**
              * @default {
-             *       "judge_api_key": "",
-             *       "judge_base_url": "",
              *       "judge_model": "",
+             *       "judge_server": "",
              *       "pass_score": 80
              *     }
              */
@@ -4131,18 +4150,14 @@ export interface components {
             chat: components["schemas"]["ChatSettings"];
             /**
              * @default {
-             *       "api_key": "",
-             *       "base_url": "",
              *       "enabled": false,
              *       "extra_body": {},
              *       "max_output_tokens": 16384,
-             *       "max_retries": 2,
              *       "model": "",
              *       "no_progress_minutes": 10,
              *       "reasoning_effort": "auto",
-             *       "structured_output": "json_schema",
+             *       "server": "",
              *       "temperature": "auto",
-             *       "timeout": "3m",
              *       "top_k": "auto",
              *       "top_p": "auto"
              *     }
@@ -4168,18 +4183,13 @@ export interface components {
             jobs: components["schemas"]["JobsSettings"];
             /**
              * @default {
-             *       "api_key": "",
-             *       "base_url": "",
              *       "extra_body": {},
              *       "max_output_tokens": 16384,
-             *       "max_retries": 2,
              *       "model": "",
              *       "no_progress_minutes": 10,
-             *       "reads_images": false,
              *       "reasoning_effort": "auto",
-             *       "structured_output": "json_schema",
+             *       "server": "",
              *       "temperature": "auto",
-             *       "timeout": "3m",
              *       "top_k": "auto",
              *       "top_p": "auto"
              *     }
@@ -4224,6 +4234,12 @@ export interface components {
             scripts: components["schemas"]["ScriptsSettings"];
             /**
              * @default {
+             *       "servers": []
+             *     }
+             */
+            servers: components["schemas"]["ServersSettings"];
+            /**
+             * @default {
              *       "prune_interval": "1h",
              *       "retention": "30d"
              *     }
@@ -4231,18 +4247,14 @@ export interface components {
             storage: components["schemas"]["StorageSettings"];
             /**
              * @default {
-             *       "api_key": "",
-             *       "base_url": "",
              *       "enabled": false,
              *       "extra_body": {},
              *       "max_output_tokens": 16384,
-             *       "max_retries": 2,
              *       "model": "",
              *       "no_progress_minutes": 10,
              *       "reasoning_effort": "auto",
-             *       "structured_output": "json_schema",
+             *       "server": "",
              *       "temperature": "auto",
-             *       "timeout": "3m",
              *       "top_k": "auto",
              *       "top_p": "auto"
              *     }
@@ -4281,6 +4293,11 @@ export interface components {
              * @description Empty: no judge picked; only a run of decision models only can start.
              */
             judge_model: string;
+            /**
+             * Judge Server
+             * @description The judge's server in Settings → LLM servers.
+             */
+            judge_server: string;
             /**
              * Levels
              * @description The thinking levels a run can play.
@@ -4402,7 +4419,11 @@ export interface components {
             /** Worker Model */
             worker_model: string;
         };
-        /** StorageSettings */
+        /**
+         * StorageSettings
+         * @description How long the monitor keeps chat messages and job runs, and how often it deletes what is
+         *     older.
+         */
         StorageSettings: {
             /**
              * Prune Interval
@@ -4672,30 +4693,6 @@ export interface components {
          */
         WorkerLLMSettings: {
             /**
-             * Api Key
-             * Format: password
-             * @description API key, if the endpoint needs one.
-             * @default
-             */
-            api_key: string;
-            /**
-             * Base Url
-             * @description OpenAI-compatible API base URL, e.g. http://ollama:11434/v1, http://llama:8080/v1,
-             *     https://openrouter.ai/api/v1. Empty = the main model's endpoint and API key.
-             * @default
-             */
-            base_url: string;
-            /**
-             * Context Size
-             * @description The model's context window in tokens, as configured on the server (Ollama:
-             *     OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). Required for the main model
-             *     and for a worker model that is on with a model of its own (off or without one, the worker
-             *     uses the main model's); the decision model needs none. The app never reads it from the
-             *     server: it sizes compaction, tool results and Explain with it. A model without it counts as
-             *     not configured.
-             */
-            context_size?: number | null;
-            /**
              * Enabled
              * @description Use the worker model. Off = the main model does the sub-tasks; the other fields here are
              *     kept and used once you switch it on.
@@ -4717,18 +4714,8 @@ export interface components {
              */
             max_output_tokens: number;
             /**
-             * Max Retries
-             * @description How many times a failed model request is retried before giving up: no answer, a
-             *     timeout, a temporary error of the endpoint (HTTP 408, 409, 429, 5xx), or an answer that
-             *     breaks off part-way. A tool call the model asked for is never run again because of it. When
-             *     the chat's own answer breaks off after its first words are shown, the chat drops them and
-             *     the answer starts again.
-             * @default 2
-             */
-            max_retries: number;
-            /**
              * Model
-             * @description Model name as the endpoint knows it, e.g. qwen2.5:14b or gpt-4o-mini.
+             * @description The model, one of the server's models with a context size.
              * @default
              */
             model: string;
@@ -4752,18 +4739,11 @@ export interface components {
              */
             reasoning_effort: "auto" | "none" | "low" | "medium" | "high";
             /**
-             * Structured Output
-             * @description How the short helper calls get their structured answer: picking the MCP domains a chat
-             *     question needs, marking the commands of an answer read-only or write and sorting MCP tools
-             *     into domains (made by the decision model; by the worker model while none is set). json_schema
-             *     = the request carries the JSON schema (response_format) and the endpoint holds the model to
-             *     it; tool_call = the model is asked to call a final_result tool, which small models sometimes
-             *     skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test
-             *     connection button says so). Chat answers and job runs are not affected.
-             * @default json_schema
-             * @enum {string}
+             * Server
+             * @description The server the model runs on, from Settings → LLM servers.
+             * @default
              */
-            structured_output: "json_schema" | "tool_call";
+            server: string;
             /**
              * Temperature
              * @description Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent,
@@ -4771,17 +4751,6 @@ export interface components {
              * @default auto
              */
             temperature: number | "auto";
-            /**
-             * Timeout
-             * Format: duration
-             * @description Per-request timeout. Local models on CPU can be slow.
-             * @default 3m
-             * @example 30s
-             * @example 5m
-             * @example 6h
-             * @example 30d
-             */
-            timeout: string;
             /**
              * Top K
              * @description Only the this-many most likely words are considered at each step (0 = no limit). auto =

@@ -530,11 +530,12 @@ def test_history_replays_the_parts_a_user_message_is_made_of() -> None:
 # --------------------------------------------------------------------------- settings
 
 
-def test_only_the_main_model_has_the_reads_images_box() -> None:
+def test_reads_images_is_a_box_of_the_servers_model_not_of_a_role() -> None:
     schema = Settings.model_json_schema()["$defs"]
-    assert "reads_images" in schema["MainLLMSettings"]["properties"]
-    for other in ("WorkerLLMSettings", "DecisionLLMSettings"):
-        assert "reads_images" not in schema[other]["properties"]
-    # a worker model used where the main one is expected (the connection test) still validates
-    s = Settings(llm=LLMSettings(base_url=LLM_URL, model="m"))
-    assert s.llm.reads_images is False and s.llm.model == "m"
+    assert "reads_images" in schema["ServerModel"]["properties"]
+    for role in ("MainLLMSettings", "WorkerLLMSettings", "DecisionLLMSettings"):
+        assert "reads_images" not in schema[role]["properties"]
+    # a model alone on its server (the connection test) is off unless it says so
+    s = Settings.for_model(LLMSettings(base_url=LLM_URL, model="m"))
+    cfg = s.llm_config(s.llm)
+    assert cfg.reads_images is False and cfg.model == "m"

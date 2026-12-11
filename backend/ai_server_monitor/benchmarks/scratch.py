@@ -16,7 +16,7 @@ from ..agent.change_shell import ChangeShell, ChangeShellStatus
 from ..agent.models import ModelHub
 from ..agent.shell import ShellResult
 from ..chat.audit import audit_hook
-from ..config import Bootstrap, ReasoningEffort, Settings
+from ..config import Bootstrap, LLMSettings, ModelRole, ReasoningEffort, Settings
 from ..context import AppContext
 from ..hostenv import HostEnv
 from ..mcp_client import McpServers
@@ -45,20 +45,35 @@ def scratch_settings(
     context_size: int | None,
     level: ReasoningEffort | None = None,
 ) -> Settings:
-    """The settings of a scratch app: defaults everywhere, except the `llm` section, which is
-    the owner's (sampling, timeouts, extra body, API key) pointed at `model` of `base_url`.
-    No worker model: the main model does the sub-tasks. The owner's context size belongs to the
-    owner's model, not to `model`: `context_size` is the one typed for this pick.
-    `level` is the thinking level of the run (the `reasoning_effort` sent; auto = not sent);
-    left out, the owner's own setting stays."""
-    update: dict[str, Any] = {
-        "base_url": base_url,
-        "model": model,
-        "context_size": context_size,
-    }
+    """The settings of a scratch app: defaults everywhere, except the main model, which is
+    `model` of the owner's server at `base_url` (its key, timeout and retries) with the owner's
+    main-model settings (sampling, extra body) and the model's own flags from the server list.
+    No worker model: the main model does the sub-tasks. `context_size` is the one typed for this
+    pick. `level` is the thinking level of the run (the `reasoning_effort` sent; auto = not
+    sent); left out, the owner's own setting stays."""
+    return Settings.for_model(pick_config(owner, owner.llm, base_url, model, context_size, level))
+
+
+def pick_config(
+    owner: Settings,
+    role: ModelRole | LLMSettings,
+    base_url: str,
+    model: str,
+    context_size: int | None,
+    level: ReasoningEffort | None = None,
+) -> LLMSettings:
+    """`model` of the owner's server at `base_url` as `role` would call it (a role section or a
+    resolved model, e.g. `decision_config`): the role's sampling and output settings, the
+    server's connection, the model's flags; `context_size` for the window and `level` (when
+    given) for the thinking level."""
+    server = owner.server_by_url(base_url)
+    cfg = owner.resolve(role, server.name if server else "", model)
+    update: dict[str, Any] = {"context_size": context_size}
+    if server is None:
+        update["base_url"] = base_url
     if level is not None:
         update["reasoning_effort"] = level
-    return Settings(llm=owner.llm.model_copy(update=update))
+    return cfg.model_copy(update=update)
 
 
 class ScratchApp(AppContext):

@@ -17,11 +17,11 @@ SEARCH_MAX_HITS = 500
 
 _BLOBS = ("messages", "tools", "content", "reasoning", "tool_calls")
 _SUMMARY_COLS = (
-    "id, ts, purpose, link_kind, link_id, link_step, turn, group_id, attempt, model, base_url,"
-    " stream, status, http_status, error, finish_reason, prompt_tokens, completion_tokens,"
-    " usage_estimated, queued_ms, ttft_ms, total_ms, tokens_per_s, messages_count, tools_count,"
-    " tools_tokens, request_bytes, response_chars, tool_calls_count, request_preview,"
-    " response_preview, truncated, bodies, size_bytes"
+    "id, ts, purpose, link_kind, link_id, link_step, turn, group_id, attempt, model, server,"
+    " base_url, stream, status, http_status, error, finish_reason, prompt_tokens,"
+    " completion_tokens, usage_estimated, queued_ms, ttft_ms, total_ms, tokens_per_s,"
+    " messages_count, tools_count, tools_tokens, request_bytes, response_chars,"
+    " tool_calls_count, request_preview, response_preview, truncated, bodies, size_bytes"
 )
 
 
@@ -37,6 +37,8 @@ class CallRecord:
     group_id: str | None = None
     attempt: int = 1
     model: str | None = None
+    server: str | None = None
+    """The name of the server in Settings → LLM servers the call went to."""
     base_url: str | None = None
     stream: bool = False
     params: dict[str, Any] = field(default_factory=dict)
@@ -163,13 +165,13 @@ class TraceStore:
         params = codec.scrub_value(rec.params, scrub)
         row = await self.db.execute(
             "INSERT INTO llm_calls (ts, purpose, link_kind, link_id, link_step, turn, group_id,"
-            " attempt, model, base_url, stream, params, status, http_status, error, finish_reason,"
-            " prompt_tokens, completion_tokens, usage_estimated, queued_ms, ttft_ms, total_ms,"
-            " tokens_per_s, messages_count, tools_count, tools_tokens, request_bytes,"
+            " attempt, model, server, base_url, stream, params, status, http_status, error,"
+            " finish_reason, prompt_tokens, completion_tokens, usage_estimated, queued_ms, ttft_ms,"
+            " total_ms, tokens_per_s, messages_count, tools_count, tools_tokens, request_bytes,"
             " response_chars, reasoning_chars, tool_calls_count, request_preview, response_preview,"
             " messages, tools, content, reasoning, tool_calls, truncated, bodies, size_bytes)"
             " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,"
-            "?,?,?)",
+            "?,?,?,?)",
             (
                 rec.ts,
                 rec.purpose,
@@ -180,6 +182,7 @@ class TraceStore:
                 rec.group_id,
                 rec.attempt,
                 rec.model,
+                rec.server,
                 rec.base_url,
                 int(rec.stream),
                 codec.dumps(params),

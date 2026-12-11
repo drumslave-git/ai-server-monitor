@@ -396,12 +396,16 @@ function NewRun({ setup }: { setup: Setup }) {
                       {models.map(({ b, m }) => (
                         <Tr key={`${b.base_url} ${m}`}>
                           <Td nowrap>
-                            <Checkbox label={m} checked={has({ base_url: b.base_url, model: m, role: "chat" })} onChange={(on) => toggle({ base_url: b.base_url, model: m, role: "chat" }, on)} />
+                            {/* a model the server list gives a context size starts with it (Settings → LLM servers) */}
+                            <Checkbox label={m} checked={has({ base_url: b.base_url, model: m, role: "chat" })} onChange={(on) => toggle({ base_url: b.base_url, model: m, role: "chat", ...(b.context_sizes?.[m] ? { context_size: b.context_sizes[m] } : {}) }, on)} />
                           </Td>
                           <Td nowrap>
-                            <Meta>
-                              <Address>{b.base_url}</Address>
-                            </Meta>
+                            <Parts>
+                              <TitleLink href={`#/settings/servers/${encodeURIComponent(b.server)}`} mono>{b.server}</TitleLink>
+                              <Meta>
+                                <Address>{b.base_url}</Address>
+                              </Meta>
+                            </Parts>
                           </Td>
                           <Td>{b.used_by.join(", ")}</Td>
                         </Tr>
@@ -414,7 +418,7 @@ function NewRun({ setup }: { setup: Setup }) {
                 .filter((b) => b.error || b.models.length === 0)
                 .map((b) => (
                   <FormWide key={b.base_url}>
-                    <Labeled label={<Parts><Address>{b.base_url}</Address>{b.used_by.join(", ")}</Parts>}>
+                    <Labeled label={<Parts>{b.server}<Address>{b.base_url}</Address>{b.used_by.join(", ")}</Parts>}>
                       {b.error ? <ErrorText>{`Could not list the models: ${b.error}`}</ErrorText> : <Text>No models.</Text>}
                     </Labeled>
                   </FormWide>

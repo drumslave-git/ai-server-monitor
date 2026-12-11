@@ -28,6 +28,8 @@ from .config import (
     Bootstrap,
     DecisionLLMSettings,
     LLMSettings,
+    ModelRole,
+    ServersSettings,
     Settings,
     WorkerLLMSettings,
     pattern_problem,
@@ -55,6 +57,7 @@ JsonBody = Annotated[dict[str, Any], Body()]
 
 SECTION_TITLES = {
     "general": "General",
+    "servers": "LLM servers",
     "llm": "Main model",
     "worker": "Worker model",
     "decision": "Decision model",
@@ -84,20 +87,68 @@ MODEL_SECTIONS: dict[Profile, str] = {"main": "llm", "worker": "worker", "decisi
 """The settings section of each model profile."""
 TestProfile = Literal["main", "worker", "decision", "judge"]
 """What the Test connection button can test: the three models, and the benchmark judge."""
-CONTEXT_REQUIRED = "Required: the context size configured on your server."
+CONTEXT_REQUIRED = (
+    "Type this model's context size (as configured on its server) in Settings → LLM servers."
+)
 
 
-def _missing_context_size(settings: Settings) -> list[dict[str, Any]]:
-    """422 details for the model profiles that have a model and no Context size: the main model
-    and a worker model that is on with its own model. (A worker that is off or has no model
-    uses the main model's; the decision model needs no window.)"""
-    return [
-        {"loc": [section, "context_size"], "msg": CONTEXT_REQUIRED}
-        for section, cfg in (("llm", settings.llm), ("worker", settings.worker))
-        if cfg.model.strip()
-        and cfg.context_size is None
-        and (section == "llm" or settings.worker.enabled)
-    ]
+def _pick_problems(
+    settings: Settings,
+    section: str,
+    server_name: str,
+    model: str,
+    sized: bool,
+    fields: tuple[str, str] = ("server", "model"),
+) -> list[dict[str, Any]]:
+    """What is wrong with one pick of a server and a model (`sized`: it needs a context size),
+    at the section's `fields` that hold the server and the model."""
+    server_at, model_at = [section, fields[0]], [section, fields[1]]
+    if not model.strip():
+        return []
+    if not server_name:
+        return [{"loc": server_at, "msg": "Pick the server of this model."}]
+    server = settings.servers.server(server_name)
+    if server is None:
+        return [{"loc": server_at, "msg": f"No server {server_name!r} in LLM servers."}]
+    entry = server.model(model.strip())
+    if entry is None:
+        missing = f"Add {model.strip()} to the models of {server.name} first."
+        return [{"loc": model_at, "msg": missing}]
+    if sized and entry.context_size is None:
+        return [{"loc": model_at, "msg": CONTEXT_REQUIRED}]
+    return []
+
+
+def _role_problems(settings: Settings) -> list[dict[str, Any]]:
+    """422 details for the model picks that do not fit the server list: a server that is not
+    there, a model not in its server's models, and a missing context size where the model
+    needs a window: the main model and a worker model that is on. (A worker or decision model
+    without a server of its own is on the main or worker model's server; the decision model and
+    the judge need no window.)"""
+    main = settings.llm
+    worker, decision = settings.worker, settings.decision
+    out = _pick_problems(settings, "llm", main.server, main.model, True)
+    out += _pick_problems(
+        settings, "worker", worker.server or main.server, worker.model, worker.enabled
+    )
+    out += _pick_problems(
+        settings,
+        "decision",
+        decision.server
+        or (worker.server if worker.enabled and worker.model else "")
+        or main.server,
+        decision.model,
+        False,
+    )
+    bench = settings.benchmark
+    return out + _pick_problems(
+        settings,
+        "benchmark",
+        bench.judge_server,
+        bench.judge_model,
+        False,
+        ("judge_server", "judge_model"),
+    )
 
 
 NO_OWN_MODEL = {
@@ -106,15 +157,26 @@ NO_OWN_MODEL = {
 }
 
 
-def _effective(ctx: AppContext, profile: Profile, own: LLMSettings) -> LLMSettings:
-    """The given (possibly unsaved) settings of the worker or decision model as the agents
-    would use them. The switch is taken as on: the button tests the form's model either way."""
+def _effective(settings: Settings, profile: Profile, own: ModelRole) -> LLMSettings:
+    """The given (possibly unsaved) worker or decision model as the agents would use it. The
+    switch is taken as on: the button tests the form's model either way."""
     data = {**own.model_dump(), "enabled": True}
     if profile == "decision":
         decision = DecisionLLMSettings.model_validate(data)
-        return decision_config(ctx.settings.model_copy(update={"decision": decision}))
+        return decision_config(settings.model_copy(update={"decision": decision}))
     worker = WorkerLLMSettings.model_validate(data)
-    return worker_config(ctx.settings.model_copy(update={"worker": worker}))
+    return worker_config(settings.model_copy(update={"worker": worker}))
+
+
+def _with_servers(settings: Settings, body: dict[str, Any]) -> Settings:
+    """`settings` with the form's (possibly unsaved) server list when the body has one under
+    `servers`; masked keys keep the stored ones."""
+    draft = body.pop("servers", None)
+    if draft is None:
+        return settings
+    current = settings.servers.model_dump(mode="json", context={"reveal_secrets": True})
+    servers = ServersSettings.model_validate(merge_secrets(draft, current))
+    return settings.model_copy(update={"servers": servers})
 
 
 def _friendly(err: dict[str, Any]) -> str:
@@ -191,7 +253,7 @@ def create_app(
     @app.get("/api/info")
     async def info(request: Request) -> dict[str, Any]:
         ctx = get_ctx(request)
-        llm = ctx.settings.llm
+        llm = ctx.models.config("main")
         return {
             "version": __version__,
             "commit": _build_commit(),
@@ -200,6 +262,7 @@ def create_app(
             "host_root": str(ctx.host_env.root),
             "llm": {
                 "configured": ctx.models.configured("main"),
+                "server": llm.server,
                 "base_url": llm.base_url,
                 "model": llm.model,
                 "worker_model": ctx.models.name("worker"),
@@ -291,57 +354,54 @@ def create_app(
             new = SettingsStore.apply_update(ctx.settings, body)
         except ValidationError as exc:
             raise _validation_error(exc) from exc
-        if missing := _missing_context_size(new):
-            raise HTTPException(status_code=422, detail=missing)
+        if problems := _role_problems(new):
+            raise HTTPException(status_code=422, detail=problems)
         await ctx.apply_settings(new)
         await ctx.mcp_settings_saved()
         return api_models.SettingsValues.model_validate({"values": ctx.settings.public_dict()})
 
     @app.post("/api/settings/test-llm", response_model=dict[str, Any], responses=STREAMED)
     async def test_llm(request: Request, body: JsonBody, profile: TestProfile = "main") -> Any:
-        """Try the given (possibly unsaved) model settings: endpoint reachable, model listed,
+        """Try the given (possibly unsaved) model settings: server reachable, model listed,
         one native tool-call round trip, one structured answer (the decision model: only the
-        structured answer, which is all it is asked for).
-        `profile=worker` tests the worker model as the agents would use it (endpoint and key
-        of the main model when its own base URL is empty); `profile=decision` the decision
-        model (endpoint and key of the worker model when its own base URL is empty);
-        `profile=judge` the benchmark judge (body: its base URL, key and model; the main
-        model's URL and key where they are empty), which makes only structured answers.
+        structured answer, which is all it is asked for). The body is the model's section;
+        `servers` in it, the form's server list (else the saved one).
+        `profile=worker` tests the worker model as the agents would use it (on the main
+        model's server when it names none); `profile=decision` the decision model (on the
+        worker model's server when it names none); `profile=judge` the benchmark judge (body:
+        the benchmark section), which makes only structured answers.
         With `Accept: text/event-stream` the steps come as they happen, then the result."""
         return await respond(request, lambda: _test_llm(get_ctx(request), body, profile))
 
     async def _test_llm(ctx: AppContext, body: Any, profile: TestProfile) -> dict[str, Any]:
-        if profile == "judge":
-            return await _test_judge(ctx, body)
-        stored = getattr(ctx.settings, MODEL_SECTIONS[profile])
-        current = stored.model_dump(mode="json", context={"reveal_secrets": True})
+        body = dict(body) if isinstance(body, dict) else body
         try:
-            # the profile's own class: the form sends the fields only it has (reads_images)
-            cfg: LLMSettings = type(stored).model_validate(merge_secrets(body, current))
+            settings = _with_servers(ctx.settings, body) if isinstance(body, dict) else ctx.settings
+            if profile == "judge":
+                return await _test_judge(ctx, settings, body)
+            stored = getattr(ctx.settings, MODEL_SECTIONS[profile])
+            role: ModelRole = type(stored).model_validate(body)
         except ValidationError as exc:
             raise _validation_error(exc) from exc
-        if profile != "main":
-            if not cfg.model.strip():
+        if profile == "main":
+            cfg = settings.llm_config(role)
+        else:
+            if not role.model.strip():
                 return {"ok": False, "error": NO_OWN_MODEL[profile]}
-            cfg = _effective(ctx, profile, cfg)
+            cfg = _effective(settings, profile, role)
         if not cfg.configured:
-            return {"ok": False, "error": "Set the base URL and model first."}
+            return {"ok": False, "error": "Pick a server and a model first."}
         if profile != "decision" and cfg.context_size is None:
             return {"ok": False, "error": CONTEXT_REQUIRED}
         return await check_model(cfg, ctx, profile=profile, transport=llm_transport)
 
-    async def _test_judge(ctx: AppContext, body: Any) -> dict[str, Any]:
-        stored = ctx.settings.benchmark
-        current = stored.model_dump(mode="json", context={"reveal_secrets": True})
-        try:
-            bench = BenchmarkSettings.model_validate(merge_secrets(body, current))
-        except ValidationError as exc:
-            raise _validation_error(exc) from exc
+    async def _test_judge(ctx: AppContext, settings: Settings, body: Any) -> dict[str, Any]:
+        bench = BenchmarkSettings.model_validate(body)
         if not bench.judge_model.strip():
             return {"ok": False, "error": "No judge model set: a benchmark cannot start."}
-        cfg = judge_config(ctx.settings.model_copy(update={"benchmark": bench}))
+        cfg = judge_config(settings.model_copy(update={"benchmark": bench}))
         if not cfg.configured:
-            return {"ok": False, "error": "Set the base URL and model first."}
+            return {"ok": False, "error": "Pick the judge's server and model first."}
         # the judge only gives structured ratings: the decision model's test (no tool call)
         return await check_model(cfg, ctx, profile="decision", transport=llm_transport)
 
@@ -357,18 +417,25 @@ def create_app(
         mode: Annotated[str | None, Query(max_length=20)] = None,
         index: Annotated[int | None, Query(ge=0)] = None,
     ) -> Any:
-        """Try one connection with the given (possibly unsaved) form values: Telegram or an
-        MCP server. Masked secrets are replaced by the stored ones. `mode=send`
-        (Telegram) sends a test message to every allowed chat; `index` is the position of a
-        list item in the form. With `Accept: text/event-stream` the steps come as they
-        happen (each request to the server, the sorting of new MCP tools), then the result."""
+        """Try one connection with the given (possibly unsaved) form values: Telegram, an
+        MCP server or an LLM server (its models are listed in `details.models`). Masked
+        secrets are replaced by the stored ones. `mode=send` (Telegram) sends a test message to
+        every allowed chat; `index` is the position of a list item in the form. With
+        `Accept: text/event-stream` the steps come as they happen (each request to the server,
+        the sorting of new MCP tools), then the result."""
         if kind not in TEST_KINDS:
             raise HTTPException(status_code=404, detail=f"no connection test {kind!r}")
         ctx = get_ctx(request)
 
         async def work() -> api_models.ConnectionTestResult:
             result = await run_test(
-                kind, body, ctx.settings, mode=mode, index=index, oauth=ctx.oauth
+                kind,
+                body,
+                ctx.settings,
+                mode=mode,
+                index=index,
+                oauth=ctx.oauth,
+                transport=llm_transport,
             )
             if kind == "mcp" and result.ok:
                 result.message += " " + await sort_tested(ctx, body, result.details)

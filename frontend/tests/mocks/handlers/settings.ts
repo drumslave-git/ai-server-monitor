@@ -2,7 +2,7 @@
 // handlers/index.ts and answers with the small shell document; a test of the Settings page overrides it with
 // `server.use(http.get("/api/settings", () => HttpResponse.json(makeSettingsDoc())))`.)
 import { http, HttpResponse, type RequestHandler } from "msw";
-import { connectionTestOk, llmTestOk, llmTestSteps, makeSettingsDoc, mcpTestSteps, streamed, testStream } from "../fixtures/settings";
+import { connectionTestOk, llmServerTestOk, llmTestOk, llmTestSteps, makeSettingsDoc, mcpTestSteps, streamed, testStream } from "../fixtures/settings";
 
 const SECRET_KEYS = new Set(["api_key", "token", "docker_hub_token"]);
 
@@ -23,5 +23,9 @@ export const settingsHandlers: RequestHandler[] = [
   http.put("/api/settings", async ({ request }) => HttpResponse.json({ values: masked(await request.json()) })),
   // a test the page follows as it runs streams its steps, then the result
   http.post("/api/settings/test-llm", ({ request }) => (streamed(request) ? testStream(llmTestSteps, { done: llmTestOk }) : HttpResponse.json(llmTestOk))),
-  http.post("/api/settings/test/:kind", ({ request }) => (streamed(request) ? testStream(mcpTestSteps, { done: connectionTestOk }) : HttpResponse.json(connectionTestOk))),
+  // an LLM server's test lists its models; the others (MCP servers, Telegram) answer as an MCP server does
+  http.post("/api/settings/test/:kind", ({ request, params }) => {
+    const done = params.kind === "llm_server" ? llmServerTestOk : connectionTestOk;
+    return streamed(request) ? testStream(mcpTestSteps, { done }) : HttpResponse.json(done);
+  }),
 ];

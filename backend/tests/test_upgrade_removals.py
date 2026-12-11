@@ -142,8 +142,12 @@ def test_upgrade_drops_removed_features_and_starts_clean(bootstrap: Bootstrap) -
     finally:
         conn.close()
 
-    # no settings were reset on load (that would have written a new backup)
-    assert sorted(k for k in keys if k.startswith("settings.backup.")) == ["settings.backup.1"]
+    # nothing was reset on load: the one new backup is the copy from before the models moved
+    # to the server list
+    backups = sorted(k for k in keys if k.startswith("settings.backup."))
+    assert backups[0] == "settings.backup.1" and len(backups) == 2
+    assert "base_url" in stored[backups[1]]["llm"]
+    assert values["servers"]["servers"][0]["models"][0]["name"] == "test-model"
     for key, value in stored.items():
         if isinstance(value, dict):
             for section in ("arr", "bench", "report", "collectors"):

@@ -79,7 +79,7 @@ def tool_used(body: dict[str, Any]) -> None:
 
 def with_mode(url: str, mode: str) -> Settings:
     s = settings(url)
-    s.llm.structured_output = mode  # type: ignore[assignment]
+    s.servers.servers[0].models[0].structured_output = mode  # type: ignore[assignment]
     return s
 
 
@@ -147,7 +147,7 @@ def test_marks_follow_the_setting(bootstrap: Bootstrap, mode: str) -> None:
     llm = FakeLLM(say(ANSWER), lambda body: final(body, {"kinds": ["read-only"]}))
     with TestClient(make_app(bootstrap, llm)) as client:
         values = client.get("/api/settings").json()["values"]
-        values["llm"]["structured_output"] = mode
+        values["servers"]["servers"][0]["models"][0]["structured_output"] = mode
         assert client.put("/api/settings", json=values).status_code == 200
         response = client.post("/api/chat", json={"message": "load?"})
         assert response.status_code == 200
@@ -243,18 +243,25 @@ def test_the_settings_test_names_a_rejected_schema_and_the_way_back(
     }
 
 
-def test_the_setting_round_trips_for_both_profiles(bootstrap: Bootstrap) -> None:
+def test_the_setting_round_trips_for_the_models_of_a_server(bootstrap: Bootstrap) -> None:
+    server = {
+        "name": "llm",
+        "base_url": LLM_URL,
+        "models": [
+            {"name": "big", "context_size": CTX},
+            {"name": "small", "context_size": CTX, "structured_output": "tool_call"},
+        ],
+    }
     with TestClient(create_app(bootstrap)) as client:
         doc = client.get("/api/settings").json()
         values = doc["values"]
-        assert values["llm"]["structured_output"] == "json_schema"
-        assert values["worker"]["structured_output"] == "json_schema"
-        values["llm"]["structured_output"] = "tool_call"
-        values["worker"]["structured_output"] = "tool_call"
+        assert values["servers"] == {"servers": []}
+        values["servers"] = {"servers": [server]}
         assert client.put("/api/settings", json=values).status_code == 200
-        values["worker"]["structured_output"] = "both"
+        values["servers"]["servers"][0]["models"][0]["structured_output"] = "both"
         assert client.put("/api/settings", json=values).status_code == 422
     with TestClient(create_app(bootstrap)) as client:
         again = client.get("/api/settings").json()["values"]
-    assert again["llm"]["structured_output"] == "tool_call"
-    assert again["worker"]["structured_output"] == "tool_call"
+    big, small = again["servers"]["servers"][0]["models"]
+    assert big["structured_output"] == "json_schema"
+    assert small["structured_output"] == "tool_call"

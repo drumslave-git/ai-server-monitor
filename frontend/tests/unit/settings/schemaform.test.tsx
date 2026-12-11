@@ -127,6 +127,27 @@ describe("text field", () => {
     expect(input).toHaveValue("http://x.test/v1");
   });
 
+  it("is a select of its choices when the form gives some, with the empty value said in words", async () => {
+    const choices = { server: { options: [{ value: "gpu", label: "gpu — http://gpu.test/v1" }, { value: "cloud", label: "cloud — https://cloud.test/v1" }], empty: "none (not configured)" } };
+    const { rig, user } = setup({ server: str({ description: "The server of the model." }) }, { server: "" }, { choices });
+    const select = screen.getByLabelText(/^server/);
+    expect(select.tagName).toBe("SELECT");
+    expect([...select.querySelectorAll("option")].map((o) => o.textContent)).toEqual(["none (not configured)", "gpu — http://gpu.test/v1", "cloud — https://cloud.test/v1"]);
+    expect(select).toHaveValue("");
+    await user.selectOptions(select, "cloud");
+    expect(rig.value).toEqual({ server: "cloud" });
+    await user.selectOptions(select, "");
+    expect(rig.value).toEqual({ server: "" });
+  });
+
+  it("keeps a stored value that is not one of its choices, marked as not in the list", () => {
+    const choices = { model: { options: [{ value: "a", label: "a — 4096 tokens" }], empty: "none" } };
+    setup({ model: str() }, { model: "gone" }, { choices });
+    const select = screen.getByLabelText(/^model/);
+    expect(select).toHaveValue("gone");
+    expect([...select.querySelectorAll("option")].map((o) => o.textContent)).toEqual(["none", "gone (not in the list)", "a — 4096 tokens"]);
+  });
+
   it("is empty for a value that is not there", () => {
     setup({ name: str() }, {});
     expect(byLabel("name")).toHaveValue("");

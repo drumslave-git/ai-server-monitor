@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMcpSignIn } from "./McpSignIn";
 import { McpToolPicker, McpToolSummary, mcpTools } from "./McpTools";
+import { listedModels, ServerModels } from "./ServerModels";
 import { TestLog, TestRunning, useTestSteps } from "./TestSteps";
 import { api, type ConnectionTestResult, type Json, type JsonObject, type JsonSchema } from "../api";
 import { Actions, Address, Button, Card, Cards, Column, ErrorText, Field as KitField, FieldError, FormGrid, FormGroup, FormGroups, FormWide, IconButton, Inline, Input, Joined, Pad, Panel, Segmented, Select, Status, Switch, Table, TestLine, Td, Text, Textarea } from "../kit";
@@ -78,6 +79,10 @@ export type FormContext = {
    *  of them that takes the rest of the row (Td fill), so the table spans its panel as every table of records does and the
    *  buttons stand last, at the row's end. */
   tables?: Record<string, { columns: string[]; text?: string }>;
+  /** A text field (by its path) whose value is one of these options, picked in a select: a role's server and model, which
+   *  name an entry of Settings → LLM servers. `empty` is what the select says for the empty value (whose value an empty
+   *  field takes); a value that is not one of the options stays, marked as not in the list. */
+  choices?: Record<string, { options: { value: string; label: string }[]; empty: string }>;
 };
 
 /** A named row of an object's fields: fields by key, flowing; wide: those that take a whole row; optional lines under them.
@@ -365,6 +370,24 @@ export function Field({ name, schema, value, onChange, path, ctx, inset }: Field
     }
 
     case "text": {
+      const choice = ctx.choices?.[path];
+      if (choice) {
+        const text = String(value ?? "");
+        const known = text === "" || choice.options.some((o) => o.value === text);
+        return (
+          <Cell {...cell}>
+            {(id, invalid) => (
+              <Select id={id} invalid={invalid} value={text} onChange={(e) => onChange(e.target.value)}>
+                <option value="">{choice.empty}</option>
+                {!known && <option value={text}>{text} (not in the list)</option>}
+                {choice.options.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </Select>
+            )}
+          </Cell>
+        );
+      }
       const suggestions = ctx.suggestions[path];
       return (
         <Cell {...cell}>
@@ -802,12 +825,17 @@ function Tested({ spec, value, index, onEdit, children }: {
 export function useConnectionTest(spec: JsonSchema | undefined, value: Json, index?: number, onEdit?: (v: Json) => void): Slots {
   const kind = spec?.test;
   const mcp = kind === "mcp";
+  const llmServer = kind === "llm_server";
   const [running, setRunning] = useState<string | null>(null);
   const [result, setResult] = useState<ConnectionTestResult | null>(null);
-  // Choosing tools of an MCP server, or its default policy, must not discard the test result that lists them.
-  const tested = mcp && value && typeof value === "object" && !Array.isArray(value)
-    ? { ...value, default_policy: undefined, tool_filter: undefined, tool_overrides: undefined }
-    : value;
+  // Choosing tools of an MCP server, or its default policy, or editing the models of an LLM server, must not discard
+  // the test result that lists them.
+  const holder = value && typeof value === "object" && !Array.isArray(value) ? value : null;
+  const tested = mcp && holder
+    ? { ...holder, default_policy: undefined, tool_filter: undefined, tool_overrides: undefined }
+    : llmServer && holder
+      ? { ...holder, models: undefined }
+      : value;
   const snapshot = JSON.stringify(tested);
   const requestId = useRef(0);
   const log = useTestSteps();
@@ -866,6 +894,15 @@ export function useConnectionTest(spec: JsonSchema | undefined, value: Json, ind
       {signIn?.line}
     </>
   );
+  // an LLM server's models: the ones the app uses, beside the ones its GET /models listed in the last test (refresh runs it)
+  if (llmServer) {
+    return {
+      test: { actions, result: line, log: <TestLog steps={log.steps} /> },
+      tools: onEdit && (
+        <ServerModels value={value as JsonObject} listed={listedModels(result)} loading={running !== null} onRefresh={() => void run(null)} onChange={onEdit} />
+      ),
+    };
+  }
   return {
     test: { actions, result: line, log: <TestLog steps={log.steps} /> },
     tools: !mcp || !onEdit ? undefined : tools ? <McpToolPicker tools={tools} value={value as JsonObject} onChange={onEdit} /> : <McpToolSummary value={value as JsonObject} />,

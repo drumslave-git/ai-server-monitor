@@ -10,7 +10,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from .config import SECRET_MASK, Settings
+from .config import SECRET_MASK, Settings, has_old_llm_fields, llm_roles_to_servers
 from .db import Database
 
 log = logging.getLogger(__name__)
@@ -118,6 +118,8 @@ def upgrade_stored(
         if isinstance(node, dict) and node.get(key) == old:
             del node[key]
             dropped.append(f"{section}.{key} (was the old default {old})")
+    if has_old_llm_fields(data):
+        dropped += [f"{m} (moved to the server list)" for m in llm_roles_to_servers(data)]
     return data, dropped
 
 

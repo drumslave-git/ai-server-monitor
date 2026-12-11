@@ -118,7 +118,14 @@ defaults fit the compose file): `ASM_DATA_DIR` (`/data`), `ASM_PORT` (`8080`), `
 
 ## Models
 
-Three model settings, all any OpenAI-compatible endpoint:
+First list your servers in **Settings → LLM servers** (`servers`): each OpenAI-compatible
+`/v1` endpoint once, with its URL, API key, timeout and retries; a local Ollama or llama-server,
+or a cloud API such as OpenAI, Anthropic or OpenRouter through its `/v1` endpoint. **List
+models** fetches the server's `GET /v1/models`; type the context size of each model you use and
+tick whether it reads images. The roles below and the benchmark judge then pick a server and one
+of its models. *Pause during benchmarks* is meant for your own GPU servers, not for cloud APIs.
+
+Three model roles:
 
 | | Used for | Setting |
 |---|---|---|
@@ -133,8 +140,9 @@ Three model settings, all any OpenAI-compatible endpoint:
   back once; written like that again it is stored with a note to pick another model. Nothing
   is ever run from text.
 - *Max output tokens* counts a thinking model's reasoning too: keep it at 4096 or more (default
-  16384). *Context size* is required (see below): the app talks to the server only through `/v1`, which does not say
-  how large the model's window is.
+  16384). *Context size* is typed per model in the server's model table and is required for the
+  main model and a worker model that is on: the app talks to the server only through `/v1`,
+  which does not say how large the model's window is.
 - A small local model (e.g. `gemma4:e4b` on Ollama) works as the worker; give the main model
   the best model you have, since it writes the summaries and talks to you.
 - Cloud models: tool results (process names, container names, log lines, file contents) leave
@@ -628,64 +636,65 @@ values a fresh install starts with.
 | `general.timezone` | string | empty | Time zone of cron schedules, e.g. Europe/Berlin. Empty = the host's own time zone (its /etc/timezone or /etc/localtime), UTC when that cannot be read. |
 | `general.instructions` | string | empty | Your standing instructions for the model, in your own words: how this server is run, what matters to you, how answers should look. Added after the built-in instructions of the chat, its worker and summaries. Empty = nothing is added. |
 
+### LLM servers (`servers`)
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| **servers.servers** | list of groups | empty | Each server: its URL and key, and its models with their context size. |
+| `servers.servers[].name` | string | required | A short name of your choice, unique among the servers; the roles pick a server by it. |
+| `servers.servers[].base_url` | string | required | OpenAI-compatible API base URL, e.g. http://ollama:11434/v1, http://llama:8080/v1, https://api.anthropic.com/v1, https://openrouter.ai/api/v1. |
+| `servers.servers[].api_key` | secret | empty | API key, if the server needs one. |
+| `servers.servers[].timeout` | duration | `3m` | Per-request timeout. Local models on CPU can be slow. |
+| `servers.servers[].max_retries` | integer (min 0, max 10) | `2` | How many times a failed model request is retried before giving up: no answer, a timeout, a temporary error of the server (HTTP 408, 409, 429, 5xx), or an answer that breaks off part-way. A tool call the model asked for is never run again because of it. When the chat's own answer breaks off after its first words are shown, the chat drops them and the answer starts again. |
+| `servers.servers[].pause_during_benchmarks` | boolean | off | Pause the app's own use of the language model while a benchmark runs on this server, so the measurements have the server to themselves. On for your own GPU servers, off for cloud APIs. |
+| **servers.servers[].models** | list of groups | empty | The models of this server the app uses, with their context size. The server's own list (GET /v1/models) is shown next to them; type a context size to add one. |
+| `servers.servers[].models[].name` | string | required | Model name as the server lists it (GET /v1/models), e.g. qwen2.5:14b. |
+| `servers.servers[].models[].context_size` | integer | empty | The model's context window in tokens, as configured on the server (Ollama: OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). The app never reads it from the server: it sizes compaction, tool results and Explain with it. A model without it cannot be picked for a role. |
+| `servers.servers[].models[].reads_images` | boolean | off | Tick it if the model reads images (a vision model); the chat then takes image attachments when it is the main model. The app does not ask the server. |
+| `servers.servers[].models[].structured_output` | json_schema / tool_call | `json_schema` | How the short helper calls get their structured answer from this model: picking the MCP domains a chat question needs, marking the commands of an answer read-only or write, sorting MCP tools into domains and the benchmark judge's ratings. json_schema = the request carries the JSON schema (response_format) and the server holds the model to it; tool_call = the model is asked to call a final_result tool, which small models sometimes skip by answering in prose. Pick tool_call if the server rejects response_format (the Test connection button says so). Chat answers and job runs are not affected. |
+
 ### Main model (`llm`)
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
-| `llm.base_url` | string | empty | OpenAI-compatible API base URL, e.g. http://ollama:11434/v1, http://llama:8080/v1, https://openrouter.ai/api/v1. Empty = LLM not configured. |
-| `llm.api_key` | secret | empty | API key, if the endpoint needs one. |
-| `llm.model` | string | empty | Model name as the endpoint knows it, e.g. qwen2.5:14b or gpt-4o-mini. |
 | `llm.max_output_tokens` | integer (min 64) | `16384` | Maximum tokens per answer, counting a thinking model's reasoning too. Too low and a model that thinks long runs out before it writes the answer (shown as an error). |
-| `llm.context_size` | integer | empty | The model's context window in tokens, as configured on the server (Ollama: OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). Required for the main model and for a worker model that is on with a model of its own (off or without one, the worker uses the main model's); the decision model needs none. The app never reads it from the server: it sizes compaction, tool results and Explain with it. A model without it counts as not configured. |
 | `llm.reasoning_effort` | auto / none / low / medium / high | `auto` | How much a thinking model reasons before answering chat questions, sent as the API's reasoning_effort (left out from then on if the endpoint rejects it). auto = not sent, the model decides; none = no thinking (fast, shallower); low / medium / high = as the model supports. Short helper calls (chat titles, tests) always ask for none. |
 | `llm.temperature` | number or auto | `auto` | Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent, so the model's own default applies. |
 | `llm.top_p` | number or auto | `auto` | Nucleus sampling: only the most likely words that together cover this share of the probability are considered. auto = not sent, the model's own default applies. |
 | `llm.top_k` | integer or auto | `auto` | Only the this-many most likely words are considered at each step (0 = no limit). auto = not sent, the model's own default applies. Sent as `top_k` in the request body; a `top_k` written by hand in Extra body wins over this field. Not every endpoint honours it. |
-| `llm.timeout` | duration | `3m` | Per-request timeout. Local models on CPU can be slow. |
 | `llm.no_progress_minutes` | integer | `10` | How long a run may stay silent - no text, no thinking, no tool call and no tool result - before it is stopped, however far it has come (there is no step or time limit besides it, and the Stop button). A model still reading a long prompt counts as silent, and so does a tool that runs this long without a result. |
-| `llm.max_retries` | integer (min 0, max 10) | `2` | How many times a failed model request is retried before giving up: no answer, a timeout, a temporary error of the endpoint (HTTP 408, 409, 429, 5xx), or an answer that breaks off part-way. A tool call the model asked for is never run again because of it. When the chat's own answer breaks off after its first words are shown, the chat drops them and the answer starts again. |
 | `llm.extra_body` | map | empty | Extra provider-specific request fields (JSON), passed through verbatim. |
-| `llm.structured_output` | json_schema / tool_call | `json_schema` | How the short helper calls get their structured answer: picking the MCP domains a chat question needs, marking the commands of an answer read-only or write and sorting MCP tools into domains (made by the decision model; by the worker model while none is set). json_schema = the request carries the JSON schema (response_format) and the endpoint holds the model to it; tool_call = the model is asked to call a final_result tool, which small models sometimes skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test connection button says so). Chat answers and job runs are not affected. |
-| `llm.reads_images` | boolean | off | Tick it if the model reads images (a vision model); the chat then takes image attachments. The app does not ask the server. |
+| `llm.server` | string | empty | The server the model runs on, from Settings → LLM servers. Empty = LLM not configured. |
+| `llm.model` | string | empty | The model, one of the server's models with a context size. |
 
 ### Worker model (`worker`)
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
-| `worker.base_url` | string | empty | OpenAI-compatible API base URL, e.g. http://ollama:11434/v1, http://llama:8080/v1, https://openrouter.ai/api/v1. Empty = the main model's endpoint and API key. |
-| `worker.api_key` | secret | empty | API key, if the endpoint needs one. |
-| `worker.model` | string | empty | Model name as the endpoint knows it, e.g. qwen2.5:14b or gpt-4o-mini. |
 | `worker.max_output_tokens` | integer (min 64) | `16384` | Maximum tokens per answer, counting a thinking model's reasoning too. Too low and a model that thinks long runs out before it writes the answer (shown as an error). |
-| `worker.context_size` | integer | empty | The model's context window in tokens, as configured on the server (Ollama: OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). Required for the main model and for a worker model that is on with a model of its own (off or without one, the worker uses the main model's); the decision model needs none. The app never reads it from the server: it sizes compaction, tool results and Explain with it. A model without it counts as not configured. |
 | `worker.reasoning_effort` | auto / none / low / medium / high | `auto` | How much a thinking model reasons before answering chat questions, sent as the API's reasoning_effort (left out from then on if the endpoint rejects it). auto = not sent, the model decides; none = no thinking (fast, shallower); low / medium / high = as the model supports. Short helper calls (chat titles, tests) always ask for none. |
 | `worker.temperature` | number or auto | `auto` | Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent, so the model's own default applies. |
 | `worker.top_p` | number or auto | `auto` | Nucleus sampling: only the most likely words that together cover this share of the probability are considered. auto = not sent, the model's own default applies. |
 | `worker.top_k` | integer or auto | `auto` | Only the this-many most likely words are considered at each step (0 = no limit). auto = not sent, the model's own default applies. Sent as `top_k` in the request body; a `top_k` written by hand in Extra body wins over this field. Not every endpoint honours it. |
-| `worker.timeout` | duration | `3m` | Per-request timeout. Local models on CPU can be slow. |
 | `worker.no_progress_minutes` | integer | `10` | How long a run may stay silent - no text, no thinking, no tool call and no tool result - before it is stopped, however far it has come (there is no step or time limit besides it, and the Stop button). A model still reading a long prompt counts as silent, and so does a tool that runs this long without a result. |
-| `worker.max_retries` | integer (min 0, max 10) | `2` | How many times a failed model request is retried before giving up: no answer, a timeout, a temporary error of the endpoint (HTTP 408, 409, 429, 5xx), or an answer that breaks off part-way. A tool call the model asked for is never run again because of it. When the chat's own answer breaks off after its first words are shown, the chat drops them and the answer starts again. |
 | `worker.extra_body` | map | empty | Extra provider-specific request fields (JSON), passed through verbatim. |
-| `worker.structured_output` | json_schema / tool_call | `json_schema` | How the short helper calls get their structured answer: picking the MCP domains a chat question needs, marking the commands of an answer read-only or write and sorting MCP tools into domains (made by the decision model; by the worker model while none is set). json_schema = the request carries the JSON schema (response_format) and the endpoint holds the model to it; tool_call = the model is asked to call a final_result tool, which small models sometimes skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test connection button says so). Chat answers and job runs are not affected. |
+| `worker.server` | string | empty | The server the model runs on, from Settings → LLM servers. |
+| `worker.model` | string | empty | The model, one of the server's models with a context size. |
 | `worker.enabled` | boolean | off | Use the worker model. Off = the main model does the sub-tasks; the other fields here are kept and used once you switch it on. |
 
 ### Decision model (`decision`)
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
-| `decision.base_url` | string | empty | OpenAI-compatible API base URL, e.g. http://ollama:11434/v1, http://llama:8080/v1, https://openrouter.ai/api/v1. Empty = the worker model's endpoint and API key (which are the main model's when the worker has none of its own). |
-| `decision.api_key` | secret | empty | API key, if the endpoint needs one. |
-| `decision.model` | string | empty | Model name as the endpoint knows it, e.g. qwen2.5:14b or gpt-4o-mini. |
 | `decision.max_output_tokens` | integer (min 64) | `16384` | Maximum tokens per answer, counting a thinking model's reasoning too. Too low and a model that thinks long runs out before it writes the answer (shown as an error). |
-| `decision.context_size` | integer | empty | The model's context window in tokens, as configured on the server (Ollama: OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). Required for the main model and for a worker model that is on with a model of its own (off or without one, the worker uses the main model's); the decision model needs none. The app never reads it from the server: it sizes compaction, tool results and Explain with it. A model without it counts as not configured. |
 | `decision.reasoning_effort` | auto / none / low / medium / high | `auto` | How much a thinking model reasons before answering chat questions, sent as the API's reasoning_effort (left out from then on if the endpoint rejects it). auto = not sent, the model decides; none = no thinking (fast, shallower); low / medium / high = as the model supports. Short helper calls (chat titles, tests) always ask for none. |
 | `decision.temperature` | number or auto | `auto` | Randomness of answers: 0 is the most predictable, higher is more varied. auto = not sent, so the model's own default applies. |
 | `decision.top_p` | number or auto | `auto` | Nucleus sampling: only the most likely words that together cover this share of the probability are considered. auto = not sent, the model's own default applies. |
 | `decision.top_k` | integer or auto | `auto` | Only the this-many most likely words are considered at each step (0 = no limit). auto = not sent, the model's own default applies. Sent as `top_k` in the request body; a `top_k` written by hand in Extra body wins over this field. Not every endpoint honours it. |
-| `decision.timeout` | duration | `3m` | Per-request timeout. Local models on CPU can be slow. |
 | `decision.no_progress_minutes` | integer | `10` | How long a run may stay silent - no text, no thinking, no tool call and no tool result - before it is stopped, however far it has come (there is no step or time limit besides it, and the Stop button). A model still reading a long prompt counts as silent, and so does a tool that runs this long without a result. |
-| `decision.max_retries` | integer (min 0, max 10) | `2` | How many times a failed model request is retried before giving up: no answer, a timeout, a temporary error of the endpoint (HTTP 408, 409, 429, 5xx), or an answer that breaks off part-way. A tool call the model asked for is never run again because of it. When the chat's own answer breaks off after its first words are shown, the chat drops them and the answer starts again. |
 | `decision.extra_body` | map | empty | Extra provider-specific request fields (JSON), passed through verbatim. |
-| `decision.structured_output` | json_schema / tool_call | `json_schema` | How the short helper calls get their structured answer: picking the MCP domains a chat question needs, marking the commands of an answer read-only or write and sorting MCP tools into domains (made by the decision model; by the worker model while none is set). json_schema = the request carries the JSON schema (response_format) and the endpoint holds the model to it; tool_call = the model is asked to call a final_result tool, which small models sometimes skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test connection button says so). Chat answers and job runs are not affected. |
+| `decision.server` | string | empty | The server the model runs on, from Settings → LLM servers. |
+| `decision.model` | string | empty | The model, one of the server's models with a context size. |
 | `decision.enabled` | boolean | off | Use the decision model. Off = the worker model makes these calls (the main model when the worker model is off); the other fields here are kept and used once you switch it on. |
 
 ### Chat (`chat`)
@@ -764,9 +773,8 @@ values a fresh install starts with.
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
-| `benchmark.judge_base_url` | string | empty | OpenAI-compatible API base URL of the judge model, which rates the quality of the answers in the dialog scenarios. Empty = the main model's URL. |
-| `benchmark.judge_api_key` | secret | empty | API key of the judge endpoint. Empty = the main model's key. |
-| `benchmark.judge_model` | string | empty | Model name of the judge as its endpoint knows it, e.g. qwen2.5:32b. Empty = no judge: a benchmark cannot be started. Pick a model at least as capable as the ones it rates. |
+| `benchmark.judge_server` | string | empty | The server of the judge model, which rates the quality of the answers in the dialog scenarios, from Settings → LLM servers. |
+| `benchmark.judge_model` | string | empty | The judge model, one of its server's models. Empty = no judge: a benchmark cannot be started. Pick a model at least as capable as the ones it rates; it is called with the main model's sampling settings. |
 | `benchmark.pass_score` | integer (min 1, max 100) | `80` | The score a category needs for a model to count as a fit for a role (0-100). A model fits as main, worker or change filing when every category the role needs reaches it. |
 
 ### Scripts (`scripts`)

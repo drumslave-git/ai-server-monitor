@@ -15,57 +15,68 @@ export const settingsValues: Schemas["Settings"] = {
     timezone: "UTC",
     instructions: "Keep answers short.",
   },
+  // the LLM servers: one the models run on, one with a model that has no context size yet
+  servers: {
+    servers: [
+      {
+        name: "gpu",
+        base_url: "http://llm.test:11434/v1",
+        api_key: "********",
+        timeout: "3m",
+        max_retries: 2,
+        pause_during_benchmarks: true,
+        models: [
+          { name: "test-main", context_size: 32768, reads_images: false, structured_output: "json_schema" },
+          { name: "test-worker", context_size: 4096, reads_images: false, structured_output: "json_schema" },
+          { name: "test-judge", context_size: null, reads_images: false, structured_output: "tool_call" },
+        ],
+      },
+      {
+        name: "cloud",
+        base_url: "https://cloud.test/v1",
+        api_key: "",
+        timeout: "1m",
+        max_retries: 2,
+        pause_during_benchmarks: false,
+        models: [{ name: "cloud-big", context_size: 200000, reads_images: true, structured_output: "json_schema" }],
+      },
+    ],
+  },
   llm: {
-    base_url: "http://llm.test:11434/v1",
-    api_key: "********",
+    server: "gpu",
     model: "test-main",
     max_output_tokens: 16384,
-    context_size: 32768,
     reasoning_effort: "auto",
     temperature: "auto",
     top_p: "auto",
     top_k: "auto",
-    timeout: "3m",
     no_progress_minutes: 10,
-    max_retries: 2,
     extra_body: {},
-    structured_output: "json_schema",
-    reads_images: false,
   },
   worker: {
     enabled: true,
-    base_url: "",
-    api_key: "",
+    server: "",
     model: "test-worker",
     max_output_tokens: 8192,
-    context_size: 4096,
     reasoning_effort: "none",
     temperature: 0.2,
     top_p: "auto",
     top_k: 40,
-    timeout: "1m",
     no_progress_minutes: 10,
-    max_retries: 2,
     extra_body: { keep_alive: "5m" },
-    structured_output: "json_schema",
   },
   // off by default: the worker makes those calls
   decision: {
     enabled: false,
-    base_url: "",
-    api_key: "",
+    server: "",
     model: "",
     max_output_tokens: 8192,
-    context_size: null,
     reasoning_effort: "auto",
     temperature: "auto",
     top_p: "auto",
     top_k: "auto",
-    timeout: "3m",
     no_progress_minutes: 10,
-    max_retries: 2,
     extra_body: {},
-    structured_output: "json_schema",
   },
   chat: {
     command_timeout: "5m",
@@ -116,11 +127,12 @@ export const settingsValues: Schemas["Settings"] = {
     dry_run: false,
   },
   approvals: { approval_ttl: "1d", shell_changes: "approve" },
-  benchmark: { judge_base_url: "", judge_api_key: "", judge_model: "test-judge", pass_score: 80 },
+  benchmark: { judge_server: "gpu", judge_model: "test-judge", pass_score: 80 },
 };
 
 export const sectionTitles: Record<string, string> = {
   general: "General",
+  servers: "LLM servers",
   llm: "Main model",
   worker: "Worker model",
   decision: "Decision model",
@@ -163,23 +175,16 @@ const numberOrAuto = (type: "number" | "integer", description: string, minimum?:
   description,
 });
 
-const llmProperties = (baseUrlHelp: string): Record<string, JsonSchema> => ({
-  base_url: text("", baseUrlHelp, { pattern: "^(https?://\\S+)?$" }),
-  api_key: secret("API key, if the endpoint needs one."),
-  model: text("", "Model name as the endpoint knows it."),
+const llmProperties = (serverHelp: string): Record<string, JsonSchema> => ({
+  server: text("", serverHelp),
+  model: text("", "One of the server's models."),
   max_output_tokens: int(16384, "Most tokens per answer, counting a thinking model's reasoning.", 64),
-  context_size: optionalPositive(
-    "The model's context window in tokens, as configured on the server. Required for the main model and a worker model of its own; the decision model needs none.",
-  ),
   reasoning_effort: choice(["auto", "none", "low", "medium", "high"], "auto", "How much a thinking model reasons before answering."),
   temperature: numberOrAuto("number", "Randomness of answers. auto = not sent.", 0, 2),
   top_p: numberOrAuto("number", "Nucleus sampling. auto = not sent.", 0, 1),
   top_k: numberOrAuto("integer", "Only this many most likely words are considered. auto = not sent.", 0),
-  timeout: duration("3m", "Per-request timeout."),
   no_progress_minutes: int(10, "How long a run may stay silent before it is stopped.", 1),
-  max_retries: int(2, "How many times a failed request is retried.", 0, 10),
   extra_body: { type: "object", additionalProperties: true, description: "Extra provider-specific request fields (JSON)." },
-  structured_output: choice(["json_schema", "tool_call"], "json_schema", "How the short helper calls get their structured answer."),
 });
 
 const defs: Record<string, JsonSchema> = {
@@ -207,26 +212,50 @@ const defs: Record<string, JsonSchema> = {
     type: "object",
     description: "Which model rates the answers of a benchmark, and when a model counts as a fit.",
     properties: {
-      judge_base_url: { type: "string", default: "", description: "API base URL of the judge model. Empty = the main model's." },
-      judge_api_key: secret("API key of the judge endpoint. Empty = the main model's key."),
-      judge_model: { type: "string", default: "", description: "Model name of the judge. Empty = no judge: a benchmark cannot be started." },
+      judge_server: { type: "string", default: "", description: "The judge's server in Settings → LLM servers." },
+      judge_model: { type: "string", default: "", description: "The judge model, one of its server's models. Empty = no judge: a benchmark cannot be started." },
       pass_score: int(80, "The score a category needs for a model to count as a fit for a role (0-100).", 1, 100),
+    },
+  },
+  ServerModel: {
+    type: "object",
+    properties: {
+      name: text("", "The model's name as the server lists it."),
+      context_size: optionalPositive("The model's context window in tokens, as configured on the server."),
+      reads_images: flag(false, "The model reads images."),
+      structured_output: choice(["json_schema", "tool_call"], "json_schema", "How the short helper calls get their structured answer."),
+    },
+  },
+  LLMServer: {
+    type: "object",
+    properties: {
+      name: text("", "Short name the models pick the server by."),
+      base_url: text("", "OpenAI-compatible API base URL (/v1).", { pattern: "^https?://\\S+$" }),
+      api_key: secret("API key, if the server needs one."),
+      timeout: duration("3m", "Per-request timeout."),
+      max_retries: int(2, "How many times a failed request is retried.", 0, 10),
+      pause_during_benchmarks: flag(false, "Pause the app's LLM work while a benchmark runs on this server."),
+      models: { type: "array", items: { $ref: "#/$defs/ServerModel" }, default: [], description: "The models the app uses on this server." },
+    },
+  },
+  ServersSettings: {
+    type: "object",
+    description: "The LLM servers the models run on, and the models the app uses on each.",
+    properties: {
+      servers: { type: "array", items: { $ref: "#/$defs/LLMServer" }, default: [], test: "llm_server", description: "The LLM servers." },
     },
   },
   MainLLMSettings: {
     type: "object",
     description: "The big model: it answers chat questions and decides when to hand a sub-task to the worker model.",
-    properties: {
-      ...llmProperties("OpenAI-compatible API base URL. Empty = LLM not configured."),
-      reads_images: { type: "boolean", default: false, description: "The model reads images." },
-    },
+    properties: llmProperties("The server of the model. Empty = LLM not configured."),
   },
   WorkerLLMSettings: {
     type: "object",
     description: "A smaller, faster model for sub-tasks the main model hands off.",
     properties: {
       enabled: flag(false, "Use the worker model. Off = the main model does the sub-tasks."),
-      ...llmProperties("OpenAI-compatible API base URL. Empty = the main model's endpoint and API key."),
+      ...llmProperties("The server of the model. Empty = the main model's."),
     },
   },
   DecisionLLMSettings: {
@@ -234,7 +263,7 @@ const defs: Record<string, JsonSchema> = {
     description: "A small, fast model for the short internal calls that answer yes/no or pick one.",
     properties: {
       enabled: flag(false, "Use the decision model. Off = the worker model makes these calls."),
-      ...llmProperties("OpenAI-compatible API base URL. Empty = the worker model's endpoint and API key."),
+      ...llmProperties("The server of the model. Empty = the worker model's."),
     },
   },
   JobsSettings: {
@@ -355,6 +384,7 @@ export const settingsSchema: JsonSchema = {
   properties: Object.fromEntries(
     [
       ["general", "GeneralSettings"],
+      ["servers", "ServersSettings"],
       ["llm", "MainLLMSettings"],
       ["worker", "WorkerLLMSettings"],
       ["decision", "DecisionLLMSettings"],
@@ -379,8 +409,6 @@ export function makeSettingsDoc(change?: (doc: SettingsDoc) => void): SettingsDo
     schema: structuredClone(settingsSchema),
     sections: { ...sectionTitles },
   };
-  // (the main model's own switch: the generated Settings type has no reads_images until api-types.ts is regenerated)
-  (doc.values.llm as JsonObject).reads_images = false;
   change?.(doc);
   return doc;
 }
@@ -393,6 +421,13 @@ export const llmTestOk: LlmTestResult = {
   model_listed: true,
   models: null,
   structured_output: { ok: true, text: "Structured answer OK." },
+};
+
+/** An LLM server's connection test: the models its /v1/models lists. */
+export const llmServerTestOk: ApiResponse<"/api/settings/test/{kind}", "post"> = {
+  ok: true,
+  message: "Connected: 4 models listed.",
+  details: { models: ["test-main", "test-worker", "test-judge", "test-other"] },
 };
 
 export const connectionTestOk: ApiResponse<"/api/settings/test/{kind}", "post"> = {

@@ -48,7 +48,8 @@ def public_base_url(url: httpx.URL) -> str:
 class PendingCall:
     """One HTTP attempt in flight."""
 
-    def __init__(self, request: httpx.Request, payload: dict[str, Any]):
+    def __init__(self, request: httpx.Request, payload: dict[str, Any], server: str | None = None):
+        self.server = server
         self.scope: TraceScope | None = current_scope()
         self.rate_scope = current_rate_scope()
         """The check whose summary chunk this call is ("" for any other call)."""
@@ -124,6 +125,7 @@ class PendingCall:
             group_id=self.group.id if self.group else None,
             attempt=self.attempt,
             model=payload.get("model") if isinstance(payload.get("model"), str) else None,
+            server=self.server,
             base_url=self.base_url,
             stream=self.stream,
             params=params,
@@ -240,9 +242,12 @@ class TracingTransport(httpx.AsyncBaseTransport):
         self,
         inner: httpx.AsyncBaseTransport | None,
         submit: Callable[[PendingCall], None],
+        server: str | None = None,
     ):
         self._inner = inner or httpx.AsyncHTTPTransport()
         self._submit = submit
+        self._server = server
+        """The name of the server (Settings → LLM servers) the client talks to."""
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         if request.method != "POST" or not request.url.path.endswith(_ENDPOINT):
@@ -250,7 +255,7 @@ class TracingTransport(httpx.AsyncBaseTransport):
         payload = await self._payload(request)
         if payload is None:
             return await self._inner.handle_async_request(request)
-        call = PendingCall(request, payload)
+        call = PendingCall(request, payload, self._server)
         try:
             response = await self._inner.handle_async_request(request)
         except BaseException as exc:

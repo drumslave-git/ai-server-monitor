@@ -8,6 +8,7 @@ import { Button, Cols, Count, ErrorText, FormGroup, type IconName, List, ListIte
 /** What each settings section is, as an icon (the sections that are also pages use those pages' icons). */
 const SECTION_ICONS: Record<string, IconName> = {
   general: "general",
+  servers: "servers",
   llm: "model",
   worker: "worker",
   decision: "decision",
@@ -30,49 +31,80 @@ const MODEL_SECTION: Record<ModelProfile, string> = { main: "llm", worker: "work
     the decision model are off by default; their other fields stay editable, and are used once the switch is on). */
 const inheritsNote = (profile: ModelProfile, enabled: boolean, model: string): string[] => {
   if (profile === "main") return [];
-  // one sentence a line, so a line never ends in the first half of another sentence ("… API key = the main model's. Empty")
+  // one sentence a line, so a line never ends in the first half of another sentence
   if (profile === "worker") {
     return enabled
-      ? ["Empty base URL and API key = the main model's.", "Empty model = the main model does the sub-tasks too."]
+      ? ["Empty server = the main model's.", "Empty model = the main model does the sub-tasks too."]
       : ["Off: the main model does the sub-tasks."];
   }
-  // the decision model's note says only what applies: with no model the worker makes the calls (its endpoint and key are
-  // not used); with one, an empty base URL and API key are the worker's
+  // the decision model's note says only what applies: with no model the worker makes the calls (its server is not used);
+  // with one, an empty server is the worker's
   if (!enabled) return ["Off: the worker model makes these calls, the main model when the worker is off."];
   return [
     model.trim()
-      ? "Empty base URL and API key = the worker model's."
+      ? "Empty server = the worker model's (the main model's when the worker is off)."
       : "Empty model = the worker model makes these calls (domain selection, read/write marks, classification).",
   ];
 };
-const BASE_URL_PLACEHOLDER: Partial<Record<ModelProfile, string>> = { worker: "main model's endpoint", decision: "worker model's endpoint" };
-const MODEL_PLACEHOLDER: Partial<Record<ModelProfile, string>> = { decision: "worker model" };
 /** What an empty URL field of the other sections means, in the field (the field's own help says it too). */
 const URL_PLACEHOLDERS: Record<string, string> = {
-  "benchmark.judge_base_url": "main model's endpoint",
   "outputs.telegram.api_url": "https://api.telegram.org",
   "outputs.telegram.web_url": "no Review button",
 };
-/** The decision model's Context size stays empty: nothing it does needs a window (the field's own help says so). */
-const CONTEXT_PLACEHOLDER: Partial<Record<ModelProfile, string>> = { decision: "not needed" };
-/** Said under Context size while the model needs it and the field is empty: the same words as the server's refusal. */
-const CONTEXT_REQUIRED = "Required: the context size configured on your server.";
+/** Said under the model while the role needs a context size and its model has none: the same words as the server's refusal. */
+const CONTEXT_REQUIRED = "Type this model's context size (as configured on its server) in Settings → LLM servers.";
 
-/** The groups of a model's fields, the same for the main, the worker and the decision model. */
-function modelGroups(profile: ModelProfile, modelName: string, enabled: boolean): FieldGroup[] {
-  const inherits = inheritsNote(profile, enabled, modelName);
+/** The groups of a model's fields, the same for the main, the worker and the decision model. What the model is (its context
+    size, whether it reads images, how it gives structured answers) is set with the model in LLM servers. */
+function modelGroups(profile: ModelProfile, notes: string[]): FieldGroup[] {
   return [
-    {
-      title: "Connection",
-      fields: [...(profile === "main" ? [] : ["enabled"]), "base_url", "api_key", "model", ...(profile === "main" ? ["reads_images"] : [])],
-      notes: inherits,
-      assist: true,
-    },
-    { title: "Output", fields: ["max_output_tokens", "context_size", "reasoning_effort"] },
+    { title: "Connection", fields: [...(profile === "main" ? [] : ["enabled"]), "server", "model"], notes, assist: true },
+    { title: "Output", fields: ["max_output_tokens", "reasoning_effort"] },
     { title: "Sampling", fields: ["temperature", "top_p", "top_k"] },
-    // what is left to tune by hand: the limits of a request and of a silent run, and the provider-specific switches
-    { title: "Advanced", fields: ["no_progress_minutes", "timeout", "max_retries", "structured_output", "extra_body"], wide: ["extra_body"] },
+    // what is left to tune by hand: the limit of a silent run and the provider-specific switches
+    { title: "Advanced", fields: ["no_progress_minutes", "extra_body"], wide: ["extra_body"] },
   ];
+}
+
+/** An LLM server of the form's values (Settings → LLM servers), as the pickers read it. */
+type ServerEntry = { name: string; base_url: string; models: { name: string; context_size: number | null; reads_images: boolean; structured_output: string }[] };
+const serversOf = (values: JsonObject): ServerEntry[] =>
+  (((values.servers as JsonObject | undefined)?.servers as JsonObject[] | undefined) ?? []).map((s) => ({
+    name: String(s.name ?? ""),
+    base_url: String(s.base_url ?? ""),
+    models: ((s.models as JsonObject[] | undefined) ?? []).map((m) => ({
+      name: String(m.name ?? ""),
+      context_size: typeof m.context_size === "number" ? m.context_size : null,
+      reads_images: m.reads_images === true,
+      structured_output: String(m.structured_output ?? "json_schema"),
+    })),
+  }));
+const serverChoices = (servers: ServerEntry[]) => servers.filter((s) => s.name).map((s) => ({ value: s.name, label: `${s.name} — ${s.base_url}` }));
+/** The models of a server a role can pick: with `sized`, only those with a context size (the main and the worker model). */
+const modelChoices = (server: ServerEntry | undefined, sized: boolean) =>
+  (server?.models ?? []).filter((m) => m.name && (!sized || m.context_size !== null)).map((m) => ({
+    value: m.name,
+    label: m.context_size !== null ? `${m.name} — ${m.context_size} tokens` : m.name,
+  }));
+/** What the picked model is, as its server's list says: one line of the Connection note. */
+function modelFacts(server: ServerEntry | undefined, model: string): string | null {
+  const m = server?.models.find((x) => x.name === model);
+  if (!server || !m) return null;
+  const size = m.context_size !== null ? `context size ${m.context_size} tokens` : "no context size";
+  return `${m.name} on ${server.name}: ${size}, ${m.reads_images ? "reads images" : "no images"}, structured output ${m.structured_output} (set in LLM servers).`;
+}
+
+/** The server a role's model runs on: its own, or the one an empty server takes (the main model's for the worker; the
+    worker's, or the main model's while the worker is off or has no model, for the decision model). */
+function effectiveServer(profile: ModelProfile, values: JsonObject): string {
+  const own = (section: string) => String(((values[section] as JsonObject | undefined)?.server as string | undefined) ?? "");
+  const main = own("llm");
+  if (profile === "main") return main;
+  const workerSection = (values.worker ?? {}) as JsonObject;
+  const worker = own("worker") || main;
+  if (profile === "worker") return worker;
+  const workerUsed = workerSection.enabled === true && String(workerSection.model ?? "").trim() !== "";
+  return own("decision") || (workerUsed ? worker : main);
 }
 
 /** The groups of the other sections that have more than a handful of fields. */
@@ -91,8 +123,14 @@ const GROUPS: Record<string, FieldGroup[]> = {
   ],
   // the judge is a model too: its Test connection comes right after the Judge group (see BenchmarkForm)
   benchmark: [
-    { title: "Judge", fields: ["judge_base_url", "judge_api_key", "judge_model"], assist: true },
+    { title: "Judge", fields: ["judge_server", "judge_model"], assist: true },
     { title: "Fit", fields: ["pass_score"] },
+  ],
+  // an LLM server: how to reach it (its test, which lists its models, ends the group), then the models the app uses
+  "servers.servers.*": [
+    { title: "Connection", fields: ["name", "base_url", "api_key", "timeout", "max_retries", "pause_during_benchmarks"], test: true },
+    // the models are a table of their own (ServerModels), with the server's own list beside them: never typed as cards
+    { title: "Models", fields: [], tools: true },
   ],
   // the one group of the approvals form says what its fields are about; the heading above it is the section's
   approvals: [{ title: "Expiry and shell changes", fields: ["approval_ttl", "shell_changes"] }],
@@ -122,29 +160,40 @@ const GROUPS: Record<string, FieldGroup[]> = {
 
 /** The form of a model: the main, the worker and the decision model are the same groups of the same fields;
     the worker and the decision model only have their empty values mean those of the model before them. */
-function ModelForm({ profile, schema, value, onChange, ctx, onModels, frame }: {
+/** What an empty server and an empty model of a role mean, in its pickers. */
+const EMPTY_SERVER: Record<ModelProfile, string> = { main: "none (LLM not configured)", worker: "main model's server", decision: "worker model's server" };
+const EMPTY_MODEL: Record<ModelProfile, string> = { main: "none (LLM not configured)", worker: "main model", decision: "worker model" };
+
+function ModelForm({ profile, schema, value, values, onChange, ctx, frame }: {
   profile: ModelProfile;
   schema: JsonSchema;
   value: JsonObject;
+  /** All the form's values: the server list and the other roles (whose server an empty one takes). */
+  values: JsonObject;
   onChange: (v: Json) => void;
   ctx: FormContext;
-  onModels: (m: string[]) => void;
   frame: Frame;
 }) {
   const section = MODEL_SECTION[profile];
-  const contextMissing = profile !== "decision" && (profile === "main" || value.enabled === true) && String(value.model ?? "").trim() !== "" && (value.context_size ?? "") === "";
-  const test = useLlmTest(profile, value, onModels);
+  const servers = serversOf(values);
+  const model = String(value.model ?? "").trim();
+  const server = servers.find((s) => s.name === effectiveServer(profile, { ...values, [section]: value }));
+  // a model needs its context size as the main model and as a worker that is on (the decision model needs none): only those
+  // with one can be picked; a stored pick without one says so
+  const sized = profile === "main" || (profile === "worker" && value.enabled === true);
+  const picked = server?.models.find((m) => m.name === model);
+  const facts = modelFacts(server, model);
+  const notes = [...inheritsNote(profile, value.enabled === true, model), ...(facts ? [facts] : [])];
+  const test = useLlmTest(profile, { ...value, servers: values.servers ?? { servers: [] } });
   const form: FormContext = {
     ...ctx,
-    groups: { ...ctx.groups, [section]: modelGroups(profile, String(value.model ?? ""), value.enabled === true) },
-    placeholders: {
-      ...(BASE_URL_PLACEHOLDER[profile] && { [`${section}.base_url`]: BASE_URL_PLACEHOLDER[profile]! }),
-      ...(MODEL_PLACEHOLDER[profile] && { [`${section}.model`]: MODEL_PLACEHOLDER[profile]! }),
-      ...(CONTEXT_PLACEHOLDER[profile] && { [`${section}.context_size`]: CONTEXT_PLACEHOLDER[profile]! }),
+    groups: { ...ctx.groups, [section]: modelGroups(profile, notes) },
+    choices: {
+      [`${section}.server`]: { options: serverChoices(servers), empty: EMPTY_SERVER[profile] },
+      [`${section}.model`]: { options: modelChoices(server, sized), empty: EMPTY_MODEL[profile] },
     },
     labels: { [`${section}.no_progress_minutes`]: "no progress for (minutes)" },
-    // the context size is typed, never read from the server: a model without one is not configured (the decision model needs none)
-    notes: contextMissing ? { [`${section}.context_size`]: CONTEXT_REQUIRED } : {},
+    notes: sized && model && picked?.context_size == null ? { [`${section}.model`]: CONTEXT_REQUIRED } : {},
   };
   return frame(<ObjectFields schema={schema} value={value} onChange={onChange} path={section} ctx={form} slots={{ assist: <TestPart note={TEST_NOTE[profile]} test={test} /> }} />);
 }
@@ -168,19 +217,30 @@ function TestPart({ note, test }: { note: string; test: { actions: ReactNode; re
   return <FormGroup panel title="Test connection" notes={[note]} actions={test.actions} result={test.result} log={test.log} />;
 }
 
-/** The Benchmarks form: the judge is a model, so its connection has the Test connection of a model (the judge's URL and
-    key, or the main model's where they are empty), and the models the endpoint lists suggest the Judge model field. */
-function BenchmarkForm({ schema, value, onChange, ctx, onModels, frame }: {
+/** The Benchmarks form: the judge is a model, so it picks a server and one of its models as a role does, and its
+    connection has the Test connection of a model (with the server list of the form, saved or not). */
+function BenchmarkForm({ schema, value, values, onChange, ctx, frame }: {
   schema: JsonSchema;
   value: JsonObject;
+  values: JsonObject;
   onChange: (v: Json) => void;
   ctx: FormContext;
-  onModels: (m: string[]) => void;
   frame: Frame;
 }) {
-  const judge = { judge_base_url: value.judge_base_url ?? "", judge_api_key: value.judge_api_key ?? "", judge_model: value.judge_model ?? "" };
-  const test = useLlmTest("judge", judge, onModels);
-  return frame(<ObjectFields schema={schema} value={value} onChange={onChange} path="benchmark" ctx={ctx} slots={{ assist: <TestPart note={TEST_NOTE.judge} test={test} /> }} />);
+  const servers = serversOf(values);
+  const server = servers.find((s) => s.name === String(value.judge_server ?? ""));
+  const facts = modelFacts(server, String(value.judge_model ?? "").trim());
+  // the judge's own fields and the servers: an edit of the pass score keeps the result of a test
+  const test = useLlmTest("judge", { judge_server: value.judge_server ?? "", judge_model: value.judge_model ?? "", servers: values.servers ?? { servers: [] } });
+  const form: FormContext = {
+    ...ctx,
+    groups: { ...ctx.groups, benchmark: (ctx.groups?.benchmark ?? []).map((g) => (g.title === "Judge" && facts ? { ...g, notes: [facts] } : g)) },
+    choices: {
+      "benchmark.judge_server": { options: serverChoices(servers), empty: "none (no judge)" },
+      "benchmark.judge_model": { options: modelChoices(server, false), empty: "none (no judge)" },
+    },
+  };
+  return frame(<ObjectFields schema={schema} value={value} onChange={onChange} path="benchmark" ctx={form} slots={{ assist: <TestPart note={TEST_NOTE.judge} test={test} /> }} />);
 }
 
 /** The bot's part of the Outputs section's schema. */
@@ -230,7 +290,6 @@ export function SettingsPage() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [status, setStatus] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
-  const [models, setModels] = useState<string[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const formId = useId();
 
@@ -306,16 +365,22 @@ export function SettingsPage() {
   const ctx: FormContext = {
     defs,
     errors,
-    suggestions: { "llm.model": models, "worker.model": models, "decision.model": models, "benchmark.judge_model": models },
+    suggestions: {},
     groups: GROUPS,
     placeholders: URL_PLACEHOLDERS,
     focusEntry,
     // the servers are a table: its facts in columns, the address taking the rest of the row, the buttons last; a server's form opens under it
-    tables: { "mcp.servers": { columns: ["enabled", "name", "transport", "auth", "url"], text: "url" } },
+    tables: {
+      "mcp.servers": { columns: ["enabled", "name", "transport", "auth", "url"], text: "url" },
+      "servers.servers": { columns: ["name", "pause_during_benchmarks", "base_url"], text: "base_url" },
+    },
     // a server that signs in with OAuth has no bearer token (its headers stay: a server may want both);
-    // the tools of a server are chosen in its tool picker, not typed as names and JSON
+    // the tools of a server are chosen in its tool picker, not typed as names and JSON; the models of an LLM server are
+    // its model table (ServerModels), not cards
     hide: (path, holder) =>
-      (holder.auth === "oauth" && /^mcp\.servers\.\d+\.token$/.test(path)) || /^mcp\.servers\.\d+\.(tool_filter|tool_overrides)$/.test(path),
+      (holder.auth === "oauth" && /^mcp\.servers\.\d+\.token$/.test(path)) ||
+      /^mcp\.servers\.\d+\.(tool_filter|tool_overrides)$/.test(path) ||
+      /^servers\.servers\.\d+\.models$/.test(path),
   };
 
   const update = (key: string, v: Json) => {
@@ -421,13 +486,13 @@ export function SettingsPage() {
               profile={modelProfile}
               schema={sectionSchema}
               value={values[section] as JsonObject}
+              values={values}
               onChange={(v) => update(section, v)}
               ctx={ctx}
-              onModels={setModels}
               frame={frame}
             />
           ) : section === "benchmark" ? (
-            <BenchmarkForm key={section} schema={sectionSchema} value={values[section] as JsonObject} onChange={(v) => update(section, v)} ctx={ctx} onModels={setModels} frame={frame} />
+            <BenchmarkForm key={section} schema={sectionSchema} value={values[section] as JsonObject} values={values} onChange={(v) => update(section, v)} ctx={ctx} frame={frame} />
           ) : section === "outputs" ? (
             <OutputsForm key={section} schema={sectionSchema} value={values[section] as JsonObject} onChange={(v) => update(section, v)} ctx={ctx} frame={frame} />
           ) : (
@@ -440,9 +505,9 @@ export function SettingsPage() {
 }
 
 /** The connection test of a model, for the Connection group: a "test connection" button, an ok / failed
-    line, and a result that goes away as soon as the values it was run with are edited. It feeds the
-    models the endpoint lists into the suggestions of the Model field. */
-function useLlmTest(profile: ModelProfile | "judge", llm: JsonObject, onModels: (m: string[]) => void): { actions: ReactNode; result: ReactNode; log: ReactNode } {
+    line, and a result that goes away as soon as the values it was run with are edited. The body is the role's
+    section with the form's server list (`servers`), saved or not. */
+function useLlmTest(profile: ModelProfile | "judge", llm: JsonObject): { actions: ReactNode; result: ReactNode; log: ReactNode } {
   type Line = { ok: boolean; text: string };
   const [result, setResult] = useState<(Line & { structured?: Line | null }) | null>(null);
   const [running, setRunning] = useState(false);
@@ -467,15 +532,13 @@ function useLlmTest(profile: ModelProfile | "judge", llm: JsonObject, onModels: 
         if (mine === requestId.current) log.add(step);
       });
       if (mine !== requestId.current) return;
-      if (r.models?.length) onModels(r.models);
       outcome = r.ok
         ? {
             ok: true,
             text:
               `Model replied “${r.reply || "(empty)"}” in ${r.latency_s}s.` +
               (r.tool_call ? " Tool call OK." : "") +
-              (r.model_listed === false ? " Note: the endpoint's model list doesn't include this model name." : "") +
-              (r.models?.length ? ` ${r.models.length} models available — suggestions added to the Model field.` : ""),
+              (r.model_listed === false ? " Note: the server's model list doesn't include this model name." : ""),
             structured: r.structured_output,
           }
         : { ok: false, text: r.error ?? "The test failed." };

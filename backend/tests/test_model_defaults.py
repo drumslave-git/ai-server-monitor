@@ -21,7 +21,7 @@ from ai_server_monitor.db import Database
 from ai_server_monitor.main import create_app
 from ai_server_monitor.settings_store import SettingsStore, upgrade_stored
 
-from .conftest import CTX, LLM_URL
+from .conftest import CTX, LLM_URL, model_body
 from .test_chat import call, say, streamed
 
 # --------------------------------------------------------------------------- settings
@@ -96,7 +96,7 @@ def test_the_settings_test_sends_top_k_in_the_body_and_nothing_for_auto(
         side_effect=[streamed(call("bash", {"command": "echo x"})), streamed(say("OK"))]
     )
     with TestClient(create_app(bootstrap)) as client:
-        body = {"base_url": LLM_URL, "context_size": CTX, "model": "m", "top_k": top_k}
+        body = model_body("m", top_k=top_k)
         result = client.post("/api/settings/test-llm", json=body).json()
     assert result["ok"] is True, result
     sent = json.loads(route.calls.last.request.content)
@@ -165,9 +165,10 @@ def test_the_app_asks_a_server_only_under_v1(bootstrap: Bootstrap, shell: list[s
     )
     with TestClient(app) as client:
         values = client.get("/api/settings").json()["values"]
+        values["servers"]["servers"][0]["models"].append({"name": "other", "context_size": CTX})
         values["llm"]["model"] = "other"
         assert client.put("/api/settings", json=values).status_code == 200
-        body = {"base_url": LLM_URL, "model": "m", "context_size": CTX}
+        body = model_body("m")
         assert client.post("/api/settings/test-llm", json=body).json()["ok"] is True
         assert client.post("/api/chat", json={"message": "hello"}).status_code == 200
         upload = client.post(

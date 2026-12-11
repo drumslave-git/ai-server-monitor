@@ -222,6 +222,19 @@ describe("a new run", () => {
     for (const wide of document.querySelectorAll(".fd-form-wide")) expect(wide).not.toBeEmptyDOMElement();
   });
 
+  it("names each model's server, linked to it in Settings, and starts a pick with the context size typed there", async () => {
+    mockApi();
+    await renderPage(["new"]);
+    const user = userEvent.setup();
+    const judge = (await screen.findByRole("checkbox", { name: "test-judge" })).closest("tr")!;
+    expect(within(judge).getByRole("link", { name: "gpu" })).toHaveAttribute("href", "#/settings/servers/gpu");
+    await user.click(screen.getByRole("checkbox", { name: "test-judge" }));
+    expect(screen.getByLabelText("context size of test-judge")).toHaveValue(8192);
+    // a model without a size in Settings starts empty, to be typed
+    await user.click(screen.getByRole("checkbox", { name: "test-small" }));
+    expect(screen.getByLabelText("context size of test-small")).toHaveValue(null);
+  });
+
   it("shows the models in the order they were picked, and starts the run with that order", async () => {
     const state = mockApi();
     await renderPage(["new"]);
@@ -371,8 +384,8 @@ describe("a new run", () => {
     mockApi({
       backends: {
         items: [
-          { base_url: "http://down.test/v1", used_by: ["Main model"], models: [], error: "connection refused" },
-          { base_url: "http://empty.test/v1", used_by: ["Worker model"], models: [], error: null },
+          { server: "down", base_url: "http://down.test/v1", used_by: ["Main model"], models: [], error: "connection refused" },
+          { server: "empty", base_url: "http://empty.test/v1", used_by: ["Worker model"], models: [], error: null },
         ],
       },
     });

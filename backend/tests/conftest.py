@@ -17,6 +17,34 @@ from .actionfakes import NAME, FakeAction
 LLM_URL = "http://llm.test/v1"
 CTX = 8192
 """The context size the tests type in Settings (the app takes no other way to know it)."""
+SERVER = "llm"
+"""The name the migration gives the server at LLM_URL (the first label of its host)."""
+
+
+def model_body(
+    model: str = "fake",
+    *,
+    base_url: str = LLM_URL,
+    context_size: int | None = CTX,
+    server: str = SERVER,
+    api_key: str | None = None,
+    reads_images: bool = False,
+    structured_output: str = "json_schema",
+    **role: Any,
+) -> dict[str, Any]:
+    """The body of the Settings model test (`/api/settings/test-llm`) as the page sends it: the
+    role's section (`server`, `model` and the tuning in `role`) plus the form's server list
+    under `servers`, here one server holding the one model."""
+    entry = {
+        "name": model,
+        "context_size": context_size,
+        "reads_images": reads_images,
+        "structured_output": structured_output,
+    }
+    srv: dict[str, Any] = {"name": server, "base_url": base_url, "models": [entry]}
+    if api_key is not None:
+        srv["api_key"] = api_key
+    return {"server": server, "model": model, **role, "servers": {"servers": [srv]}}
 
 
 @pytest.fixture(autouse=True)

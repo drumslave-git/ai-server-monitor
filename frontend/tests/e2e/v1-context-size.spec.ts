@@ -45,24 +45,24 @@ test("the benchmark pick has a context size input that stays inside the window, 
 });
 
 test("a save the server refuses for the missing context size shows at the field, inside the window", async ({ page, network }, info) => {
+  // the main model is test-judge, the fixture's model of gpu with no context size
+  const need = "Type this model's context size (as configured on its server) in Settings → LLM servers.";
   const doc = makeSettingsDoc((d) => {
-    (d.values.llm as Record<string, unknown>).context_size = null;
+    (d.values.llm as Record<string, unknown>).model = "test-judge";
   });
   network.use(
     http.get("/api/settings", () => HttpResponse.json(doc)),
-    http.put("/api/settings", () =>
-      HttpResponse.json({ detail: [{ loc: ["llm", "context_size"], msg: "Required: the context size configured on your server.", type: "value_error" }] }, { status: 422 }),
-    ),
+    http.put("/api/settings", () => HttpResponse.json({ detail: [{ loc: ["llm", "model"], msg: need, type: "value_error" }] }, { status: 422 })),
   );
   await page.goto("/#/settings/llm");
   await expect(page.getByRole("heading", { name: "Main model" })).toBeVisible();
-  await expect(page.getByText("Required: the context size configured on your server.")).toBeVisible();
+  await expect(page.getByText(need)).toBeVisible();
   await expectNoSidewaysScroll(page);
   await shot(page, "settings-required", info.project.name);
   await page.getByLabel(/^max output tokens/).fill("8000");
   await page.getByRole("button", { name: "save" }).click();
-  await expect(page.getByText("Required: the context size configured on your server.").first()).toBeVisible();
+  await expect(page.getByText(need).first()).toBeVisible();
   await expectNoSidewaysScroll(page);
-  await page.getByLabel(/^context size/).scrollIntoViewIfNeeded();
+  await page.getByLabel(/^model/).first().scrollIntoViewIfNeeded();
   await shot(page, "settings-422", info.project.name);
 });

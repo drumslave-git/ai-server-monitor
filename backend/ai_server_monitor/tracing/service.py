@@ -99,8 +99,11 @@ class Tracing:
 
     # ------------------------------------------------------------------ recording
 
-    def wrap_transport(self, inner: httpx.AsyncBaseTransport | None = None) -> TracingTransport:
-        return TracingTransport(inner, self._submit_call)
+    def wrap_transport(
+        self, inner: httpx.AsyncBaseTransport | None = None, *, server: str | None = None
+    ) -> TracingTransport:
+        """`server`: the name of the LLM server the client talks to, recorded with each call."""
+        return TracingTransport(inner, self._submit_call, server)
 
     def start_tool(self, tool: str, args: Any) -> ToolTimer:
         return ToolTimer(self, tool, args)

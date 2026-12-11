@@ -63,7 +63,7 @@ def test_a_model_without_a_context_size_is_not_configured_and_has_no_window() ->
     settings = Settings.model_validate({"llm": {"base_url": LLM_URL, "model": "fake"}})
     hub = ModelHub(settings, transport=httpx.MockTransport(FakeLLM().handler))
     assert not hub.configured("main")
-    with pytest.raises(ValueError, match=r"Settings → Main model"):
+    with pytest.raises(ValueError, match=r"context size of fake in Settings → LLM servers"):
         hub.context_window("main")
 
 
@@ -202,7 +202,7 @@ async def test_settings_rows_saved_with_the_removed_keys_still_load_and_save(db:
 
 def measured(rates: TokenRates) -> Any:
     """Stands in for `Tracing` in a hub: its rates, and a transport left as it is."""
-    return SimpleNamespace(rates=rates, wrap_transport=lambda transport: transport)
+    return SimpleNamespace(rates=rates, wrap_transport=lambda transport, server=None: transport)
 
 
 def explain_app(llm: dict[str, Any], rates: TokenRates | None = None) -> Any:

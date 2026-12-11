@@ -8,10 +8,10 @@ import { expectNoSidewaysScroll } from "./polish-support";
 
 const OFF_NOTE = "Off: the worker model makes these calls, the main model when the worker is off.";
 const EMPTY_NOTE = "Empty model = the worker model makes these calls (domain selection, read/write marks, classification).";
-const FILLED_NOTE = "Empty base URL and API key = the worker model's.";
+const FILLED_NOTE = "Empty server = the worker model's (the main model's when the worker is off).";
 const filled = () =>
   makeSettingsDoc((doc) => {
-    Object.assign(doc.values.decision as Record<string, unknown>, { enabled: true, model: "test-decision", context_size: 2048, temperature: 0 });
+    Object.assign(doc.values.decision as Record<string, unknown>, { enabled: true, server: "", model: "test-judge", temperature: 0 });
   });
 
 async function expectWholeInGroups(page: import("@playwright/test").Page) {
@@ -34,11 +34,11 @@ test("switched off (the default): the switch comes first, the note says what doe
   const connection = page.getByRole("region", { name: "Connection", exact: true });
   const toggle = connection.getByRole("switch", { name: /enabled/i });
   await expect(toggle).toHaveAttribute("aria-checked", "false");
-  const [first, second] = await Promise.all([toggle.boundingBox(), page.getByLabel(/^base url/).boundingBox()]);
-  expect(first!.y, "the switch is not below the base URL").toBeLessThanOrEqual(second!.y);
+  const [first, second] = await Promise.all([toggle.boundingBox(), page.getByLabel(/^server/).boundingBox()]);
+  expect(first!.y, "the switch is not below the server").toBeLessThanOrEqual(second!.y);
   await expect(connection.getByText(OFF_NOTE, { exact: true })).toBeVisible();
   await expect(connection.getByText(EMPTY_NOTE, { exact: true })).toHaveCount(0);
-  await expect(page.getByLabel(/^model/).first()).toBeEditable();
+  await expect(page.getByLabel(/^model/).first()).toBeEnabled();
   await expectWholeInGroups(page);
   await expectNoSidewaysScroll(page);
 });
@@ -54,8 +54,8 @@ test("switched on with no model: the note, the groups fit", async ({ page }) => 
   await expect(connection.getByText(FILLED_NOTE, { exact: true })).toHaveCount(0);
   const [group, box] = await Promise.all([connection.boundingBox(), note.boundingBox()]);
   expect(box!.x + box!.width).toBeLessThanOrEqual(group!.x + group!.width + 1);
-  await expect(page.getByLabel(/^base url/)).toHaveAttribute("placeholder", "worker model's endpoint");
-  await expect(page.getByLabel(/^model/).first()).toHaveAttribute("placeholder", "worker model");
+  await expect(page.getByLabel(/^server/).locator("option").first()).toHaveText("worker model's server");
+  await expect(page.getByLabel(/^model/).first().locator("option").first()).toHaveText("worker model");
   await expectWholeInGroups(page);
   await expectNoSidewaysScroll(page);
 });
@@ -67,8 +67,9 @@ test("with a model: the fields and a long test result fit", async ({ page, netwo
     http.post("/api/settings/test-llm", () => HttpResponse.json({ ...llmTestOk, tool_call: false, reply: long })),
   );
   await page.goto("/#/settings/decision");
-  await expect(page.getByLabel(/^model/).first()).toHaveValue("test-decision");
-  await expect(page.getByLabel(/^context size/)).toHaveValue("2048");
+  await expect(page.getByLabel(/^model/).first()).toHaveValue("test-judge");
+  // what the model is, as LLM servers says it, under the pickers
+  await expect(page.getByText(/^test-judge on gpu: no context size/)).toBeVisible();
   const connection = page.getByRole("region", { name: "Connection", exact: true });
   await expect(connection.getByRole("switch", { name: /enabled/i })).toHaveAttribute("aria-checked", "true");
   await expect(connection.getByText(FILLED_NOTE, { exact: true })).toBeVisible();

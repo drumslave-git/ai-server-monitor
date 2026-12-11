@@ -162,20 +162,11 @@ async def play_scenarios(
 
 
 def judge_config(owner: Settings) -> LLMSettings:
-    """The judge's connection: the benchmark settings, with the main model's URL and key where
-    they are empty; the main model's sampling and timeouts otherwise (not its context size: the
-    judge needs no window)."""
+    """The judge: its model on its server (Settings → Benchmarks), with the main model's
+    sampling and output settings (no context size: the judge needs no window)."""
     bench = owner.benchmark
-    return owner.llm.model_copy(
-        update={
-            "base_url": bench.judge_base_url.strip() or owner.llm.base_url,
-            "api_key": bench.judge_api_key
-            if bench.judge_api_key.get_secret_value()
-            else owner.llm.api_key,
-            "model": bench.judge_model.strip(),
-            "context_size": None,
-        }
-    )
+    cfg = owner.resolve(owner.llm, bench.judge_server, bench.judge_model.strip())
+    return cfg.model_copy(update={"context_size": None})
 
 
 async def judge_dialogs(
@@ -190,7 +181,7 @@ async def judge_dialogs(
     if not dialogs:
         return
     cfg = judge_config(owner)
-    hub = ModelHub(Settings(llm=cfg), transport=transport)
+    hub = ModelHub(Settings.for_model(cfg), transport=transport)
     try:
         judge_model = hub.model("main")
         settings = hub.settings("main")

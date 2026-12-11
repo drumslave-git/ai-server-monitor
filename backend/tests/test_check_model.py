@@ -17,7 +17,7 @@ from ai_server_monitor.config import Bootstrap, Settings
 from ai_server_monitor.llm.check import TEXT_INSTEAD
 from ai_server_monitor.main import create_app
 
-from .conftest import CTX, LLM_URL
+from .conftest import CTX, LLM_URL, model_body
 from .test_chat import FakeLLM, call, make_app, say
 
 CHAT_TOOLS = [
@@ -54,7 +54,7 @@ def word_of(body: dict[str, Any]) -> str:
 
 
 def run_test(client: TestClient, profile: str = "main", **body: Any) -> dict[str, Any]:
-    payload = {"base_url": LLM_URL, "context_size": CTX, "model": "fake", **body}
+    payload = model_body(**body)
     response = client.post(f"/api/settings/test-llm?profile={profile}", json=payload)
     assert response.status_code == 200, response.text
     return response.json()
@@ -142,15 +142,13 @@ def test_worker_fails_when_it_answers_with_text(
 def test_each_model_form_is_tested_with_all_its_fields(
     bootstrap: Bootstrap, echo_shell: list[str], profile: str, section: str
 ) -> None:
-    """The page sends the whole section as Settings returns it, fields only one profile has
-    included (the main model's reads_images), and it is not refused as extra inputs."""
+    """The page sends the whole section as Settings returns it, with the form's server list, and
+    it is not refused as extra inputs."""
     llm = FakeLLM(*[say("done")] * 6)
     with TestClient(make_app(bootstrap, llm)) as client:
-        form = client.get("/api/settings").json()["values"][section]
-        form.update(model="fake", context_size=CTX)
-        if profile == "main":
-            assert "reads_images" in form
-            form["reads_images"] = True
+        values = client.get("/api/settings").json()["values"]
+        form = {**values[section], "server": "llm", "model": "fake"}
+        form["servers"] = values["servers"]
         response = client.post(f"/api/settings/test-llm?profile={profile}", json=form)
     assert response.status_code == 200, response.text  # was 422: reads_images extra input
 

@@ -26,14 +26,22 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from . import progress
-from .config import McpServerSettings, OptionalHttpUrl, Secret, Settings, pattern_problem
+from .benchmarks.listing import list_models
+from .config import (
+    LLMServer,
+    McpServerSettings,
+    OptionalHttpUrl,
+    Secret,
+    Settings,
+    pattern_problem,
+)
 from .mcp_client.discovery import check_mcp_server
 from .mcp_client.oauth import McpOAuth
 from .progress import scrub
 from .settings_store import merge_secrets
 
 TEST_TIMEOUT = 10.0
-KINDS = ("telegram", "mcp")
+KINDS = ("telegram", "mcp", "llm_server")
 TELEGRAM_API = "https://api.telegram.org"
 TELEGRAM_TEST_TEXT = (
     "AI Server Monitor: test message. This chat is set up to receive the summaries, job "
@@ -282,6 +290,33 @@ async def check_telegram(cfg: TelegramConn, mode: str | None) -> ConnResult:
     )
 
 
+# --------------------------------------------------------------------------- LLM server
+
+
+async def check_llm_server(
+    cfg: LLMServer, transport: httpx.AsyncBaseTransport | None = None
+) -> ConnResult:
+    """The server answers `GET {base_url}/models` with the key: its models are the result
+    (`details.models`), which the model table of the server offers."""
+    progress.note(f"GET {cfg.base_url.rstrip('/')}/models")
+    async with httpx.AsyncClient(
+        timeout=cfg.timeout.total_seconds(), transport=transport
+    ) as client:
+        try:
+            models = await list_models(client, cfg.base_url, cfg.api_key.get_secret_value())
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            hint = " Check the API key." if code in (401, 403) else ""
+            return ConnResult(False, f"The server answered HTTP {code} to GET /models.{hint}")
+        except (httpx.HTTPError, ValueError) as exc:
+            return ConnResult(
+                False, f"Could not list the models: {str(exc) or type(exc).__name__}."
+            )
+    if not models:
+        return ConnResult(False, "The server answered but listed no models.", {"models": []})
+    return ConnResult(True, f"Connected: {len(models)} models listed.", {"models": models})
+
+
 # --------------------------------------------------------------------------- dispatch
 
 
@@ -301,6 +336,12 @@ def _current_node(
         return items[index] if index is not None and 0 <= index < len(items) else {}
     if kind == "telegram":
         return stored["outputs"]["telegram"]
+    if kind == "llm_server":
+        servers = stored["servers"]["servers"]
+        for item in servers:
+            if item.get("name") == body.get("name"):
+                return item
+        return servers[index] if index is not None and 0 <= index < len(servers) else {}
     return {}
 
 
@@ -329,8 +370,10 @@ async def run_test(
     mode: str | None = None,
     index: int | None = None,
     oauth: McpOAuth | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
 ) -> ConnResult:
-    """Run the connection test `kind` against the unsaved form values `body`."""
+    """Run the connection test `kind` against the unsaved form values `body` (`transport`:
+    the HTTP transport of the LLM clients, for the LLM server test)."""
     stored = settings.storage_dict()
     merged = merge_secrets(body, _current_node(kind, stored, body, index))
     secrets = [
@@ -350,6 +393,8 @@ async def run_test(
                 _pick(merged, ("token", "allowed_chat_ids", "api_url"))
             )
             run = check_telegram(tg_cfg, mode)
+        elif kind == "llm_server":
+            run = check_llm_server(LLMServer.model_validate(merged), transport)
         else:
             raise KeyError(kind)
     except ValidationError as exc:

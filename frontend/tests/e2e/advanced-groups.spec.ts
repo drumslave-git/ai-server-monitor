@@ -1,12 +1,13 @@
 // Settings: what is left to tune by hand sits in an Advanced group (the main, worker and decision model, Chat, Jobs): every field of
-// it is whole inside the group, and nothing scrolls sideways, at the width of each project.
+// it is whole inside the group, and nothing scrolls sideways, at the width of each project. (A server's timeout and retries
+// and a model's structured output are set in LLM servers.)
 import { expect, test } from "./fixtures";
 import { expectNoSidewaysScroll } from "./polish-support";
 
 const GROUPS = [
-  { name: "main model", hash: "#/settings/llm", labels: [/^no progress for \(minutes\)/, /^timeout/, /^max retries/, /^structured output/, /^extra body/] },
-  { name: "worker model", hash: "#/settings/worker", labels: [/^no progress for \(minutes\)/, /^timeout/, /^max retries/, /^structured output/, /^extra body/] },
-  { name: "decision model", hash: "#/settings/decision", labels: [/^no progress for \(minutes\)/, /^timeout/, /^max retries/, /^structured output/, /^extra body/] },
+  { name: "main model", hash: "#/settings/llm", labels: [/^no progress for \(minutes\)/, /^extra body/] },
+  { name: "worker model", hash: "#/settings/worker", labels: [/^no progress for \(minutes\)/, /^extra body/] },
+  { name: "decision model", hash: "#/settings/decision", labels: [/^no progress for \(minutes\)/, /^extra body/] },
   { name: "chat", hash: "#/settings/chat", labels: [/^command timeout/] },
   { name: "jobs", hash: "#/settings/jobs", labels: [/^max steps/] },
 ];

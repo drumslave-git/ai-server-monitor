@@ -10,10 +10,10 @@ from fastapi.testclient import TestClient
 
 from ai_server_monitor.agent.safety import REDACTED, Scrubber, shrink, wrap_untrusted
 from ai_server_monitor.chat.store import make_title
-from ai_server_monitor.config import Bootstrap, Settings
+from ai_server_monitor.config import Bootstrap, LLMServer, Settings
 from ai_server_monitor.main import create_app
 
-from .conftest import CTX, LLM_URL
+from .conftest import CTX, LLM_URL, model_body
 
 SECRET = "sk-live-0123456789abcdef"
 
@@ -374,13 +374,15 @@ def test_worker_falls_back_to_the_main_model() -> None:
     settings = Settings.model_validate(
         {"llm": {"base_url": LLM_URL, "context_size": CTX, "model": "big", "api_key": SECRET}}
     )
-    assert worker_config(settings) is settings.llm
+    main = settings.llm_config(settings.llm)
+    assert worker_config(settings) == main
     settings.worker.model = "small"
-    assert worker_config(settings) is settings.llm  # the switch is off
+    assert worker_config(settings) == main  # the switch is off
     settings.worker.enabled = True
     cfg = worker_config(settings)
     assert (cfg.model, cfg.base_url, cfg.api_key.get_secret_value()) == ("small", LLM_URL, SECRET)
-    settings.worker.base_url = "http://other:8080/v1"
+    settings.servers.servers.append(LLMServer(name="other", base_url="http://other:8080/v1"))
+    settings.worker.server = "other"
     assert worker_config(settings).base_url == "http://other:8080/v1"
     assert worker_config(settings).api_key.get_secret_value() == ""
 
@@ -515,7 +517,7 @@ def test_the_worker_model_test_uses_the_main_endpoint_when_its_own_is_empty(
         assert not none["ok"] and "use the main model" in none["error"]
         tested = client.post(
             "/api/settings/test-llm?profile=worker",
-            json={"enabled": False, "model": "small", "context_size": CTX},  # the switch is off
+            json=model_body("small", enabled=False),  # the switch is off
         )
         assert tested.json()["ok"], tested.json()
     assert llm.requests[-1]["model"] == "small"

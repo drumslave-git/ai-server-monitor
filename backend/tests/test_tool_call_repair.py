@@ -21,7 +21,7 @@ from ai_server_monitor.config import Bootstrap, Settings
 from ai_server_monitor.db import Database
 from ai_server_monitor.tracing import Tracing
 
-from .conftest import CTX, LLM_URL
+from .conftest import CTX, LLM_URL, model_body
 from .test_chat import FakeLLM, ask, call, llm_rows, make_app, say, sse_body
 from .test_check_model import echo_shell, word_of  # noqa: F401 (echo_shell: a fixture)
 from .test_model_retry import counter, rows
@@ -212,7 +212,7 @@ def test_the_settings_model_test_says_why_it_asks_again(
         lambda body: call("bash", {"command": f"echo {word_of(body)}"}),
         lambda body: say(word_of(body)),
     )
-    form = {"base_url": LLM_URL, "context_size": CTX, "model": "fake"}
+    form = model_body("fake")
     with TestClient(make_app(bootstrap, llm)) as http:
         response = http.post("/api/settings/test-llm", json=form, headers=STREAM)
     found = events(response.text)

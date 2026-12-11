@@ -251,7 +251,7 @@ async def test_the_stored_row_keeps_the_prompt_and_the_answer() -> None:
     assert sort_row[0].row()["transcript"].startswith("Tools to sort:\n- lanternctl_list_upstreams")
 
 
-def test_the_decision_settings_use_the_owners_decision_sampling_and_the_owners_key() -> None:
+def test_the_decision_settings_use_the_owners_decision_sampling_and_the_servers_key() -> None:
     owner = Settings.model_validate(
         {
             "llm": {
@@ -260,13 +260,19 @@ def test_the_decision_settings_use_the_owners_decision_sampling_and_the_owners_k
                 "api_key": "secret",
                 "context_size": 32768,
             },
-            "decision": {"temperature": 0.1},
+            "decision": {"enabled": True, "model": "x", "temperature": 0.1},
         }
     )
-    cfg = decide.decision_settings(owner, "http://other.test/v1", "tiny").llm
-    assert (cfg.base_url, cfg.model) == ("http://other.test/v1", "tiny")
+    played = decide.decision_settings(owner, BASE, "tiny")
+    cfg = played.llm_config(played.llm)
+    assert (cfg.base_url, cfg.model, cfg.temperature) == (BASE, "tiny", 0.1)
     assert cfg.api_key.get_secret_value() == "secret"
     assert cfg.context_size is None
+    # a URL that is no server of the list is used as given, without a key
+    other = decide.decision_settings(owner, "http://other.test/v1", "tiny")
+    elsewhere = other.llm_config(other.llm)
+    assert elsewhere.base_url == "http://other.test/v1"
+    assert elsewhere.api_key.get_secret_value() == ""
 
 
 # ---------------------------------------------------------------------- a run

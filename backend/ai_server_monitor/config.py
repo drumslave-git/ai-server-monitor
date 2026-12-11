@@ -13,10 +13,12 @@ Two layers:
 
 from __future__ import annotations
 
+import copy
 import re
 from datetime import timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
@@ -200,29 +202,97 @@ class ApprovalsSettings(_Model):
 
 
 ReasoningEffort = Literal["auto", "none", "low", "medium", "high"]
+StructuredOutput = Literal["json_schema", "tool_call"]
 
 
-class LLMSettings(_Model):
-    """The big model: it answers chat questions and decides when to hand a sub-task to the
-    worker model. It must support native tool calling (OpenAI `tools`)."""
+class ServerModel(_Model):
+    """One model of an LLM server, as the app uses it."""
 
-    base_url: OptionalHttpUrl = ""
+    name: Name
+    """Model name as the server lists it (GET /v1/models), e.g. qwen2.5:14b."""
+    context_size: int | None = Field(default=None, gt=0)
+    """The model's context window in tokens, as configured on the server (Ollama:
+    OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). The app never reads it from
+    the server: it sizes compaction, tool results and Explain with it. A model without it cannot
+    be picked for a role."""
+    reads_images: bool = False
+    """Tick it if the model reads images (a vision model); the chat then takes image attachments
+    when it is the main model. The app does not ask the server."""
+    structured_output: StructuredOutput = "json_schema"
+    """How the short helper calls get their structured answer from this model: picking the MCP
+    domains a chat question needs, marking the commands of an answer read-only or write, sorting
+    MCP tools into domains and the benchmark judge's ratings. json_schema = the request carries
+    the JSON schema (response_format) and the server holds the model to it; tool_call = the
+    model is asked to call a final_result tool, which small models sometimes skip by answering in
+    prose. Pick tool_call if the server rejects response_format (the Test connection button says
+    so). Chat answers and job runs are not affected."""
+
+
+class LLMServer(_Model):
+    """One OpenAI-compatible server the models run on: a local Ollama or llama-server, or a
+    cloud API (OpenAI, Anthropic, OpenRouter) through its /v1 endpoint."""
+
+    name: Name
+    """A short name of your choice, unique among the servers; the roles pick a server by it."""
+    base_url: HttpUrl
     """OpenAI-compatible API base URL, e.g. http://ollama:11434/v1, http://llama:8080/v1,
-    https://openrouter.ai/api/v1. Empty = LLM not configured."""
+    https://api.anthropic.com/v1, https://openrouter.ai/api/v1."""
     api_key: Secret = SecretStr("")
-    """API key, if the endpoint needs one."""
-    model: str = ""
-    """Model name as the endpoint knows it, e.g. qwen2.5:14b or gpt-4o-mini."""
+    """API key, if the server needs one."""
+    timeout: Duration = timedelta(minutes=3)
+    """Per-request timeout. Local models on CPU can be slow."""
+    max_retries: int = Field(default=2, ge=0, le=10)
+    """How many times a failed model request is retried before giving up: no answer, a
+    timeout, a temporary error of the server (HTTP 408, 409, 429, 5xx), or an answer that
+    breaks off part-way. A tool call the model asked for is never run again because of it. When
+    the chat's own answer breaks off after its first words are shown, the chat drops them and
+    the answer starts again."""
+    pause_during_benchmarks: bool = False
+    """Pause the app's own use of the language model while a benchmark runs on this server, so
+    the measurements have the server to themselves. On for your own GPU servers, off for cloud
+    APIs."""
+    models: list[ServerModel] = Field(default_factory=list)
+    """The models of this server the app uses, with their context size. The server's own list
+    (GET /v1/models) is shown next to them; type a context size to add one."""
+
+    @model_validator(mode="after")
+    def _unique_models(self) -> LLMServer:
+        names = [m.name for m in self.models]
+        dupes = sorted({n for n in names if names.count(n) > 1})
+        if dupes:
+            raise ValueError(f"duplicate models: {', '.join(dupes)}")
+        return self
+
+    def model(self, name: str) -> ServerModel | None:
+        return next((m for m in self.models if m.name == name), None)
+
+
+class ServersSettings(_Model):
+    """The OpenAI-compatible servers the language models run on, each with the models the app
+    uses. The main, worker and decision models and the benchmark judge pick a server and one of
+    its models."""
+
+    servers: list[LLMServer] = Field(default_factory=list, json_schema_extra={"test": "llm_server"})
+    """Each server: its URL and key, and its models with their context size."""
+
+    @model_validator(mode="after")
+    def _unique_names(self) -> ServersSettings:
+        names = [s.name.lower() for s in self.servers]
+        dupes = sorted({n for n in names if names.count(n) > 1})
+        if dupes:
+            raise ValueError(f"duplicate server names: {', '.join(dupes)}")
+        return self
+
+    def server(self, name: str) -> LLMServer | None:
+        return next((s for s in self.servers if s.name == name), None)
+
+
+class _RoleTuning(_Model):
+    """What a role sets for its model, whichever server and model it picks."""
+
     max_output_tokens: int = Field(default=16384, ge=64)
     """Maximum tokens per answer, counting a thinking model's reasoning too. Too low and
     a model that thinks long runs out before it writes the answer (shown as an error)."""
-    context_size: int | None = Field(default=None, gt=0)
-    """The model's context window in tokens, as configured on the server (Ollama:
-    OLLAMA_CONTEXT_LENGTH or the model's num_ctx; llama-server: -c). Required for the main model
-    and for a worker model that is on with a model of its own (off or without one, the worker
-    uses the main model's); the decision model needs none. The app never reads it from the
-    server: it sizes compaction, tool results and Explain with it. A model without it counts as
-    not configured."""
     reasoning_effort: ReasoningEffort = "auto"
     """How much a thinking model reasons before answering chat questions, sent as the API's
     reasoning_effort (left out from then on if the endpoint rejects it). auto = not sent, the
@@ -238,44 +308,56 @@ class LLMSettings(_Model):
     """Only the this-many most likely words are considered at each step (0 = no limit). auto =
     not sent, the model's own default applies. Sent as `top_k` in the request body; a `top_k`
     written by hand in Extra body wins over this field. Not every endpoint honours it."""
-    timeout: Duration = timedelta(minutes=3)
-    """Per-request timeout. Local models on CPU can be slow."""
     no_progress_minutes: int = Field(default=10, gt=0)
     """How long a run may stay silent - no text, no thinking, no tool call and no tool result -
     before it is stopped, however far it has come (there is no step or time limit besides it, and
     the Stop button). A model still reading a long prompt counts as silent, and so does a tool
     that runs this long without a result."""
-    max_retries: int = Field(default=2, ge=0, le=10)
-    """How many times a failed model request is retried before giving up: no answer, a
-    timeout, a temporary error of the endpoint (HTTP 408, 409, 429, 5xx), or an answer that
-    breaks off part-way. A tool call the model asked for is never run again because of it. When
-    the chat's own answer breaks off after its first words are shown, the chat drops them and
-    the answer starts again."""
     extra_body: dict[str, Any] = Field(default_factory=dict)
     """Extra provider-specific request fields (JSON), passed through verbatim."""
-    structured_output: Literal["json_schema", "tool_call"] = "json_schema"
-    """How the short helper calls get their structured answer: picking the MCP domains a chat
-    question needs, marking the commands of an answer read-only or write and sorting MCP tools
-    into domains (made by the decision model; by the worker model while none is set). json_schema
-    = the request carries the JSON schema (response_format) and the endpoint holds the model to
-    it; tool_call = the model is asked to call a final_result tool, which small models sometimes
-    skip by answering in prose. Pick tool_call if the endpoint rejects response_format (the Test
-    connection button says so). Chat answers and job runs are not affected."""
+
+
+class LLMSettings(_RoleTuning):
+    """One model as the app calls it: the role's own settings joined with its server's (URL,
+    key, timeout, retries) and its model's (context size, images, structured output). Built
+    from the settings by `Settings.llm_config`; not stored itself."""
+
+    server: str = ""
+    """Name of the server the model runs on."""
+    base_url: OptionalHttpUrl = ""
+    """OpenAI-compatible API base URL. Empty = LLM not configured."""
+    api_key: Secret = SecretStr("")
+    model: str = ""
+    """Model name as the server knows it."""
+    context_size: int | None = Field(default=None, gt=0)
+    reads_images: bool = False
+    structured_output: StructuredOutput = "json_schema"
+    timeout: Duration = timedelta(minutes=3)
+    max_retries: int = Field(default=2, ge=0, le=10)
 
     @property
     def configured(self) -> bool:
         return bool(self.base_url.strip() and self.model.strip())
 
 
-class MainLLMSettings(LLMSettings):
-    """The main model (the worker and decision models do not take images)."""
+class ModelRole(_RoleTuning):
+    """A role's pick of server and model, with its own tuning."""
 
-    reads_images: bool = False
-    """Tick it if the model reads images (a vision model); the chat then takes image attachments.
-    The app does not ask the server."""
+    server: str = ""
+    """The server the model runs on, from Settings → LLM servers."""
+    model: str = ""
+    """The model, one of the server's models with a context size."""
 
 
-class WorkerLLMSettings(LLMSettings):
+class MainLLMSettings(ModelRole):
+    """The big model: it answers chat questions and decides when to hand a sub-task to the
+    worker model. It must support native tool calling (OpenAI `tools`)."""
+
+    server: str = ""
+    """The server the model runs on, from Settings → LLM servers. Empty = LLM not configured."""
+
+
+class WorkerLLMSettings(ModelRole):
     """A smaller, faster model for sub-tasks the main model hands off (looking through the
     host with the shell)."""
 
@@ -283,12 +365,8 @@ class WorkerLLMSettings(LLMSettings):
     """Use the worker model. Off = the main model does the sub-tasks; the other fields here are
     kept and used once you switch it on."""
 
-    base_url: OptionalHttpUrl = ""
-    """OpenAI-compatible API base URL, e.g. http://ollama:11434/v1, http://llama:8080/v1,
-    https://openrouter.ai/api/v1. Empty = the main model's endpoint and API key."""
 
-
-class DecisionLLMSettings(LLMSettings):
+class DecisionLLMSettings(ModelRole):
     """A small, fast model for the short internal calls that answer yes/no or pick one: which
     MCP domains a request needs, whether a command is read-only or write, and sorting MCP tools
     into domains. It does not answer chat questions, ask you anything or file changes."""
@@ -296,11 +374,6 @@ class DecisionLLMSettings(LLMSettings):
     enabled: bool = False
     """Use the decision model. Off = the worker model makes these calls (the main model when the
     worker model is off); the other fields here are kept and used once you switch it on."""
-
-    base_url: OptionalHttpUrl = ""
-    """OpenAI-compatible API base URL, e.g. http://ollama:11434/v1, http://llama:8080/v1,
-    https://openrouter.ai/api/v1. Empty = the worker model's endpoint and API key (which are the
-    main model's when the worker has none of its own)."""
 
 
 class JobsSettings(_Model):
@@ -607,23 +680,148 @@ class ScriptsSettings(_Model):
 class BenchmarkSettings(_Model):
     """The Benchmarks page: which model rates the answers, and when a model counts as a fit."""
 
-    judge_base_url: OptionalHttpUrl = ""
-    """OpenAI-compatible API base URL of the judge model, which rates the quality of the answers
-    in the dialog scenarios. Empty = the main model's URL."""
-    judge_api_key: Secret = SecretStr("")
-    """API key of the judge endpoint. Empty = the main model's key."""
+    judge_server: str = ""
+    """The server of the judge model, which rates the quality of the answers in the dialog
+    scenarios, from Settings → LLM servers."""
     judge_model: str = ""
-    """Model name of the judge as its endpoint knows it, e.g. qwen2.5:32b. Empty = no judge:
-    a benchmark cannot be started. Pick a model at least as capable as the ones it rates."""
+    """The judge model, one of its server's models. Empty = no judge: a benchmark cannot be
+    started. Pick a model at least as capable as the ones it rates; it is called with the main
+    model's sampling settings."""
     pass_score: int = Field(default=80, ge=1, le=100)
     """The score a category needs for a model to count as a fit for a role (0-100). A model
     fits as main, worker or change filing when every category the role needs reaches it."""
+
+
+# ------------------------------------------------------------- 0.22.0: the server list
+
+ROLE_SECTIONS = ("llm", "worker", "decision")
+OLD_SERVER_FIELDS = ("base_url", "api_key", "timeout", "max_retries")
+"""What each model section held of its server before 0.22.0 (now on the server)."""
+OLD_MODEL_FIELDS = ("context_size", "reads_images", "structured_output")
+"""What each model section held of its model before 0.22.0 (now on the server's model)."""
+OLD_JUDGE_FIELDS = ("judge_base_url", "judge_api_key")
+
+
+def has_old_llm_fields(data: dict[str, Any]) -> bool:
+    """`data` (settings as JSON) still has a model section or the judge in the old shape."""
+    old = OLD_SERVER_FIELDS + OLD_MODEL_FIELDS
+    roles = (data.get(s) for s in ROLE_SECTIONS)
+    if any(isinstance(r, dict) and any(k in r for k in old) for r in roles):
+        return True
+    bench = data.get("benchmark")
+    return isinstance(bench, dict) and any(k in bench for k in OLD_JUDGE_FIELDS)
+
+
+def _server_name(url: str, taken: set[str]) -> str:
+    """The first label of the URL's host (strata.example.com → strata; an IP address whole),
+    with -2, -3 ... when another server has it."""
+    host = urlsplit(url).hostname or "server"
+    is_ip = ":" in host or host.replace(".", "").isdigit()
+    base = host if is_ip else host.split(".")[0]
+    name, n = base, 1
+    while name.lower() in taken:
+        n += 1
+        name = f"{base}-{n}"
+    return name
+
+
+def _text(node: dict[str, Any], key: str) -> str:
+    value = node.get(key)
+    return value.strip() if isinstance(value, str) else ""
+
+
+def llm_roles_to_servers(data: dict[str, Any]) -> list[str]:
+    """0.22.0: the main, worker and decision models and the benchmark judge each had their own
+    URL, key and model; now they pick a server and a model from `servers`. In place: every
+    distinct URL becomes a server (named after its host, with the key, timeout and retries of
+    the first model on it), every model in use becomes one of its models (with its context
+    size, image and structured-output settings), and each section names its server and model.
+    An empty URL is the one it fell back to: the worker's the main model's, the decision
+    model's the worker's, the judge's (and its key) the main model's. The servers are marked to
+    pause the app during benchmarks, as every benchmark did before. Returns what was moved."""
+    section = data.setdefault("servers", {})
+    if not isinstance(section, dict):
+        return []
+    servers = section.setdefault("servers", [])
+    if not isinstance(servers, list):
+        return []
+    taken = {str(s.get("name", "")).lower() for s in servers if isinstance(s, dict)}
+    moved: list[str] = []
+
+    def server_for(url: str, own: dict[str, Any], key: Any) -> dict[str, Any]:
+        bare = url.rstrip("/")
+        for server in servers:
+            if isinstance(server, dict) and str(server.get("base_url", "")).rstrip("/") == bare:
+                return server
+        name = _server_name(url, taken)
+        taken.add(name.lower())
+        server = {"name": name, "base_url": url, "pause_during_benchmarks": True, "models": []}
+        if key:
+            server["api_key"] = key
+        for field_name in ("timeout", "max_retries"):
+            if field_name in own:
+                server[field_name] = own[field_name]
+        servers.append(server)
+        return server
+
+    def add_model(server: dict[str, Any], name: str, own: dict[str, Any]) -> None:
+        models = server.setdefault("models", [])
+        entry = next((m for m in models if isinstance(m, dict) and m.get("name") == name), None)
+        if entry is None:
+            entry = {"name": name}
+            models.append(entry)
+        for field_name in OLD_MODEL_FIELDS:
+            if own.get(field_name) is not None and entry.get(field_name) in (None, False):
+                entry[field_name] = own[field_name]
+
+    main_old = data.get("llm") if isinstance(data.get("llm"), dict) else {}
+    main_structured = main_old.get("structured_output")
+    # (url, key) each section ends up on: its own, else what it fell back to
+    reach: dict[str, tuple[str, Any]] = {}
+    fallback = {"llm": None, "worker": "llm", "decision": "worker"}
+    for name in ROLE_SECTIONS:
+        own = data.get(name)
+        if not isinstance(own, dict) or not any(
+            k in own for k in OLD_SERVER_FIELDS + OLD_MODEL_FIELDS
+        ):
+            continue
+        url, key = _text(own, "base_url"), own.get("api_key")
+        parent = fallback[name]
+        if not url and parent in reach:
+            url, key = reach[parent]
+        reach[name] = (url, key)
+        model = _text(own, "model")
+        if url and (model or _text(own, "base_url")):
+            server = server_for(url, own, key)
+            own["server"] = server["name"]
+            if model:
+                add_model(server, model, own)
+            moved.append(f"{name}: {server['name']} / {model or '(no model)'}")
+        for field_name in OLD_SERVER_FIELDS + OLD_MODEL_FIELDS:
+            own.pop(field_name, None)
+
+    bench = data.get("benchmark")
+    if isinstance(bench, dict) and any(k in bench for k in OLD_JUDGE_FIELDS):
+        main_url, main_key = reach.get("llm", ("", None))
+        url = _text(bench, "judge_base_url") or main_url
+        key = bench.get("judge_api_key") or main_key
+        model = _text(bench, "judge_model")
+        if url and model:
+            server = server_for(url, {}, key)
+            # the judge was called with the main model's structured-output setting
+            add_model(server, model, {"structured_output": main_structured})
+            bench["judge_server"] = server["name"]
+            moved.append(f"benchmark judge: {server['name']} / {model}")
+        for field_name in OLD_JUDGE_FIELDS:
+            bench.pop(field_name, None)
+    return moved
 
 
 class Settings(_Model):
     """Everything configurable from the web UI."""
 
     general: GeneralSettings = GeneralSettings()
+    servers: ServersSettings = ServersSettings()
     llm: MainLLMSettings = MainLLMSettings()
     worker: WorkerLLMSettings = WorkerLLMSettings()
     decision: DecisionLLMSettings = DecisionLLMSettings()
@@ -637,14 +835,78 @@ class Settings(_Model):
     benchmark: BenchmarkSettings = BenchmarkSettings()
     scripts: ScriptsSettings = ScriptsSettings()
 
-    @field_validator("llm", mode="before")
+    @model_validator(mode="before")
     @classmethod
-    def _llm_of_any_profile(cls, value: Any) -> Any:
-        """A worker or decision model (or a plain `LLMSettings`) used as the main model, as the
-        connection test and the benchmarks do, is taken as its fields."""
-        if isinstance(value, LLMSettings) and not isinstance(value, MainLLMSettings):
-            return value.model_dump()
+    def _old_llm_sections(cls, value: Any) -> Any:
+        """Settings written before the server list (each model with its own URL and key) are
+        taken in the new shape: see `llm_roles_to_servers`."""
+        if isinstance(value, dict) and has_old_llm_fields(value):
+            value = copy.deepcopy(value)
+            llm_roles_to_servers(value)
         return value
+
+    def resolve(self, tuning: _RoleTuning, server_name: str, model: str) -> LLMSettings:
+        """`model` of the server named `server_name` as the app calls it, with `tuning` (a
+        role's sampling, output and timing settings). A server not in the list gives a model
+        without URL (not configured); a model not in the server's list one without its context
+        size and flags."""
+        data = tuning.model_dump(include=set(_RoleTuning.model_fields))
+        data["model"] = model
+        server = self.servers.server(server_name)
+        if server is not None:
+            data.update(
+                server=server.name,
+                base_url=server.base_url,
+                api_key=server.api_key,
+                timeout=server.timeout,
+                max_retries=server.max_retries,
+            )
+            entry = server.model(model)
+            if entry is not None:
+                data.update(
+                    context_size=entry.context_size,
+                    reads_images=entry.reads_images,
+                    structured_output=entry.structured_output,
+                )
+        return LLMSettings.model_validate(data)
+
+    def llm_config(self, role: ModelRole) -> LLMSettings:
+        """The role's own pick (server and model) as the app calls it. For the worker and
+        decision models as the agents use them (with the fallback when they are off), see
+        `agent.models.worker_config` / `decision_config`."""
+        return self.resolve(role, role.server, role.model)
+
+    def server_by_url(self, base_url: str) -> LLMServer | None:
+        """The server with this base URL (a trailing / aside)."""
+        url = base_url.strip().rstrip("/")
+        return next((s for s in self.servers.servers if s.base_url.rstrip("/") == url), None)
+
+    @classmethod
+    def for_model(cls, cfg: LLMSettings) -> Settings:
+        """Defaults everywhere, with `cfg` as the main model, alone on its server, and no worker
+        or decision model of its own: the connection test, the benchmark's scratch apps and its
+        judge."""
+        name = cfg.server or "model"
+        server = LLMServer(
+            name=name,
+            base_url=cfg.base_url,
+            api_key=cfg.api_key,
+            timeout=cfg.timeout,
+            max_retries=cfg.max_retries,
+            models=[
+                ServerModel(
+                    name=cfg.model,
+                    context_size=cfg.context_size,
+                    reads_images=cfg.reads_images,
+                    structured_output=cfg.structured_output,
+                )
+            ],
+        )
+        tuning = cfg.model_dump(include=set(_RoleTuning.model_fields))
+        return cls(
+            servers=ServersSettings(servers=[server]),
+            llm=MainLLMSettings(server=name, model=cfg.model, **tuning),
+        )
 
     def public_dict(self) -> dict[str, Any]:
         """JSON for the API: secrets masked."""

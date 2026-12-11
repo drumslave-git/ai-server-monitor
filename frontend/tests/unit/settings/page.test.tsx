@@ -7,7 +7,11 @@ import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { JsonObject, LlmTestResult, SettingsDoc } from "../../../src/api";
 import { SettingsPage } from "../../../src/pages/Settings";
-import { llmTestOk, makeSettingsDoc } from "../../mocks/fixtures/settings";
+import {
+  llmServerTestOk,
+  llmTestOk,
+  makeSettingsDoc,
+} from "../../mocks/fixtures/settings";
 import { server } from "../../mocks/server";
 
 type Seen = { path: string; body: unknown };
@@ -43,8 +47,10 @@ function mockApi(change?: (doc: SettingsDoc) => void) {
         ? state.llmTest()
         : HttpResponse.json(state.llmTest);
     }),
-    http.post("/api/settings/test/:kind", async ({ request }) => {
+    http.post("/api/settings/test/:kind", async ({ request, params }) => {
       state.connTests.push(await seen(request));
+      if (params.kind === "llm_server")
+        return HttpResponse.json(llmServerTestOk);
       return HttpResponse.json({
         ok: true,
         message: "Bot is reachable.",
@@ -116,6 +122,11 @@ const off = (el: HTMLElement) =>
   el.hasAttribute("disabled") || el.getAttribute("aria-disabled") === "true";
 const link = (title: RegExp | string) =>
   screen.getByRole("link", { name: title });
+/** The "gpu" server of a saved body (the first of the LLM servers in the fixture). */
+const gpuOf = (body: unknown) =>
+  ((body as { servers: { servers: JsonObject[] } }).servers.servers.find(
+    (s) => s.name === "gpu",
+  ) as JsonObject);
 
 describe("loading", () => {
   it("says Loading… until the document is there, then shows the first section", async () => {
@@ -169,6 +180,7 @@ describe("sections", () => {
     );
     expect(nav.getAllByRole("link").map((a) => a.textContent)).toEqual([
       "general",
+      "llm servers",
       "main model",
       "worker model",
       "decision model",
@@ -198,7 +210,7 @@ describe("sections", () => {
     expect(
       screen.getByText(/The big model: it answers chat questions/),
     ).toBeInTheDocument();
-    expect(field("base url")).toHaveValue("http://llm.test:11434/v1");
+    expect(field("server")).toHaveValue("gpu");
     expect(location.hash).toBe("#/settings/llm");
     expect(scrollTo).toHaveBeenCalledWith({ top: 0 });
     expect(link("main model")).toHaveAttribute("aria-current", "true");
@@ -249,12 +261,13 @@ describe("sections", () => {
   it("keeps the edits of one section when another is looked at", async () => {
     mockApi();
     const { user } = await open();
-    await user.type(field("model"), "-x");
+    await user.selectOptions(field("model"), "test-worker");
     await user.click(link("chat"));
     await screen.findByRole("heading", { name: "Chat" });
     expect(screen.getByText("unsaved changes")).toBeInTheDocument();
     await user.click(link("main model"));
-    expect(await screen.findByDisplayValue("test-main-x")).toBeInTheDocument();
+    await screen.findByRole("heading", { name: "Main model" });
+    expect(field("model")).toHaveValue("test-worker");
   });
 
   it("puts the fields of a section into the named rows of the page", async () => {
@@ -452,11 +465,11 @@ describe("edit, discard, save", () => {
   it("says unsaved changes and enables both buttons on an edit, and is clean again when the edit is undone", async () => {
     mockApi();
     const { user } = await open();
-    await user.type(field("model"), "x");
+    await user.selectOptions(field("model"), "test-worker");
     expect(screen.getByText("unsaved changes")).toBeInTheDocument();
     expect(off(save())).toBe(false);
     expect(off(discard())).toBe(false);
-    await user.type(field("model"), "{Backspace}");
+    await user.selectOptions(field("model"), "test-main");
     expect(screen.queryByText("unsaved changes")).not.toBeInTheDocument();
     expect(off(save())).toBe(true);
     expect(off(discard())).toBe(true);
@@ -465,7 +478,7 @@ describe("edit, discard, save", () => {
   it("discards every edit of every section", async () => {
     mockApi();
     const { user } = await open();
-    await user.type(field("model"), "x");
+    await user.selectOptions(field("model"), "test-worker");
     await user.click(link("chat"));
     await screen.findByRole("heading", { name: "Chat" });
     await user.clear(field("command timeout"));
@@ -473,7 +486,8 @@ describe("edit, discard, save", () => {
     await user.click(discard());
     expect(field("command timeout")).toHaveValue("5m");
     await user.click(link("main model"));
-    expect(await screen.findByDisplayValue("test-main")).toBeInTheDocument();
+    await screen.findByRole("heading", { name: "Main model" });
+    expect(field("model")).toHaveValue("test-main");
     expect(screen.queryByText("unsaved changes")).not.toBeInTheDocument();
     expect(off(save())).toBe(true);
   });
@@ -481,7 +495,7 @@ describe("edit, discard, save", () => {
   it("saves all values in one PUT and says so, with the buttons off again", async () => {
     const api = mockApi();
     const { user } = await open();
-    await user.type(field("model"), "-v2");
+    await user.selectOptions(field("model"), "test-worker");
     await user.click(link("chat"));
     await screen.findByRole("heading", { name: "Chat" });
     await user.clear(field("command timeout"));
@@ -502,10 +516,12 @@ describe("edit, discard, save", () => {
       "mcp",
       "outputs",
       "scripts",
+      "servers",
       "storage",
       "worker",
     ]);
-    expect((body.llm as JsonObject).model).toBe("test-main-v2");
+    expect((body.llm as JsonObject).model).toBe("test-worker");
+    expect((body.llm as JsonObject).server).toBe("gpu");
     expect((body.chat as JsonObject).command_timeout).toBe("30m");
     expect((body.worker as JsonObject).model).toBe("test-worker");
     expect(screen.queryByText("unsaved changes")).not.toBeInTheDocument();
@@ -515,11 +531,11 @@ describe("edit, discard, save", () => {
 
   it("shows what the server answers: a typed secret comes back as saved", async () => {
     const api = mockApi();
-    const { user } = await open();
+    const { user } = await open("#/settings/servers/gpu", "LLM servers");
     await user.type(field("api key"), "new-key");
     await user.click(save());
     await screen.findByText("Saved and applied.");
-    expect((api.puts[0] as { llm: JsonObject }).llm.api_key).toBe("new-key");
+    expect(gpuOf(api.puts[0]).api_key).toBe("new-key");
     expect(field("api key")).toHaveValue("");
     expect(field("api key")).toHaveAttribute(
       "placeholder",
@@ -529,15 +545,16 @@ describe("edit, discard, save", () => {
 
   it("sends a secret that was not touched as the mask, and a cleared one as empty", async () => {
     const api = mockApi();
-    const { user } = await open();
-    await user.type(field("model"), "x");
+    const { user } = await open("#/settings/servers/gpu", "LLM servers");
+    await user.clear(field("max retries"));
+    await user.type(field("max retries"), "4");
     await user.click(save());
     await screen.findByText("Saved and applied.");
-    expect((api.puts[0] as { llm: JsonObject }).llm.api_key).toBe("********");
+    expect(gpuOf(api.puts[0]).api_key).toBe("********");
     await user.click(screen.getByText("clear"));
     await user.click(save());
     await waitFor(() => expect(api.puts).toHaveLength(2));
-    expect((api.puts[1] as { llm: JsonObject }).llm.api_key).toBe("");
+    expect(gpuOf(api.puts[1]).api_key).toBe("");
     await waitFor(() =>
       expect(field("api key")).toHaveAttribute("placeholder", "Not set"),
     );
@@ -562,7 +579,7 @@ describe("edit, discard, save", () => {
       return HttpResponse.json({ values: withMasks(body) });
     };
     const { user } = await open();
-    await user.type(field("model"), "x");
+    await user.selectOptions(field("model"), "test-worker");
     await user.click(save());
     const busy = await screen.findByRole("button", { name: "saving…" });
     expect(off(busy)).toBe(true);
@@ -576,7 +593,7 @@ describe("edit, discard, save", () => {
     mockApi();
     const timers = vi.spyOn(globalThis, "setTimeout");
     const { user } = await open();
-    await user.type(field("model"), "x");
+    await user.selectOptions(field("model"), "test-worker");
     await user.click(save());
     await screen.findByText("Saved and applied.");
     const call = timers.mock.calls.find((c) => c[1] === 4000);
@@ -588,10 +605,10 @@ describe("edit, discard, save", () => {
   it("takes the saved message away at the next edit", async () => {
     mockApi();
     const { user } = await open();
-    await user.type(field("model"), "x");
+    await user.selectOptions(field("model"), "test-worker");
     await user.click(save());
     await screen.findByText("Saved and applied.");
-    await user.type(field("model"), "y");
+    await user.selectOptions(field("model"), "test-main");
     expect(screen.queryByText("Saved and applied.")).not.toBeInTheDocument();
     expect(screen.getByText("unsaved changes")).toBeInTheDocument();
   });
@@ -601,12 +618,12 @@ describe("edit, discard, save", () => {
     api.put = () =>
       HttpResponse.json({ detail: "Disk is full" }, { status: 500 });
     const { user } = await open();
-    await user.type(field("model"), "x");
+    await user.selectOptions(field("model"), "test-worker");
     await user.click(save());
     expect(
       await screen.findByText("Save failed: Disk is full"),
     ).toBeInTheDocument();
-    expect(field("model")).toHaveValue("test-mainx");
+    expect(field("model")).toHaveValue("test-worker");
     expect(off(save())).toBe(false);
   });
 
@@ -614,7 +631,7 @@ describe("edit, discard, save", () => {
     const api = mockApi();
     api.put = () => HttpResponse.error();
     const { user } = await open();
-    await user.type(field("model"), "x");
+    await user.selectOptions(field("model"), "test-worker");
     await user.click(save());
     expect(await screen.findByText(/^Save failed: /)).toBeInTheDocument();
     expect(off(save())).toBe(false);
@@ -625,7 +642,7 @@ describe("edit, discard, save", () => {
     // so the form's submit event is sent instead of the key.
     const api = mockApi();
     const { user } = await open();
-    await user.type(field("model"), "x");
+    await user.selectOptions(field("model"), "test-worker");
     const form = field("model").closest("form")!;
     const event = new Event("submit", { bubbles: true, cancelable: true });
     act(() => {
@@ -645,7 +662,7 @@ describe("edit, discard, save", () => {
       return event.defaultPrevented;
     };
     expect(leave()).toBe(false);
-    await user.type(field("model"), "x");
+    await user.selectOptions(field("model"), "test-worker");
     expect(leave()).toBe(true);
     await user.click(discard());
     expect(leave()).toBe(false);
@@ -659,7 +676,7 @@ describe("errors of the server", () => {
   it("go to their fields, count in the section list, and take the page to the first one's section", async () => {
     const api = mockApi();
     api.put = rejected([
-      { loc: ["llm", "base_url"], msg: "Must be an http(s) address" },
+      { loc: ["llm", "server"], msg: "No such LLM server" },
       { loc: ["mcp", "servers", 1, "url"], msg: "Address is wrong" },
       { loc: ["mcp", "servers", 1, "name"], msg: "Name is taken" },
     ]);
@@ -673,8 +690,8 @@ describe("errors of the server", () => {
     expect(
       screen.getByText("Some values are invalid — see the highlighted fields."),
     ).toBeInTheDocument();
-    expect(screen.getByText("Must be an http(s) address")).toBeInTheDocument();
-    expect(field("base url")).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByText("No such LLM server")).toBeInTheDocument();
+    expect(field("server")).toHaveAttribute("aria-invalid", "true");
     expect(location.hash).toBe("#/settings/llm");
     expect(link(/^main model/)).toHaveTextContent("1");
     expect(link(/^mcp servers/)).toHaveTextContent("2");
@@ -715,7 +732,7 @@ describe("errors of the server", () => {
     const api = mockApi();
     api.put = rejected("Not a JSON object");
     const { user } = await open();
-    await user.type(field("model"), "x");
+    await user.selectOptions(field("model"), "test-worker");
     await user.click(save());
     expect(await screen.findByText(/^Save failed: /)).toBeInTheDocument();
     expect(
@@ -727,17 +744,13 @@ describe("errors of the server", () => {
 
   it("go away with a discard, and with a save that works", async () => {
     const api = mockApi();
-    api.put = rejected([
-      { loc: ["llm", "base_url"], msg: "Must be an http(s) address" },
-    ]);
+    api.put = rejected([{ loc: ["llm", "server"], msg: "No such LLM server" }]);
     const { user } = await open();
-    await user.type(field("model"), "x");
+    await user.selectOptions(field("model"), "test-worker");
     await user.click(save());
-    await screen.findByText("Must be an http(s) address");
+    await screen.findByText("No such LLM server");
     await user.click(discard());
-    expect(
-      screen.queryByText("Must be an http(s) address"),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText("No such LLM server")).not.toBeInTheDocument();
     expect(
       screen.queryByText(
         "Some values are invalid — see the highlighted fields.",
@@ -745,16 +758,14 @@ describe("errors of the server", () => {
     ).not.toBeInTheDocument();
     expect(link("main model")).toHaveTextContent(/^main model$/);
 
-    await user.type(field("model"), "y");
+    await user.selectOptions(field("model"), "test-worker");
     await user.click(save());
-    await screen.findByText("Must be an http(s) address");
+    await screen.findByText("No such LLM server");
     api.put = undefined;
     await user.click(save());
     expect(await screen.findByText("Saved and applied.")).toBeInTheDocument();
-    expect(
-      screen.queryByText("Must be an http(s) address"),
-    ).not.toBeInTheDocument();
-    expect(field("base url")).not.toHaveAttribute("aria-invalid");
+    expect(screen.queryByText("No such LLM server")).not.toBeInTheDocument();
+    expect(field("server")).not.toHaveAttribute("aria-invalid");
   });
 });
 
@@ -764,27 +775,15 @@ describe("the main model's form", () => {
     ["worker", "#/settings/worker", "Worker model"],
     ["decision", "#/settings/decision", "Decision model"],
   ])(
-    "puts the fields of the %s model into Connection, Output, Sampling and Advanced, which holds every limit left",
+    "puts the fields of the %s model into Connection, Output, Sampling and Advanced; what the model is lives with its server",
     async (_name, hash, heading) => {
       mockApi();
       await open(hash, heading);
-      expect(
-        screen.queryByRole("region", { name: "Requests" }),
-      ).not.toBeInTheDocument();
       const rows: [string, string[]][] = [
-        ["Connection", ["base url", "api key", "model"]],
-        ["Output", ["max output tokens", "context size", "reasoning effort"]],
+        ["Connection", ["server", "model"]],
+        ["Output", ["max output tokens", "reasoning effort"]],
         ["Sampling", ["temperature", "top p", "top k"]],
-        [
-          "Advanced",
-          [
-            "no progress for",
-            "timeout",
-            "max retries",
-            "structured output",
-            "extra body",
-          ],
-        ],
+        ["Advanced", ["no progress for", "extra body"]],
       ];
       for (const [title, labels] of rows) {
         const region = within(screen.getByRole("region", { name: title }));
@@ -799,113 +798,158 @@ describe("the main model's form", () => {
           expect(found, `${label} in ${title}`).not.toBeNull();
         }
       }
+      // the address, the key and what the model can do are set once, in LLM servers
+      for (const gone of [
+        "base url",
+        "api key",
+        "context size",
+        "timeout",
+        "max retries",
+        "structured output",
+      ]) {
+        expect(
+          screen.queryByLabelText(new RegExp(`^${gone}`), {
+            selector: "input,textarea,select",
+          }),
+          gone,
+        ).toBeNull();
+      }
+      expect(screen.queryByRole("switch", { name: /reads images/i })).toBeNull();
     },
   );
 
   it("shows no note of inheriting (that is the worker's), and its sampling values as auto", async () => {
     mockApi();
     await open();
-    expect(
-      screen.queryByText(/Empty base URL and API key/),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Empty server/)).not.toBeInTheDocument();
     expect(field("temperature")).toHaveAttribute("placeholder", "auto");
     expect(field("temperature")).toHaveValue(null);
     expect(field("extra body")).toHaveValue("{}");
   });
 
-  it("offers no suggestions for the model until a test has found some", async () => {
+  it("picks one of the LLM servers, by name and address, or none", async () => {
     mockApi();
     await open();
-    expect(field("model")).not.toHaveAttribute("list");
+    const options = within(field("server"))
+      .getAllByRole("option")
+      .map((o) => [(o as HTMLOptionElement).value, o.textContent]);
+    expect(options).toEqual([
+      ["", "none (LLM not configured)"],
+      ["gpu", "gpu — http://llm.test:11434/v1"],
+      ["cloud", "cloud — https://cloud.test/v1"],
+    ]);
+    expect(field("server")).toHaveValue("gpu");
   });
-});
 
-describe("context size", () => {
-  const output = () => within(screen.getByRole("region", { name: "Output" }));
-
-  it("is a number field of the Output group of every model, with the values it has", async () => {
+  it("offers the models of its server that have a context size, with the size", async () => {
     mockApi();
     await open();
-    expect(output().getByLabelText(/^context size/)).toHaveValue(32768);
-    expect(field("context size")).toHaveAttribute("type", "number");
-    expect(screen.queryByLabelText(/^draft tokens/)).not.toBeInTheDocument();
     expect(
-      screen.queryByText(/Loaded context|Loaded by llama-server/),
-    ).not.toBeInTheDocument();
+      within(field("model"))
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual([
+      "none (LLM not configured)",
+      "test-main — 32768 tokens",
+      "test-worker — 4096 tokens",
+    ]);
   });
 
-  it("has the worker's own size in its form", async () => {
+  it("says what the picked model is, as its server has it", async () => {
     mockApi();
-    await open("#/settings/worker", "Worker model");
-    expect(field("context size")).toHaveValue(4096);
+    await open();
+    expect(
+      screen.getByText(
+        "test-main on gpu: context size 32768 tokens, no images, structured output json_schema (set in LLM servers).",
+      ),
+    ).toBeInTheDocument();
   });
 
-  it("says Required next to the field while a model is set and the size is empty, and not when it is typed", async () => {
-    mockApi();
+  it("offers the other server's models once that server is picked, and saves both", async () => {
+    const api = mockApi();
     const { user } = await open();
+    await user.selectOptions(field("server"), "cloud");
+    // the stored model is not one of the new server's: it stays, marked
     expect(
-      screen.queryByText(/^Required: the context size/),
-    ).not.toBeInTheDocument();
-    await user.clear(field("context size"));
-    // said once, as the field's own line: under Context size, not as a line of the field before it
-    const note = screen.getByText(
-      "Required: the context size configured on your server.",
-    );
-    expect(field("context size").closest("label")).toContainElement(note);
-    expect(field("context size")).toBeInvalid();
-    await user.type(field("context size"), "8192");
+      within(field("model")).getByRole("option", {
+        name: "test-main (not in the list)",
+      }),
+    ).toBeInTheDocument();
+    await user.selectOptions(field("model"), "cloud-big");
     expect(
-      screen.queryByText(/^Required: the context size/),
-    ).not.toBeInTheDocument();
-  });
-
-  it("says nothing of Required for the decision model, which needs none", async () => {
-    mockApi();
-    const { user } = await open("#/settings/decision", "Decision model");
-    await user.type(field("model"), "tiny");
-    expect(
-      screen.queryByText(/^Required: the context size/),
-    ).not.toBeInTheDocument();
-    // the empty field says what its emptiness means, as the base URL and model fields of this form do
-    expect(field("context size")).toHaveAttribute("placeholder", "not needed");
-  });
-
-  it("has no placeholder for the main model's context size, which is required", async () => {
-    mockApi();
-    await open();
-    expect(field("context size")).not.toHaveAttribute("placeholder");
-  });
-
-  it("is sent in the save as a number, and as null when emptied", async () => {
-    const api = mockApi((doc) => {
-      (doc.values.llm as JsonObject).model = "";
-    });
-    const { user } = await open();
-    await user.clear(field("context size"));
-    await user.type(field("context size"), "65536");
+      screen.getByText(
+        "cloud-big on cloud: context size 200000 tokens, reads images, structured output json_schema (set in LLM servers).",
+      ),
+    ).toBeInTheDocument();
     await user.click(save());
     await screen.findByText("Saved and applied.");
     expect(api.puts[0]).toMatchObject({
-      llm: { context_size: 65536 },
-      worker: { context_size: 4096 },
+      llm: { server: "cloud", model: "cloud-big" },
     });
-    await user.clear(field("context size"));
-    await user.click(save());
-    await waitFor(() => expect(api.puts).toHaveLength(2));
-    expect(api.puts[1]).toMatchObject({ llm: { context_size: null } });
+  });
+});
+
+describe("a model's context size", () => {
+  const REQUIRED =
+    "Type this model's context size (as configured on its server) in Settings → LLM servers.";
+
+  it("is asked for under the main model's model while the picked one has none", async () => {
+    mockApi((doc) => {
+      (doc.values.llm as JsonObject).model = "test-judge";
+    });
+    await open();
+    expect(screen.getByText(REQUIRED)).toBeInTheDocument();
+    // a model without a size is not offered: the stored one stays, marked
+    expect(
+      within(field("model")).getByRole("option", {
+        name: "test-judge (not in the list)",
+      }),
+    ).toBeInTheDocument();
   });
 
-  it("shows the server's 422 at the field, and takes the page to its section", async () => {
+  it("is not asked for while the picked model has one", async () => {
+    mockApi();
+    await open();
+    expect(screen.queryByText(REQUIRED)).not.toBeInTheDocument();
+  });
+
+  it("is asked for by the worker only while it is on", async () => {
+    mockApi((doc) => {
+      (doc.values.worker as JsonObject).model = "test-judge";
+    });
+    const { user } = await open("#/settings/worker", "Worker model");
+    expect(screen.getByText(REQUIRED)).toBeInTheDocument();
+    await user.click(screen.getByRole("switch", { name: /enabled/i }));
+    expect(screen.queryByText(REQUIRED)).not.toBeInTheDocument();
+    // while off, every model of the server can be picked
+    expect(
+      within(field("model"))
+        .getAllByRole("option")
+        .map((o) => (o as HTMLOptionElement).value),
+    ).toEqual(["", "test-main", "test-worker", "test-judge"]);
+  });
+
+  it("is never asked for by the decision model, which picks from every model of its server", async () => {
+    mockApi((doc) => {
+      (doc.values.decision as JsonObject).enabled = true;
+    });
+    const { user } = await open("#/settings/decision", "Decision model");
+    await user.selectOptions(field("model"), "test-judge");
+    expect(screen.queryByText(REQUIRED)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "test-judge on gpu: no context size, no images, structured output tool_call (set in LLM servers).",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the server's 422 at the model, and takes the page to its section", async () => {
     const api = mockApi();
     api.put = () =>
       HttpResponse.json(
         {
           detail: [
-            {
-              loc: ["llm", "context_size"],
-              msg: "Required: the context size configured on your server.",
-              type: "value_error",
-            },
+            { loc: ["llm", "model"], msg: REQUIRED, type: "value_error" },
           ],
         },
         { status: 422 },
@@ -914,11 +958,8 @@ describe("context size", () => {
     await user.type(field("temperature"), "0.3");
     await user.click(save());
     await screen.findByRole("heading", { name: "Main model" });
-    expect(
-      screen.getAllByText(
-        "Required: the context size configured on your server.",
-      ).length,
-    ).toBeGreaterThan(0);
+    expect(screen.getAllByText(REQUIRED).length).toBeGreaterThan(0);
+    expect(field("model")).toHaveAttribute("aria-invalid", "true");
     expect(link("main model 1")).toBeInTheDocument();
   });
 });
@@ -1108,29 +1149,25 @@ describe("the worker model's switch", () => {
       [
         ...screen
           .getByRole("region", { name: "Connection" })
-          .querySelectorAll("button[role=switch], input"),
+          .querySelectorAll("button[role=switch], input, select"),
       ][0],
     ).toBe(toggle);
     expect(
-      connection().getByText(/^Empty base URL and API key = the main model's/),
+      connection().getByText("Empty server = the main model's."),
     ).toBeInTheDocument();
     await user.click(toggle);
     expect(
       connection().getByText("Off: the main model does the sub-tasks."),
     ).toBeInTheDocument();
-    expect(connection().queryByText(/Empty base URL/)).not.toBeInTheDocument();
+    expect(connection().queryByText(/^Empty server/)).not.toBeInTheDocument();
     expect(field("model")).toHaveValue("test-worker");
     expect(field("model")).toBeEnabled();
   });
 
-  it("saves off, and asks for no context size while off", async () => {
+  it("saves off", async () => {
     const api = mockApi();
     const { user } = await open("#/settings/worker", "Worker model");
     await user.click(connection().getByRole("switch", { name: /enabled/i }));
-    await user.clear(field("context size"));
-    expect(
-      screen.queryByText(/^Required: the context size/),
-    ).not.toBeInTheDocument();
     await user.click(save());
     await screen.findByText("Saved and applied.");
     expect(api.puts[0]).toMatchObject({
@@ -1140,30 +1177,48 @@ describe("the worker model's switch", () => {
 });
 
 describe("the worker model's form", () => {
-  it("says an empty endpoint and key mean the main model's, and has that for the placeholder", async () => {
+  it("says an empty server means the main model's, and has that for the empty choice", async () => {
     mockApi();
     await open("#/settings/worker", "Worker model");
     // one sentence a line: a line never ends in the first words of the next sentence
     expect(
-      screen.getByText("Empty base URL and API key = the main model's."),
+      screen.getByText("Empty server = the main model's."),
     ).toBeInTheDocument();
     expect(
       screen.getByText("Empty model = the main model does the sub-tasks too."),
     ).toBeInTheDocument();
-    expect(field("base url")).toHaveAttribute(
-      "placeholder",
-      "main model's endpoint",
-    );
+    expect(field("server")).toHaveValue("");
+    expect(
+      within(field("server")).getByRole("option", {
+        name: "main model's server",
+      }),
+    ).toHaveValue("");
+    expect(
+      within(field("model")).getByRole("option", { name: "main model" }),
+    ).toHaveValue("");
+    // its models are the main model's server's
     expect(field("model")).toHaveValue("test-worker");
+    expect(
+      screen.getByText(
+        "test-worker on gpu: context size 4096 tokens, no images, structured output json_schema (set in LLM servers).",
+      ),
+    ).toBeInTheDocument();
     expect(field("temperature")).toHaveValue(0.2);
     expect(field("top k")).toHaveValue(40);
     expect(field("extra body")).toHaveValue('{\n  "keep_alive": "5m"\n}');
   });
 
-  it("has no placeholder for the endpoint on the main model", async () => {
-    mockApi();
-    await open();
-    expect(field("base url")).not.toHaveAttribute("placeholder");
+  it("takes the models of its own server once it has one", async () => {
+    const api = mockApi();
+    const { user } = await open("#/settings/worker", "Worker model");
+    await user.selectOptions(field("server"), "cloud");
+    await user.selectOptions(field("model"), "cloud-big");
+    await user.click(save());
+    await screen.findByText("Saved and applied.");
+    expect(api.puts[0]).toMatchObject({
+      worker: { server: "cloud", model: "cloud-big" },
+      llm: { server: "gpu", model: "test-main" },
+    });
   });
 });
 
@@ -1178,14 +1233,6 @@ describe("an empty address field", () => {
     expect(field("web url")).toHaveAttribute("placeholder", "no Review button");
   });
 
-  it("says the judge's empty endpoint is the main model's", async () => {
-    mockApi();
-    await open("#/settings/benchmark", "Benchmarks");
-    expect(field("judge base url")).toHaveAttribute(
-      "placeholder",
-      "main model's endpoint",
-    );
-  });
 });
 
 describe("connection test of a model", () => {
@@ -1239,14 +1286,14 @@ describe("connection test of a model", () => {
     await open("#/settings/worker", "Worker model");
     const note = within(
       screen.getByRole("region", { name: "Connection" }),
-    ).getByText(/^Empty base URL and API key = the main model/);
+    ).getByText(/^Empty server = the main model/);
     expect(note).not.toHaveClass("fd-meta");
   });
 
-  it("sends the values in the form, and says what came back", async () => {
+  it("sends the values in the form with the form's server list, and says what came back", async () => {
     const api = mockApi();
     const { user } = await open();
-    await user.type(field("model"), "-x"); // (unsaved values are tested, as the text says)
+    await user.selectOptions(field("model"), "test-worker"); // (unsaved values are tested, as the text says)
     await user.click(testButton());
     expect(
       await screen.findByText("Model replied “pong” in 0.42s. Tool call OK."),
@@ -1255,8 +1302,12 @@ describe("connection test of a model", () => {
     expect(api.tests).toHaveLength(1);
     expect(api.tests[0].path).toBe("/api/settings/test-llm?profile=main");
     expect(api.tests[0].body).toMatchObject({
+      server: "gpu",
+      model: "test-worker",
+    });
+    expect(gpuOf(api.tests[0].body)).toMatchObject({
       base_url: "http://llm.test:11434/v1",
-      model: "test-main-x",
+      api_key: "********",
     });
     expect(screen.getAllByText("ok").length).toBe(2);
   });
@@ -1283,13 +1334,13 @@ describe("connection test of a model", () => {
     await user.click(testButton());
     expect(
       await screen.findByText(
-        "Model replied “(empty)” in 0.42s. Note: the endpoint's model list doesn't include this model name.",
+        "Model replied “(empty)” in 0.42s. Note: the server's model list doesn't include this model name.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText("Structured answer OK.")).not.toBeInTheDocument();
   });
 
-  it("adds the models of the endpoint as suggestions for the model fields", async () => {
+  it("leaves the models to pick as they are: they are the server's, set in LLM servers", async () => {
     const api = mockApi();
     api.llmTest = {
       ...llmTestOk,
@@ -1297,25 +1348,13 @@ describe("connection test of a model", () => {
     };
     const { user } = await open();
     await user.click(testButton());
+    await screen.findByText(/^Model replied/);
+    expect(screen.queryByText(/suggestions/)).not.toBeInTheDocument();
     expect(
-      await screen.findByText(
-        /3 models available — suggestions added to the Model field\./,
-      ),
-    ).toBeInTheDocument();
-    const list = field("model").getAttribute("list");
-    expect(list).toBeTruthy();
-    const options = Array.from(
-      document.getElementById(list!)!.querySelectorAll("option"),
-    ).map((o) => o.getAttribute("value"));
-    expect(options).toEqual(["alpha-7b", "beta-70b", "gamma-1b"]);
-    // the worker's model field is offered the same
-    await user.click(link("worker model"));
-    await screen.findByRole("heading", { name: "Worker model" });
-    const workerList = field("model").getAttribute("list");
-    expect(workerList).toBeTruthy();
-    expect(
-      document.getElementById(workerList!)!.querySelectorAll("option"),
-    ).toHaveLength(3);
+      within(field("model"))
+        .getAllByRole("option")
+        .map((o) => (o as HTMLOptionElement).value),
+    ).toEqual(["", "test-main", "test-worker"]);
   });
 
   it("says failed with the error the test gives, or a plain failure without one", async () => {
@@ -1368,7 +1407,7 @@ describe("connection test of a model", () => {
     const { user } = await open();
     await user.click(testButton());
     await screen.findByText(/^Model replied/);
-    await user.type(field("model"), "x");
+    await user.selectOptions(field("model"), "test-worker");
     expect(screen.queryByText(/^Model replied/)).not.toBeInTheDocument();
 
     api.llmTest = async () => {
@@ -1377,7 +1416,7 @@ describe("connection test of a model", () => {
     };
     await user.click(testButton());
     await waitFor(() => expect(api.tests).toHaveLength(2));
-    await user.type(field("model"), "y");
+    await user.selectOptions(field("model"), "test-main");
     release();
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByText(/^Model replied/)).not.toBeInTheDocument();
@@ -1396,10 +1435,10 @@ describe("connection test of the benchmark judge", () => {
     mockApi();
     await judgeOpen();
     const group = screen.getByRole("region", { name: "Judge" });
-    for (const name of ["judge base url", "judge api key", "judge model"]) {
+    for (const name of ["judge server", "judge model"]) {
       expect(
         within(group).getByLabelText(new RegExp(`^${name}`, "i"), {
-          selector: "input",
+          selector: "select",
         }),
       ).toBeInTheDocument();
     }
@@ -1427,13 +1466,43 @@ describe("connection test of the benchmark judge", () => {
     expect(test.nextElementSibling).toBe(fit);
   });
 
-  it("tests the judge with the values in the form (the key as the mask), and says what came back", async () => {
-    const api = mockApi((doc) => {
-      (doc.values.benchmark as JsonObject).judge_api_key = "********";
-    });
+  it("picks a server and any of its models, a model without a context size too, or none", async () => {
+    mockApi();
+    const { user } = await judgeOpen();
+    expect(field("judge server")).toHaveValue("gpu");
+    expect(
+      within(field("judge server")).getByRole("option", {
+        name: "none (no judge)",
+      }),
+    ).toHaveValue("");
+    expect(
+      within(field("judge model"))
+        .getAllByRole("option")
+        .map((o) => (o as HTMLOptionElement).value),
+    ).toEqual(["", "test-main", "test-worker", "test-judge"]);
+    expect(field("judge model")).toHaveValue("test-judge");
+    expect(
+      screen.getByText(
+        "test-judge on gpu: no context size, no images, structured output tool_call (set in LLM servers).",
+      ),
+    ).toBeInTheDocument();
+    await user.selectOptions(field("judge server"), "cloud");
+    expect(
+      within(field("judge model"))
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual([
+      "none (no judge)",
+      "test-judge (not in the list)",
+      "cloud-big — 200000 tokens",
+    ]);
+  });
+
+  it("tests the judge with the values in the form and the server list, and says what came back", async () => {
+    const api = mockApi();
     api.llmTest = judgeOk;
     const { user } = await judgeOpen();
-    await user.type(field("judge model"), "-x"); // (unsaved values are tested)
+    await user.selectOptions(field("judge model"), "test-main"); // (unsaved values are tested)
     await user.click(testButton());
     expect(
       await screen.findByText("Model replied “check-ab12cd” in 0.42s."),
@@ -1441,10 +1510,20 @@ describe("connection test of the benchmark judge", () => {
     expect(screen.getByText("Structured answer OK.")).toBeInTheDocument();
     expect(api.tests).toHaveLength(1);
     expect(api.tests[0].path).toBe("/api/settings/test-llm?profile=judge");
-    expect(api.tests[0].body).toEqual({
-      judge_base_url: "",
-      judge_api_key: "********",
-      judge_model: "test-judge-x",
+    const body = api.tests[0].body as JsonObject;
+    expect(Object.keys(body).sort()).toEqual([
+      "judge_model",
+      "judge_server",
+      "servers",
+    ]);
+    expect(body).toMatchObject({
+      judge_server: "gpu",
+      judge_model: "test-main",
+    });
+    // the servers as the form has them, the key as the mask
+    expect(gpuOf(body)).toMatchObject({
+      base_url: "http://llm.test:11434/v1",
+      api_key: "********",
     });
   });
 
@@ -1462,24 +1541,6 @@ describe("connection test of the benchmark judge", () => {
     expect(screen.getByText("failed")).toBeInTheDocument();
   });
 
-  it("adds the models of the endpoint as suggestions for the Judge model field", async () => {
-    const api = mockApi();
-    api.llmTest = { ...judgeOk, models: ["alpha-7b", "beta-70b"] };
-    const { user } = await judgeOpen();
-    await user.click(testButton());
-    expect(
-      await screen.findByText(
-        /2 models available — suggestions added to the Model field\./,
-      ),
-    ).toBeInTheDocument();
-    const list = field("judge model").getAttribute("list");
-    expect(list).toBeTruthy();
-    const options = Array.from(
-      document.getElementById(list!)!.querySelectorAll("option"),
-    ).map((o) => o.getAttribute("value"));
-    expect(options).toEqual(["alpha-7b", "beta-70b"]);
-  });
-
   it("takes the result away when the judge's values are edited, not when the pass score is", async () => {
     const api = mockApi();
     api.llmTest = judgeOk;
@@ -1489,7 +1550,7 @@ describe("connection test of the benchmark judge", () => {
     await user.clear(field("pass score"));
     await user.type(field("pass score"), "70");
     expect(screen.getByText(/^Model replied/)).toBeInTheDocument();
-    await user.type(field("judge base url"), "http://judge.test/v1");
+    await user.selectOptions(field("judge server"), "cloud");
     expect(screen.queryByText(/^Model replied/)).not.toBeInTheDocument();
     expect(off(testButton())).toBe(false);
   });
@@ -1807,7 +1868,8 @@ describe("other sections", () => {
 describe("the decision model's form", () => {
   const EMPTY_NOTE =
     "Empty model = the worker model makes these calls (domain selection, read/write marks, classification).";
-  const FILLED_NOTE = "Empty base URL and API key = the worker model's.";
+  const FILLED_NOTE =
+    "Empty server = the worker model's (the main model's when the worker is off).";
   const OFF_NOTE =
     "Off: the worker model makes these calls, the main model when the worker is off.";
   const open_ = () => open("#/settings/decision", "Decision model");
@@ -1827,11 +1889,11 @@ describe("the decision model's form", () => {
       screen.getByText(/^A small, fast model for the short internal calls/),
     ).toBeInTheDocument();
     expect(field("model")).toHaveValue("");
-    expect(field("base url")).toHaveValue("");
+    expect(field("server")).toHaveValue("");
     expect(location.hash).toBe("#/settings/decision");
   });
 
-  it("says, while the model is empty, that the worker model makes the calls, and its fields ask for the worker model", async () => {
+  it("says, while the model is empty, that the worker model makes the calls, and its pickers say the worker model's", async () => {
     mockApi();
     const { user } = await open_();
     await switchOn(user);
@@ -1840,24 +1902,27 @@ describe("the decision model's form", () => {
     );
     expect(connection.getByText(EMPTY_NOTE)).toBeInTheDocument();
     expect(connection.queryByText(FILLED_NOTE)).not.toBeInTheDocument();
-    expect(field("base url")).toHaveAttribute(
-      "placeholder",
-      "worker model's endpoint",
-    );
-    expect(field("model")).toHaveAttribute("placeholder", "worker model");
+    expect(
+      within(field("server")).getByRole("option", {
+        name: "worker model's server",
+      }),
+    ).toHaveValue("");
+    expect(
+      within(field("model")).getByRole("option", { name: "worker model" }),
+    ).toHaveValue("");
   });
 
-  it("says, once a model is typed, that an empty base URL and API key are the worker model's (the note follows the field)", async () => {
+  it("says, once a model is picked, that an empty server is the worker model's (the note follows the field)", async () => {
     mockApi();
     const { user } = await open_();
     await switchOn(user);
-    await user.type(field("model"), "tiny");
+    await user.selectOptions(field("model"), "test-judge");
     const connection = within(
       screen.getByRole("region", { name: "Connection" }),
     );
     expect(connection.getByText(FILLED_NOTE)).toBeInTheDocument();
     expect(connection.queryByText(/Empty model/)).not.toBeInTheDocument();
-    await user.clear(field("model"));
+    await user.selectOptions(field("model"), "");
     expect(connection.getByText(EMPTY_NOTE)).toBeInTheDocument();
     expect(connection.queryByText(FILLED_NOTE)).not.toBeInTheDocument();
   });
@@ -1873,14 +1938,14 @@ describe("the decision model's form", () => {
     const controls = [
       ...screen
         .getByRole("region", { name: "Connection" })
-        .querySelectorAll("button[role=switch], input"),
+        .querySelectorAll("button[role=switch], input, select"),
     ];
     expect(controls[0]).toBe(toggle);
     expect(connection.getByText(OFF_NOTE)).toBeInTheDocument();
     expect(connection.queryByText(EMPTY_NOTE)).not.toBeInTheDocument();
     // the other fields stay editable while it is off
-    await user.type(field("model"), "tiny");
-    expect(field("model")).toHaveValue("tiny");
+    await user.selectOptions(field("model"), "test-judge");
+    expect(field("model")).toHaveValue("test-judge");
     expect(connection.getByText(OFF_NOTE)).toBeInTheDocument();
     await user.click(toggle);
     expect(toggle).toHaveAttribute("aria-checked", "true");
@@ -1888,26 +1953,33 @@ describe("the decision model's form", () => {
     expect(connection.getByText(FILLED_NOTE)).toBeInTheDocument();
   });
 
+  it("offers every model of the server it takes, a model without a context size too", async () => {
+    mockApi();
+    await open_();
+    expect(
+      within(field("model"))
+        .getAllByRole("option")
+        .map((o) => (o as HTMLOptionElement).value),
+    ).toEqual(["", "test-main", "test-worker", "test-judge"]);
+  });
+
   it("saves the switch with the rest and tests the form's model while it is off", async () => {
     const api = mockApi();
     const { user } = await open_();
-    await user.type(field("model"), "tiny");
+    await user.selectOptions(field("model"), "test-judge");
     await user.click(screen.getByRole("button", { name: "test connection" }));
     await screen.findByText(/^Model replied/);
-    expect(api.tests[0].body).toMatchObject({ enabled: false, model: "tiny" });
+    expect(api.tests[0].body).toMatchObject({
+      enabled: false,
+      model: "test-judge",
+    });
     await switchOn(user);
     await user.click(save());
     await screen.findByText("Saved and applied.");
     expect(api.puts[0]).toMatchObject({
-      decision: { enabled: true, model: "tiny" },
-      worker: { enabled: true },
+      decision: { enabled: true, server: "", model: "test-judge" },
+      worker: { enabled: true, model: "test-worker" },
     });
-  });
-
-  it("gives the other models' model field no placeholder", async () => {
-    mockApi();
-    await open();
-    expect(field("model")).not.toHaveAttribute("placeholder");
   });
 
   it("says its test runs one structured answer, not a tool call", async () => {
@@ -1924,14 +1996,22 @@ describe("the decision model's form", () => {
     expect(assist.queryByText(/one tool call/)).not.toBeInTheDocument();
   });
 
-  it("tests the decision profile with the values in the form", async () => {
+  it("tests the decision profile with the values in the form and the server list", async () => {
     const api = mockApi();
     const { user } = await open_();
-    await user.type(field("model"), "tiny");
+    await user.selectOptions(field("server"), "cloud");
+    await user.selectOptions(field("model"), "cloud-big");
     await user.click(screen.getByRole("button", { name: "test connection" }));
     await screen.findByText(/^Model replied/);
     expect(api.tests[0].path).toBe("/api/settings/test-llm?profile=decision");
-    expect(api.tests[0].body).toMatchObject({ base_url: "", model: "tiny" });
+    expect(api.tests[0].body).toMatchObject({
+      server: "cloud",
+      model: "cloud-big",
+    });
+    expect(
+      (api.tests[0].body as { servers: { servers: JsonObject[] } }).servers
+        .servers,
+    ).toHaveLength(2);
   });
 
   it("shows the test's failure when no model is set", async () => {
@@ -1949,34 +2029,6 @@ describe("the decision model's form", () => {
     ).toBeInTheDocument();
   });
 
-  it("offers the models a test found as suggestions for its model", async () => {
-    const api = mockApi();
-    api.llmTest = { ...llmTestOk, models: ["tiny-a", "tiny-b"] };
-    const { user } = await open_();
-    await user.click(screen.getByRole("button", { name: "test connection" }));
-    await screen.findByText(/^Model replied/);
-    const list = field("model").getAttribute("list");
-    expect(list).toBeTruthy();
-    expect(
-      [...document.querySelectorAll(`datalist#${list} option`)].map((o) =>
-        o.getAttribute("value"),
-      ),
-    ).toEqual(["tiny-a", "tiny-b"]);
-  });
-
-  it("is saved in its own part of the save, with the context size as a number", async () => {
-    const api = mockApi();
-    const { user } = await open_();
-    await user.type(field("model"), "tiny");
-    await user.type(field("context size"), "2048");
-    await user.click(save());
-    await screen.findByText("Saved and applied.");
-    expect(api.puts[0]).toMatchObject({
-      decision: { model: "tiny", context_size: 2048 },
-      worker: { model: "test-worker" },
-    });
-  });
-
   it("shows the error the server found in it, in the section list and at the field", async () => {
     const api = mockApi();
     api.put = () =>
@@ -1985,7 +2037,7 @@ describe("the decision model's form", () => {
           detail: [
             {
               loc: ["decision", "model"],
-              msg: "Ollama refused: no such model",
+              msg: "No such model on gpu",
               type: "value_error",
             },
           ],
@@ -1993,39 +2045,145 @@ describe("the decision model's form", () => {
         { status: 422 },
       );
     const { user } = await open("#/settings/llm", "Main model");
-    await user.click(link("main model"));
-    await user.type(field("model"), "-x");
+    await user.selectOptions(field("model"), "test-worker");
     await user.click(save());
     await screen.findByRole("heading", { name: "Decision model" });
-    expect(
-      screen.getByText("Ollama refused: no such model"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("No such model on gpu")).toBeInTheDocument();
     expect(link("decision model 1")).toBeInTheDocument();
   });
 });
 
-describe("SettingsPage: reads images (ASM-46)", () => {
-  it("is a switch in the Connection group of the main model, off by default, and saves with the rest", async () => {
-    const state = mockApi();
-    const { user } = await open("#/settings/llm", "Main model");
-    const connection = within(
-      screen.getByRole("region", { name: "Connection" }),
+describe("the LLM servers section", () => {
+  const servers = () => open("#/settings/servers", "LLM servers");
+  const openGpu = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole("button", { name: "gpu" }));
+    return within(
+      screen.getByRole("heading", { level: 2, name: "gpu" }).closest("section")!,
     );
-    const toggle = connection.getByRole("switch", { name: /reads images/i });
-    expect(toggle).not.toBeChecked();
-    await user.click(toggle);
-    expect(toggle).toBeChecked();
-    await user.click(save());
-    await waitFor(() => expect(state.puts).toHaveLength(1));
-    expect(((state.puts[0] as JsonObject).llm as JsonObject).reads_images).toBe(
-      true,
-    );
+  };
+
+  it("lists the servers as a table, by name, its pause switch and its address", async () => {
+    mockApi();
+    await servers();
+    const table = screen.getByRole("table");
+    const heads = within(table)
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent);
+    expect(heads).toContain("name");
+    expect(heads).toContain("base url");
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("gpu");
+    expect(rows[0]).toHaveTextContent("http://llm.test:11434/v1");
+    expect(rows[1]).toHaveTextContent("cloud");
+    expect(rows[1]).toHaveTextContent("https://cloud.test/v1");
+    // no server's form is open until its name is chosen
+    expect(
+      screen.queryByRole("region", { name: "Connection" }),
+    ).not.toBeInTheDocument();
   });
 
+  it("opens a server: its connection, the pause switch and its model table", async () => {
+    mockApi();
+    const { user } = await servers();
+    const form = await openGpu(user);
+    const connection = within(form.getByRole("region", { name: "Connection" }));
+    expect(
+      connection.getByLabelText(/^base url/, { selector: "input" }),
+    ).toHaveValue("http://llm.test:11434/v1");
+    expect(
+      connection.getByRole("switch", { name: /pause during benchmarks/i }),
+    ).toHaveAttribute("aria-checked", "true");
+    expect(form.getByRole("region", { name: "Models" })).toBeInTheDocument();
+    expect(form.getByLabelText("Context size of test-main")).toHaveValue(
+      32768,
+    );
+    expect(form.getByLabelText("Context size of test-judge")).toHaveValue(null);
+    expect(form.getByText("3 models in use")).toBeInTheDocument();
+    expect(form.getByText("The server's list is not loaded.")).toBeInTheDocument();
+  });
+
+  it("lists the server's models with its connection test, and adds one once its context size is typed", async () => {
+    const api = mockApi();
+    const { user } = await servers();
+    const form = await openGpu(user);
+    await user.click(form.getByRole("button", { name: "list models" }));
+    expect(await form.findByText("4 listed by gpu.")).toBeInTheDocument();
+    expect(api.connTests[0].path).toBe("/api/settings/test/llm_server?index=0");
+    expect(api.connTests[0].body).toMatchObject({
+      name: "gpu",
+      base_url: "http://llm.test:11434/v1",
+    });
+    expect(
+      form.getByRole("button", { name: "refresh list" }),
+    ).toBeInTheDocument();
+    await user.type(form.getByLabelText("Context size of test-other"), "16384");
+    await user.click(save());
+    await screen.findByText("Saved and applied.");
+    expect(gpuOf(api.puts[0]).models).toContainEqual({
+      name: "test-other",
+      context_size: 16384,
+      reads_images: false,
+      structured_output: "json_schema",
+    });
+  });
+
+  it("changes a model's facts and removes a model, and the main model's picker follows", async () => {
+    const api = mockApi();
+    const { user } = await servers();
+    const form = await openGpu(user);
+    await user.click(form.getByRole("checkbox", { name: "test-main reads images" }));
+    await user.click(form.getByRole("button", { name: "remove test-worker" }));
+    await user.click(save());
+    await screen.findByText("Saved and applied.");
+    const models = gpuOf(api.puts[0]).models as JsonObject[];
+    expect(models.map((m) => m.name)).toEqual(["test-main", "test-judge"]);
+    expect(models[0].reads_images).toBe(true);
+    await user.click(link("main model"));
+    await screen.findByRole("heading", { name: "Main model" });
+    expect(
+      within(field("model"))
+        .getAllByRole("option")
+        .map((o) => (o as HTMLOptionElement).value),
+    ).toEqual(["", "test-main"]);
+    expect(
+      screen.getByText(
+        "test-main on gpu: context size 32768 tokens, reads images, structured output json_schema (set in LLM servers).",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("adds a server with no models and saves it with the others, its pause switch off", async () => {
+    const api = mockApi();
+    const { user } = await servers();
+    await user.click(screen.getByRole("button", { name: "add" }));
+    await user.type(
+      screen
+        .getAllByLabelText(/^name/, { selector: "input:not([aria-label])" })
+        .at(-1)!,
+      "claude",
+    );
+    await user.type(field("base url"), "https://api.anthropic.test/v1");
+    await user.type(field("Model name to add"), "claude-x{Enter}");
+    await user.click(save());
+    await screen.findByText("Saved and applied.");
+    const added = (
+      api.puts[0] as { servers: { servers: JsonObject[] } }
+    ).servers.servers.find((s) => s.name === "claude")!;
+    expect(added).toMatchObject({
+      base_url: "https://api.anthropic.test/v1",
+      pause_during_benchmarks: false,
+      models: [{ name: "claude-x" }],
+    });
+  });
+});
+
+describe("SettingsPage: reads images (ASM-46)", () => {
   it.each([
+    ["main", "#/settings/llm", "Main model"],
     ["worker", "#/settings/worker", "Worker model"],
     ["decision", "#/settings/decision", "Decision model"],
-  ])("is not on the %s model's form", async (_name, hash, heading) => {
+  ])("is not a switch of the %s model's form: it is the model's, set in LLM servers", async (_name, hash, heading) => {
     mockApi();
     await open(hash, heading);
     expect(

@@ -43,7 +43,7 @@ from ..tracing.scope import trace_scope
 from .fakeshell import World
 from .scenarios import DECIDE_CATEGORIES, DECIDE_PREFIX, SCENARIO_DIR
 from .score import attempt_stats
-from .scratch import ScratchApp
+from .scratch import ScratchApp, pick_config
 
 Progress = Callable[[str], Awaitable[None]]
 
@@ -296,21 +296,13 @@ async def play_case(case: Case, model: Model) -> Outcome:
 def decision_settings(
     owner: Settings, base_url: str, model: str, level: ReasoningEffort | None = None
 ) -> Settings:
-    """Settings whose decision slot is `model` of `base_url`: the owner's decision settings
-    (sampling, timeouts, extra body: what the app uses for this model's calls) with the owner's key
-    of that backend; the owner's context size belongs to the owner's own model (a decision model
-    needs no window).
+    """Settings whose decision slot is `model` of the owner's server at `base_url`: the owner's
+    decision-model settings (sampling, extra body: what the app uses for this model's calls) with
+    that server's connection (a decision model needs no window).
     `level` is the thinking level (the `reasoning_effort` sent; auto = not sent); left out, the
     owner's setting for the decision model stays."""
-    update: dict[str, Any] = {
-        "base_url": base_url,
-        "model": model,
-        "api_key": owner.llm.api_key,
-        "context_size": None,
-    }
-    if level is not None:
-        update["reasoning_effort"] = level
-    return Settings(llm=decision_config(owner).model_copy(update=update))
+    cfg = pick_config(owner, decision_config(owner), base_url, model, None, level)
+    return Settings.for_model(cfg)
 
 
 async def play_decisions(

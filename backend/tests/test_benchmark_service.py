@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from ai_server_monitor.benchmarks.lock import MESSAGE
 from ai_server_monitor.benchmarks.service import BUSY, NO_JUDGE
-from ai_server_monitor.config import Bootstrap, Settings
+from ai_server_monitor.config import Bootstrap, LLMServer, ServerModel, Settings
 from ai_server_monitor.main import create_app
 
 from .conftest import CTX
@@ -25,6 +25,7 @@ from .test_benchmark_runner import _scenarios
 from .test_chat import FakeLLM, call, say
 
 BASE = "http://ollama.test:11434/v1"
+OTHER = "http://other.test/v1"
 RATING = {"reason": "short and right", "pass": True, "score": 0.5}
 
 
@@ -32,7 +33,7 @@ def _settings(**bench: Any) -> Settings:
     return Settings.model_validate(
         {
             "llm": {"base_url": BASE, "model": "main-m", "context_size": CTX, "max_retries": 0},
-            "benchmark": {"judge_model": "judge", **bench},
+            "benchmark": {"judge_server": "ollama", "judge_model": "judge", **bench},
         }
     )
 
@@ -280,9 +281,18 @@ def test_a_run_a_stop_left_behind_is_marked_interrupted(bootstrap: Bootstrap) ->
 def test_the_worker_model_is_a_backend_only_while_it_is_on(bootstrap: Bootstrap) -> None:
     from ai_server_monitor.benchmarks.service import BenchmarkService
 
-    def used_by(worker: dict[str, Any]) -> list[list[str]]:
-        settings = _settings()
-        settings.worker = settings.worker.model_copy(update=worker)
+    def used_by(role: dict[str, Any], section: str = "worker", *, other: bool = False) -> Any:
+        settings = _settings(judge_model="")
+        if other:
+            settings.servers.servers.append(LLMServer(name="other", base_url=OTHER))
+        own = dict(role)
+        size = own.pop("context_size", None)
+        if own.get("model"):
+            target = settings.servers.servers[-1]
+            target.models.append(ServerModel(name=own["model"], context_size=size))
+            own["server"] = target.name
+        current = getattr(settings, section)
+        setattr(settings, section, type(current).model_validate(own))
         app = type("App", (), {"settings": settings, "db": None})()
         service = BenchmarkService.__new__(BenchmarkService)
         service.app = app  # type: ignore[assignment]
@@ -292,8 +302,14 @@ def test_the_worker_model_is_a_backend_only_while_it_is_on(bootstrap: Bootstrap)
     assert used_by(own) == [["Main model"]]  # switch off
     assert used_by({**own, "enabled": True}) == [["Main model", "Worker model"]]
     assert used_by({"enabled": True}) == [["Main model"]]  # on, no model
-    other = {**own, "enabled": True, "base_url": "http://other.test/v1"}
-    assert used_by(other) == [["Main model"], ["Worker model"]]
+    other = {**own, "enabled": True}
+    assert used_by(other, other=True) == [["Main model"], ["Worker model"]]
+    # the decision model is a user of its server the same way
+    assert used_by({"model": "tiny"}, "decision") == [["Main model"]]
+    assert used_by({"model": "tiny", "enabled": True}, "decision", other=True) == [
+        ["Main model"],
+        ["Decision model"],
+    ]
 
 
 def test_the_page_asks_what_it_can_pick_and_how_models_are_judged(bootstrap: Bootstrap) -> None:
@@ -301,7 +317,8 @@ def test_the_page_asks_what_it_can_pick_and_how_models_are_judged(bootstrap: Boo
     with _client(bootstrap, backends, pass_score=70) as client:
         setup = client.get("/api/benchmarks/setup").json()
         assert setup["judge_model"] == "judge" and setup["pass_score"] == 70
-        assert setup["judge_base_url"] == BASE and setup["running_run_id"] is None
+        assert setup["judge_base_url"] == BASE and setup["judge_server"] == "ollama"
+        assert setup["running_run_id"] is None
         roles = {r["id"]: r["categories"] for r in setup["roles"]}
         assert roles["decision"] == ["decision", "cards"]
         cats = {c["id"]: c for c in setup["categories"]}
@@ -311,8 +328,10 @@ def test_the_page_asks_what_it_can_pick_and_how_models_are_judged(bootstrap: Boo
         assert listed == [
             {
                 "base_url": BASE,
-                "used_by": ["Main model"],  # the worker model is off
+                "server": "ollama",
+                "used_by": ["Main model", "Judge"],  # the worker model is off
                 "models": ["a", "b"],
+                "context_sizes": {"main-m": CTX},  # only the models with a typed size
                 "error": None,
             }
         ]

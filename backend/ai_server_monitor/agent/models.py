@@ -78,30 +78,26 @@ def _in_use(own: WorkerLLMSettings | DecisionLLMSettings) -> bool:
     return own.enabled and bool(own.model.strip())
 
 
-def _effective(own: WorkerLLMSettings | DecisionLLMSettings, fallback: LLMSettings) -> LLMSettings:
-    """`own` when its switch is on and a model is set (endpoint and key taken from `fallback`
-    when its base URL is empty), else `fallback`."""
+def _effective(
+    settings: Settings, own: WorkerLLMSettings | DecisionLLMSettings, fallback: LLMSettings
+) -> LLMSettings:
+    """`own` (its model on its server) when its switch is on and a model is set, else
+    `fallback`. Without a server of its own it is on `fallback`'s server."""
     if not _in_use(own):
         return fallback
-    data = own.model_dump(exclude={"enabled"})
-    if not own.base_url.strip():
-        data["base_url"] = fallback.base_url
-        data["api_key"] = fallback.api_key
-    return LLMSettings.model_validate(data)
+    return settings.resolve(own, own.server or fallback.server, own.model)
 
 
 def worker_config(settings: Settings) -> LLMSettings:
     """The worker model's effective settings: its own when its switch is on and a model is set
-    (endpoint and key taken from the main model when its base URL is empty), else the main
-    model's."""
-    return _effective(settings.worker, settings.llm)
+    (on the main model's server when it names none), else the main model's."""
+    return _effective(settings, settings.worker, settings.llm_config(settings.llm))
 
 
 def decision_config(settings: Settings) -> LLMSettings:
     """The decision model's effective settings: its own when its switch is on and a model is set
-    (endpoint and key taken from the worker model's effective settings when its base URL is
-    empty), else the worker model's."""
-    return _effective(settings.decision, worker_config(settings))
+    (on the worker model's server when it names none), else the worker model's."""
+    return _effective(settings, settings.decision, worker_config(settings))
 
 
 FAMILY_PROFILES: dict[str, Callable[[str], ModelProfile | None]] = {
@@ -545,7 +541,7 @@ class ModelHub:
         transport: httpx.AsyncBaseTransport | None = None,
     ):
         self._configs: dict[Profile, LLMSettings] = {
-            "main": settings.llm,
+            "main": settings.llm_config(settings.llm),
             "worker": worker_config(settings),
             "decision": decision_config(settings),
         }
@@ -609,20 +605,20 @@ class ModelHub:
         return rates.rate(self.name(profile), scope) if rates is not None else START
 
     def context_window(self, profile: Profile) -> int:
-        """The context window the owner typed for the profile (Settings → Context size). Callers
-        check `configured` first: a profile without one is not configured."""
-        size = self.config(profile).context_size
-        if size is None:
+        """The context window the owner typed for the profile's model (Settings → LLM servers).
+        Callers check `configured` first: a profile without one is not configured."""
+        cfg = self.config(profile)
+        if cfg.context_size is None:
             raise ValueError(
-                f"{profile} model is not configured: set Context size in Settings → "
-                f"{PROFILE_SECTION[profile]}"
+                f"{profile} model is not configured: type the context size of {cfg.model} "
+                f"in Settings → LLM servers → {cfg.server or PROFILE_SECTION[profile]}"
             )
-        return size
+        return cfg.context_size
 
     def _build(self, cfg: LLMSettings, profile: Profile) -> OpenAIChatModel:
         transport = self._transport
         if self._tracing is not None:
-            transport = self._tracing.wrap_transport(transport)
+            transport = self._tracing.wrap_transport(transport, server=cfg.server or None)
         transport = WholeBody(EffortGuard(transport or httpx.AsyncHTTPTransport()))
         client = httpx.AsyncClient(
             timeout=httpx.Timeout(cfg.timeout.total_seconds(), connect=10.0),

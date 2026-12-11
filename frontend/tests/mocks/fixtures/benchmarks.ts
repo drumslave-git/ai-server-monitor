@@ -13,7 +13,8 @@ const nowSeconds = () => Math.floor(Date.now() / 1000);
 
 export function makeSetup(over: Partial<Setup> = {}): Setup {
   return {
-    judge_base_url: "",
+    judge_base_url: "http://llm.test:11434/v1",
+    judge_server: "gpu",
     judge_model: "test-judge",
     pass_score: 80,
     running_run_id: null,
@@ -40,7 +41,15 @@ export function makeSetup(over: Partial<Setup> = {}): Setup {
 export function makeBackends(): BackendList {
   return {
     items: [
-      { base_url: "http://llm.test:11434/v1", used_by: ["Main model", "Worker model"], models: ["test-small", "test-large", "test-judge"], error: null },
+      {
+        server: "gpu",
+        base_url: "http://llm.test:11434/v1",
+        used_by: ["Main model", "Worker model"],
+        models: ["test-small", "test-large", "test-judge"],
+        // (only test-judge has one in Settings → LLM servers: the other picks get their size typed)
+        context_sizes: { "test-judge": 8192 },
+        error: null,
+      },
     ],
   };
 }

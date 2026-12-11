@@ -209,7 +209,7 @@ async def scratch(tmp_path: Path) -> AsyncIterator[Any]:
         await app.stop()
 
 
-def test_scratch_settings_copy_only_the_llm_section() -> None:
+def test_scratch_settings_take_the_server_of_the_pick_and_the_main_models_tuning() -> None:
     owner = Settings(
         llm={
             "base_url": "http://owner.invalid/v1",
@@ -220,12 +220,18 @@ def test_scratch_settings_copy_only_the_llm_section() -> None:
         },
         worker={"model": "small", "context_size": 2048},
     )
-    s = scratch_settings(owner, "http://bench.invalid/v1", "m", 4096)
-    assert (s.llm.base_url, s.llm.model) == ("http://bench.invalid/v1", "m")
-    assert (s.llm.temperature, s.llm.api_key.get_secret_value()) == (0.3, "k")
+    s = scratch_settings(owner, "http://owner.invalid/v1", "m", 4096)
+    cfg = s.llm_config(s.llm)
+    assert (cfg.server, cfg.base_url, cfg.model) == ("owner", "http://owner.invalid/v1", "m")
+    assert (cfg.temperature, cfg.api_key.get_secret_value()) == (0.3, "k")
     assert s.worker.model == ""  # the main model does the sub-tasks
     # the context size is the picked model's own (typed on the page), not the owner's model's
-    assert s.llm.context_size == 4096
+    assert cfg.context_size == 4096
+    # a URL that is not one of the owner's servers gets no key of theirs
+    other = scratch_settings(owner, "http://bench.invalid/v1", "m", 4096)
+    elsewhere = other.llm_config(other.llm)
+    assert elsewhere.base_url == "http://bench.invalid/v1"
+    assert elsewhere.api_key.get_secret_value() == ""
 
 
 async def test_a_dialog_runs_commands_on_the_fake_server(scratch: Any) -> None:

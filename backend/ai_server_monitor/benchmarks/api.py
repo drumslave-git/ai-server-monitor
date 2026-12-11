@@ -42,8 +42,13 @@ def _service(request: Request) -> BenchmarkService:
 
 class Backend(BaseModel):
     base_url: str
-    used_by: list[str] = Field(description="Which of the app's models use this endpoint.")
+    server: str = Field(description="The server's name in Settings → LLM servers.")
+    used_by: list[str] = Field(description="Which of the app's models use this server.")
     models: list[str]
+    context_sizes: dict[str, int] = Field(
+        default_factory=dict,
+        description="The context size typed in Settings → LLM servers, by model name.",
+    )
     error: str | None = Field(default=None, description="Why the models could not be listed.")
 
 
@@ -70,6 +75,7 @@ class Setup(BaseModel):
     judge_model: str = Field(
         description="Empty: no judge picked; only a run of decision models only can start."
     )
+    judge_server: str = Field(description="The judge's server in Settings → LLM servers.")
     judge_base_url: str
     pass_score: int
     levels: list[Level] = Field(description="The thinking levels a run can play.")
@@ -371,6 +377,7 @@ async def setup(request: Request) -> Setup:
         counts[case.category] = counts.get(case.category, 0) + 1
     return Setup(
         judge_model=settings.benchmark.judge_model.strip(),
+        judge_server=settings.benchmark.judge_server,
         judge_base_url=judge_config(settings).base_url,
         pass_score=settings.benchmark.pass_score,
         levels=list(LEVELS),  # type: ignore[arg-type]
@@ -404,7 +411,7 @@ async def setup(request: Request) -> Setup:
 
 @router.get("/api/benchmarks/backends")
 async def backends(request: Request) -> BackendList:
-    """The endpoints of the main and the worker model with the models each offers."""
+    """The servers of Settings → LLM servers with the models each offers."""
     return BackendList(items=[Backend(**b) for b in await _service(request).listing()])
 
 

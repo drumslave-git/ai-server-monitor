@@ -45,6 +45,8 @@ class LlmCallSummary(BaseModel):
     group_id: str | None = None
     attempt: int = 1
     model: str | None = None
+    server: str | None = None
+    """The server (Settings → LLM servers) the call went to; empty before 0.22.0."""
     base_url: str | None = None
     stream: bool = False
     status: Literal["ok", "error", "cancelled"]

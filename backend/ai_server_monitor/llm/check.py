@@ -141,7 +141,7 @@ async def check_model(
     `cfg` is the model to test (for the worker or decision model already merged with the
     endpoint it inherits)."""
     hub = ModelHub(
-        Settings(llm=cfg.model_copy(update={"max_retries": 0})),
+        Settings.for_model(cfg.model_copy(update={"max_retries": 0})),
         tracing=app.tracing,
         transport=transport,
     )

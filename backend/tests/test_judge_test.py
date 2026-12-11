@@ -1,6 +1,6 @@
 """The Test connection button of the benchmark judge (`POST /api/settings/test-llm?profile=judge`,
-Settings > Benchmarks): one structured answer, with the judge's own endpoint and key or the main
-model's where they are empty (`benchmarks.runner.judge_config`)."""
+Settings > Benchmarks): one structured answer from the judge's model on its server from the server
+list; no server picked means no judge (`benchmarks.runner.judge_config`)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from ai_server_monitor.config import Bootstrap, Settings
 from ai_server_monitor.main import create_app
 
-from .conftest import CTX, LLM_URL
+from .conftest import CTX, LLM_URL, SERVER
 from .test_chat import FakeLLM, final
 from .test_decision_model import Spy, decision_word
 
@@ -37,7 +37,7 @@ def judge_app(bootstrap: Bootstrap, llm: Any, **benchmark: Any) -> Any:
     )
 
 
-def test_the_judge_test_runs_one_structured_answer_with_its_own_endpoint_and_key(
+def test_the_judge_test_runs_one_structured_answer_on_its_server_with_the_stored_key(
     bootstrap: Bootstrap,
 ) -> None:
     llm = Spy(lambda body: final(body, {"word": decision_word(body)}))
@@ -46,7 +46,13 @@ def test_the_judge_test_runs_one_structured_answer_with_its_own_endpoint_and_key
         # unsaved values; the masked key means the stored one
         result = client.post(
             "/api/settings/test-llm?profile=judge",
-            json={"judge_base_url": JUDGE_URL, "judge_api_key": "********", "judge_model": "big"},
+            json={
+                "judge_server": "judge",
+                "judge_model": "big",
+                "servers": {
+                    "servers": [{"name": "judge", "base_url": JUDGE_URL, "api_key": "********"}]
+                },
+            },
         ).json()
     assert result["ok"] is True and result["tool_call"] is False, result
     assert result["structured_output"] == {"ok": True, "text": "structured output OK (JSON schema)"}
@@ -56,19 +62,17 @@ def test_the_judge_test_runs_one_structured_answer_with_its_own_endpoint_and_key
     assert all(host == "judge.test" for host, _ in llm.targets)
 
 
-def test_the_judge_test_uses_the_main_models_endpoint_and_key_where_empty(
+def test_the_judge_test_without_a_server_says_to_pick_one_and_asks_nothing(
     bootstrap: Bootstrap,
 ) -> None:
     llm = Spy(lambda body: final(body, {"word": decision_word(body)}))
     with TestClient(judge_app(bootstrap, llm)) as client:
         result = client.post(
             "/api/settings/test-llm?profile=judge",
-            json={"judge_base_url": "", "judge_api_key": "", "judge_model": " big "},
+            json={"judge_server": "", "judge_model": " big "},
         ).json()
-    assert result["ok"] is True, result
-    assert llm.requests[0]["model"] == "big"
-    assert ("llm.test", "Bearer main-key") in llm.targets
-    assert all(host == "llm.test" for host, _ in llm.targets)
+    assert result == {"ok": False, "error": "Pick the judge's server and model first."}
+    assert llm.requests == []
 
 
 def test_the_judge_test_lists_the_endpoints_models_and_says_when_the_judge_is_not_one(
@@ -83,7 +87,8 @@ def test_the_judge_test_lists_the_endpoints_models_and_says_when_the_judge_is_no
 
     with TestClient(judge_app(bootstrap, Lists())) as client:
         result = client.post(
-            "/api/settings/test-llm?profile=judge", json={"judge_model": "gone"}
+            "/api/settings/test-llm?profile=judge",
+            json={"judge_server": SERVER, "judge_model": "gone"},
         ).json()
     assert result["ok"] is False and "no model named 'gone'" in result["error"]
     assert result["models"] == ["a", "b"] and result["model_listed"] is False

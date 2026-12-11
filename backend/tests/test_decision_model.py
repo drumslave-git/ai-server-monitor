@@ -15,7 +15,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ai_server_monitor.agent.models import ModelHub, decision_config, worker_config
-from ai_server_monitor.config import Bootstrap, DecisionLLMSettings, LLMSettings, Settings
+from ai_server_monitor.config import (
+    Bootstrap,
+    DecisionLLMSettings,
+    LLMSettings,
+    ServerModel,
+    Settings,
+)
 from ai_server_monitor.main import create_app
 
 from .conftest import CTX, LLM_URL
@@ -45,7 +51,7 @@ def _llm(**over: Any) -> dict[str, Any]:
 
 def test_an_empty_decision_model_is_the_workers_configuration() -> None:
     plain = Settings(llm=_llm())
-    assert decision_config(plain) == worker_config(plain) == plain.llm
+    assert decision_config(plain) == worker_config(plain) == plain.llm_config(plain.llm)
     with_worker = Settings(
         llm=_llm(), worker={"enabled": True, "model": "small", "temperature": 0.1}
     )
@@ -54,7 +60,7 @@ def test_an_empty_decision_model_is_the_workers_configuration() -> None:
     assert decision_config(with_worker).base_url == LLM_URL
 
 
-def test_a_decision_model_takes_the_workers_endpoint_and_key_when_it_has_none() -> None:
+def test_a_decision_model_takes_the_workers_server_when_it_names_none() -> None:
     settings = Settings(
         llm=_llm(),
         worker={
@@ -74,13 +80,13 @@ def test_a_decision_model_takes_the_workers_endpoint_and_key_when_it_has_none() 
         2048,
     )
     assert cfg.api_key.get_secret_value() == "worker-key"
-    # a worker without a model of its own passes the main model's endpoint on
+    # a worker without a model of its own passes the main model's server on
     no_worker = Settings(llm=_llm(), decision={"enabled": True, "model": "tiny"})
     cfg = decision_config(no_worker)
     assert (cfg.base_url, cfg.api_key.get_secret_value()) == (LLM_URL, "main-key")
 
 
-def test_a_decision_model_with_its_own_endpoint_keeps_it() -> None:
+def test_a_decision_model_with_its_own_server_keeps_it() -> None:
     settings = Settings(
         llm=_llm(),
         worker={
@@ -105,7 +111,7 @@ def test_settings_without_the_decision_section_still_load() -> None:
     old = {"llm": _llm(), "worker": {"enabled": True, "model": "small", "context_size": CTX}}
     settings = Settings.model_validate(old)
     assert isinstance(settings.decision, DecisionLLMSettings)
-    assert settings.decision.model == "" and settings.decision.base_url == ""
+    assert settings.decision.model == "" and settings.decision.server == ""
 
 
 def test_the_settings_document_has_the_section_and_old_rows_save_back(
@@ -120,6 +126,11 @@ def test_the_settings_document_has_the_section_and_old_rows_save_back(
         assert client.put("/api/settings", json=values).status_code == 200
         assert client.get("/api/settings").json()["values"]["decision"]["model"] == ""
         values["decision"] = {"model": "tiny"}
+        # a pick names one of its server's models (here the main model's server, inherited)
+        refused = client.put("/api/settings", json=values)
+        assert refused.status_code == 422
+        assert refused.json()["detail"][0]["loc"] == ["decision", "model"]
+        values["servers"]["servers"][0]["models"].append({"name": "tiny"})
         assert client.put("/api/settings", json=values).status_code == 200
         assert client.get("/api/settings").json()["values"]["decision"]["model"] == "tiny"
 
@@ -175,25 +186,28 @@ def test_the_switches_are_off_by_default_and_a_stored_file_without_them_loads_of
         }
     )
     assert old.worker.enabled is False and old.decision.enabled is False
-    assert worker_config(old) is old.llm and decision_config(old) is old.llm
+    main = old.llm_config(old.llm)
+    assert worker_config(old) == main and decision_config(old) == main
 
 
 def test_a_switch_that_is_off_hands_the_work_to_the_fallback_even_with_a_model_set() -> None:
     worker = {"model": "small", "context_size": CTX}
     decision = {"model": "tiny"}
     both_off = Settings(llm=_llm(), worker=worker, decision=decision)
-    assert worker_config(both_off) is both_off.llm
-    assert decision_config(both_off) is both_off.llm
+    main = both_off.llm_config(both_off.llm)
+    assert worker_config(both_off) == main
+    assert decision_config(both_off) == main
     worker_on = Settings(llm=_llm(), worker={**worker, "enabled": True}, decision=decision)
     assert worker_config(worker_on).model == "small"
     assert decision_config(worker_on) == worker_config(worker_on)  # decision off: the worker's
     decision_on = Settings(llm=_llm(), worker=worker, decision={**decision, "enabled": True})
-    assert worker_config(decision_on) is decision_on.llm
+    assert worker_config(decision_on) == decision_on.llm_config(decision_on.llm)
     cfg = decision_config(decision_on)  # worker off: the decision model falls through to main
     assert (cfg.model, cfg.base_url) == ("tiny", LLM_URL)
     # a switch that is on with no model is no model
     empty = Settings(llm=_llm(), worker={"enabled": True}, decision={"enabled": True})
-    assert worker_config(empty) is empty.llm and decision_config(empty) is empty.llm
+    main = empty.llm_config(empty.llm)
+    assert worker_config(empty) == main and decision_config(empty) == main
 
 
 async def test_the_hub_follows_the_switches() -> None:
@@ -245,6 +259,14 @@ def _save(client: TestClient, **sections: dict[str, Any]) -> Any:
     return client.put("/api/settings", json=values)
 
 
+def _sized(client: TestClient, **sizes: int | None) -> dict[str, Any]:
+    """The saved settings with the server's models as `sizes` says ({model: context size})."""
+    values = client.get("/api/settings").json()["values"]
+    server = values["servers"]["servers"][0]
+    server["models"] = [{"name": n, "context_size": size} for n, size in sizes.items()]
+    return values
+
+
 def _problems(response: Any) -> list[list[str]]:
     return [p["loc"] for p in response.json()["detail"]]
 
@@ -253,41 +275,41 @@ def test_a_save_asks_a_size_of_the_main_model_and_of_an_own_worker_not_of_the_de
     bootstrap: Bootstrap,
 ) -> None:
     with TestClient(make_app(bootstrap, FakeLLM())) as client:
-        no_size = {"model": "m", "context_size": None}
-        refused = _save(client, llm=no_size)
-        assert refused.status_code == 422 and _problems(refused) == [["llm", "context_size"]]
+        values = _sized(client, fake=CTX, m=None, small=None, tiny=None)
+        values["llm"]["model"] = "m"
+        refused = client.put("/api/settings", json=values)
+        assert refused.status_code == 422 and _problems(refused) == [["llm", "model"]]
         # a worker with a model of its own needs its own size; one without a model does not
-        own = _save(client, worker={"enabled": True, "model": "small", "context_size": None})
-        assert own.status_code == 422 and _problems(own) == [["worker", "context_size"]]
-        both = _save(
-            client, llm=no_size, worker={"enabled": True, "model": "small", "context_size": None}
-        )
-        assert _problems(both) == [["llm", "context_size"], ["worker", "context_size"]]
-        assert (
-            _save(client, worker={"enabled": True, "model": "", "context_size": None}).status_code
-            == 200
-        )
-        assert (
-            _save(
-                client, worker={"enabled": True, "model": "small", "context_size": 4096}
-            ).status_code
-            == 200
-        )
+        values["llm"]["model"] = "fake"
+        values["worker"].update(enabled=True, model="small")
+        own = client.put("/api/settings", json=values)
+        assert own.status_code == 422 and _problems(own) == [["worker", "model"]]
+        values["llm"]["model"] = "m"
+        both = client.put("/api/settings", json=values)
+        assert _problems(both) == [["llm", "model"], ["worker", "model"]]
+        values["llm"]["model"] = "fake"
+        values["worker"]["model"] = ""
+        assert client.put("/api/settings", json=values).status_code == 200
+        values = _sized(client, fake=CTX, small=4096, tiny=None)
+        values["worker"].update(enabled=True, model="small")
+        assert client.put("/api/settings", json=values).status_code == 200
         # the decision model needs none, with a model of its own or without
-        decision = _save(client, decision={"enabled": True, "model": "tiny", "context_size": None})
+        values["decision"].update(enabled=True, model="tiny")
+        decision = client.put("/api/settings", json=values)
         assert decision.status_code == 200, decision.text
-        assert (
-            _save(client, decision={"enabled": True, "model": "", "context_size": None}).status_code
-            == 200
-        )
+        values["decision"]["model"] = ""
+        assert client.put("/api/settings", json=values).status_code == 200
 
 
 def test_a_worker_that_is_off_needs_no_size(bootstrap: Bootstrap) -> None:
     with TestClient(make_app(bootstrap, FakeLLM())) as client:
-        off = _save(client, worker={"enabled": False, "model": "small", "context_size": None})
+        values = _sized(client, fake=CTX, small=None)
+        values["worker"].update(enabled=False, model="small")
+        off = client.put("/api/settings", json=values)
         assert off.status_code == 200, off.text
-        on = _save(client, worker={"enabled": True, "model": "small", "context_size": None})
-        assert on.status_code == 422 and _problems(on) == [["worker", "context_size"]]
+        values["worker"]["enabled"] = True
+        on = client.put("/api/settings", json=values)
+        assert on.status_code == 422 and _problems(on) == [["worker", "model"]]
 
 
 def test_the_decision_model_is_configured_without_a_size_and_the_others_are_not() -> None:
@@ -351,7 +373,7 @@ def test_the_decision_test_is_one_structured_answer_from_the_inherited_endpoint(
     )
     with TestClient(app) as client:
         result = client.post(
-            "/api/settings/test-llm?profile=decision", json={"model": "tiny", "base_url": ""}
+            "/api/settings/test-llm?profile=decision", json={"model": "tiny"}
         ).json()
     assert result["ok"] is True and result["tool_call"] is False, result
     assert result["reply"].startswith("check-")
@@ -502,9 +524,16 @@ async def fake46() -> AsyncIterator[FakeMcp]:
 
 
 def with_models(url: str, worker: dict[str, Any], decision: dict[str, Any]) -> Settings:
+    """`settings(url)` with the worker and decision roles as given; a role's model is added to
+    the one server (with its `context_size`, if any)."""
     out = settings(url)
-    out.worker = out.worker.model_copy(update={"max_retries": 0, **worker})
-    out.decision = out.decision.model_copy(update={"max_retries": 0, **decision})
+    server = out.servers.servers[0]
+    for section, role in (("worker", dict(worker)), ("decision", dict(decision))):
+        size = role.pop("context_size", None)
+        if role.get("model"):
+            server.models.append(ServerModel(name=role["model"], context_size=size))
+            role["server"] = server.name
+        setattr(out, section, type(getattr(out, section)).model_validate(role))
     return out
 
 
@@ -580,7 +609,9 @@ async def test_no_model_configured_gives_no_sort_model() -> None:
         assert app.sort_model() is None
     finally:
         await app.models.aclose()
-    app.models = ModelHub(Settings(llm=LLMSettings(base_url=LLM_URL, model="m", context_size=CTX)))
+    app.models = ModelHub(
+        Settings.for_model(LLMSettings(base_url=LLM_URL, model="m", context_size=CTX))
+    )
     try:
         assert app.sort_model() is app.models.model("worker")
     finally:

@@ -30,7 +30,7 @@ from ai_server_monitor.benchmarks.store import BenchmarkStore
 from ai_server_monitor.config import Settings
 from ai_server_monitor.db import Database
 
-from .conftest import CTX, LLM_URL
+from .conftest import CTX, LLM_URL, SERVER
 from .test_chat import FakeLLM, call, say
 
 # --------------------------------------------------------------------------- scoring
@@ -348,7 +348,7 @@ async def test_a_scenario_that_blows_up_is_recorded_not_raised() -> None:
     assert all(not c["passed"] for c in outcomes[0].checks)
 
 
-def test_the_judge_uses_the_main_models_connection_where_it_is_not_set() -> None:
+def test_the_judge_is_its_model_on_its_server_with_the_main_models_sampling() -> None:
     owner = Settings(
         llm={
             "base_url": "http://main/v1",
@@ -357,22 +357,32 @@ def test_the_judge_uses_the_main_models_connection_where_it_is_not_set() -> None
             "temperature": 0.2,
             "context_size": 8192,
         },
-        benchmark={"judge_model": " big "},
+        benchmark={"judge_server": "main", "judge_model": " big "},
     )
     cfg = judge_config(owner)
-    assert cfg.context_size is None  # the main model's, not the judge's
+    assert cfg.context_size is None  # the judge needs no window
     assert (cfg.base_url, cfg.model, cfg.api_key.get_secret_value()) == (
         "http://main/v1",
         "big",
         "mk",
     )
     assert cfg.temperature == 0.2
+    # a judge on a server of its own, as a 0.21 file had it, takes that server's key
     own = Settings(
         llm={"base_url": "http://main/v1", "model": "main", "api_key": "mk"},
         benchmark={"judge_base_url": "http://j/v1", "judge_api_key": "jk", "judge_model": "big"},
     )
     got = judge_config(own)
-    assert (got.base_url, got.api_key.get_secret_value()) == ("http://j/v1", "jk")
+    assert (got.server, got.base_url, got.api_key.get_secret_value()) == ("j", "http://j/v1", "jk")
+
+
+def test_a_judge_model_without_a_server_is_not_configured() -> None:
+    owner = Settings(
+        llm={"base_url": "http://main/v1", "model": "main", "api_key": "mk"},
+        benchmark={"judge_model": "big"},
+    )
+    cfg = judge_config(owner)
+    assert cfg.model == "big" and cfg.base_url == "" and not cfg.configured
 
 
 async def test_the_judge_rates_only_the_dialogs() -> None:
@@ -391,7 +401,7 @@ async def test_the_judge_rates_only_the_dialogs() -> None:
     )
     owner = Settings(
         llm={"base_url": LLM_URL, "context_size": CTX, "model": "m"},
-        benchmark={"judge_model": "judge-1"},
+        benchmark={"judge_server": SERVER, "judge_model": "judge-1"},
     )
     await judge_dialogs(outcomes, owner=owner, transport=httpx.MockTransport(llm.handler))
     up, chat = outcomes
@@ -413,7 +423,8 @@ async def test_no_rating_from_the_judge_fails_the_judging() -> None:
         transport=httpx.MockTransport(FakeLLM(say("Fine.")).handler),
     )
     owner = Settings(
-        llm={"base_url": LLM_URL, "context_size": CTX, "model": "m"}, benchmark={"judge_model": "j"}
+        llm={"base_url": LLM_URL, "context_size": CTX, "model": "m"},
+        benchmark={"judge_server": SERVER, "judge_model": "j"},
     )
     with pytest.raises(JudgeFailed):
         await judge_dialogs(outcomes, owner=owner, transport=httpx.MockTransport(llm.handler))

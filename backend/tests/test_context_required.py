@@ -13,9 +13,9 @@ from fastapi.testclient import TestClient
 
 from ai_server_monitor.agent.models import ModelHub
 from ai_server_monitor.config import Bootstrap, Settings
-from ai_server_monitor.main import create_app
+from ai_server_monitor.main import CONTEXT_REQUIRED, create_app
 
-from .conftest import CTX, LLM_URL
+from .conftest import CTX, LLM_URL, model_body
 
 
 def app_with(bootstrap: Bootstrap, **sections: Any) -> Any:
@@ -37,7 +37,9 @@ def test_a_model_without_a_size_is_not_configured_and_one_with_it_is(bootstrap: 
         hub: ModelHub = client.app.state.ctx.models  # type: ignore[union-attr]
         assert not hub.configured("main")
         assert client.get("/api/status").json()["llm_configured"] is False
-        with pytest.raises(ValueError, match="Context size"):
+        with pytest.raises(
+            ValueError, match="type the context size of m in Settings → LLM servers → llm"
+        ):
             hub.context_window("main")
     with TestClient(app_with(bootstrap, **WITH_SIZE)) as client:
         hub = client.app.state.ctx.models  # type: ignore[union-attr]
@@ -90,21 +92,23 @@ def test_a_save_without_a_size_is_refused_at_the_field_of_the_model_that_lacks_i
 ) -> None:
     with TestClient(app_with(bootstrap, **WITH_SIZE)) as client:
         values = settings_body(client)
-        values["llm"]["context_size"] = None
+        models = values["servers"]["servers"][0]["models"]
+        assert [m["name"] for m in models] == ["m"]
+        models[0]["context_size"] = None
+        models += [{"name": "own"}, {"name": "tiny"}]
         values["worker"]["model"] = "own"
         values["worker"]["enabled"] = True
         refused = client.put("/api/settings", json=values)
         assert refused.status_code == 422
-        assert [d["loc"] for d in refused.json()["detail"]] == [
-            ["llm", "context_size"],
-            ["worker", "context_size"],
+        assert [(d["loc"], d["msg"]) for d in refused.json()["detail"]] == [
+            (["llm", "model"], CONTEXT_REQUIRED),
+            (["worker", "model"], CONTEXT_REQUIRED),
         ]
         # a worker that is off needs none, nor one with no model of its own, nor a decision model
-        values["llm"]["context_size"] = CTX
+        models[0]["context_size"] = CTX
         values["worker"]["enabled"] = False
         assert client.put("/api/settings", json=values).status_code == 200
         values["worker"]["enabled"] = True
-        values["llm"]["context_size"] = CTX
         values["worker"]["model"] = ""
         values["decision"]["model"] = "tiny"
         assert client.put("/api/settings", json=values).status_code == 200
@@ -120,14 +124,14 @@ def test_the_test_button_asks_for_the_size_before_any_request(
     bootstrap: Bootstrap, profile: str
 ) -> None:
     with TestClient(app_with(bootstrap)) as client:
-        body = {"base_url": LLM_URL, "model": "m"}
+        body = model_body("m", context_size=None)
         result = client.post(f"/api/settings/test-llm?profile={profile}", json=body).json()
-        assert result["ok"] is False and "context size" in result["error"]
+        assert result == {"ok": False, "error": CONTEXT_REQUIRED}
 
 
 def test_the_decision_test_needs_no_size(bootstrap: Bootstrap) -> None:
     with TestClient(app_with(bootstrap)) as client:
-        body = {"base_url": LLM_URL, "model": "m"}
+        body = model_body("m", context_size=None)
         decision = client.post("/api/settings/test-llm?profile=decision", json=body).json()
         assert "context size" not in decision.get("error", "")
 

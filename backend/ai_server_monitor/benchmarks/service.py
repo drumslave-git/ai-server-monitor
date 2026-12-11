@@ -22,14 +22,13 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import httpx
-from pydantic import SecretStr
 
-from ..agent.models import worker_config
+from ..agent.models import decision_config, worker_config
 from . import decide
 from .facts import sampling_facts
 from .hardware import SAMPLE_S, HardwareSampler, stats
 from .listing import list_models
-from .runner import JudgeFailed, judge_dialogs, play_scenarios
+from .runner import JudgeFailed, judge_config, judge_dialogs, play_scenarios
 from .scenarios import Scenario, load_scenarios
 from .score import (
     LEVELS,
@@ -42,7 +41,7 @@ from .score import (
     speed,
     verdict,
 )
-from .scratch import scratch_settings
+from .scratch import pick_config
 from .store import BenchmarkStore, Pick
 
 if TYPE_CHECKING:
@@ -62,11 +61,14 @@ class CannotStart(RuntimeError):
 
 @dataclass
 class Backend:
-    """An endpoint the app already uses (the main and the worker model), with its key."""
+    """A server of Settings → LLM servers, with its key."""
 
     base_url: str
     api_key: str
     used_by: list[str] = field(default_factory=list)
+    server: str = ""
+    timeout_s: float = 180.0
+    context_sizes: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass
@@ -106,42 +108,57 @@ class BenchmarkService:
         return self._cases
 
     def backends(self) -> list[Backend]:
-        """The endpoints of the main model and of the worker model while it is on with a model
-        (the worker's own, or the main model's when its base URL is empty)."""
+        """Every server of Settings → LLM servers (one per base URL), with the app's models
+        that use it: the main model, the worker and decision models while they are on with a
+        model, and the judge."""
         settings = self.app.settings
         found: dict[str, Backend] = {}
-        models = [("Main model", settings.llm)]
+        for server in settings.servers.servers:
+            url = server.base_url.strip().rstrip("/")
+            found.setdefault(
+                url,
+                Backend(
+                    url,
+                    server.api_key.get_secret_value(),
+                    server=server.name,
+                    timeout_s=server.timeout.total_seconds(),
+                    context_sizes={m.name: m.context_size for m in server.models if m.context_size},
+                ),
+            )
+        users = [("Main model", settings.llm_config(settings.llm))]
         if settings.worker.enabled and settings.worker.model.strip():
-            models.append(("Worker model", worker_config(settings)))
-        for label, cfg in models:
-            url = cfg.base_url.strip().rstrip("/")
-            if not url:
-                continue
-            backend = found.setdefault(url, Backend(url, cfg.api_key.get_secret_value()))
-            if label not in backend.used_by:
+            users.append(("Worker model", worker_config(settings)))
+        if settings.decision.enabled and settings.decision.model.strip():
+            users.append(("Decision model", decision_config(settings)))
+        if settings.benchmark.judge_model.strip():
+            users.append(("Judge", judge_config(settings)))
+        for label, cfg in users:
+            backend = found.get(cfg.base_url.strip().rstrip("/"))
+            if backend is not None and label not in backend.used_by:
                 backend.used_by.append(label)
         return list(found.values())
 
-    def _client(self) -> httpx.AsyncClient:
-        timeout = self.app.settings.llm.timeout.total_seconds()
-        return httpx.AsyncClient(timeout=timeout, transport=self.app._llm_transport)
+    def _client(self, timeout_s: float) -> httpx.AsyncClient:
+        return httpx.AsyncClient(timeout=timeout_s, transport=self.app._llm_transport)
 
     async def listing(self) -> list[dict[str, Any]]:
         """Every backend with the models it offers (or why it could not be asked)."""
         out: list[dict[str, Any]] = []
-        async with self._client() as client:
-            for backend in self.backends():
-                item: dict[str, Any] = {
-                    "base_url": backend.base_url,
-                    "used_by": backend.used_by,
-                    "models": [],
-                    "error": None,
-                }
-                try:
+        for backend in self.backends():
+            item: dict[str, Any] = {
+                "base_url": backend.base_url,
+                "server": backend.server,
+                "used_by": backend.used_by,
+                "models": [],
+                "context_sizes": backend.context_sizes,
+                "error": None,
+            }
+            try:
+                async with self._client(backend.timeout_s) as client:
                     item["models"] = await list_models(client, backend.base_url, backend.api_key)
-                except (httpx.HTTPError, ValueError) as exc:
-                    item["error"] = str(exc) or type(exc).__name__
-                out.append(item)
+            except (httpx.HTTPError, ValueError) as exc:
+                item["error"] = str(exc) or type(exc).__name__
+            out.append(item)
         return out
 
     @property
@@ -256,13 +273,6 @@ class BenchmarkService:
                 await app.benchmark_lock.release()
             app.events.publish("benchmark.run", {"run_id": run_id, "status": status})
 
-    def _owner(self, base_url: str) -> Any:
-        """The owner's settings with the key of the backend this model is on."""
-        settings = self.app.settings
-        key = next((b.api_key for b in self.backends() if b.base_url == base_url), "")
-        llm = settings.llm.model_copy(update={"api_key": SecretStr(key)})
-        return settings.model_copy(update={"llm": llm})
-
     async def _phase(self, run_id: int, entry: dict[str, Any], status: str, phase: str) -> None:
         """Say what the model is doing (stored, and pushed to the page)."""
         if entry.get("status") == status and entry.get("phase") == phase:
@@ -278,7 +288,7 @@ class BenchmarkService:
         app, store = self.app, self.store
         run_id, model_id = run["id"], entry["id"]
         base_url, model = entry["base_url"], entry["model"]
-        owner = self._owner(base_url)
+        owner = self.app.settings
         decision = entry["role"] == "decision"
         scenarios = self.cases() if decision else self.scenarios()
         await store.set_model(model_id, started_at=time.time())
@@ -298,7 +308,7 @@ class BenchmarkService:
                 await self._phase(run_id, entry, "running", text)
 
             await self._phase(run_id, entry, "running", f"model {n}/{of}: starting")
-            cfg = scratch_settings(owner, base_url, model, entry.get("context_size")).llm
+            cfg = pick_config(owner, owner.llm, base_url, model, entry.get("context_size"))
             facts = sampling_facts(cfg)
             await store.set_model(model_id, facts=facts)
             played: list[_Played] = []

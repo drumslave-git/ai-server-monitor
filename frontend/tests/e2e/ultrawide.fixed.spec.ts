@@ -380,6 +380,9 @@ for (const size of [
         // wide as every other section's and at the same place (a section of one panel was the whole form, one of two its
         // halves, one of five four columns)
         const tracks = await flowGroups(form, key);
+        // a section that is only a list (LLM servers) has no panel on a track: its list takes the whole row, which
+        // flowGroups checks
+        if (!tracks.length) continue;
         // the width of a track: the grid's first (a panel of a table, and one that ends its row, span more tracks than one)
         const width = await form
           .locator(".fd-flow-grid")

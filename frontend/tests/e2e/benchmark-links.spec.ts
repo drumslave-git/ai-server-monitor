@@ -125,33 +125,35 @@ test("the context size of a pick keeps its label and its Required note beside th
   await shot(page, "pick-one-required", info.project.name);
 });
 
-test("Settings says the context size once, under its own field, in the three model sections", async ({ page, network }, info) => {
-  const doc = makeSettingsDoc((d) => {
-    for (const section of ["llm", "worker", "decision"]) {
-      const values = d.values[section] as Record<string, unknown>;
-      values.model = "test-model";
-      values.context_size = null;
+test("Settings says once, under the model, that a model without a context size needs one, in the model sections that need it", async ({ page, network }, info) => {
+  // every role picks test-judge, the fixture's model of gpu with no context size
+  const pick = (sized: boolean) =>
+    makeSettingsDoc((d) => {
+      for (const section of ["llm", "worker", "decision"]) Object.assign(d.values[section] as Record<string, unknown>, { server: "gpu", model: "test-judge", enabled: true });
+      if (sized) {
+        const gpu = (d.values.servers as { servers: { name: string; models: { name: string; context_size: number | null }[] }[] }).servers[0];
+        gpu.models.find((m) => m.name === "test-judge")!.context_size = 8192;
+      }
+    });
+  const need = "Type this model's context size (as configured on its server) in Settings → LLM servers.";
+  for (const sized of [false, true]) {
+    network.use(http.get("/api/settings", () => HttpResponse.json(pick(sized))));
+    for (const [section, heading] of [["llm", "Main model"], ["worker", "Worker model"], ["decision", "Decision model"]] as const) {
+      await open(page, `#/settings/${section}`, heading);
+      await page.reload(); // a change of the address alone keeps the document the page loaded
+      await expect(page.getByRole("heading", { name: heading }).first()).toBeVisible();
+      const field = page.getByLabel(/^model/).first();
+      await field.evaluate((el) => el.scrollIntoView({ block: "center" })); // the note under the field stays in the shot
+      const label = field.locator("xpath=ancestor::label[1]");
+      if (sized || section === "decision") {
+        await expect(page.getByText(need)).toHaveCount(0);
+      } else {
+        await expect(page.getByText(need)).toHaveCount(1);
+        await expect(label.getByText(need)).toHaveCount(1);
+      }
+      await expectNoSidewaysScroll(page);
+      await shot(page, `settings-${section}-${sized ? "filled" : "empty"}`, info.project.name);
     }
-  });
-  network.use(http.get("/api/settings", () => HttpResponse.json(doc)));
-  for (const [section, heading] of [["llm", "Main model"], ["worker", "Worker model"], ["decision", "Decision model"]] as const) {
-    await open(page, `#/settings/${section}`, heading);
-    const field = page.getByLabel(/^context size/);
-    await field.evaluate((el) => el.scrollIntoView({ block: "center" })); // the note under the field stays in the shot
-    const label = field.locator("xpath=ancestor::label[1]");
-    const need = "Required: the context size configured on your server.";
-    if (section === "decision") {
-      await expect(page.getByText(need)).toHaveCount(0);
-    } else {
-      await expect(page.getByText(need)).toHaveCount(1);
-      await expect(label.getByText(need)).toHaveCount(1);
-    }
-    await expectNoSidewaysScroll(page);
-    await shot(page, `settings-${section}-empty`, info.project.name);
-    await field.fill("8192");
-    await expect(page.getByText(need)).toHaveCount(0);
-    await field.evaluate((el) => el.scrollIntoView({ block: "center" }));
-    await shot(page, `settings-${section}-filled`, info.project.name);
   }
 });
 

@@ -20,7 +20,7 @@ from ai_server_monitor.config import SECRET_MASK, Bootstrap
 from ai_server_monitor.mcp_client.api import sort_tested
 from ai_server_monitor.mcp_client.discovery import check_mcp_server
 
-from .conftest import CTX, LLM_URL
+from .conftest import model_body
 from .mcp_fake import FakeMcp
 from .test_chat import FakeLLM, call, make_app, say
 from .test_check_model import echo_shell, word_of  # noqa: F401 (echo_shell: a fixture)
@@ -92,12 +92,11 @@ def test_a_model_test_streams_its_steps_then_the_result(
         lambda body: call("bash", {"command": f"echo {word_of(body)}"}),
         lambda body: say(word_of(body)),
     )
-    form = {"base_url": LLM_URL, "context_size": CTX, "model": "fake", "api_key": KEY}
+    form = model_body("fake", api_key=KEY)
+    bad_url = model_body("fake", api_key=KEY, base_url="ollama:11434")
     with TestClient(make_app(bootstrap, llm)) as http:
         response = http.post("/api/settings/test-llm", json=form, headers=STREAM)
-        refused = http.post(
-            "/api/settings/test-llm", json={**form, "base_url": "ollama:11434"}, headers=STREAM
-        )
+        refused = http.post("/api/settings/test-llm", json=bad_url, headers=STREAM)
     assert KEY not in response.text
     found = events(response.text)
     said = lines(found)

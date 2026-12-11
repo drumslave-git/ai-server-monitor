@@ -71,7 +71,10 @@ def test_bootstrap_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_defaults_and_json_shape() -> None:
     s = Settings()
-    assert s.llm.configured is False  # nothing configured until the user does it in the UI
+    assert s.servers.servers == []
+    assert (
+        s.llm_config(s.llm).configured is False
+    )  # nothing configured until the user does it in the UI
     data = s.public_dict()
     assert data["storage"]["retention"] == "30d"  # human durations, not ISO 8601
     assert data["general"]["language"] == "en" and data["general"]["docker_url"] == ""
@@ -90,10 +93,11 @@ def test_root_font_size_is_16_pixels_and_any_positive_number() -> None:
 
 
 def test_secrets_masked_publicly_but_stored_in_clear() -> None:
-    s = Settings(llm={"api_key": "sk-1"}, outputs={"telegram": {"token": ""}})
-    assert s.public_dict()["llm"]["api_key"] == SECRET_MASK
+    server = {"name": "a", "base_url": "http://a/v1", "api_key": "sk-1"}
+    s = Settings(servers={"servers": [server]}, outputs={"telegram": {"token": ""}})
+    assert s.public_dict()["servers"]["servers"][0]["api_key"] == SECRET_MASK
     assert s.public_dict()["outputs"]["telegram"]["token"] == ""  # unset stays empty
-    assert s.storage_dict()["llm"]["api_key"] == "sk-1"
+    assert s.storage_dict()["servers"]["servers"][0]["api_key"] == "sk-1"
     assert Settings.model_validate(s.storage_dict()) == s  # storage round-trips
 
 
@@ -109,13 +113,17 @@ def test_every_settings_section_says_what_it_is() -> None:
 
 def test_schema_has_help_text_and_widgets() -> None:
     schema = settings_json_schema()
-    llm = schema["$defs"]["MainLLMSettings"]["properties"]
-    assert "OpenAI-compatible" in llm["base_url"]["description"]  # from attribute docstrings
-    assert llm["api_key"]["format"] == "password"
-    assert llm["timeout"]["format"] == "duration" and llm["timeout"]["default"] == "3m"
-    assert "does not ask the server" in llm["reads_images"]["description"]
-    worker = schema["$defs"]["WorkerLLMSettings"]["properties"]
-    assert "reads_images" not in worker  # only the main model takes images
+    server = schema["$defs"]["LLMServer"]["properties"]
+    assert "OpenAI-compatible" in server["base_url"]["description"]  # from attribute docstrings
+    assert server["api_key"]["format"] == "password"
+    assert server["timeout"]["format"] == "duration" and server["timeout"]["default"] == "3m"
+    assert server["pause_during_benchmarks"]["default"] is False
+    model = schema["$defs"]["ServerModel"]["properties"]
+    assert {"name", "context_size", "reads_images", "structured_output"} <= model.keys()
+    for role in ("MainLLMSettings", "WorkerLLMSettings", "DecisionLLMSettings"):
+        props = schema["$defs"][role]["properties"]
+        assert {"server", "model"} <= props.keys()  # a role picks a server and a model
+        assert not {"base_url", "api_key", "context_size", "reads_images"} & props.keys()
 
 
 def test_unknown_keys_rejected() -> None:
@@ -191,9 +199,11 @@ async def test_settings_rows_with_the_removed_limits_still_load_and_are_repaired
 async def test_store_roundtrip_and_repair(db: Database) -> None:
     store = SettingsStore(db)
     assert await store.load() == Settings()  # first run
-    await store.save(Settings(llm={"model": "m2", "api_key": "k"}))
+    server = {"name": "a", "base_url": "http://a/v1", "api_key": "k", "models": [{"name": "m2"}]}
+    await store.save(Settings(servers={"servers": [server]}, llm={"server": "a", "model": "m2"}))
     loaded = await store.load()
-    assert loaded.llm.model == "m2" and loaded.llm.api_key.get_secret_value() == "k"
+    key = loaded.llm_config(loaded.llm).api_key.get_secret_value()
+    assert loaded.llm.model == "m2" and key == "k"
 
     raw = await db.kv_get(KV_KEY)
     raw["storage"]["retention"] = "nope"  # e.g. written by an older/newer version
