@@ -1,6 +1,6 @@
 // The messages of a chat conversation: the thread rebuilt from a stored session, and how each message is drawn. The Chat page
 // and the chats embedded in a page (Write with AI on a check, Fix with AI on a run) show the same thread.
-import { Fragment, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Schemas } from "../api";
 import { ApprovalCards } from "../components/ApprovalCards";
 import { ProposalRef, ToolName, callsOfHref, llmCallsHref, mcpToolsHref } from "../components/EntityRefs";
@@ -8,8 +8,27 @@ import { HostCommand } from "../components/HostCommand";
 import { PromptCard, type ChatCard } from "../components/PromptCard";
 import { RunnableMarkdown } from "../components/RunnableMarkdown";
 import { ThinkingFold, ThinkingPreview, ToolArguments } from "../components/Thinking";
-import { bytes } from "../fmt";
-import { AttachmentChip, AttachmentImage, AttachmentRow, Button, Code, Column, Command, EntityLink, ErrorText, Fold, Inline, Link, Message, Parts, Status, Text, type Tone } from "../kit";
+import { bytes, millis, plural } from "../fmt";
+import {
+  AttachmentChip,
+  AttachmentImage,
+  AttachmentRow,
+  Button,
+  Code,
+  Column,
+  Command,
+  EntityLink,
+  ErrorText,
+  Fold,
+  IconButton,
+  Inline,
+  Link,
+  Message,
+  Parts,
+  Status,
+  Text,
+  type Tone,
+} from "../kit";
 import { storedToThread, type ThreadAttachment } from "./attachments";
 import type { Conversation } from "./conversation";
 
@@ -81,7 +100,19 @@ export type Turn =
       /** Commands the marking call could not label (meta `unmarked`): they run with change rights. */
       unmarked?: Unmarked;
       trace?: string;
+      /** The stored answer (its last message): what regenerate and branch name. Absent while it streams. */
+      id?: number;
+      /** When it was stored (Unix seconds). */
+      ts?: number;
+      /** Its numbers (meta `stats`); absent for answers from before they were kept. */
+      stats?: AnswerStats;
     };
+
+/** The numbers of an answer (meta `stats`, chat/stats.py `AnswerStats`, generated from the OpenAPI schema): made from the
+ *  calls of purpose "chat" of its run. Reply and thinking tokens are summed over them; tok/s is those reply tokens over the
+ *  time they took to come; ttft is the first call's; prompt and cached tokens are the last call's, the context the answer
+ *  was made in; `split` shares that prompt out by characters. */
+export type AnswerStats = Schemas["AnswerStats"];
 
 type Unmarked = { commands: number; error?: string };
 
@@ -217,6 +248,8 @@ export function toTurns(doc: SessionDoc): Turn[] {
       if (typeof failure === "string" && !(m.tool_calls && m.tool_calls.length)) {
         // a turn the model failed: the tools it ran stand above the same error line the live stream showed
         turn.error = failure;
+        turn.id = m.id;
+        turn.ts = m.ts;
         turns.push(turn);
         current = null;
       } else if (!(m.tool_calls && m.tool_calls.length) && m.content) {
@@ -234,6 +267,9 @@ export function toTurns(doc: SessionDoc): Turn[] {
           turn.trace = traceTurn;
           turn.session = doc.id;
         }
+        turn.id = m.id;
+        turn.ts = m.ts;
+        if (m.meta?.stats) turn.stats = m.meta.stats;
         turns.push(turn);
         current = null;
       }
@@ -342,12 +378,15 @@ function AssistantMessage({
   onRun,
   onCardAnswered,
   script: action,
+  tools,
 }: {
   turn: Extract<Turn, { role: "assistant" }>;
   onRun?: (command: string) => Promise<void>;
   onCardAnswered?: () => void;
   /** The button under the script of a `check_test` call (into the check's editor); absent while a turn runs. */
   script?: { label: string; hint: string; use: (script: string) => void };
+  /** The buttons under a stored answer (the Chat page's thread). */
+  tools?: AnswerButtons;
 }) {
   // Tool calls in runs: what the model said before a call starts a new run, so that text stands above it.
   const groups = turn.tools.reduce<ToolUse[][]>((all, t) => {
@@ -443,7 +482,13 @@ function AssistantMessage({
       {!turn.live && turn.trace && turn.session && (
         <Text>
           <Parts>
-            <EntityLink kind="call" href={`#/logs/llm/for/chat/${turn.session}/${turn.trace}`}>trace</EntityLink>
+            {turn.stats ? (
+              answerNumbers(turn.stats, `#/logs/llm/for/chat/${turn.session}/${turn.trace}`)
+            ) : (
+              <EntityLink kind="call" href={`#/logs/llm/for/chat/${turn.session}/${turn.trace}`}>
+                trace
+              </EntityLink>
+            )}
             {turn.domains && <DomainsText d={turn.domains} />}
             {turn.unmarked && <span title={turn.unmarked.error ? `Labelling failed: ${turn.unmarked.error}` : undefined}>{unmarkedText(turn.unmarked)}</span>}
           </Parts>
@@ -451,7 +496,75 @@ function AssistantMessage({
       )}
       {turn.stopped && <Status tone="off">stopped</Status>}
       {turn.error && <ErrorText>{turn.error}</ErrorText>}
+      {tools && !turn.live && turn.id !== undefined && <AnswerTools id={turn.id} text={turn.text} {...tools} />}
     </Message>
+  );
+}
+
+/** The numbers under an answer: its reply tokens and how fast they came, how long the first one took, the prompt it was made
+ *  from and how much of it the server took from its cache, and its steps and tools, which open its calls in the call log.
+ *  "≈": the server sent no usage for a call, so the app counted its tokens. Each is a part of its own, so `Parts` puts its dot
+ *  between them. */
+function answerNumbers(s: AnswerStats, href: string): ReactNode[] {
+  const about = s.estimated ? "≈" : "";
+  return [
+    <span key="reply">
+      {about}
+      {s.reply_tokens.toLocaleString()} {s.reply_tokens === 1 ? "reply token" : "reply tokens"}
+    </span>,
+    s.tokens_per_s !== null && <span key="speed">{s.tokens_per_s} tok/s</span>,
+    s.ttft_ms !== null && <span key="ttft">ttft {millis(s.ttft_ms)}</span>,
+    s.prompt_tokens !== null && (
+      <span key="prompt">
+        prompt {about}
+        {s.prompt_tokens.toLocaleString()}
+        {s.cached_tokens !== null && ` (${s.cached_tokens.toLocaleString()} cached)`}
+      </span>
+    ),
+    <EntityLink key="calls" kind="call" href={href}>
+      {plural(s.calls, "step")} · {plural(s.tools, "tool")}
+    </EntityLink>,
+  ].filter(Boolean);
+}
+
+/** What the buttons under an answer do: the Chat page's thread has them, the chats embedded in a page do not. */
+export type AnswerButtons = {
+  /** Another answer is being made, or one goes on after a decision: only copy is offered. */
+  idle: boolean;
+  /** This is the conversation's last answer: only it can be made again. */
+  last: boolean;
+  /** Each resolves to the server's refusal, or null. */
+  regenerate: (id: number) => Promise<string | null>;
+  branch: (id: number) => Promise<string | null>;
+  /** The refusal or failure of the last button pressed under this answer. */
+  failure?: string;
+};
+
+/** Copy, regenerate (the last answer only) and branch under an answer. */
+function AnswerTools({ id, text, idle, last, regenerate, branch, failure }: { id: number; text: string } & AnswerButtons) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+    } catch {
+      /* the browser refused the clipboard: nothing was copied */
+    }
+  };
+  return (
+    <>
+      <Inline gap={1}>
+        {text && <IconButton small icon={copied ? "copied" : "copy"} label={copied ? "copied" : "copy answer"} onClick={() => void copy()} />}
+        {last && <IconButton small icon="refresh" label="regenerate" hint="make this answer again; the old one stays in the call log" disabled={!idle} onClick={() => void regenerate(id)} />}
+        <IconButton small icon="branch" label="branch" hint="a new conversation with the messages up to this answer" disabled={!idle} onClick={() => void branch(id)} />
+      </Inline>
+      {failure && <ErrorText>{failure}</ErrorText>}
+    </>
   );
 }
 
@@ -486,9 +599,34 @@ export type ScriptAction = {
 export const targetOf = (turns: Turn[]): AuthorTarget | undefined =>
   turns.find((t): t is Extract<Turn, { role: "user" }> => t.role === "user" && !!t.author)?.author;
 
-/** The thread of a conversation: the owner's messages, the commands they ran and the answers. */
-export function ThreadTurns({ conversation: c, script }: { conversation: Conversation; script?: ScriptAction }) {
+/** What the Chat page does with the buttons under its answers: how hard the model thinks when it makes one again, and where a
+ *  branch opens (its new conversation). */
+export type AnswerChoices = { effort?: string; onBranch: (session: string) => void };
+
+/** The thread of a conversation: the owner's messages, the commands they ran and the answers. answers: the buttons under each
+ *  stored answer (copy, regenerate, branch), which only the Chat page offers. */
+export function ThreadTurns({ conversation: c, script, answers }: { conversation: Conversation; script?: ScriptAction; answers?: AnswerChoices }) {
   const target = targetOf(c.turns);
+  // the refusal or failure of the last button pressed, under the answer it was pressed on (regenerate reads the thread again)
+  const [failure, setFailure] = useState<{ id: number; text: string } | null>(null);
+  const press = (fn: (id: number) => Promise<string | null>) => async (id: number) => {
+    setFailure(null);
+    try {
+      const refusal = await fn(id);
+      if (refusal) setFailure({ id, text: refusal });
+    } catch (e) {
+      setFailure({ id, text: (e as Error).message });
+    }
+    return null;
+  };
+  const buttons = answers && {
+    idle: !c.busy && !c.resuming,
+    regenerate: press((id) => c.regenerate(id, answers.effort)),
+    branch: press(async (id) => {
+      answers.onBranch(await c.branch(id));
+      return null;
+    }),
+  };
   return (
     <>
       {c.loadError && <ErrorText>{c.loadError}</ErrorText>}
@@ -504,6 +642,7 @@ export function ThreadTurns({ conversation: c, script }: { conversation: Convers
             onRun={c.busy || c.resuming ? undefined : c.runCommand}
             onCardAnswered={c.reload}
             script={c.busy || c.resuming || !script ? undefined : { label: script.label, hint: script.hint(target), use: (text) => script.use(text, target) }}
+            tools={buttons && { ...buttons, last: i === c.turns.length - 1, failure: failure && failure.id === t.id ? failure.text : undefined }}
           />
         ),
       )}

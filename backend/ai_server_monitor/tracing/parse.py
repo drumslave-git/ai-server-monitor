@@ -65,12 +65,22 @@ def split_think(content: str, reasoning: str) -> tuple[str, str]:
 
 
 def _usage(raw: Any) -> dict[str, int] | None:
+    """The standard /v1 usage; `cached_tokens` and `reasoning_tokens` only when the server
+    reports them (`prompt_tokens_details`, `completion_tokens_details`)."""
     if not isinstance(raw, dict):
         return None
-    return {
+    out = {
         "prompt_tokens": int(raw.get("prompt_tokens") or 0),
         "completion_tokens": int(raw.get("completion_tokens") or 0),
     }
+    for details, key in (
+        ("prompt_tokens_details", "cached_tokens"),
+        ("completion_tokens_details", "reasoning_tokens"),
+    ):
+        part = raw.get(details)
+        if isinstance(part, dict) and part.get(key) is not None:
+            out[key] = int(part[key] or 0)
+    return out
 
 
 def _args_text(value: Any) -> str:

@@ -67,12 +67,18 @@ export function prettyJson(text: string): string {
   }
 }
 
+/** A label for each purpose the app writes now (backend `tracing.scope.Purpose`). */
 export const PURPOSE_LABEL: Record<string, string> = {
   chat: "Chat",
   chat_title: "Chat title",
+  // the decision model marks the commands of a chat answer read-only or write
+  chat_marks: "Command marks",
   subagent: "Worker sub-task",
   job: "Job",
   test: "Connection test",
+  // an MCP server's tools sorted into domains, and the domains a chat request needs picked
+  mcp_sort: "MCP tool sorting",
+  mcp_classify: "MCP domain pick",
   other: "Other",
 };
 

@@ -218,6 +218,29 @@ def remove_session(data_dir: Path, session_id: str) -> None:
     shutil.rmtree(data_dir / DIR / session_id, ignore_errors=True)
 
 
+def moved(meta: dict[str, Any], source: str, target: str) -> dict[str, Any]:
+    """A question's meta with its attachments in session `target` instead of `source` (the path
+    a long file is read from names the session)."""
+    items = []
+    for item in meta.get("attachments") or []:
+        path = item.get("path")
+        tail = f"/{source}/{item['id']}/{item['name']}"
+        if path and path.endswith(tail):
+            path = f"{path[: -len(tail)]}/{target}/{item['id']}/{item['name']}"
+        items.append({**item, "path": path})
+    return {**meta, "attachments": items}
+
+
+def copy_files(data_dir: Path, source: str, target: str, metas: Sequence[dict[str, Any]]) -> None:
+    """Copy the stored files of these attachments from one session to another (a branch)."""
+    for item in metas:
+        old = data_dir / DIR / source / str(item["id"])
+        if old.is_dir():
+            _ensure_dir(data_dir / DIR / target)  # (copied files keep their modes)
+            shutil.copytree(old, data_dir / DIR / target / str(item["id"]), dirs_exist_ok=True)
+            (data_dir / DIR / target / str(item["id"])).chmod(0o755)
+
+
 def remove_orphans(data_dir: Path, live: set[str]) -> int:
     """Delete the directories of sessions that no longer exist; returns how many."""
     root = data_dir / DIR

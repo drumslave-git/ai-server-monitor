@@ -123,18 +123,26 @@ for (const width of [390, 768, 1024]) {
   });
 }
 
-// The thread has the whole column (no context column beside it), and its conversations list is wide enough for a title.
+// Beside the list the thread has the rest of the row; from XL the conversation's numbers stand right of it and reach
+// main's right edge, below XL the thread does (the numbers open in a sheet). No reading column in the thread's middle.
 for (const width of [1280, 1740, 1920, 3440]) {
-  test(`Chat at ${width}: no context column, the thread is the one column beside the list`, async ({ page }) => {
+  test(`Chat at ${width}: the thread fills the row beside the list, up to the numbers where they stand beside it`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/#/chat/s-disk");
     await expect(page.locator(".fd-msg").first()).toBeVisible();
-    await expect(page.getByRole("region", { name: "Conversation context" })).toHaveCount(0);
+    const numbers = page.getByRole("region", { name: "Conversation numbers" });
     const list = await boxOf(page.getByRole("region", { name: "Conversations" }));
     const thread = await boxOf(page.locator(".fd-pane-thread"));
     const main = await boxOf(page.locator(".fd-main"));
     expect(thread.x, "the thread stands right of the list").toBeGreaterThan(list.x + list.width - 1);
-    expect(Math.abs(thread.x + thread.width - (main.x + main.width)), "the thread reaches main's right edge (within its padding)").toBeLessThanOrEqual(56);
+    let right = thread;
+    if (width >= 1740) {
+      await expect(numbers).toBeVisible();
+      right = await boxOf(numbers);
+      expect(right.x, "the numbers stand right of the thread").toBeGreaterThan(thread.x + thread.width - 1);
+      expect(thread.width, "the thread is the wider column").toBeGreaterThan(right.width);
+    } else await expect(numbers).toBeHidden();
+    expect(Math.abs(right.x + right.width - (main.x + main.width)), "the row reaches main's right edge (within its padding)").toBeLessThanOrEqual(56);
     // the messages and the composer fill the thread: no reading column in its middle
     const scroll = await boxOf(page.locator(".fd-pane-thread > .fd-pane-scroll > :not(.fd-sr)"));
     const composer = await boxOf(page.locator(".fd-pane-thread > .fd-pane-foot > *"));

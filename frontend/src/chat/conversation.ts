@@ -56,6 +56,18 @@ export function useConversation(
     return () => void watchers.current.delete(watcher);
   }, []);
 
+  /** The read of the stored thread due once an answer is complete, and whether the page that shows it is still there: an
+   *  answer that ends after the page is gone reads nothing. */
+  const reload = useRef<number | undefined>(undefined);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      window.clearTimeout(reload.current);
+    };
+  }, []);
+
   const load = useCallback(async (id: string) => {
     try {
       const doc = await api.get<SessionDoc>(`/api/chat/sessions/${id}`);
@@ -102,10 +114,12 @@ export function useConversation(
       return copy;
     });
 
-  const stream = async (url: string, body: unknown, question: Turn, upload?: Upload) => {
+  /** Streams an answer: `question` joins the thread above it (null: the answer is made again for the question already there). */
+  const stream = async (url: string, body: unknown, question: Turn | null, upload?: Upload) => {
     setBusy(true);
     keepThread.current = null;
-    setTurns((t) => [...(sessionId.current ? t : []), question, { role: "assistant", text: "", tools: [], thinking: [], live: true }]);
+    const live: Turn = { role: "assistant", text: "", tools: [], thinking: [], live: true };
+    setTurns((t) => [...(sessionId.current ? t : []), ...(question ? [question] : []), live]);
     const controller = new AbortController();
     abort.current = controller;
     let finished = false;
@@ -124,7 +138,7 @@ export function useConversation(
           // the server took nothing: the thread is as it was, and the composer keeps the text and the files
           upload.refused(detail);
           keepThread.current = sessionId.current ?? "";
-          setTurns((all) => all.slice(0, -2));
+          setTurns((all) => all.slice(0, question ? -2 : -1));
           return;
         }
         throw new Error(detail);
@@ -229,6 +243,10 @@ export function useConversation(
               if (data.mcp_domains) t.domains = data.mcp_domains;
               if (data.unmarked) t.unmarked = data.unmarked;
               if (Array.isArray(data.waiting_for) && data.waiting_for.length) t.waiting = data.waiting_for;
+              if (typeof data.message_id === "number") t.id = data.message_id;
+              if (data.stats) t.stats = data.stats;
+              // the answer was saved as this event was sent: its time, until the next load gives the stored one
+              t.ts = Date.now() / 1000;
             });
             setBusy(false); // the title event may still follow: the composer need not wait for it
           } else if (type === "title") {
@@ -251,9 +269,10 @@ export function useConversation(
       }
       hooks.current.onListChange?.();
       // Replace the live thread with the stored one once the answer is complete.
-      if (finished && !failed && latest && sessionId.current) {
+      if (finished && !failed && latest && sessionId.current && mounted.current) {
         const id = sessionId.current;
-        window.setTimeout(() => {
+        window.clearTimeout(reload.current);
+        reload.current = window.setTimeout(() => {
           if (sessionId.current === id) void load(id);
         }, 50);
       }
@@ -281,15 +300,44 @@ export function useConversation(
     resuming,
     loadError,
     stream,
-    /** A question in this conversation (a new one when there is none). */
-    ask: (message: string) => stream("/api/chat", { message, session_id: sessionId.current }, { role: "user", text: message }),
+    /** A question in this conversation (a new one when there is none); `effort`: how hard the model thinks about it (the
+     *  model role's own setting when absent). */
+    ask: (message: string, effort?: string) =>
+      stream("/api/chat", { message, session_id: sessionId.current, ...(effort ? { reasoning_effort: effort } : {}) }, { role: "user", text: message }),
     /** A question with files (a new conversation when there is none): `upload` hears whether the server took them. */
-    askWithFiles: (message: string, files: Pending[], upload: Upload) => {
+    askWithFiles: (message: string, files: Pending[], upload: Upload, effort?: string) => {
       const form = new FormData();
       if (message) form.append("message", message);
       if (sessionId.current) form.append("session_id", sessionId.current);
+      if (effort) form.append("reasoning_effort", effort);
       for (const { file } of files) form.append("files", file);
       return stream("/api/chat/upload", form, { role: "user", text: message, attachments: pendingToThread(files) }, upload);
+    },
+    /** Makes the last answer again for its question: it leaves the thread (its calls stay in the call log) and the new one
+     *  streams in its place. Resolves to the server's refusal (the thread is read again then), or null. */
+    regenerate: async (answerId: number, effort?: string): Promise<string | null> => {
+      const id = sessionId.current;
+      if (!id) return null;
+      setTurns((all) => {
+        const at = all.findIndex((t) => t.role === "assistant" && t.id === answerId);
+        return at < 0 ? all : all.slice(0, at);
+      });
+      let refusal: string | null = null;
+      await stream(`/api/chat/sessions/${id}/messages/${answerId}/regenerate`, effort ? { reasoning_effort: effort } : {}, null, {
+        accepted: () => undefined,
+        refused: (detail) => void (refusal = detail),
+      });
+      if (refusal !== null) {
+        keepThread.current = null;
+        await load(id);
+      }
+      return refusal;
+    },
+    /** A new conversation with this one's messages up to this answer; resolves to its id. */
+    branch: async (answerId: number) => {
+      const out = await api.post<{ session_id: string }>(`/api/chat/sessions/${sessionId.current}/messages/${answerId}/branch`, {});
+      hooks.current.onListChange?.();
+      return out.session_id;
     },
     watchTools,
     /** A new conversation whose first message the server composes (Explain, Write with AI, Fix with AI): `label` stands for it

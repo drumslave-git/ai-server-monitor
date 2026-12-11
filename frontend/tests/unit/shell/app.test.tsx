@@ -21,7 +21,7 @@ vi.mock("../../../src/pages/Settings", () => ({ SettingsPage: () => <div>setting
 
 installFakeEventSource();
 
-const PAGE_LINKS = ["dashboard", "jobs", "approvals", "proposals", "chat", "mcp tools", "memory", "benchmarks", "logs", "settings"];
+const PAGE_LINKS = ["dashboard", "jobs", "approvals", "proposals", "chat", "mcp tools", "memory", "models", "benchmarks", "logs", "settings"];
 
 function renderAt(hash: string) {
   location.hash = hash;
@@ -145,7 +145,7 @@ describe("navigation", () => {
     for (const nav of navs) {
       const links = within(nav).getAllByRole("link");
       expect(links.map((a) => a.textContent)).toEqual(PAGE_LINKS);
-      expect(links.map((a) => a.getAttribute("href"))).toEqual(["#/dashboard", "#/jobs", "#/approvals", "#/proposals", "#/chat", "#/mcp", "#/memory", "#/benchmarks", "#/logs", "#/settings"]);
+      expect(links.map((a) => a.getAttribute("href"))).toEqual(["#/dashboard", "#/jobs", "#/approvals", "#/proposals", "#/chat", "#/mcp", "#/memory", "#/models", "#/benchmarks", "#/logs", "#/settings"]);
     }
   });
 

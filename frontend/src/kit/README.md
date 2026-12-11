@@ -92,7 +92,8 @@ The design kit with live previews of every component: https://claude.ai/artifact
 - Controls: `Button` (`primary`, `warn` for what changes the server, `danger` for what deletes,
   `link`; `icon` puts an icon before the word; `cut`: the word may end in an ellipsis where its line is shorter, for a long name as a link), `LinkButton` (also `icon`), `IconButton` (an icon alone:
   `label` is its accessible name and its hint, `hint` a longer one (not shown while what the button opened is open,
-  `aria-expanded="true"`: the filters under the filter button), `count` a number beside the icon,
+  `aria-expanded="true"`: the filters under the filter button; it stands over the button, under it where there is no room,
+  and near the window edge it is shifted inside the window a small gap off the edge, never touching it), `count` a number beside the icon,
   `small` for repeated actions in rows, `variant`, `type`), `IconLink` (the same as a link: it goes
   somewhere or downloads a file), `Switch`, `Checkbox` (`some` = partly selected; `CheckboxBlank` keeps its
   room), `Radio` (one of several; the group shares `name`), `Field` with `Input` / `Textarea` (as tall as its text, 3 to 24 lines; `fill`: a text being written that is the page's work, a summary's prompt, takes the height its column leaves in Cols side by side as `CodeEditor fill` does, with no cap, and stacked it is as tall as its text) / `Select` / `Segmented` (as wide as its options while they fit one row, wrapping
@@ -101,7 +102,10 @@ The design kit with live previews of every component: https://claude.ai/artifact
   "remove"), `Tabs`, `Dialog` (drawn as a panel: its title on a head band; its buttons in `DialogActions`, the
   one foot row of every dialog: right-aligned, the safe answer first and the main action last, an action apart
   from the answer such as delete in `start`, at the row's start), `Confirm` (a yes/no question before something that cannot be undone;
-  `variant` colours the yes button), `Picker` (a dialog that lists groups of things to choose one
+  `variant` colours the yes button), `Sheet` (a dialog that rises from the window's foot across its whole width, at most
+  85 % of its height, its title band staying at the top while its body scrolls: what stands beside the page on a wide window
+  and opens on demand on a narrow one, the Chat page's numbers below XL; a tap above it or its close button closes it),
+  `Picker` (a dialog that lists groups of things to choose one
   from, with a filter), `SortableList` (rows put in order by dragging the handle, by keyboard on the
   handle — space, arrows, space — or by the up/down icon buttons; `onRemove` adds a take-out icon).
 - Status: `Status` (a lamp plus a word; never colour alone), `Lamp`, `Tag` (`ok` and `info` are outlined, `warn` and `crit`
@@ -118,8 +122,11 @@ The design kit with live previews of every component: https://claude.ai/artifact
 - Data: `Schedule`, `Lane` and `Clock` (time as cells: a run is a filled cell in its tone, a planned run a hollow cell with a solid
   outline in the text colour, never dashed, which is the look of what cannot be used; the outline is 2px on cells about 9 px wide or
   more and 1px on a narrower strip, so the hollow still reads as one on a phone), `Meter` (an amount out of a maximum shared by the list;
-  `fluid`), `Gauge` (one reading now with its label and value, for `Rail` `meters`), `Bar` (a span on a
-  shared axis: queued, first part, rest), `Axis`, `Chart` (in `metrics.tsx`: a line chart of readings over time, drawn with recharts: `points` in seconds from the start, one `lines` entry per line with its `tone`, `unit` appended to the numbers, `max` a known ceiling such as 100 for a percentage, `digits`; hover, focus or touch shows the values at that moment; the key under it is plain HTML), `Cells`, `Code`
+  `fluid`), `MeterButton` (a small button that shows how full something is, ten cells and its words, and opens its detail:
+  the composer's "ctx 42 %"; on a phone its words alone, so it stands on one line with the controls beside it), `Gauge` (one reading now with its label and value, for `Rail` `meters`), `Bar` (a span on a
+  shared axis: queued, first part, rest), `StackBar` (what a whole is made of: `parts` side by side in their tones out of
+  `total`, the `rest` up to it hollow, a `mark` outlined over the start (the part of a model's prompt its server took from
+  its cache); the key under it names each part with its number, "≈" before a part marked `estimated`), `Axis`, `Chart` (in `metrics.tsx`: a line chart of readings over time, drawn with recharts: `points` in seconds from the start, one `lines` entry per line with its `tone`, `unit` appended to the numbers, `max` a known ceiling such as 100 for a percentage, `digits`; hover, focus or touch shows the values at that moment; the key under it is plain HTML), `Cells`, `Code`
   (`maxHeight` scrolls inside), `Tail` (`lines`: a window onto the end of a text still being written; no scrollbar, no scrolling, fades out at its edges), `Command` (`action`: its icon buttons in a column of their own at the frame's top right corner; the command keeps its lines and scrolls sideways where one is longer than the frame, its comment wraps; `wrap`: every line wraps, for output), `KeyValue` (keys beside their values; where the list's box holds more than one pair a line (two need about 51rem), the pairs stand side by side, the keys of one column of pairs at one x, each value as wide as it is (at least 18rem), so short facts stand close, not a share of the row apart; where the list itself is narrower than 26rem, whatever the page around it, the pairs stand under each other as the rows of a table instead, the keys in a column of at most 45% and each value beside its key: the list sits in a box of its own that its query asks), and `Table` with `Tr` and `Td`: `head` names the
   columns, `stack` turns each row into a record of a few lines where the table is narrower than
   640px (a stacked row keeps the panel's edge: its lines start where the panel's title and pad start; a table among a form's fields (a benchmark's models) keeps the group's edge, its lines, stacked or not, starting where the group's title and its fields start, with no gutter of its own at its sides; its name (a column with `name`, a run's or a param's; where none has it, the first column with `role: "source"`), if among the first six, heads it with no column name, the cells before it (a switch) at its start and the row's buttons (a column with no name after it) at its end; under that line its facts stand side by side, each its column's name and its value on one line, as many to a line as the width holds, a column with `line` (a job's name with the lines under it, a schedule that names a summary) on a line of its own; a cell that is a line of text (`fill`, `wrap`, `cut`), a cell with a control (a select, an input: as wide as its longest choice, never wider than the line) or a folded description (`Clamp`) takes a line of its own at the end, under its column's name (a text that starts with a status, a job's last result, has the status on its name's line, as a fact, and the text under both); a table with no source column has no head line: its facts start the record and its buttons, a last column with no name, stand at the end of their line; otherwise it scrolls sideways inside itself, in a panel with a soft edge at each side that has more), `stickyHead` keeps the column names at the top of
@@ -136,7 +143,7 @@ The design kit with live previews of every component: https://claude.ai/artifact
   scroll), and in every table of the comparison (`columnsWith`) the
   values of one thing compared stand under each other; its cells start at the row's top, so the first lines of the runs
   side by side stand on one line however many lines each takes). `Tr group` with a `GroupHead` in it is the first row of a group of rows (a `tbody` each: the MCP
-  domains over their tools): the group's name is an h3 in the table's own columns, on the raised ground, its description
+  domains over their tools; on the Models page a server's model, its totals in the group row, over a row per purpose; a group row whose cells after its name are the group's own facts, as those totals are, is `Tr group facts`, and stacked on a phone it stands as a record does, its name on a line of its own and each fact under its column's name): the group's name is an h3 in the table's own columns, on the raised ground, its description
   in the `Td fill`, so every group reads across the whole width and the groups compare row by row; `GroupHead` with
   `open` and `onToggle` makes the name the button that opens the group's rows, without them it is the name alone (a group
   with nothing to open). The group's rows go in `GroupRows open`: closed, they stay in the table out of sight, taking no
@@ -163,7 +170,7 @@ The design kit with live previews of every component: https://claude.ai/artifact
   takes the padding and gap off the body so a `Table` runs edge to edge; `focus` opens it and scrolls it into view, the card a link points at: on a phone,
   where the page head stays at the top of the page, it comes to rest below the head, as tall as it is compact
   with one row of title and buttons; `below` shows under it, open or closed; a card narrower than 480px keeps its buttons on the title's line and puts the `meta` under it), `Composer` (the message box with
-  its send or stop button at the right end of a toolbar row under the text; grows to about twelve lines, then scrolls with a fade and shows an expand/collapse icon; `leading` for buttons on the left of that row, `above` for what stands over the text: attachment chips, a reason they are refused), `AttachmentChip` (a file as a chip: picture or file icon, name cut with the tooltip, size and lines; `href` opens it in a new tab, `onRemove` adds a remove button, `error` marks it refused), `AttachmentImage` (an image shown as itself with name and size), `AttachmentRow` (them side by side, wrapping), `DropOverlay` (and `Pane`'s `drop`: react-dropzone's root props plus the over state; files dragged over the pane show the overlay), `Fold`, `Notice` (`tone`), `Empty`, `Hero` (`compact`: one of several side by side, e.g. a card per summary), `Prose`
+  its send or stop button at the right end of a toolbar row under the text; grows to about twelve lines, then scrolls with a fade and shows an expand/collapse icon; `leading` for buttons on the left of that row (where they and the send button do not share one line, the send button goes under them, still at the right), `above` for what stands over the text: attachment chips, a reason they are refused), `AttachmentChip` (a file as a chip: picture or file icon, name cut with the tooltip, size and lines; `href` opens it in a new tab, `onRemove` adds a remove button, `error` marks it refused), `AttachmentImage` (an image shown as itself with name and size), `AttachmentRow` (them side by side, wrapping), `DropOverlay` (and `Pane`'s `drop`: react-dropzone's root props plus the over state; files dragged over the pane show the overlay), `Fold`, `Notice` (`tone`), `Empty`, `Hero` (`compact`: one of several side by side, e.g. a card per summary), `Prose`
   (Markdown already made safe HTML), `Clamp` (three lines, then "show more").
 - Markup made outside React (Markdown in `Prose`) uses `commandHtml`, `iconButtonHtml` and
   `setIconButton` to write the same command block and icon buttons; `Prose` fills in their icons and hints.
@@ -335,9 +342,14 @@ line on a row of its own, the title and the main button on the next.
   the line's end.
 - *Thread* (Chat): the messages and the composer fill the thread's pane, at every width; every message starts at the
   pane's start, so a question and its answer read down one edge; yours is the framed one (at most 85% of the pane), its
-  name a chip like the assistant's. The thread is the one column of `Cols from="xl"` beside the conversations
-  (`Pane side="wide"`); its head's `meta` says the channel, the messages and when it changed. The thread fills the
-  height in every width class, its body scrolls (the page head follows it) and the composer stays at its foot. A chat
+  name a chip like the assistant's. The thread leads a `Cols from="xl"` beside the conversations
+  (`Pane side="wide"`); its head's `meta` says the channel, the messages and when it changed. The conversation's numbers
+  (the server and model, what fills the context, the speed of the replies) are its assist, `Pane assist beside`: an
+  assist that stands only beside the lead, never under it, since below its class it is drawn nowhere and its
+  page opens it in a `Sheet` instead (the composer's `MeterButton`). The thread fills the
+  height in every width class, its body scrolls (the page head follows it) and the composer stays at its foot. Under each
+  answer stand its numbers (reply tokens, tok/s, the first token's wait, the prompt and what of it came from the cache,
+  its steps and tools as a link to its calls) and its icon buttons: copy, regenerate (the last answer), branch. A chat
   on a page (Write with AI beside a check's script, Fix with AI beside a failed run) fills its assist pane's width, its
   composer to the pane's edge (the pane is a share of the row already, so no prose measure in it), and is as tall as its
   messages up to the window's height.
@@ -356,7 +368,10 @@ line on a row of its own, the title and the main button on the next.
   row's words at every width, never a wide window's width away from them at the row's far end. The facts before the text are never
   stretched apart: each is as wide as what it holds. A table without a text column (figures, a run's facts) ends at its
   last column and the rest of the row is an empty cell, the head's rule (and a sticky head's band) running to the row's
-  end, so short figures are not spread across a wide row. `Table` measures the table at its content's width and
+  end, so short figures are not spread across a wide row. A table of figures that stands alone in its place (the Models
+  page: a row per server and model, its calls, tokens and speed) gives the column of its rows' names `grow`
+  (`TableColumn`): that column takes the rest of the row instead, so the table spans its place and the figures fill the
+  rest of the row after it, still each as wide as what it holds and right-aligned. A number column never grows. `Table` measures the table at its content's width and
   holds each column at that width, so a cell that wraps inside (a paragraph, a clamp) is not squeezed. A paragraph in a
   cell (a model's error under its name) wraps at the control measure rather than stretch the row. A cut line (`Td cut`)
   takes the rest of the row itself. All this holds only where it fits: where the cells on one line add up to more than its
@@ -476,7 +491,9 @@ A control in a band (a button, a field, a filter) is the small size, 32px, so it
 8px clear of the band's rules as the title does. A form group's title is 18px over a hairline.
 A panel that stands inside another region is `Panel inset` (a group of a generated form inside another, a command
 waiting in a card, the tools of an MCP server in its Tools group): it takes the fill of a control, `--bg`, so it reads as
-a well sunk into the region it stands in, the one frame a region may hold, never a second region beside it.
+a well sunk into the region it stands in, the one frame a region may hold, never a second region beside it. A table in
+an inset panel among a form's fields (the models of a server in Settings) keeps the inset of a table in a panel, its first
+and last cells off the panel's border, where a table standing bare among the fields starts and ends with them.
 A link's underline stands under the descenders (`text-underline-offset`), so a name's underscores stay visible. A switch
 that is off is framed in the text colour, as its knob is.
 An empty region says so in one line inside it, never as a hero. A dialog or a picker dims the page under it with

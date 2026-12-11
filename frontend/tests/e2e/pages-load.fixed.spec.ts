@@ -3,7 +3,7 @@
 // one it needs ("Class extends value undefined") breaks every page that loads it, which the unit tests (no bundle) never see.
 import { expect, test } from "./fixtures";
 
-const PAGES = ["#/", "#/jobs", "#/approvals", "#/proposals", "#/chat", "#/mcp", "#/memory", "#/benchmarks", "#/logs", "#/settings"];
+const PAGES = ["#/", "#/jobs", "#/approvals", "#/proposals", "#/chat", "#/mcp", "#/memory", "#/models", "#/benchmarks", "#/logs", "#/settings"];
 
 for (const hash of PAGES) {
   test(`${hash} opens without an error`, async ({ page }) => {

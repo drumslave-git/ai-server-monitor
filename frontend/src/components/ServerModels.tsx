@@ -106,7 +106,7 @@ export function ServerModels({ value, listed, loading, onRefresh, onChange }: {
         <Text block>Type a model's context size, as configured on the server, to use it: a model without one cannot be picked for the main or the worker model.</Text>
       </Pad>
       {(used.length > 0 || unused.length > 0) && (
-        <Table dense stack head={[{ label: "model", role: "source" }, "context size", "reads images", "structured output", ""]}>
+        <Table dense stack head={[{ label: "model", role: "source", grow: true }, "context size", "reads images", "structured output", ""]}>
           <tbody>
             {/* one keyed list: a listed model that gets a context size moves up into the ones in use, and its row (with
                 the field being typed in) is moved, not made anew */}

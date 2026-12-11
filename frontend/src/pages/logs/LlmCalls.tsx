@@ -24,17 +24,18 @@ const TIME_CELLS = 16;
 const PHONE = "(max-width: 639px)";
 
 /** The filters of the list, in the address (`#/logs/llm?status=error&model=x`). `since` and `until` (seconds) are one day,
- *  from a day link; `link_kind` and `link_id` are the chat or job the calls belong to. */
-const FILTER_KEYS = ["purpose", "status", "range", "q", "model", "link_kind", "link_id", "since", "until"] as const;
+ *  from a day link; `link_kind` and `link_id` are the chat or job the calls belong to; `server` the server the calls went to
+ *  (a model served by two servers: the calls of one, from the Models page). */
+const FILTER_KEYS = ["purpose", "status", "range", "q", "model", "server", "link_kind", "link_id", "since", "until"] as const;
 
 export function LlmCallsList({ link: pathLink }: { link: CallsLink | null }) {
   const [filters, setFilters] = useUrlFilters(FILTER_KEYS);
-  const { purpose, status, model, since, until, q } = filters;
+  const { purpose, status, model, server, since, until, q } = filters;
   const range = filters.range || "all";
   const link: CallsLink | null = pathLink ?? (filters.link_kind && filters.link_id ? { kind: filters.link_kind, id: filters.link_id } : null);
   const [text, setText] = useState(q);
   // the page the list is on: the first again whenever a filter changes (a click on a link included)
-  const sig = [purpose, status, range, q, model, since, until, link?.kind, link?.id, link?.turn].join("|");
+  const sig = [purpose, status, range, q, model, server, since, until, link?.kind, link?.id, link?.turn].join("|");
   const [paging, setPaging] = useState({ sig, offset: 0 });
   const offset = paging.sig === sig ? paging.offset : 0;
   const setOffset = (o: number) => setPaging({ sig, offset: o });
@@ -60,6 +61,7 @@ export function LlmCallsList({ link: pathLink }: { link: CallsLink | null }) {
     if (purpose) params.set("purpose", purpose);
     if (status) params.set("status", status);
     if (model) params.set("model", model);
+    if (server) params.set("server", server);
     if (since) {
       params.set("since", since);
       if (until) params.set("until", until);
@@ -89,7 +91,7 @@ export function LlmCallsList({ link: pathLink }: { link: CallsLink | null }) {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [purpose, status, range, q, model, since, until, offset, tick, link?.kind, link?.id, link?.turn]);
+  }, [purpose, status, range, q, model, server, since, until, offset, tick, link?.kind, link?.id, link?.turn]);
 
   useEffect(() => {
     api.get<TraceStats>("/api/logs/llm/stats").then(setStats, () => undefined);
@@ -103,7 +105,7 @@ export function LlmCallsList({ link: pathLink }: { link: CallsLink | null }) {
   useStream(["llm"], () => offset === 0 && reload());
 
   const items = data?.items ?? [];
-  const filtered = Boolean(purpose || status || q || model || since || range !== "all" || link);
+  const filtered = Boolean(purpose || status || q || model || server || since || range !== "all" || link);
   const dayLabel = since ? new Date(Number(since) * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
   // The meters of every row share one maximum, so the rows of a page compare.
   const maxTokens = Math.max(0, ...items.map((c) => c.prompt_tokens ?? 0));
@@ -114,7 +116,7 @@ export function LlmCallsList({ link: pathLink }: { link: CallsLink | null }) {
       <LogsHead
         tab="llm"
         link={link}
-        active={[purpose, status, q, model, since || range !== "all"].filter(Boolean).length}
+        active={[purpose, status, q, model, server, since || range !== "all"].filter(Boolean).length}
         tools={
       <Toolbar>
         <Field label="search">
@@ -150,7 +152,12 @@ export function LlmCallsList({ link: pathLink }: { link: CallsLink | null }) {
           </Select>
         </Field>
         </Inline>
-        <ActiveFilters items={[model && { label: "model", value: model, onClear: () => setFilters({ model: "" }) }].filter((x): x is ActiveFilter => Boolean(x))} />
+        <ActiveFilters
+          items={[
+            server && { label: "server", value: server, onClear: () => setFilters({ server: "" }) },
+            model && { label: "model", value: model, onClear: () => setFilters({ model: "" }) },
+          ].filter((x): x is ActiveFilter => Boolean(x))}
+        />
       </Toolbar>
         }
       />

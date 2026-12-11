@@ -3,11 +3,31 @@ import { useDropzone } from "react-dropzone";
 import { api, type Schemas } from "../api";
 import { useAttachments } from "../chat/attachments";
 import { useConversation } from "../chat/conversation";
+import { ChatNumbers, contextText } from "../chat/numbers";
 import { submitOnEnter, ThreadTurns } from "../chat/thread";
 import { ago, bytes } from "../fmt";
 import { takeExplain, type ExplainRequest } from "../components/Explain";
 import { openInEditor } from "../components/Author";
-import { AttachmentChip, AttachmentRow, Cols, Composer, Empty, ErrorText, IconButton, LinkButton, List, ListItem, PageHeader, Pad, Parts, Pane, Panes, Select } from "../kit";
+import {
+  AttachmentChip,
+  AttachmentRow,
+  Cols,
+  Composer,
+  Empty,
+  ErrorText,
+  IconButton,
+  LinkButton,
+  List,
+  ListItem,
+  MeterButton,
+  PageHeader,
+  Pad,
+  Parts,
+  Pane,
+  Panes,
+  Select,
+  Sheet,
+} from "../kit";
 import { useMatchMedia, useNow, usePoll } from "../ui";
 import { parseHash, useUrlFilters } from "../route";
 
@@ -20,6 +40,8 @@ const chatRoute = () => parseHash(location.hash).path.slice(1);
 const ONE_PANE = "(max-width: 760px)";
 /** Below a desktop window (the rail a band over main) the list is the narrow side, so the thread keeps about 400px at 768. */
 const NARROW_LIST = "(max-width: 1023px)";
+/** The id of the conversation's numbers beside the thread: where it is not drawn (below XL) the meter opens them in a sheet. */
+const NUMBERS = "chat-numbers";
 
 export function ChatPage() {
   // The page follows the hash itself: starting a conversation rewrites it (replaceState)
@@ -41,6 +63,9 @@ export function ChatPage() {
   const attach = useAttachments();
   /** What the server refused to take (a 4xx of the upload): shown in the composer, the message and files stay. */
   const [refusal, setRefusal] = useState<string | null>(null);
+  /** How hard the model thinks about the next message ("": the model role's own setting); it stays until changed. */
+  const [effort, setEffort] = useState("");
+  const [sheet, setSheet] = useState(false);
   const conversation = useConversation({
     initial: routeId,
     onSession: (id) => {
@@ -62,16 +87,29 @@ export function ChatPage() {
     setRefusal(null);
     setDraft("");
     if (files.length === 0) {
-      await conversation.ask(message);
+      await conversation.ask(message, effort || undefined);
       return;
     }
-    await conversation.askWithFiles(message, files, {
-      accepted: attach.handOver,
-      refused: (detail) => {
-        setRefusal(detail);
-        setDraft(draft);
+    await conversation.askWithFiles(
+      message,
+      files,
+      {
+        accepted: attach.handOver,
+        refused: (detail) => {
+          setRefusal(detail);
+          setDraft(draft);
+        },
       },
-    });
+      effort || undefined,
+    );
+  };
+
+  // the meter opens the numbers: beside the thread from XL they are in view already, below it they open in a sheet
+  const meter = contextText(turns);
+  const openNumbers = () => {
+    const beside = document.getElementById(NUMBERS);
+    if (beside && beside.getClientRects().length > 0) beside.scrollIntoView({ block: "nearest" });
+    else setSheet(true);
   };
 
   // Explain (Dashboard, Jobs): a new conversation whose first message the server composes.
@@ -127,6 +165,14 @@ export function ChatPage() {
             <>
               <IconButton small icon="attach" label="attach files" hint="attach files (or drop them on the conversation, or paste them)" onClick={dz.open} />
               <input {...dz.getInputProps()} />
+              <Select aria-label="Thinking" title="How hard the model thinks about the next message" value={effort} onChange={(e) => setEffort(e.target.value)}>
+                <option value="">model default</option>
+                <option value="none">no thinking</option>
+                <option value="low">low</option>
+                <option value="medium">medium</option>
+                <option value="high">high</option>
+              </Select>
+              <MeterButton label="context used" value={meter.value} max={meter.max} text={meter.text} onClick={openNumbers} />
             </>
           }
           above={
@@ -179,6 +225,7 @@ export function ChatPage() {
         <Pad>
           <ThreadTurns
             conversation={conversation}
+            answers={{ effort: effort || undefined, onBranch: (id) => void (location.hash = `#/chat/${id}`) }}
             script={{
               label: "open in the editor",
               hint: (target) => `This tested script in the editor of ${target?.check ? (target.name ?? target.check) : "a new check"}; nothing is saved until you save it there`,
@@ -236,9 +283,19 @@ export function ChatPage() {
           </Pane>
         )}
         {(!onePane || showThread) && (
-          <Cols from="xl">{thread}</Cols>
+          <Cols from="xl">
+            {thread}
+            <Pane assist beside id={NUMBERS} label="Conversation numbers" title="Numbers">
+              <ChatNumbers turns={turns} />
+            </Pane>
+          </Cols>
         )}
       </Panes>
+      {sheet && (
+        <Sheet title="Numbers" onClose={() => setSheet(false)}>
+          <ChatNumbers turns={turns} />
+        </Sheet>
+      )}
     </>
   );
 }

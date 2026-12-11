@@ -515,7 +515,7 @@ a.fd-seg-item { display: inline-flex; align-items: center; justify-content: cent
 .fd-command-actions { flex: none; display: flex; gap: var(--space-1); margin: 2px 2px 0 0; }
 /* a button's hint opens above it, from its right edge to the left: on a phone it stays on the screen */
 @supports (position-area: block-start) {
-  .fd-command-actions .fd-hint { position-area: block-start span-inline-start; }
+  .fd-command-actions .fd-hint { position-area: block-start span-inline-start; margin-inline-end: 0; }
 }
 
 /* Message header; fold inside running text */
@@ -962,14 +962,17 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
      it reads on fewer lines and is never cut while the row has room; two texts in a row share it evenly */
   .fd-table-wrap:not([data-tight], [data-measure]) > .fd-table td.fd-fill { width: 100%; max-width: none; }
   .fd-table-wrap:not([data-tight], [data-measure]) > .fd-table tr:has(> td.fd-fill ~ td.fd-fill) > td.fd-fill { width: 50%; }
+  /* a table of figures with a column that grows (TableColumn grow: the server and model of the Models page) spans its place:
+     that column takes the rest of the row, the figures after it at their widths at the row end */
+  .fd-table-wrap:not([data-tight], [data-measure]) > .fd-table:not(:has(td.fd-cut, td.fd-fill)) th.fd-th-grow { width: 100%; }
   /* a text of lines is measured at its longest line as well: held at the 40rem of a place under 640px while Table measured
      it, it came out wider than its column once let go, and the column of one table of a group stood off the same column
      of the other (the checks' run buttons 140px right of the summaries') */
   .fd-table-wrap:not([data-tight]) > .fd-table:not(:has(td.fd-fill :is(p, pre))) td.fd-fill { max-width: none; }
-  .fd-table-wrap:not([data-tight], [data-measure]) > .fd-table:not(.fd-table-fit, :has(td.fd-cut, td.fd-fill)) tr::after { content: ""; display: table-cell; width: 100%; }
-  .fd-table-wrap:not([data-tight], [data-measure]) > .fd-table:not(.fd-table-fit, :has(td.fd-cut, td.fd-fill)) tbody tr::after { border-top: 1px solid var(--line); }
-  .fd-table-wrap:not([data-tight], [data-measure]) > .fd-table:not(.fd-table-fit, :has(td.fd-cut, td.fd-fill)) tr.fd-group::after,
-  .fd-table-wrap:not([data-tight], [data-measure]) > .fd-table:not(.fd-table-fit, :has(td.fd-cut, td.fd-fill)) tr[aria-selected="true"]::after { background: var(--raised); }
+  .fd-table-wrap:not([data-tight], [data-measure]) > .fd-table:not(.fd-table-fit, :has(td.fd-cut, td.fd-fill, th.fd-th-grow)) tr::after { content: ""; display: table-cell; width: 100%; }
+  .fd-table-wrap:not([data-tight], [data-measure]) > .fd-table:not(.fd-table-fit, :has(td.fd-cut, td.fd-fill, th.fd-th-grow)) tbody tr::after { border-top: 1px solid var(--line); }
+  .fd-table-wrap:not([data-tight], [data-measure]) > .fd-table:not(.fd-table-fit, :has(td.fd-cut, td.fd-fill, th.fd-th-grow)) tr.fd-group::after,
+  .fd-table-wrap:not([data-tight], [data-measure]) > .fd-table:not(.fd-table-fit, :has(td.fd-cut, td.fd-fill, th.fd-th-grow)) tr[aria-selected="true"]::after { background: var(--raised); }
   /* tight: the text takes the rest and keeps its room among the wrapping cells; several texts in a row (a run's verdict for
      each role) share the rest evenly, each keeping 12rem */
   .fd-table-wrap[data-tight] > .fd-table td.fd-fill { min-width: 20rem; max-width: none; }
@@ -1127,7 +1130,7 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
   .fd-table-stack td:nth-child(10)::before { content: var(--fd-l10, none); }
   .fd-table-stack td:nth-child(11)::before { content: var(--fd-l11, none); }
   .fd-table-stack td:nth-child(12)::before { content: var(--fd-l12, none); }
-  .fd-table-stack tr.fd-group td::before { content: none; }
+  .fd-table-stack tr.fd-group:not(.fd-group-facts) td::before { content: none; }
   /* a group row (an MCP domain over its tools) is one band, not a stripe a cell: the row carries the background behind
      all its lines. Its buttons make its first line (the row's own at the start, the group's last cell before its text,
      edit, at the end); its name and its text take a line each under them */
@@ -1135,6 +1138,11 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
   .fd-table-stack tr.fd-group td { background: none; border-top: 0; }
   .fd-table-stack tr.fd-group td:first-child { grid-column: 1; grid-row: 1; }
   .fd-table-stack tr.fd-group td:not(:first-child, .fd-fill):not(:has(~ td:not(.fd-fill))) { grid-column: 3; grid-row: 1; justify-self: end; }
+  /* a group row of facts (Tr group facts: a model's totals over a row per purpose) stands as a record does, on the band: its
+     name (the first cell) on a line of its own, its facts under it side by side, each its column's name and its value */
+  .fd-table-stack tr.fd-group.fd-group-facts { display: flex; }
+  .fd-table-stack tr.fd-group.fd-group-facts > td:first-child { flex: 1 1 100%; }
+  .fd-table-stack tr.fd-group.fd-group-facts > td:first-child::before { content: none; }
 }
 /* A comparison (Table fit) wider than its place as a table, its values at their least beside the row's name (a phone, a
    narrow pane; Table measures it: `data-crowded="names"`), stays a table, its row's name on a line of its own over the row's
@@ -1196,6 +1204,16 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
 @container (width < 640px) or style(--fd-stacked: 1) {
   .fd-form-group .fd-table-stack tr { padding-inline: 0; }
 }
+/* but a table in a framed panel among the fields (the models of a server in Settings) stands in that panel, whose border
+   is not the group pad: it keeps the inset of a table in a panel, so its first and last cells stand off the border */
+.fd-form-group .fd-panel-inset .fd-table :is(th, td):first-child { padding-left: var(--space-5); }
+.fd-form-group .fd-panel-inset .fd-table :is(th, td):last-child { padding-right: var(--space-5); }
+@container (width < 640px) or style(--fd-stacked: 1) {
+  .fd-form-group .fd-panel-inset .fd-table-stack tr { padding-inline: var(--space-5); }
+  .fd-form-group .fd-panel-inset .fd-table-dense.fd-table-stack tr { padding-inline: var(--space-4); }
+  /* stacked, the row holds the inset and its cells none, so a name stands over the labels under it */
+  .fd-form-group .fd-panel-inset .fd-table-stack :is(th, td):is(:first-child, :last-child) { padding-inline: 0; }
+}
 
 /* List item in a narrow list: what does not fit beside the title goes under it */
 .fd-item-main { flex-wrap: wrap; row-gap: var(--space-1); }
@@ -1209,6 +1227,26 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
 .fd-dialog-start { display: flex; margin-inline-end: auto; }
 .fd-dialog-answer { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 10px; margin-inline-start: auto; }
 dialog.fd-dialog-wide { width: min(560px, calc(100vw - 32px)); }
+/* Sheet: a dialog at the window's foot, the window's width; its body scrolls within 85 % of the window's height under its
+   head, which stays */
+dialog.fd-sheet { width: 100vw; max-height: 85dvh; margin: auto 0 0; border-width: 1px 0 0; overflow: hidden; }
+dialog.fd-sheet > .fd-dialog-body { max-height: 85dvh; overflow-y: auto; overscroll-behavior: contain; }
+/* the head sticks at the body's very top, not under its padding, so nothing that scrolls away shows above it */
+dialog.fd-sheet > .fd-dialog-body > h2 { position: sticky; top: calc(-1 * var(--fd-dialog-pad)); z-index: 1; gap: var(--space-2); background: var(--panel); }
+
+/* StackBar: parts of a whole end to end on one bar, the rest its empty ground, a mark outlined over its start, the key under it */
+.fd-stackbar { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; margin: 0; }
+.fd-stackbar-bar { flex: none; --cell: 14px; }
+.fd-stackbar-mark { z-index: 1; background: transparent; box-shadow: inset 0 0 0 2px var(--text); }
+
+/* MeterButton: an amount out of a whole as cells and text, a button that opens what it measures */
+/* a button is drawn in the colour of the empty cells: there they take the line colour, or the empty part of the meter would vanish */
+.fd-meter-btn { gap: var(--space-2); --cell-empty: var(--line); }
+.fd-meter-btn .fd-cells { flex: none; }
+.fd-meter-btn-text { font-variant-numeric: tabular-nums; }
+/* on a phone it is its words alone, so it stands on one line with what is beside it (the composer's attach, Thinking and
+   send); the detail it opens draws the whole */
+@media (max-width: 760px) { .fd-meter-btn .fd-cells { display: none; } }
 
 /* Picker: things to pick in their groups, scrolling inside the dialog */
 .fd-picker { max-height: min(420px, calc(100dvh - 260px)); overflow-y: auto; border: 1px solid var(--line); }
@@ -1242,7 +1280,7 @@ dialog.fd-dialog-wide { width: min(560px, calc(100vw - 32px)); }
 @media (min-width: 761px) {
   .fd { height: 100dvh; overflow: hidden; flex-wrap: nowrap; }
   /* the rail is tight enough that every page, the gauges and the automation box stand in a 900 px window without scrolling
-     (the pointer rail has no need of the 44 px touch height: its items and buttons are 32 px (ten pages), the gaps 16 px, its top and bottom
+     (the pointer rail has no need of the 44 px touch height: its items and buttons are 32 px (eleven pages), the gaps 16 px, its top and bottom
      padding 12 px, the gap in a gauge 4 px) */
   .fd-rail { --control: 32px; flex-grow: 0; overflow-y: auto; gap: var(--space-4); padding-block: var(--space-3); }
   /* in a window too short even for that, the list of pages scrolls inside the rail and the gauges and the automation box below it stay in view (the rail itself scrolls only when even those do not fit) */
@@ -1439,12 +1477,14 @@ dialog.fd-dialog-wide { width: min(560px, calc(100vw - 32px)); }
 /* Trim tip: the whole text of a text that is cut by its width (trimtips.tsx); placed by script, beside the text */
 .fd-trim-tip { position: fixed; inset: auto; max-width: min(480px, calc(100vw - 16px)); overflow-wrap: anywhere; }
 @supports (position-area: block-end) {
-  .fd-hint { inset: auto; margin: var(--space-1) 0; position-area: block-start; position-try-fallbacks: flip-block; }
-  /* a button of the page head: below it, towards the start, so it never covers the title */
-  .fd-head-actions .fd-hint { position-area: block-end span-inline-start; }
+  /* centred over its button; near the window edge the browser shifts it inside the window (the overflow alignment of
+     position-area), its inline margin keeping it that far off the edge rather than touching it (an answer button at 390) */
+  .fd-hint { inset: auto; margin: var(--space-1) var(--space-2); position-area: block-start; position-try-fallbacks: flip-block; }
+  /* a button of the page head: below it, towards the start, so it never covers the title; its end stays at the button end */
+  .fd-head-actions .fd-hint { position-area: block-end span-inline-start; margin-inline-end: 0; }
   /* a button at the end of a table row: above it, towards the start, so it stays inside the pane */
   @container (width >= 640px) {
-    .fd-table td.fd-right .fd-hint { position-area: block-start span-inline-start; }
+    .fd-table td.fd-right .fd-hint { position-area: block-start span-inline-start; margin-inline-end: 0; }
   }
 }
 
@@ -1514,9 +1554,14 @@ dialog.fd-dialog-wide { width: min(560px, calc(100vw - 32px)); }
 .fd-composer-scrolls .fd-composer-text, .fd-composer-expanded .fd-composer-text { padding-right: calc(var(--control) + var(--space-1)); }
 .fd-composer-more .fd-composer-text { mask-image: linear-gradient(to bottom, #000 calc(100% - 1.5lh), transparent); }
 .fd-composer-expand { position: absolute; top: var(--space-1); right: var(--space-1); }
-.fd-composer-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: 0 var(--space-1) var(--space-1); }
+/* (where the lead's controls and the actions do not share one line, the actions go under them, still at the right; the
+   lead's own controls wrap where even they do not fit) */
+.fd-composer-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-2); padding: 0 var(--space-1) var(--space-1); }
 .fd-composer-lead, .fd-composer-actions { display: flex; align-items: center; gap: var(--space-1); }
+.fd-composer-lead { flex-wrap: wrap; min-width: 0; }
 .fd-composer-actions { margin-left: auto; }
+/* a choice for the next message (how hard the model thinks): as tall as the small buttons beside it, as wide as its words */
+.fd-composer-lead > .fd-select { width: auto; min-height: 32px; padding: 0 var(--space-2); }
 /* expanded: the pane's foot takes the pane's height, the text fills the box and scrolls inside it */
 .fd-composer-expanded .fd-composer-text { flex: 1 1 auto; max-height: none; field-sizing: fixed; height: 0; }
 .fd-composer-expanded .fd-composer-box { height: 100%; }
@@ -1931,6 +1976,13 @@ a.fd-attach-main:hover .fd-attach-name { text-decoration: underline; }
   .fd-cols-xxl > :has(> .fd-assist-slot) > * { flex: none; }
   .fd-cols-xxl > * > .fd-pane-scroll > .fd-flow:has(> .fd-assist-slot) > * { margin-block-start: 0; }
 }
+/* Pane assist beside: drawn only beside its lead; where the columns stack (narrower than their width class, or stacked by
+   their table) it is not drawn, and the page offers what it holds in a Sheet */
+.fd-cols[data-stacked] > .fd-pane-beside { display: none; }
+@container fd-main (width < 61rem) { .fd-cols-m > .fd-pane-beside { display: none; } }
+@container fd-main (width < 1024px) { .fd-cols-l > .fd-pane-beside { display: none; } }
+@container fd-main (width < 1440px) { .fd-cols-xl > .fd-pane-beside { display: none; } }
+@container fd-main (width < 2240px) { .fd-cols-xxl > .fd-pane-beside { display: none; } }
 /* Cols lead: the line over the columns (a Settings section's note) */
 .fd-cols-led { min-width: 0; display: flex; flex-direction: column; gap: var(--space-4); }
 /* the line over the columns runs the whole row (no measure): at 3440 a measure wrapped it at a quarter of the row and pushed

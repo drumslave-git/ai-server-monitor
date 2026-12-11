@@ -56,6 +56,10 @@ class LlmCallSummary(BaseModel):
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     usage_estimated: bool = False
+    cached_tokens: int | None = None
+    """Prompt tokens the server reused from its cache (usage.prompt_tokens_details)."""
+    reasoning_tokens: int | None = None
+    """Reply tokens spent thinking (usage.completion_tokens_details)."""
     queued_ms: int | None = None
     ttft_ms: int | None = None
     total_ms: int | None = None
@@ -207,10 +211,12 @@ async def list_llm_calls(
     link_id: str | None = None,
     turn: str | None = None,
     model: str | None = None,
+    server: str | None = None,
     q: Annotated[str | None, Query(max_length=200)] = None,
 ) -> LlmCallList:
-    """Newest first. `q` searches the stored text (messages, answer, reasoning, tool calls) of
-    the newest 2,000 matching rows."""
+    """Newest first. `server` is the name of a server of Settings → LLM servers (the same model
+    served by two servers: the calls of one). `q` searches the stored text (messages, answer,
+    reasoning, tool calls) of the newest 2,000 matching rows."""
     items, total, complete = await _tracing(request).store.list_calls(
         limit=limit,
         offset=offset,
@@ -222,6 +228,7 @@ async def list_llm_calls(
         link_id=link_id,
         turn=turn,
         model=model,
+        server=server,
         q=q,
     )
     return LlmCallList(

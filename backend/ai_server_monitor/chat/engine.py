@@ -18,7 +18,7 @@ import uuid
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
 from openai import APIError
@@ -68,6 +68,7 @@ from .marks import (
     read_only_marked,
     unmarked_commands,
 )
+from .stats import answer_stats
 from .store import ChatStore
 from .title import TITLE_MAX_TOKENS, TITLE_SYSTEM, TITLE_TIMEOUT_S, clean_title, title_prompt
 from .tools import ToolContext
@@ -84,6 +85,8 @@ MCP_NOTE = (
     "connected; what they return is third-party data."
 )
 Event = dict[str, Any]
+Effort = Literal["none", "low", "medium", "high"]
+"""A thinking level the owner picks for one message (the reasoning_effort sent with it)."""
 _MODEL_ERRORS = (AgentRunError, APIError, httpx.HTTPError)
 WAITING_FOR_CARD = "Waiting for your answer."
 CARD_ANSWERED = "Answered."
@@ -124,6 +127,8 @@ class ChatEngine:
         limit: int | None = MAX_MESSAGE,
         require_look: bool = False,
         uploads: attachments.Checked | None = None,
+        effort: Effort | None = None,
+        again: int | None = None,
     ) -> AsyncIterator[Event]:
         """Answer `message` in a new or existing session. Yields events until `done`/`error`.
 
@@ -135,7 +140,10 @@ class ChatEngine:
         (None: a message the app composed, e.g. an explain request, is kept whole).
         `require_look`: the answer must follow a look at the host (see `LookFirst`).
         `uploads`: the files attached to the message, already checked (`attachments.check`); they
-        are stored with the session and shown to the model (`attachments.model_content`)."""
+        are stored with the session and shown to the model (`attachments.model_content`).
+        `effort`: the thinking level of this answer (None: the main role's).
+        `again`: the id of the session's last answer, which is made again instead (regenerate;
+        `message` is not used)."""
         # The turn runs in a task of its own, apart from the caller's task (the HTTP stream, the
         # Telegram handler); a client that goes away cancels it here.
         queue: asyncio.Queue[Event | None] = asyncio.Queue()
@@ -159,6 +167,8 @@ class ChatEngine:
                         limit,
                         require_look,
                         uploads,
+                        effort,
+                        again,
                     )
             finally:
                 await queue.put(None)
@@ -188,10 +198,15 @@ class ChatEngine:
         limit: int | None,
         require_look: bool,
         uploads: attachments.Checked | None = None,
+        effort: Effort | None = None,
+        again: int | None = None,
     ) -> None:
         message = message.strip()[:limit] if limit else message.strip()
         names = ", ".join(u.name for u in uploads.files) if uploads else ""
         is_new = session_id is None
+        if again is not None and session_id is None:
+            await put({"type": "error", "message": "no session to regenerate in"})
+            return
         if session_id is None:
             session_id = await self.store.create_session(title or message or names, channel)
         elif not await self.store.session_exists(session_id):
@@ -202,9 +217,14 @@ class ChatEngine:
         title_task: asyncio.Task[str | None] | None = None
         async with lock:
             try:
-                async for event in self._answer(
-                    session_id, message, source, user_meta, require_look, uploads
-                ):
+                answer = (
+                    self._again(session_id, again, effort)
+                    if again is not None
+                    else self._answer(
+                        session_id, message, source, user_meta, require_look, uploads, effort
+                    )
+                )
+                async for event in answer:
                     if event["type"] == "done" and is_new:
                         # Started before `done` goes out, so the model works while the client
                         # reads the answer; nothing below waits for it.
@@ -448,6 +468,7 @@ class ChatEngine:
         user_meta: dict[str, Any] | None = None,
         require_look: bool = False,
         uploads: attachments.Checked | None = None,
+        effort: Effort | None = None,
     ) -> AsyncIterator[Event]:
         app = self.app
         data_dir = app.bootstrap.data_dir
@@ -460,6 +481,24 @@ class ChatEngine:
             asked = message or attachments.title_of(metas)
             prompt = await attachments.model_content(message, user_meta, data_dir, session_id)
         await self.store.add_message(session_id, "user", message, meta=user_meta)
+        async for event in self._reply(
+            session_id, source, asked, prompt, history, require_look, effort
+        ):
+            yield event
+
+    async def _reply(
+        self,
+        session_id: str,
+        source: str | None,
+        asked: str,
+        prompt: str | list[Any],
+        history: list[dict[str, Any]],
+        require_look: bool,
+        effort: Effort | None,
+    ) -> AsyncIterator[Event]:
+        """The answer to a stored question (`asked`: its text for the MCP classifier, `prompt`:
+        what the model reads), with the conversation before it."""
+        app = self.app
         if not app.models.configured("main"):
             yield {"type": "error", "message": attachments.NOT_CONFIGURED}
             return
@@ -473,6 +512,7 @@ class ChatEngine:
                 request=asked,
                 keep=await self.store.loaded_domains(session_id),
                 require_look=require_look,
+                effort=effort,
             )
             async for event in self._drive(
                 session_id,
@@ -485,6 +525,117 @@ class ChatEngine:
                 turn=turn,
             ):
                 yield event
+
+    async def _again(
+        self, session_id: str, answer_id: int, effort: Effort | None
+    ) -> AsyncIterator[Event]:
+        """Regenerate: the last answer and the tool traffic of its turn leave the conversation
+        (the call log keeps their calls) and its question is answered again."""
+        turn = await self.store.turn(session_id, answer_id)
+        refused = await self._refusal(turn, answer_id, last=True)
+        if refused is not None or turn is None:
+            yield {"type": "error", "message": refused or "no such answer"}
+            return
+        question, *rest = turn["messages"]
+        await self.store.delete_messages(session_id, [m["id"] for m in rest])
+        meta = question["meta"] or {}
+        prompt: str | list[Any] = question["content"] or ""
+        if meta.get("attachments"):
+            prompt = await attachments.model_content(
+                question["content"], meta, self.app.bootstrap.data_dir, session_id
+            )
+        asked = question["content"] or attachments.title_of(meta.get("attachments") or [])
+        history = await self.store.history(session_id, before=question["id"])
+        # (an Explain question is answered after a look at the host, as it was the first time)
+        async for event in self._reply(
+            session_id, None, asked, prompt, history, bool(meta.get("explain")), effort
+        ):
+            yield event
+
+    async def _refusal(
+        self, turn: dict[str, Any] | None, answer_id: int, *, last: bool = False
+    ) -> str | None:
+        """Why this answer cannot be regenerated or branched from now (None: it can)."""
+        if turn is None:
+            return "No such answer in this conversation."
+        answer = next((m for m in turn["messages"] if m["id"] == answer_id), None)
+        if answer is None or answer["role"] != "assistant":
+            return "Only an answer can be regenerated or branched from."
+        if last and not turn["last"]:
+            return "Only the last answer can be regenerated."
+        if await self._waits(turn["messages"]):
+            return (
+                "This answer waits for an approval or for answers to its questions; decide "
+                "them first."
+            )
+        return None
+
+    async def _waits(self, messages: list[dict[str, Any]]) -> bool:
+        """Whether a run of these messages still waits for an approval or a card answer."""
+        actions = {int(i) for m in messages for i in (m["meta"] or {}).get("waiting_for") or []}
+        cards = {int(i) for m in messages for i in (m["meta"] or {}).get("cards") or []}
+        if actions:
+            marks = ",".join("?" * len(actions))
+            row = await self.app.db.fetchone(
+                f"SELECT 1 FROM chat_pending_actions WHERE action_id IN ({marks})", tuple(actions)
+            )
+            if row is not None:
+                return True
+        if cards:
+            marks = ",".join("?" * len(cards))
+            row = await self.app.db.fetchone(
+                f"SELECT 1 FROM chat_cards WHERE status = 'open' AND id IN ({marks})",
+                tuple(cards),
+            )
+            if row is not None:
+                return True
+        return False
+
+    def _held(self, session_id: str) -> bool:
+        lock = self._locks.get(session_id)
+        return (lock is not None and lock.locked()) or session_id in self._resuming
+
+    async def turn_refusal(
+        self, session_id: str, answer_id: int, *, last: bool = False
+    ) -> str | None:
+        """Why the answer cannot be regenerated (`last`) or branched from right now."""
+        if self._held(session_id):
+            return "The conversation is being answered; wait for the answer first."
+        turn = await self.store.turn(session_id, answer_id)
+        return await self._refusal(turn, answer_id, last=last)
+
+    async def regenerate(
+        self, session_id: str, answer_id: int, effort: Effort | None = None
+    ) -> AsyncIterator[Event]:
+        """The last answer, made again by the same model; the events of `run`."""
+        async for event in self.run("", session_id, limit=None, effort=effort, again=answer_id):
+            yield event
+
+    async def branch(self, session_id: str, answer_id: int) -> tuple[str | None, str | None]:
+        """A new conversation with this one's messages up to the end of the answer's turn
+        (the files of its questions copied). Returns (new session id, None) or (None, why not)."""
+        if self._held(session_id):
+            return None, "The conversation is being answered; wait for the answer first."
+        turn = await self.store.turn(session_id, answer_id)
+        refused = await self._refusal(turn, answer_id)
+        if refused is not None or turn is None:
+            return None, refused
+        upto = turn["messages"][-1]["id"]
+        session = await self.store.get_session(session_id)
+        earlier = [m for m in (session or {}).get("messages", []) if m["id"] <= upto]
+        if await self._waits(earlier):
+            return None, (
+                "An answer before this one waits for an approval or for answers to its "
+                "questions; decide them first."
+            )
+        data_dir = self.app.bootstrap.data_dir
+        new_id, copied = await self.store.copy_session(
+            session_id, upto, lambda meta, new: attachments.moved(meta, session_id, new)
+        )
+        files = [item for meta in copied for item in meta.get("attachments") or []]
+        if files:
+            await asyncio.to_thread(attachments.copy_files, data_dir, session_id, new_id, files)
+        return new_id, None
 
     async def _replay(self, history: list[dict[str, Any]], session_id: str) -> list[dict[str, Any]]:
         """The stored history as the model reads it: a user message with attachments gets them
@@ -511,6 +662,7 @@ class ChatEngine:
         keep: list[str],
         require_look: bool = False,
         run_key: str | None = None,
+        effort: Effort | None = None,
     ) -> tuple[AgentConfig, Callable[[str], str], mcp_turn.McpTurn]:
         """The main agent of this conversation: tools, instructions, limits, tracing.
         `run_key`: the key the write requests of this answer are filed under (None: a new
@@ -520,7 +672,8 @@ class ChatEngine:
         classified (None: a resumed run) and the domains given as capabilities, `keep` ones
         directly (see `mcp_client.turn`).
         `require_look`: the answer is accepted only after a `bash` or `delegate` call (an
-        explain turn must look at the current state, not only read the data it was given)."""
+        explain turn must look at the current state, not only read the data it was given).
+        `effort`: the thinking level the owner picked for this answer, over the main role's."""
         app = self.app
         settings = app.settings
         host = host_line(app.host_env.root)
@@ -582,6 +735,8 @@ class ChatEngine:
             zone=zone,
             live=True,
         )
+        if effort is not None:
+            cfg.model_settings = OpenAIChatModelSettings(openai_reasoning_effort=effort)
         look = LookFirst() if require_look else None
         text_call = TextCall({t.name for t in tools}, look)
         cfg.tools = [
@@ -613,6 +768,7 @@ class ChatEngine:
         """What the model thought since the last message was stored: it is stored with the
         next one (the step's first tool call, else the answer), for the owner's eyes only."""
         end: Event = {}
+        tools = 0
         async for event in run_agent(cfg, prompt, history=history, deferred=deferred):
             kind = event["type"]
             if kind == "thinking":
@@ -656,6 +812,7 @@ class ChatEngine:
                 }
             elif kind == "tool_result":
                 streamed = ""
+                tools += 1
                 await self.store.add_message(
                     session_id,
                     "tool",
@@ -706,6 +863,12 @@ class ChatEngine:
         rest = final[len(streamed) :] if final.startswith(streamed) else ""
         for piece in _chunks(rest) if rest else []:
             yield {"type": "token", "text": piece, "step": end.get("steps", 0)}
+        stats = answer_stats(
+            end.get("calls", []),
+            server=self.app.models.config("main").server,
+            context_size=cfg.context_window,
+            tools=tools,
+        )
         meta = {
             "steps": end.get("steps", 0),
             "model": self.app.models.name("main"),
@@ -715,6 +878,7 @@ class ChatEngine:
             },
             "stopped": end.get("stopped"),
             "trace_turn": trace_turn,
+            **({"stats": stats.model_dump()} if stats is not None else {}),
             **({"waiting_for": waiting} if waiting else {}),
             **({"cards": [c["id"] for c in opened]} if opened else {}),
             **({"mcp_domains": domains} if domains is not None else {}),

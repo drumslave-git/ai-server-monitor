@@ -21,7 +21,8 @@ from . import attachments, audit
 from . import explain as explaining
 from .cards import Answer
 from .composed import Composed
-from .engine import MAX_MESSAGE, CardClosed
+from .engine import MAX_MESSAGE, CardClosed, Effort
+from .stats import AnswerStats
 
 router = APIRouter()
 
@@ -34,6 +35,21 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=MAX_MESSAGE)
     session_id: str | None = None
     """Continue this conversation; omit to start a new one."""
+    reasoning_effort: Effort | None = None
+    """The thinking level of this answer (sent as reasoning_effort); omit for the main model's
+    own setting."""
+
+
+class RegenerateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reasoning_effort: Effort | None = None
+    """The thinking level of the new answer; omit for the main model's own setting."""
+
+
+class BranchResult(BaseModel):
+    session_id: str
+    """The new conversation."""
 
 
 class ExplainRequest(BaseModel):
@@ -63,6 +79,16 @@ class FixRunRequest(BaseModel):
     """The run of a check to fix the script from."""
 
 
+class ChatMessageMeta(BaseModel):
+    """What the app keeps with a message beside its text. Only `stats` is described here; its
+    other keys (steps, usage, cards, attachments, explain, author...) pass through as stored."""
+
+    model_config = ConfigDict(extra="allow")
+
+    stats: AnswerStats | None = Field(default=None, exclude_if=lambda v: v is None)
+    """An answer's numbers (`chat/stats.py`); absent for answers from before they were kept."""
+
+
 class ChatMessage(BaseModel):
     id: int
     ts: float
@@ -71,7 +97,7 @@ class ChatMessage(BaseModel):
     tool_calls: list[dict[str, Any]] | None = None
     tool_call_id: str | None = None
     name: str | None = None
-    meta: dict[str, Any] | None = None
+    meta: ChatMessageMeta | None = None
     # For the owner's eyes; never given back to the model: what the model thought in the step
     # this message ends (`thinking`), and the text it streamed before a tool call (`narration`).
     thinking: str | None = None
@@ -180,7 +206,9 @@ async def chat(body: ChatRequest, request: Request) -> StreamingResponse:
         raise HTTPException(status_code=404, detail=f"no session {body.session_id}")
 
     async def frames() -> AsyncIterator[str]:
-        async for event in ctx.chat.run(body.message, body.session_id):
+        async for event in ctx.chat.run(
+            body.message, body.session_id, effort=body.reasoning_effort
+        ):
             yield _frame(event)
 
     return StreamingResponse(frames(), media_type="text/event-stream", headers=SSE_HEADERS)
@@ -201,8 +229,10 @@ async def chat_upload(
     files: Annotated[list[UploadFile] | None, File()] = None,
     message: Annotated[str, Form(max_length=MAX_MESSAGE)] = "",
     session_id: Annotated[str | None, Form()] = None,
+    reasoning_effort: Annotated[Effort | None, Form()] = None,
 ) -> StreamingResponse:
-    """`POST /api/chat` with files (multipart/form-data: `message`, `session_id`, `files`). The
+    """`POST /api/chat` with files (multipart/form-data: `message`, `session_id`,
+    `reasoning_effort`, `files`). The
     kind of each file is found from its content: an image (PNG, JPEG, WebP, GIF) or UTF-8 text.
     Everything is checked before the stream starts (409 / 404 / 422 with `detail`); then the
     reply is the same SSE stream as `/api/chat`, and the files are kept with the conversation
@@ -221,7 +251,9 @@ async def chat_upload(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     async def frames() -> AsyncIterator[str]:
-        async for event in ctx.chat.run(message, session_id, uploads=checked):
+        async for event in ctx.chat.run(
+            message, session_id, uploads=checked, effort=reasoning_effort
+        ):
             yield _frame(event)
 
     return StreamingResponse(frames(), media_type="text/event-stream", headers=SSE_HEADERS)
@@ -437,6 +469,65 @@ async def run_command(session_id: str, body: RunRequest, request: Request) -> St
             yield _frame(event)
 
     return StreamingResponse(frames(), media_type="text/event-stream", headers=SSE_HEADERS)
+
+
+_TURN_RESPONSES: dict[int | str, dict[str, Any]] = {
+    404: {"description": "No such session"},
+    409: {
+        "description": "Not now (the reason says why): the conversation is being answered, the "
+        "answer waits for an approval or for answers, or it is not an answer (regenerate: not "
+        "the last one)"
+    },
+}
+
+
+async def _turn_check(ctx: AppContext, session_id: str, answer_id: int, *, last: bool) -> None:
+    if not await ctx.chat.store.session_exists(session_id):
+        raise HTTPException(status_code=404, detail=f"no session {session_id}")
+    refused = await ctx.chat.turn_refusal(session_id, answer_id, last=last)
+    if refused is not None:
+        raise HTTPException(status_code=409, detail=refused)
+
+
+@router.post(
+    "/api/chat/sessions/{session_id}/messages/{answer_id}/regenerate",
+    response_class=StreamingResponse,
+    responses={
+        200: {"content": {"text/event-stream": {}}, "description": "SSE stream"},
+        **_TURN_RESPONSES,
+    },
+)
+async def regenerate(
+    session_id: str, answer_id: int, body: RegenerateRequest, request: Request
+) -> StreamingResponse:
+    """Make the last answer again with the same model: the answer and the tool messages of its
+    turn leave the conversation (the call log keeps their calls) and the question is answered
+    again, with the events of `/api/chat`."""
+    ctx = _ctx(request)
+    if not ctx.models.configured("main"):
+        raise HTTPException(status_code=409, detail=attachments.NOT_CONFIGURED)
+    await _turn_check(ctx, session_id, answer_id, last=True)
+
+    async def frames() -> AsyncIterator[str]:
+        async for event in ctx.chat.regenerate(session_id, answer_id, body.reasoning_effort):
+            yield _frame(event)
+
+    return StreamingResponse(frames(), media_type="text/event-stream", headers=SSE_HEADERS)
+
+
+@router.post(
+    "/api/chat/sessions/{session_id}/messages/{answer_id}/branch",
+    responses=_TURN_RESPONSES,
+)
+async def branch(session_id: str, answer_id: int, request: Request) -> BranchResult:
+    """A new conversation with this one's messages up to this answer (the files of the
+    questions copied with them, and the answered question cards)."""
+    ctx = _ctx(request)
+    await _turn_check(ctx, session_id, answer_id, last=False)
+    new_id, refused = await ctx.chat.branch(session_id, answer_id)
+    if new_id is None:
+        raise HTTPException(status_code=409, detail=refused)
+    return BranchResult(session_id=new_id)
 
 
 @router.delete("/api/chat/sessions/{session_id}", status_code=204)

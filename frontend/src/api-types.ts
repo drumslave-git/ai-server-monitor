@@ -576,6 +576,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/sessions/{session_id}/messages/{answer_id}/branch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Branch
+         * @description A new conversation with this one's messages up to this answer (the files of the
+         *     questions copied with them, and the answered question cards).
+         */
+        post: operations["branch_api_chat_sessions__session_id__messages__answer_id__branch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/sessions/{session_id}/messages/{answer_id}/regenerate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Regenerate
+         * @description Make the last answer again with the same model: the answer and the tool messages of its
+         *     turn leave the conversation (the call log keeps their calls) and the question is answered
+         *     again, with the events of `/api/chat`.
+         */
+        post: operations["regenerate_api_chat_sessions__session_id__messages__answer_id__regenerate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/sessions/{session_id}/run": {
         parameters: {
             query?: never;
@@ -612,7 +655,8 @@ export interface paths {
         put?: never;
         /**
          * Chat Upload
-         * @description `POST /api/chat` with files (multipart/form-data: `message`, `session_id`, `files`). The
+         * @description `POST /api/chat` with files (multipart/form-data: `message`, `session_id`,
+         *     `reasoning_effort`, `files`). The
          *     kind of each file is found from its content: an image (PNG, JPEG, WebP, GIF) or UTF-8 text.
          *     Everything is checked before the stream starts (409 / 404 / 422 with `detail`); then the
          *     reply is the same SSE stream as `/api/chat`, and the files are kept with the conversation
@@ -998,8 +1042,9 @@ export interface paths {
         };
         /**
          * List Llm Calls
-         * @description Newest first. `q` searches the stored text (messages, answer, reasoning, tool calls) of
-         *     the newest 2,000 matching rows.
+         * @description Newest first. `server` is the name of a server of Settings → LLM servers (the same model
+         *     served by two servers: the calls of one). `q` searches the stored text (messages, answer,
+         *     reasoning, tool calls) of the newest 2,000 matching rows.
          */
         get: operations["list_llm_calls_api_logs_llm_get"];
         put?: never;
@@ -1323,6 +1368,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/models/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Model Stats */
+        get: operations["model_stats_api_models_stats_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/proposals": {
         parameters: {
             query?: never;
@@ -1531,6 +1593,46 @@ export interface components {
              */
             text: string;
         };
+        /**
+         * AnswerStats
+         * @description The numbers of an answer: the stored answer's `meta.stats` and the `done` event's
+         *     `stats`.
+         */
+        AnswerStats: {
+            /** Cached Tokens */
+            cached_tokens: number | null;
+            /** Calls */
+            calls: number;
+            /** Context Size */
+            context_size: number | null;
+            /** Estimated */
+            estimated: boolean;
+            /** Finish Reason */
+            finish_reason: string | null;
+            /** Last Reply Tokens */
+            last_reply_tokens: number | null;
+            /** Model */
+            model: string | null;
+            /** Prompt Tokens */
+            prompt_tokens: number | null;
+            /** Reasoning Tokens */
+            reasoning_tokens: number | null;
+            /** Reply Tokens */
+            reply_tokens: number;
+            /** Server */
+            server: string | null;
+            split: components["schemas"]["PromptSplit"] | null;
+            /** Status */
+            status: string | null;
+            /** Tokens Per S */
+            tokens_per_s: number | null;
+            /** Tools */
+            tools: number;
+            /** Total Ms */
+            total_ms: number;
+            /** Ttft Ms */
+            ttft_ms: number | null;
+        };
         /** AppLogList */
         AppLogList: {
             /** Items */
@@ -1678,8 +1780,15 @@ export interface components {
              * @default
              */
             message: string;
+            /** Reasoning Effort */
+            reasoning_effort?: ("none" | "low" | "medium" | "high") | null;
             /** Session Id */
             session_id?: string | null;
+        };
+        /** BranchResult */
+        BranchResult: {
+            /** Session Id */
+            session_id: string;
         };
         /**
          * CallImage
@@ -1808,10 +1917,7 @@ export interface components {
             content?: string | null;
             /** Id */
             id: number;
-            /** Meta */
-            meta?: {
-                [key: string]: unknown;
-            } | null;
+            meta?: components["schemas"]["ChatMessageMeta"] | null;
             /** Name */
             name?: string | null;
             /** Narration */
@@ -1829,10 +1935,22 @@ export interface components {
             /** Ts */
             ts: number;
         };
+        /**
+         * ChatMessageMeta
+         * @description What the app keeps with a message beside its text. Only `stats` is described here; its
+         *     other keys (steps, usage, cards, attachments, explain, author...) pass through as stored.
+         */
+        ChatMessageMeta: {
+            stats?: components["schemas"]["AnswerStats"] | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** ChatRequest */
         ChatRequest: {
             /** Message */
             message: string;
+            /** Reasoning Effort */
+            reasoning_effort?: ("none" | "low" | "medium" | "high") | null;
             /** Session Id */
             session_id?: string | null;
         };
@@ -2842,6 +2960,8 @@ export interface components {
              * @default true
              */
             bodies: boolean;
+            /** Cached Tokens */
+            cached_tokens?: number | null;
             /** Completion Tokens */
             completion_tokens?: number | null;
             /** Content */
@@ -2884,6 +3004,8 @@ export interface components {
             queued_ms?: number | null;
             /** Reasoning */
             reasoning?: string | null;
+            /** Reasoning Tokens */
+            reasoning_tokens?: number | null;
             /** Request Bytes */
             request_bytes?: number | null;
             /** Request Preview */
@@ -2974,6 +3096,8 @@ export interface components {
              * @default true
              */
             bodies: boolean;
+            /** Cached Tokens */
+            cached_tokens?: number | null;
             /** Completion Tokens */
             completion_tokens?: number | null;
             /** Error */
@@ -3002,6 +3126,8 @@ export interface components {
             purpose: string;
             /** Queued Ms */
             queued_ms?: number | null;
+            /** Reasoning Tokens */
+            reasoning_tokens?: number | null;
             /** Request Bytes */
             request_bytes?: number | null;
             /** Request Preview */
@@ -3571,6 +3697,30 @@ export interface components {
              */
             status: "queued" | "running" | "judging" | "done" | "failed" | "stopped";
         };
+        /** ModelStats */
+        ModelStats: {
+            /** Models */
+            models: components["schemas"]["ModelUsage"][];
+            /**
+             * Period
+             * @enum {string}
+             */
+            period: "24h" | "7d" | "30d" | "all";
+            /** Since */
+            since?: number | null;
+            /** Speed */
+            speed: components["schemas"]["SpeedPoint"][];
+        };
+        /** ModelUsage */
+        ModelUsage: {
+            /** Model */
+            model: string;
+            /** Purposes */
+            purposes: components["schemas"]["PurposeUsage"][];
+            /** Server */
+            server: string;
+            total: components["schemas"]["UsageTotals"];
+        };
         /** Note */
         Note: {
             /**
@@ -3745,6 +3895,18 @@ export interface components {
              */
             role: "chat" | "decision";
         };
+        /**
+         * PromptSplit
+         * @description The last call's prompt tokens shared out by characters (an estimate).
+         */
+        PromptSplit: {
+            /** History */
+            history: number;
+            /** System */
+            system: number;
+            /** Tools */
+            tools: number;
+        };
         /** Proposal */
         Proposal: {
             /**
@@ -3826,6 +3988,35 @@ export interface components {
             /** Purpose */
             purpose: string;
         };
+        /** PurposeUsage */
+        PurposeUsage: {
+            /** Cache Calls */
+            cache_calls: number;
+            /** Cache Pct */
+            cache_pct?: number | null;
+            /** Cached Tokens */
+            cached_tokens: number;
+            /** Calls */
+            calls: number;
+            /** Completion Tokens */
+            completion_tokens: number;
+            /** Counted Calls */
+            counted_calls: number;
+            /** Errors */
+            errors: number;
+            /** Gen Calls */
+            gen_calls: number;
+            /** Prompt Tokens */
+            prompt_tokens: number;
+            /** Purpose */
+            purpose: string;
+            /** Reasoning Tokens */
+            reasoning_tokens: number;
+            /** Tokens Per S */
+            tokens_per_s?: number | null;
+            /** Ttft Ms */
+            ttft_ms?: number | null;
+        };
         /** Rating */
         Rating: {
             /** Reason */
@@ -3845,6 +4036,11 @@ export interface components {
             avg: number;
             /** Peak */
             peak: number;
+        };
+        /** RegenerateRequest */
+        RegenerateRequest: {
+            /** Reasoning Effort */
+            reasoning_effort?: ("none" | "low" | "medium" | "high") | null;
         };
         /** Role */
         Role: {
@@ -4353,6 +4549,21 @@ export interface components {
             /** Wall S */
             wall_s: number;
         };
+        /** SpeedPoint */
+        SpeedPoint: {
+            /** Calls */
+            calls: number;
+            /** Hour */
+            hour: number;
+            /** Model */
+            model: string;
+            /** Server */
+            server: string;
+            /** Tokens Per S */
+            tokens_per_s?: number | null;
+            /** Ttft Ms */
+            ttft_ms?: number | null;
+        };
         /**
          * Spread
          * @description The lowest and highest over the attempts; left out where fewer than two measured it.
@@ -4672,6 +4883,39 @@ export interface components {
             store_bodies: boolean;
             /** Tool Calls */
             tool_calls: number;
+        };
+        /**
+         * UsageTotals
+         * @description What the calls of a period add up to. Token sums count only calls whose usage the server
+         *     reported (`counted_calls`); speed and time to first token only finished calls with a first
+         *     token (`gen_calls`); cache reuse only calls whose server reported cached tokens
+         *     (`cache_calls`).
+         */
+        UsageTotals: {
+            /** Cache Calls */
+            cache_calls: number;
+            /** Cache Pct */
+            cache_pct?: number | null;
+            /** Cached Tokens */
+            cached_tokens: number;
+            /** Calls */
+            calls: number;
+            /** Completion Tokens */
+            completion_tokens: number;
+            /** Counted Calls */
+            counted_calls: number;
+            /** Errors */
+            errors: number;
+            /** Gen Calls */
+            gen_calls: number;
+            /** Prompt Tokens */
+            prompt_tokens: number;
+            /** Reasoning Tokens */
+            reasoning_tokens: number;
+            /** Tokens Per S */
+            tokens_per_s?: number | null;
+            /** Ttft Ms */
+            ttft_ms?: number | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -5788,6 +6032,102 @@ export interface operations {
             };
         };
     };
+    branch_api_chat_sessions__session_id__messages__answer_id__branch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                answer_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchResult"];
+                };
+            };
+            /** @description No such session */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not now (the reason says why): the conversation is being answered, the answer waits for an approval or for answers, or it is not an answer (regenerate: not the last one) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    regenerate_api_chat_sessions__session_id__messages__answer_id__regenerate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                answer_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegenerateRequest"];
+            };
+        };
+        responses: {
+            /** @description SSE stream */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
+                };
+            };
+            /** @description No such session */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not now (the reason says why): the conversation is being answered, the answer waits for an approval or for answers, or it is not an answer (regenerate: not the last one) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     run_command_api_chat_sessions__session_id__run_post: {
         parameters: {
             query?: never;
@@ -6497,6 +6837,7 @@ export interface operations {
                 link_id?: string | null;
                 turn?: string | null;
                 model?: string | null;
+                server?: string | null;
                 q?: string | null;
             };
             header?: never;
@@ -7038,6 +7379,37 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    model_stats_api_models_stats_get: {
+        parameters: {
+            query?: {
+                period?: "24h" | "7d" | "30d" | "all";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelStats"];
+                };
             };
             /** @description Validation Error */
             422: {

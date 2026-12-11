@@ -110,6 +110,40 @@ describe("group rows", () => {
     expect(kit).toContain(".fd-group-head { margin: 0; font: 600 1rem/1.4 var(--font-sans); }");
     expect(kit).toContain(".fd-group-name { display: inline-flex; align-items: center; min-height: var(--control); }");
     expect(kit).toMatch(/\.fd-table-stack tr\.fd-group td \{ grid-column: 1 \/ -1;/);
-    expect(kit).toContain(".fd-table-stack tr.fd-group td::before { content: none; }");
+    // stacked, a group row's cells carry no column names, but a group row of facts (Tr group facts) does
+    expect(kit).toContain(".fd-table-stack tr.fd-group:not(.fd-group-facts) td::before { content: none; }");
+  });
+
+  it("stands a group row of facts as a record where the table stacks: its name on a line of its own, each fact under its column's name", () => {
+    render(
+      <Table stack head={["model", "calls"]}>
+        <tbody>
+          <Tr group facts>
+            <Td>
+              <GroupHead>test-main</GroupHead>
+            </Td>
+            <Td right>14</Td>
+          </Tr>
+        </tbody>
+      </Table>,
+    );
+    expect(screen.getByText("test-main").closest("tr")!.className).toBe("fd-group fd-group-facts");
+    expect(kit).toContain(".fd-table-stack tr.fd-group.fd-group-facts { display: flex; }");
+    expect(kit).toContain(".fd-table-stack tr.fd-group.fd-group-facts > td:first-child { flex: 1 1 100%; }");
+    expect(kit).toContain(".fd-table-stack tr.fd-group.fd-group-facts > td:first-child::before { content: none; }");
+    expect(readFileSync(resolve(process.cwd(), "src/kit/README.md"), "utf8")).toContain("is `Tr group facts`");
+  });
+
+  it("marks a row of facts only where it is a group row", () => {
+    render(
+      <Table head={["model"]}>
+        <tbody>
+          <Tr facts>
+            <Td>plain</Td>
+          </Tr>
+        </tbody>
+      </Table>,
+    );
+    expect(screen.getByText("plain").closest("tr")!.className).toBe("");
   });
 });

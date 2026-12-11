@@ -9,6 +9,7 @@ import { jobsHandlers } from "./jobs";
 import { logsHandlers } from "./logs";
 import { mcpHandlers } from "./mcp";
 import { memoryHandlers } from "./memory";
+import { modelsHandlers } from "./models";
 import { proposalsHandlers } from "./proposals";
 import { settingsHandlers } from "./settings";
 import { shellHandlers } from "./shell";
@@ -25,5 +26,6 @@ export const handlers = [
   ...logsHandlers,
   ...mcpHandlers,
   ...memoryHandlers,
+  ...modelsHandlers,
   ...proposalsHandlers,
 ];

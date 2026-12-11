@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 from ..db import Database
@@ -131,18 +132,20 @@ class ChatStore:
                 return message
         return None
 
-    async def history(self, session_id: str) -> list[dict[str, Any]]:
+    async def history(self, session_id: str, before: int | None = None) -> list[dict[str, Any]]:
         """All user/assistant texts of the conversation as LLM messages (tool traffic of earlier
         turns is kept in the database for display but not replayed to the model). A user message
         with attachments is kept even when its text is empty; its `meta` says what was attached
         (the engine builds what the model reads from both). What does not fit the model's window
-        is compacted by the run (`agent/compaction.py`)."""
+        is compacted by the run (`agent/compaction.py`). `before`: only the messages older than
+        that one."""
         rows = await self.db.fetchall(
             "SELECT role, content, meta FROM chat_messages WHERE session_id = ? "
+            "AND (? IS NULL OR id < ?) "
             "AND role IN ('user', 'assistant') AND ((content IS NOT NULL AND content != '') "
             "OR (role = 'user' AND json_valid(meta) "
             "AND json_type(meta, '$.attachments') = 'array')) ORDER BY id",
-            (session_id,),
+            (session_id, before, before),
         )
         out: list[dict[str, Any]] = []
         for r in rows:
@@ -218,6 +221,128 @@ class ChatStore:
             (session_id,),
         )
         return {**dict(row), "messages": [_message(m) for m in messages]}
+
+    async def turn(self, session_id: str, message_id: int) -> dict[str, Any] | None:
+        """The turn holding a message: the question before it and every message up to the
+        next question (`messages`, the question first); `last` says no question follows. None:
+        no such message in the session, or no question before it."""
+        here = await self.db.fetchone(
+            "SELECT 1 FROM chat_messages WHERE id = ? AND session_id = ?", (message_id, session_id)
+        )
+        start = await self.db.fetchone(
+            "SELECT id FROM chat_messages WHERE session_id = ? AND role = 'user' AND id <= ? "
+            "ORDER BY id DESC LIMIT 1",
+            (session_id, message_id),
+        )
+        if here is None or start is None:
+            return None
+        end = await self.db.fetchone(
+            "SELECT id FROM chat_messages WHERE session_id = ? AND role = 'user' AND id > ? "
+            "ORDER BY id LIMIT 1",
+            (session_id, start["id"]),
+        )
+        rows = await self.db.fetchall(
+            "SELECT * FROM chat_messages WHERE session_id = ? AND id >= ? "
+            "AND (? IS NULL OR id < ?) ORDER BY id",
+            (session_id, start["id"], end["id"] if end else None, end["id"] if end else None),
+        )
+        return {"messages": [_message(r) for r in rows], "last": end is None}
+
+    async def delete_messages(self, session_id: str, ids: list[int]) -> None:
+        """Deletes these messages, and the cards asked by their tool calls."""
+        if not ids:
+            return
+        marks = ",".join("?" * len(ids))
+        async with self.db.transaction() as conn:
+            await conn.execute(
+                "DELETE FROM chat_cards WHERE session_id = ? AND call_id IN ("
+                "SELECT json_extract(c.value, '$.id') FROM chat_messages m, "
+                f"json_each(m.tool_calls) c WHERE m.id IN ({marks}) AND json_valid(m.tool_calls))",
+                (session_id, *ids),
+            )
+            await conn.execute(
+                f"DELETE FROM chat_messages WHERE session_id = ? AND id IN ({marks})",
+                (session_id, *ids),
+            )
+
+    async def copy_session(
+        self,
+        session_id: str,
+        upto: int,
+        meta_of: Callable[[dict[str, Any], str], dict[str, Any]],
+    ) -> tuple[str, list[dict[str, Any]]]:
+        """A new session with the messages of this one up to message `upto` (with it), and the
+        answered cards their tool calls asked. `meta_of(meta, new session id)` gives the meta a
+        copied question with attachments gets (its files in the new session). Returns the new
+        id and the copied questions' old meta (to copy their files)."""
+        source = await self.db.fetchone(
+            "SELECT channel, title FROM chat_sessions WHERE id = ?", (session_id,)
+        )
+        rows = await self.db.fetchall(
+            "SELECT * FROM chat_messages WHERE session_id = ? AND id <= ? ORDER BY id",
+            (session_id, upto),
+        )
+        messages = [_message(r) for r in rows]
+        calls = {c["id"] for m in messages for c in (m["tool_calls"] or []) if isinstance(c, dict)}
+        cards = await self.db.fetchall(
+            "SELECT * FROM chat_cards WHERE session_id = ? AND status = 'answered'",
+            (session_id,),
+        )
+        new_id = uuid.uuid4().hex
+        now = time.time()
+        copied: list[dict[str, Any]] = []
+        async with self.db.transaction() as conn:
+            await conn.execute(
+                "INSERT INTO chat_sessions (id, created, updated, channel, title) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (new_id, now, now, "web", source["title"] if source else None),
+            )
+            card_ids: dict[int, int] = {}
+            for card in cards:
+                if card["call_id"] not in calls:
+                    continue
+                cur = await conn.execute(
+                    "INSERT INTO chat_cards (session_id, run_id, call_id, created, source, "
+                    "questions, status, answers, answered, answered_via) "
+                    "VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        new_id,
+                        card["call_id"],
+                        card["created"],
+                        card["source"],
+                        card["questions"],
+                        card["status"],
+                        card["answers"],
+                        card["answered"],
+                        card["answered_via"],
+                    ),
+                )
+                card_ids[int(card["id"])] = int(cur.lastrowid or 0)
+            for m in messages:
+                meta = m["meta"]
+                if meta and m["role"] == "user" and meta.get("attachments"):
+                    copied.append(meta)
+                    meta = meta_of(meta, new_id)
+                if meta and meta.get("cards"):
+                    meta = {**meta, "cards": [card_ids[i] for i in meta["cards"] if i in card_ids]}
+                await conn.execute(
+                    "INSERT INTO chat_messages (session_id, ts, role, content, tool_calls, "
+                    "tool_call_id, name, meta, thinking, narration) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        new_id,
+                        m["ts"],
+                        m["role"],
+                        m["content"],
+                        json.dumps(m["tool_calls"]) if m["tool_calls"] else None,
+                        m["tool_call_id"],
+                        m["name"],
+                        json.dumps(meta) if meta else None,
+                        m["thinking"],
+                        m["narration"],
+                    ),
+                )
+        return new_id, copied
 
     async def delete_session(self, session_id: str) -> bool:
         # Messages go with it (ON DELETE CASCADE).

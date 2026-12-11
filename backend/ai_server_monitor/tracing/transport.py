@@ -190,6 +190,8 @@ class PendingCall:
         if parsed.usage:
             rec.prompt_tokens = parsed.usage["prompt_tokens"]
             rec.completion_tokens = parsed.usage["completion_tokens"]
+            rec.cached_tokens = parsed.usage.get("cached_tokens")
+            rec.reasoning_tokens = parsed.usage.get("reasoning_tokens")
         elif rec.status == "ok":
             rec.usage_estimated = True
             rec.prompt_tokens = estimate_tokens(json.dumps(messages, ensure_ascii=False))

@@ -15,6 +15,7 @@ const JobsPage = lazy(() => import("./pages/Jobs").then((m) => ({ default: m.Job
 const LogsPage = lazy(() => import("./pages/Logs").then((m) => ({ default: m.LogsPage })));
 const McpToolsPage = lazy(() => import("./pages/McpTools").then((m) => ({ default: m.McpToolsPage })));
 const BenchmarksPage = lazy(() => import("./pages/Benchmarks").then((m) => ({ default: m.BenchmarksPage })));
+const ModelsPage = lazy(() => import("./pages/Models").then((m) => ({ default: m.ModelsPage })));
 const MemoryPage = lazy(() => import("./pages/Memory").then((m) => ({ default: m.MemoryPage })));
 const ProposalsPage = lazy(() => import("./pages/Proposals").then((m) => ({ default: m.ProposalsPage })));
 const SettingsPage = lazy(() => import("./pages/Settings").then((m) => ({ default: m.SettingsPage })));
@@ -27,6 +28,7 @@ const PAGES: { key: string & IconName; title: string; label: string }[] = [
   { key: "chat", title: "Chat", label: "chat" },
   { key: "mcp", title: "MCP tools", label: "mcp tools" },
   { key: "memory", title: "Memory", label: "memory" },
+  { key: "models", title: "Models", label: "models" },
   { key: "benchmarks", title: "Benchmarks", label: "benchmarks" },
   { key: "logs", title: "Logs", label: "logs" },
   { key: "settings", title: "Settings", label: "settings" },
@@ -125,6 +127,8 @@ export function App() {
               <McpToolsPage />
             ) : page === "memory" ? (
               <MemoryPage params={params} />
+            ) : page === "models" ? (
+              <ModelsPage />
             ) : page === "benchmarks" ? (
               <BenchmarksPage params={params} />
             ) : page === "logs" ? (

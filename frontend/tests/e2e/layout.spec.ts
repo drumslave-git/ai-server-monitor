@@ -45,7 +45,7 @@ const PAGES: { name: string; hash: string; head: boolean; use?: () => AnyHandler
   { name: "Logs, app log", hash: "#/logs/app", head: true },
 ];
 const PHONE_MAX = 760;
-const NAV = ["dashboard", "jobs", "approvals", "proposals", "chat", "mcp tools", "memory", "benchmarks", "logs", "settings"];
+const NAV = ["dashboard", "jobs", "approvals", "proposals", "chat", "mcp tools", "memory", "models", "benchmarks", "logs", "settings"];
 
 async function open(page: Page, hash: string) {
   await page.goto(`/${hash}`);

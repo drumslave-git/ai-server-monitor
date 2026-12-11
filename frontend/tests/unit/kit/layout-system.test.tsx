@@ -2357,9 +2357,9 @@ describe("a table in a place of 640px or more", () => {
     expect(block).toContain(
       `${free}.fd-table:not(:has(td.fd-fill :is(p, pre))) td.fd-fill { max-width: none; }`,
     );
-    // the empty cell that takes the rest of the row stands after the last column only in a table with no text and no cut
-    // line, and never in a comparison (it shares the row among its columns)
-    const filler = `${one}:not(.fd-table-fit, :has(td.fd-cut, td.fd-fill))`;
+    // the empty cell that takes the rest of the row stands after the last column only in a table with no text, no cut
+    // line and no column that grows, and never in a comparison (it shares the row among its columns)
+    const filler = `${one}:not(.fd-table-fit, :has(td.fd-cut, td.fd-fill, th.fd-th-grow))`;
     expect(block).toContain(
       `${filler} tr::after { content: ""; display: table-cell; width: 100%; }`,
     );

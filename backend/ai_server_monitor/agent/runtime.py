@@ -80,7 +80,7 @@ from pydantic_ai.usage import RunUsage
 from ..llm.rates import model_rate
 from ..llm.window import result_chars, use_run_window
 from ..tracing import trace_scope
-from ..tracing.scope import current_scope
+from ..tracing.scope import TraceScope, current_scope
 from .compaction import compaction
 from .models import AnswerRetry, live_answer
 from .prompts import STEP_LIMIT_NOTE, now_line
@@ -357,6 +357,11 @@ class _Run:
         self.window = cfg.context_window
         self.pending: dict[str, PendingApproval] = {}
         self.round_resolved: dict[str, str] = {}
+        self.scope: TraceScope | None = None
+        """The run's trace scope: the numbers of the calls it made (`TraceScope.calls`)."""
+
+    def calls(self) -> list[dict[str, Any]]:
+        return list(self.scope.calls) if self.scope is not None else []
 
     # ------------------------------------------------------------------ tools
 
@@ -519,7 +524,7 @@ class _Run:
         use_run_window(self.window, lambda: model_rate(model))
         _nested.set(lambda delta: self.queue.put_nowait(("nested", delta)))
         try:
-            with trace_scope(**cfg.trace), live_answer(cfg.live):
+            with trace_scope(**cfg.trace) as self.scope, live_answer(cfg.live):
                 # A round ends at approval-required calls; settled at once (policy auto, an
                 # approval that covers the rest of the run), the run goes on. `limits` counts
                 # the model requests of all rounds, so the step limit ends this loop.
@@ -690,6 +695,7 @@ async def run_agent(
                         "stopped": "stalled",
                         "loaded": sorted(run.loaded),
                         "usage": _usage(run.usage),
+                        "calls": run.calls(),
                     }
                     return
                 for call_id, (name, started) in list(running.items()):
@@ -715,6 +721,7 @@ async def run_agent(
                     "stopped": run.stopped,
                     "loaded": sorted(run.loaded),
                     "usage": _usage(usage),
+                    "calls": run.calls(),
                 }
                 return
             if kind == "approval":

@@ -19,9 +19,10 @@ _BLOBS = ("messages", "tools", "content", "reasoning", "tool_calls")
 _SUMMARY_COLS = (
     "id, ts, purpose, link_kind, link_id, link_step, turn, group_id, attempt, model, server,"
     " base_url, stream, status, http_status, error, finish_reason, prompt_tokens,"
-    " completion_tokens, usage_estimated, queued_ms, ttft_ms, total_ms, tokens_per_s,"
-    " messages_count, tools_count, tools_tokens, request_bytes, response_chars,"
-    " tool_calls_count, request_preview, response_preview, truncated, bodies, size_bytes"
+    " completion_tokens, usage_estimated, cached_tokens, reasoning_tokens, queued_ms, ttft_ms,"
+    " total_ms, tokens_per_s, messages_count, tools_count, tools_tokens, request_bytes,"
+    " response_chars, tool_calls_count, request_preview, response_preview, truncated, bodies,"
+    " size_bytes"
 )
 
 
@@ -48,6 +49,10 @@ class CallRecord:
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     usage_estimated: bool = False
+    cached_tokens: int | None = None
+    """Prompt tokens the server reused from its cache, when it reports them."""
+    reasoning_tokens: int | None = None
+    """Reply tokens spent on thinking, when the server reports them."""
     queued_ms: int | None = None
     ttft_ms: int | None = None
     total_ms: int | None = None
@@ -166,12 +171,13 @@ class TraceStore:
         row = await self.db.execute(
             "INSERT INTO llm_calls (ts, purpose, link_kind, link_id, link_step, turn, group_id,"
             " attempt, model, server, base_url, stream, params, status, http_status, error,"
-            " finish_reason, prompt_tokens, completion_tokens, usage_estimated, queued_ms, ttft_ms,"
-            " total_ms, tokens_per_s, messages_count, tools_count, tools_tokens, request_bytes,"
-            " response_chars, reasoning_chars, tool_calls_count, request_preview, response_preview,"
-            " messages, tools, content, reasoning, tool_calls, truncated, bodies, size_bytes)"
+            " finish_reason, prompt_tokens, completion_tokens, usage_estimated, cached_tokens,"
+            " reasoning_tokens, queued_ms, ttft_ms, total_ms, tokens_per_s, messages_count,"
+            " tools_count, tools_tokens, request_bytes, response_chars, reasoning_chars,"
+            " tool_calls_count, request_preview, response_preview, messages, tools, content,"
+            " reasoning, tool_calls, truncated, bodies, size_bytes)"
             " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,"
-            "?,?,?,?)",
+            "?,?,?,?,?,?)",
             (
                 rec.ts,
                 rec.purpose,
@@ -193,6 +199,8 @@ class TraceStore:
                 rec.prompt_tokens,
                 rec.completion_tokens,
                 int(rec.usage_estimated),
+                rec.cached_tokens,
+                rec.reasoning_tokens,
                 rec.queued_ms,
                 rec.ttft_ms,
                 rec.total_ms,
@@ -278,6 +286,7 @@ class TraceStore:
         link_id: str | None,
         turn: str | None,
         model: str | None,
+        server: str | None,
     ) -> tuple[str, list[Any]]:
         clauses: list[str] = []
         params: list[Any] = []
@@ -288,6 +297,7 @@ class TraceStore:
             ("link_id", link_id),
             ("turn", turn),
             ("model", model),
+            ("server", server),
         ):
             if value:
                 clauses.append(f"{column} = ?")
@@ -313,6 +323,7 @@ class TraceStore:
         link_id: str | None = None,
         turn: str | None = None,
         model: str | None = None,
+        server: str | None = None,
         q: str | None = None,
     ) -> tuple[list[dict[str, Any]], int, bool]:
         """Newest first. Returns (items, total, searched_all). With `q` the match is done on
@@ -326,6 +337,7 @@ class TraceStore:
             link_id=link_id,
             turn=turn,
             model=model,
+            server=server,
         )
         if q:
             return await self._search(where, params, q, limit, offset)

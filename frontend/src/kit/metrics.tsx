@@ -1,5 +1,5 @@
 // The kit's charts (recharts): one metric of a check over time with its warn and crit lines, and a line chart of readings over time.
-import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Text, Tooltip, XAxis, YAxis, type XAxisTickContentProps } from "recharts";
 import { metricText, type Tone } from "./index";
 
 /** A reading: [unix seconds, value]. */
@@ -30,6 +30,19 @@ function MetricTip({ active, payload, label, unit, name }: { active?: boolean; p
  *  #666 by default), which a stylesheet cannot override, so the ticks take the colour of the chart (`.fd-chart`, the text colour). */
 const tick = { fill: "currentColor" };
 
+/** The time scale's labels as recharts writes them, but the first starts at its mark and the last ends at it, so neither runs
+ *  into the value scale's labels at the left nor sticks out of the chart at the right; the ones between stand centred. */
+function TimeTick(props: XAxisTickContentProps) {
+  const { index, visibleTicksCount, tickFormatter, payload } = props;
+  const anchor = index === 0 ? "start" : index === visibleTicksCount - 1 ? "end" : "middle";
+  return (
+    <Text {...props} textAnchor={anchor}>
+      {tickFormatter ? tickFormatter(payload.value, index) : String(payload.value)}
+    </Text>
+  );
+}
+const timeTick = (props: XAxisTickContentProps) => <TimeTick {...props} {...tick} />;
+
 /** One metric of a check over time: the readings as a line on a time axis, the warn and crit limits as dashed lines (when they are
  *  plain numbers), the scale from `min` to `max` when the check gave them (a limit outside it stretches the scale). The unit
  *  is part of the title. The key under it is plain HTML. */
@@ -43,7 +56,7 @@ export function MetricChart({ label, unit = "", points, warn, crit, min, max }: 
         <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 320, height: 176 }}>
           <LineChart data={data} margin={{ top: 4, right: 20, bottom: 0, left: 0 }}>
             <CartesianGrid className="fd-chart-grid" vertical={false} />
-            <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={hhmm} tickLine={false} minTickGap={32} tick={tick} />
+            <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={hhmm} tickLine={false} minTickGap={32} tick={timeTick} />
             <YAxis domain={[min ?? "auto", max ?? "auto"]} tickFormatter={(v: number) => metricText(v, unit)} tickLine={false} tick={tick} width="auto" />
             <Tooltip content={(p) => <MetricTip {...p} unit={unit} name={label} />} cursor={{ className: "fd-chart-cursor" }} isAnimationActive={false} />
             {warn != null && <ReferenceLine y={warn} className="fd-metric-warn" ifOverflow="extendDomain" />}
@@ -112,7 +125,7 @@ export function Chart({ label, points, lines, unit, max, digits = 0 }: { label: 
         <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 320, height: 176 }}>
           <LineChart data={points} margin={{ top: 4, right: 20, bottom: 0, left: 0 }}>
             <CartesianGrid className="fd-chart-grid" vertical={false} />
-            <XAxis dataKey="t" type="number" domain={[0, "dataMax"]} tickFormatter={clock} tickLine={false} minTickGap={24} tick={tick} />
+            <XAxis dataKey="t" type="number" domain={[0, "dataMax"]} tickFormatter={clock} tickLine={false} minTickGap={24} tick={timeTick} />
             <YAxis domain={[0, max ?? "auto"]} tickFormatter={(v: number) => `${v.toFixed(digits)}${unit}`} tickLine={false} tick={tick} width="auto" />
             <Tooltip content={(p) => <ChartTip {...p} unit={unit} digits={digits} lines={lines} />} cursor={{ className: "fd-chart-cursor" }} isAnimationActive={false} />
             {lines.map((l) => (

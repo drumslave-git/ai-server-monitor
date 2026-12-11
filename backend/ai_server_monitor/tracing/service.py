@@ -24,6 +24,7 @@ from ..db import Database
 from ..llm.rates import TokenRates, prompt_chars
 from .applog import AppLog
 from .config import TraceConfig
+from .hourly import HourlyTotals
 from .scope import TraceScope, current_scope
 from .store import ToolRecord, TraceStore
 from .transport import PendingCall, TracingTransport
@@ -90,6 +91,9 @@ class Tracing:
     ):
         self.config = config or TraceConfig()
         self.store = TraceStore(db, self.config, scrubber)
+        self.hourly = HourlyTotals(db)
+        """Hourly totals per server, model and purpose for the Models page: every call, also
+        with the call log off, kept forever."""
         self.rates = TokenRates(db)
         """Characters per token of each model, from the counts its server reports (measured also
         with the trace off); `ModelHub` sizes chunks, tool results and explains with them."""
@@ -120,6 +124,9 @@ class Tracing:
         try:
             record = call.record()
             self._measure(call, record)
+            if call.scope is not None:
+                call.scope.add_stats(record)
+            self._spawn(self._save_hourly(record))
             if self.config.enabled:
                 self._spawn(self._save_call(record, call.scope))
         except Exception:
@@ -136,6 +143,12 @@ class Tracing:
         for scope in {"", call.rate_scope}:
             if self.rates.observe(record.model, scope, chars, record.prompt_tokens):
                 self._spawn(self._save_rate(record.model, scope))
+
+    async def _save_hourly(self, record: Any) -> None:
+        try:
+            await self.hourly.add(record)
+        except Exception:
+            log.warning("could not add an LLM call to the hourly totals", exc_info=True)
 
     async def _save_rate(self, model: str, scope: str) -> None:
         try:

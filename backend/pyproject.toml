@@ -14,7 +14,7 @@ dependencies = [
     # with "get_logger() takes 1 positional argument". Lift the bound once FastAPI calls the 1.46 API.
     "opentelemetry-api>=1.44,<1.46",
     "uvicorn[standard]>=0.32",
-    "pydantic>=2.9",
+    "pydantic>=2.11",  # Field(exclude_if=...)
     "pydantic-settings>=2.6",
     "aiosqlite>=0.20",
     "httpx>=0.27",

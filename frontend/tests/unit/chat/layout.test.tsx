@@ -1,5 +1,5 @@
-// The Chat page's layout: the channel filter is in the conversations pane's head; the thread is the one column of a
-// `Cols from="xl"` (the conversation's channel, size and age stand in its head).
+// The Chat page's layout: the channel filter is in the conversations pane's head; the thread leads a `Cols from="xl"`
+// (the conversation's channel, size and age stand in its head), its numbers the assist beside it.
 import { screen, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -33,13 +33,17 @@ describe("Chat layout", () => {
     expect(screen.getAllByRole("combobox", { name: "Channel" })).toHaveLength(1);
   });
 
-  it("the thread is the only column of its Cols: no context column holds a line or two beside it", async () => {
+  it("the thread leads its Cols; the conversation's numbers are its assist, drawn only beside it", async () => {
     renderChat("#/chat/s-disk");
     const thread = (await screen.findByRole("textbox", { name: "Message" })).closest(".fd-pane") as HTMLElement;
     expect(thread).toHaveClass("fd-pane-thread");
     expect(thread.parentElement).toHaveClass("fd-cols", "fd-cols-xl");
-    expect(thread.parentElement!.children).toHaveLength(1);
-    expect(screen.queryByRole("region", { name: "Conversation context" })).not.toBeInTheDocument();
+    expect(thread.parentElement!.children).toHaveLength(2);
+    expect(thread.nextElementSibling).toBe(screen.getByRole("region", { name: "Conversation numbers" }));
+    expect(thread.nextElementSibling).toHaveClass("fd-col-assist", "fd-pane-beside");
+    // below its class the assist is not drawn (the composer's meter opens it in a sheet)
+    expect(kit).toMatch(/@container fd-main \(width < 1440px\) \{ \.fd-cols-xl > \.fd-pane-beside \{ display: none; \} \}/);
+    expect(kit).toMatch(/\.fd-cols\[data-stacked\] > \.fd-pane-beside \{ display: none; \}/);
     // the thread fills the height with its composer at its foot
     expect(kit).toMatch(/\.fd-cols > \.fd-pane-thread:first-child \{ flex: 1 1 0; min-height: 0; \}/);
   });

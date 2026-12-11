@@ -51,6 +51,12 @@ export function seconds(s: number | null | undefined): string {
   return `${m} min ${Math.round(s - m * 60)} s`;
 }
 
+/** "350 ms", "1.2 s": a wait in milliseconds (the time to a reply's first token). */
+export function millis(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined) return "—";
+  return ms < 1000 ? `${Math.round(ms)} ms` : seconds(ms / 1000);
+}
+
 export function clock(ts: number): string {
   return new Date(ts * 1000).toLocaleString(undefined, {
     month: "short",

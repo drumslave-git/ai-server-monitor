@@ -58,4 +58,16 @@ describe("MetricChart", () => {
       expect(tick.style.fill).toBe("currentColor");
     }
   });
+
+  it("starts its first time label at its mark and ends its last one at its mark, the ones between centred", () => {
+    // centred, the first ran into the value scale's labels and the last stuck out of the chart
+    const points: [number, number][] = Array.from({ length: 13 }, (_, i) => [1_800_000_000 + i * 600, i]);
+    const { container } = render(<MetricChart label="used" unit="%" points={points} />);
+    const times = [...container.querySelectorAll<SVGTextElement>(".recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value")];
+    expect(times.length).toBeGreaterThan(2);
+    expect(times[0].getAttribute("text-anchor")).toBe("start");
+    expect(times[times.length - 1].getAttribute("text-anchor")).toBe("end");
+    for (const t of times.slice(1, -1)) expect(t.getAttribute("text-anchor")).toBe("middle");
+    for (const t of times) expect(t.textContent).toMatch(/^\d\d:\d\d$/);
+  });
 });

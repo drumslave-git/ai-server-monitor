@@ -52,6 +52,7 @@ from .outputs.sse import SSE_HEADERS, event_stream, parse_types
 from .progress import STREAMED, respond
 from .settings_store import SettingsStore, merge_secrets
 from .tracing.api import router as logs_router
+from .tracing.models_api import router as models_router
 
 JsonBody = Annotated[dict[str, Any], Body()]
 
@@ -242,6 +243,7 @@ def create_app(
     app.include_router(mcp_router)
     app.include_router(mcp_oauth_router)
     app.include_router(memory_router)
+    app.include_router(models_router)
     app.include_router(proposals_router)
     app.include_router(script_mcp_router)
 

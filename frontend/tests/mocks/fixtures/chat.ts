@@ -3,7 +3,7 @@ import { HttpResponse } from "msw";
 import type { ApiResponse } from "../types";
 
 type SessionList = ApiResponse<"/api/chat/sessions">;
-type SessionDoc = ApiResponse<"/api/chat/sessions/{session_id}">;
+export type SessionDoc = ApiResponse<"/api/chat/sessions/{session_id}">;
 type Message = SessionDoc["messages"][number];
 
 const now = Date.now() / 1000;
@@ -140,7 +140,46 @@ export const authorSession: SessionDoc = {
   ],
 };
 
+/** The numbers of an answer as chat/stats.py stores them in its meta (invented). */
+export const answerStats = (over: Record<string, unknown> = {}) => ({
+  calls: 2,
+  tools: 1,
+  server: "test-server",
+  model: "test-main",
+  context_size: 32768,
+  reply_tokens: 300,
+  reasoning_tokens: 0,
+  tokens_per_s: 42.5,
+  ttft_ms: 350,
+  total_ms: 8000,
+  prompt_tokens: 12000,
+  last_reply_tokens: 200,
+  cached_tokens: 9000,
+  split: { system: 2000, tools: 4000, history: 6000 },
+  finish_reason: "stop",
+  status: "ok",
+  estimated: false,
+  ...over,
+});
+
+/** A conversation of two answers that both have their numbers, the second the last (s-stats, not in the list). */
+export const statsSession: SessionDoc = {
+  id: "s-stats",
+  title: "Example numbers",
+  channel: "web",
+  created: now - 3000,
+  updated: now - 100,
+  cards: [],
+  messages: [
+    { id: 101, ts: now - 2000, role: "user", content: "How full is the disk?" },
+    { id: 102, ts: now - 1990, role: "assistant", content: "It is 41 % full.", meta: { trace_turn: "t-s1", stats: answerStats({ tokens_per_s: 30, calls: 1, tools: 0, reply_tokens: 100, total_ms: 4000 }) } },
+    { id: 103, ts: now - 1000, role: "user", content: "And the memory?" },
+    { id: 104, ts: now - 990, role: "assistant", content: "About 12 GB are free.", meta: { trace_turn: "t-s2", stats: answerStats() } },
+  ],
+};
+
 export const sessionDocs: Record<string, SessionDoc> = {
+  "s-stats": statsSession,
   "s-disk": diskSession,
   "s-telegram": telegramSession,
   "s-long": longSession,

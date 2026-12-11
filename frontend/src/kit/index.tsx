@@ -532,7 +532,9 @@ function useFilledRows(grid: RefObject<HTMLDivElement | null>, on: boolean) {
 }
 /** One of the Panes, or a column of Cols. side: the narrow one at the left (a list of conversations, sections, domains);
  *  "wide" for a list whose rows carry more (the runs of a job). assist: the assist column of Cols (Write with AI,
- *  the detail of a row, a test), 30 % of the columns and 24rem at least.
+ *  the detail of a row, a test), 30 % of the columns and 24rem at least. beside (with assist): it is drawn only where it
+ *  stands beside its lead; where the columns stack it is not drawn, and the page offers what it holds in a Sheet (the Chat
+ *  page's numbers, from the composer's context meter).
  *  bare: no box of its own, for panels under each other (a run, a record). flow (with bare): its panels stand in the panel
  *  grid, tracks of 40rem at least, as many as the pane's width holds whatever its number of panels, one panel to a track,
  *  along a row and on in the next, the panels of a row one height (the groups of a Settings section, each a
@@ -546,6 +548,7 @@ function useFilledRows(grid: RefObject<HTMLDivElement | null>, on: boolean) {
 export function Pane({
   side,
   assist,
+  beside,
   bare,
   flow,
   label,
@@ -562,6 +565,7 @@ export function Pane({
 }: {
   side?: boolean | "wide";
   assist?: boolean;
+  beside?: boolean;
   bare?: boolean;
   flow?: boolean;
   /** Its name for assistive tech, when it has no title. */
@@ -590,7 +594,7 @@ export function Pane({
     const el = ref.current;
     if (endOn !== undefined && el) held.current = toThreadEnd(el, held.current);
   }, [endOn]);
-  const className = cx("fd-pane", side && "fd-pane-side", side === "wide" && "fd-pane-side-wide", assist && "fd-col-assist", bare && "fd-pane-bare", flow && "fd-pane-flow", endOn !== undefined && "fd-pane-thread");
+  const className = cx("fd-pane", side && "fd-pane-side", side === "wide" && "fd-pane-side-wide", assist && "fd-col-assist", assist && beside && "fd-pane-beside", bare && "fd-pane-bare", flow && "fd-pane-flow", endOn !== undefined && "fd-pane-thread");
   const body = (
     <>
       {(title || aside) && (
@@ -976,6 +980,33 @@ export function Dialog({ title, onClose, children }: { title: ReactNode; onClose
     <dialog ref={ref} className="fd-dialog" aria-labelledby={titleId} onClose={onClose}>
       <div className="fd-dialog-body">
         <h2 id={titleId}>{title}</h2>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+
+/** What an assist column holds, over the page from the window's foot where the assist does not stand beside its lead (the
+ *  Chat page's numbers below XL, opened from the composer's context meter): its title and a close button in its head, its
+ *  body scrolling within 85 % of the window's height. It is open while it is rendered; onClose is called when it closes (the
+ *  close button, Esc, or a press on the dimmed page around it). */
+export function Sheet({ title, onClose, children }: { title: ReactNode; onClose: () => void; children: ReactNode }) {
+  const ref = useModal();
+  const titleId = useId();
+  return (
+    <dialog
+      ref={ref}
+      className="fd-dialog fd-sheet"
+      aria-labelledby={titleId}
+      onClose={onClose}
+      // (a press on the backdrop lands on the dialog itself, never on its body)
+      onClick={(e) => e.target === e.currentTarget && e.currentTarget.close()}
+    >
+      <div className="fd-dialog-body">
+        <h2>
+          <span id={titleId}>{title}</span>
+          <IconButton icon="close" label="close" toEnd onClick={() => ref.current?.close()} />
+        </h2>
         {children}
       </div>
     </dialog>
@@ -2076,6 +2107,17 @@ export function Gauge({ label, value, max, text, title }: { label: string; value
   );
 }
 
+/** A small button that shows an amount out of a whole as cells and as text ("34 %"), and opens what it measures: the
+ *  composer's context meter, which opens the conversation's numbers. Its name to assistive tech is label and the text. */
+export function MeterButton({ label, value, max, text, onClick }: { label: string; value: number; max: number; text: string; onClick: () => void }) {
+  return (
+    <button type="button" className={cx(buttonClass({}), "fd-btn-small", "fd-meter-btn")} aria-label={`${label}: ${text}`} onClick={onClick}>
+      <Meter value={value} max={max} count={10} tone="text" />
+      <span className="fd-meter-btn-text">{text}</span>
+    </button>
+  );
+}
+
 export type ScheduleRun = { at: number; tone: Tone };
 const WORST: Record<Tone, number> = { off: 0, ok: 1, info: 2, warn: 3, crit: 4 };
 
@@ -2211,6 +2253,65 @@ export function Bar({
       {m > a && <span className={`fd-bar-fill fd-cell-${innerTone}`} style={{ left: pct(a), width: pct(m - a) }} />}
       <span className={`fd-bar-fill fd-cell-${tone}`} style={{ left: pct(m), width: `max(2px, ${pct(b - m)})` }} />
     </div>
+  );
+}
+
+/** A part of a StackBar: its name, its amount, its colour; estimated: the amount is worked out, not reported ("≈" in the key). */
+export type StackPart = { label: string; value: number; tone: Exclude<Cell, "next" | "now" | "">; estimated?: boolean };
+
+/** Parts of a whole laid end to end on one bar, each in its colour, the rest of the whole (`rest`) the bar's empty ground:
+ *  what fills a model's context (system prompt, tools, history, reply, and what is free). `mark` outlines a span over the
+ *  bar's start (the part of the prompt the server took from its cache). The key under the bar names every part, the mark and
+ *  the rest with their amounts (`format`), an estimated one with "≈". A figure to assistive tech: `label` names it, the key
+ *  reads it out. */
+export function StackBar({
+  parts,
+  total,
+  mark,
+  rest,
+  label,
+  format = (n) => n.toLocaleString(),
+}: {
+  parts: StackPart[];
+  total: number;
+  mark?: { label: string; value: number };
+  rest?: string;
+  label: string;
+  format?: (n: number) => string;
+}) {
+  const span = total > 0 ? total : 1;
+  const pct = (v: number) => `${(Math.max(0, Math.min(span, v)) / span) * 100}%`;
+  const used = parts.reduce((sum, p) => sum + Math.max(0, p.value), 0);
+  let at = 0;
+  return (
+    <figure className="fd-stackbar" aria-label={label}>
+      <div className="fd-bar fd-stackbar-bar" aria-hidden="true">
+        {parts.map((p) => {
+          const left = at;
+          at += Math.max(0, p.value);
+          return p.value > 0 ? <span key={p.label} className={`fd-bar-fill fd-cell-${p.tone}`} style={{ left: pct(left), width: pct(p.value) }} /> : null;
+        })}
+        {mark && mark.value > 0 && <span className="fd-bar-fill fd-stackbar-mark" style={{ left: 0, width: pct(mark.value) }} />}
+      </div>
+      <figcaption className="fd-legend">
+        {parts.map((p) => (
+          <Status key={p.label} tone={p.tone}>
+            {p.label} {p.estimated ? "≈" : ""}
+            {format(p.value)}
+          </Status>
+        ))}
+        {mark && (
+          <Status tone="text" hollow>
+            {mark.label} {format(mark.value)}
+          </Status>
+        )}
+        {rest && (
+          <Status tone="off" hollow>
+            {rest} {format(Math.max(0, total - used))}
+          </Status>
+        )}
+      </figcaption>
+    </figure>
   );
 }
 
@@ -2574,10 +2675,13 @@ export function Approval({
  *  onto lines of their own where the row is tight, as its room has them, never inside one ("Chat domain" over "pick": the
  *  column is never narrower than its longest part, kit.css): a tight table with a text stays one line a row
  *  though this column does not keep its one line (it is two lines a row only for the other columns, or where the row does
- *  not hold the text's 20rem even so). */
+ *  not hold the text's 20rem even so).
+ *  grow: in a table with no text column (figures: a model's calls, tokens and speed by server and model), this column takes
+ *  the rest of the row where the cells stand on one line, so the table spans its place and its figures stand at the row's
+ *  end, instead of the row ending in an empty cell. The column that holds the row's words (its name) grows; never a number. */
 export type TableColumn =
   | string
-  | { label: string; head?: ReactNode; width?: string; minWidth?: string; room?: string; wrap?: boolean; line?: boolean; name?: boolean; breaks?: boolean; role?: "time" | "status" | "source" | "number" };
+  | { label: string; head?: ReactNode; width?: string; minWidth?: string; room?: string; wrap?: boolean; line?: boolean; name?: boolean; breaks?: boolean; grow?: boolean; role?: "time" | "status" | "source" | "number" };
 
 /** The room each role asks for, in rem (a number's is its width), and the room counted for a column that names none: its
  *  values, a switch or buttons, or the text that takes the rest of the table. */
@@ -3057,7 +3161,7 @@ function useOneLineFit(wrap: RefObject<HTMLDivElement | null>, group?: string) {
  *  (and the width of a time or status) is a minimum width it keeps only where its container holds the rooms of all the
  *  columns (`roomsOf`); narrower, every column squeezes (a wrapping column name stays short there).
  *  From 640px every cell stands on one line, each column as wide as what it holds, and the rest of the row stays empty after
- *  the last column; where that does not fit the cells wrap and the text (Td fill) takes the rest (`fitTables`).
+ *  the last column (or goes to a column with grow); where that does not fit the cells wrap and the text (Td fill) takes the rest (`fitTables`).
  *  fit: a comparison, whose columns are the things compared: a table at every width (never stacked), measured as any table,
  *  scrolling sideways where it is wider than its place even so (minWidth) with its first column (the row's name) standing still;
  *  in a place under 640px where it is wider than its place as a table, the row's name takes a line over its values, which
@@ -3117,7 +3221,7 @@ export function Table({
           <thead>
             <tr>
               {columns.map((c, i) => (
-                <th key={i} scope="col" className={cx(c.wrap && "fd-th-wrap", c.role && `fd-th-${c.role}`) || undefined} data-breaks={c.breaks ? "" : undefined} style={c.width || c.minWidth || c.room ? ({ width: c.width, minWidth: c.minWidth, "--fd-th-room": c.room } as CSSProperties) : undefined}>
+                <th key={i} scope="col" className={cx(c.wrap && "fd-th-wrap", c.role && `fd-th-${c.role}`, c.grow && "fd-th-grow") || undefined} data-breaks={c.breaks ? "" : undefined} style={c.width || c.minWidth || c.room ? ({ width: c.width, minWidth: c.minWidth, "--fd-th-room": c.room } as CSSProperties) : undefined}>
                   {c.head ?? c.label}
                 </th>
               ))}
@@ -3131,12 +3235,15 @@ export function Table({
 }
 
 /** A row of a Table. off: what it stands for is switched off. group: a heading row over the rows after it (an MCP domain
- *  over its tools): its cells stand in the table's columns, on the raised ground. */
-export function Tr({ off, selected, group, children }: { off?: boolean; selected?: boolean; group?: boolean; children: ReactNode }) {
+ *  over its tools): its cells stand in the table's columns, on the raised ground. facts: the group row's cells after its name
+ *  (its first cell, the GroupHead) are the group's own facts in the table's columns (a model's totals over a row per
+ *  purpose), not buttons and a description: stacked, it stands as a record does, on the band, its name on a line of its own
+ *  and each fact under its column's name. */
+export function Tr({ off, selected, group, facts, children }: { off?: boolean; selected?: boolean; group?: boolean; facts?: boolean; children: ReactNode }) {
   const folded = useContext(Folded);
   return (
     <tr
-      className={cx(off && "fd-off", group && "fd-group", folded && "fd-folded") || undefined}
+      className={cx(off && "fd-off", group && "fd-group", group && facts && "fd-group-facts", folded && "fd-folded") || undefined}
       aria-selected={selected ? "true" : undefined}
       aria-hidden={folded || undefined}
       inert={folded || undefined}
