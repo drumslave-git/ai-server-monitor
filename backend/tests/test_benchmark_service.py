@@ -14,7 +14,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from ai_server_monitor.benchmarks.lock import MESSAGE
+from ai_server_monitor.benchmarks.lock import MESSAGE, RUNNING
 from ai_server_monitor.benchmarks.service import BUSY, NO_JUDGE
 from ai_server_monitor.config import Bootstrap, LLMServer, ServerModel, Settings
 from ai_server_monitor.main import create_app
@@ -25,6 +25,9 @@ from .test_benchmark_runner import _scenarios
 from .test_chat import FakeLLM, call, say
 
 BASE = "http://ollama.test:11434/v1"
+SERVER = "ollama"
+"""The server Settings name for BASE (taken from the host of the old-shape settings below, which
+also turn "pause the app during benchmarks" on for it)."""
 OTHER = "http://other.test/v1"
 RATING = {"reason": "short and right", "pass": True, "score": 0.5}
 
@@ -75,11 +78,16 @@ class Backends:
         return httpx.Response(404, json={})
 
 
-def _client(bootstrap: Bootstrap, backends: Backends, **bench: Any) -> TestClient:
+def _client(
+    bootstrap: Bootstrap, backends: Backends, *, pause: bool = True, **bench: Any
+) -> TestClient:
+    """The app against `backends`; `pause` is the server's "pause the app during benchmarks"."""
+    settings = _settings(**bench)
+    settings.servers.servers[0].pause_during_benchmarks = pause
     app = create_app(
         bootstrap,
         llm_transport=httpx.MockTransport(backends.handler),
-        seed_settings=_settings(**bench),
+        seed_settings=settings,
     )
     client = TestClient(app)
     return client
@@ -103,7 +111,7 @@ def _finished(client: TestClient, run_id: int) -> dict[str, Any]:
 
 def _pick(*models: str, levels: tuple[str, ...] = ("auto",), attempts: int = 1) -> dict[str, Any]:
     return {
-        "models": [{"base_url": BASE, "model": m, "context_size": CTX} for m in models],
+        "models": [{"server": SERVER, "model": m, "context_size": CTX} for m in models],
         "levels": list(levels),
         "attempts": attempts,
     }
@@ -128,7 +136,9 @@ def test_a_run_plays_each_model_then_judges_and_asks_the_server_nothing_native(
         started = client.post("/api/benchmarks/runs", json=_pick("bench-a", "bench-b"))
         assert started.status_code == 202
         run = started.json()
-        assert run["status"] == "running" and run["judge"] == "judge" and run["pass_score"] == 80
+        assert run["status"] == "running" and run["pass_score"] == 80
+        assert run["judge"] == "ollama · judge"  # the judge's server and model
+        assert [m["server"] for m in run["models"]] == ["ollama", "ollama"]
         assert [m["status"] for m in run["models"]] == ["queued", "queued"]
         # the lock is held while it runs
         assert client.get("/api/automation").json()["benchmark"]["run_id"] == run["id"]
@@ -209,6 +219,40 @@ def test_a_second_run_cannot_start_while_one_runs_and_stop_ends_it(bootstrap: Bo
         assert client.post(f"/api/benchmarks/runs/{run['id']}/stop").status_code == 409
 
 
+def test_a_run_on_a_server_that_does_not_pause_leaves_the_app_working(
+    bootstrap: Bootstrap,
+) -> None:
+    release = asyncio.Event()
+    backends = Backends(**{"bench-a": _answers(), "judge": FakeLLM(call("final_result", RATING))})
+
+    async def hold(model: str) -> None:
+        await release.wait()
+
+    backends.hold = hold
+    with _client(bootstrap, backends, pause=False) as client:
+        _app(client).benchmarks._scenarios = _scenarios()
+        # a chat answer in progress does not hold it back: the app is not paused for it
+        _app(client).ctx.chat.busy = lambda: True
+        started = client.post("/api/benchmarks/runs", json=_pick("bench-a"))
+        assert started.status_code == 202, started.text
+        run = started.json()
+        _until(client, run["id"], lambda r: "scenario 1/2" in r["models"][0]["phase"])
+        status = client.get("/api/automation").json()
+        assert status["paused"] is False and status["by"] is None
+        assert status["benchmark"]["active"] is True and status["benchmark"]["pauses"] is False
+        # the owner can pause and resume while it runs
+        assert client.post("/api/automation/pause").json()["paused"] is True
+        assert client.post("/api/automation/resume").status_code == 200
+        # still one run at a time, with a message that does not speak of a pause
+        again = client.post("/api/benchmarks/runs", json=_pick("bench-a"))
+        assert again.status_code == 409 and again.json()["detail"] == RUNNING
+        client.portal.call(release.set)  # type: ignore[union-attr]
+        run = _finished(client, run["id"])
+        assert run["status"] == "done"
+        after = client.get("/api/automation").json()
+        assert after["paused"] is False and after["benchmark"]["active"] is False
+
+
 def test_a_model_the_judge_cannot_rate_fails_and_the_run_goes_on(bootstrap: Bootstrap) -> None:
     backends = Backends(
         **{
@@ -252,10 +296,12 @@ def test_a_run_that_cannot_start_says_why(bootstrap: Bootstrap) -> None:
         _app(client).benchmarks._scenarios = _scenarios()
         assert client.post("/api/benchmarks/runs", json=_pick()).status_code == 409
         other = {
-            "models": [{"base_url": "http://elsewhere.test/v1", "model": "x", "context_size": CTX}],
+            "models": [{"server": "elsewhere", "model": "x", "context_size": CTX}],
             "levels": ["auto"],
         }
-        assert client.post("/api/benchmarks/runs", json=other).status_code == 409
+        unknown = client.post("/api/benchmarks/runs", json=other)
+        assert unknown.status_code == 409
+        assert unknown.json()["detail"] == "Not a server of Settings → LLM servers: elsewhere"
         _app(client).ctx.chat.busy = lambda: True
         busy = client.post("/api/benchmarks/runs", json=_pick("bench-a"))
         assert busy.status_code == 409 and busy.json()["detail"] == BUSY
@@ -276,6 +322,34 @@ def test_a_run_a_stop_left_behind_is_marked_interrupted(bootstrap: Bootstrap) ->
         run = client.get(f"/api/benchmarks/runs/{run_id}").json()
         assert run["status"] == "interrupted" and run["models"][0]["status"] == "stopped"
         assert "the app stopped" in run["error"]
+
+
+def test_results_played_before_servers_had_names_are_named_at_the_next_start(
+    bootstrap: Bootstrap,
+) -> None:
+    backends = Backends()
+    with _client(bootstrap, backends) as client:
+        store = _app(client).benchmarks.store
+        # as 0.21 stored them: an address and no server; one at an address no server has
+        run_id = client.portal.call(  # type: ignore[union-attr]
+            lambda: store.create_run(
+                [(BASE + "/", "m", "chat", CTX), (OTHER, "gone", "chat", CTX)],
+                judge="j",
+                pass_score=80,
+                levels=["auto"],
+            )
+        )
+        client.portal.call(  # type: ignore[union-attr]
+            lambda: store.db.write(
+                "UPDATE benchmark_models SET server = NULL WHERE run_id = ?", (run_id,)
+            )
+        )
+    with _client(bootstrap, backends) as client:
+        run = client.get(f"/api/benchmarks/runs/{run_id}").json()
+        assert [(m["model"], m["server"]) for m in run["models"]] == [
+            ("m", SERVER),
+            ("gone", None),
+        ]
 
 
 def test_the_worker_model_is_a_backend_only_while_it_is_on(bootstrap: Bootstrap) -> None:
@@ -332,6 +406,7 @@ def test_the_page_asks_what_it_can_pick_and_how_models_are_judged(bootstrap: Boo
                 "used_by": ["Main model", "Judge"],  # the worker model is off
                 "models": ["a", "b"],
                 "context_sizes": {"main-m": CTX},  # only the models with a typed size
+                "pause_during_benchmarks": True,
                 "error": None,
             }
         ]
@@ -362,16 +437,16 @@ def test_a_chat_pick_needs_its_context_size_and_a_decision_pick_does_not(
     with _client(bootstrap, backends) as client:
         _app(client).benchmarks._scenarios = _scenarios()
         for pick in (
-            {"base_url": BASE, "model": "bench-a"},
-            {"base_url": BASE, "model": "bench-a", "role": "chat", "context_size": None},
-            {"base_url": BASE, "model": "bench-a", "context_size": 0},
+            {"server": SERVER, "model": "bench-a"},
+            {"server": SERVER, "model": "bench-a", "role": "chat", "context_size": None},
+            {"server": SERVER, "model": "bench-a", "context_size": 0},
         ):
             refused = client.post(
                 "/api/benchmarks/runs", json={"models": [pick], "levels": ["auto"]}
             )
             assert refused.status_code == 422, pick
         assert client.get("/api/benchmarks/runs").json() == {"items": []}
-        decision = {"base_url": BASE, "model": "bench-a", "role": "decision"}
+        decision = {"server": SERVER, "model": "bench-a", "role": "decision"}
         accepted = client.post(
             "/api/benchmarks/runs", json={"models": [decision], "levels": ["auto"]}
         )
@@ -390,8 +465,8 @@ def test_the_typed_size_of_a_pick_is_stored_shown_and_played_with(bootstrap: Boo
     with _client(bootstrap, backends) as client:
         _app(client).benchmarks._scenarios = _scenarios()
         picks = [
-            {"base_url": BASE, "model": "bench-a", "context_size": 12288},
-            {"base_url": BASE, "model": "bench-b", "context_size": 4096},
+            {"server": SERVER, "model": "bench-a", "context_size": 12288},
+            {"server": SERVER, "model": "bench-b", "context_size": 4096},
         ]
         run = client.post(
             "/api/benchmarks/runs", json={"models": picks, "levels": ["auto"], "attempts": 1}

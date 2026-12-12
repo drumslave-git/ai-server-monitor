@@ -4,7 +4,7 @@
 // sideways and the head keeps its save controls whole. With SHOT_DIR set a shot of each state is kept.
 import type { Locator, Page } from "@playwright/test";
 import { http, HttpResponse } from "msw";
-import { makeAttemptsRunWithSpread, makeBackends, makeComparison, makeHardwareRun, makeHardwareSeries, makeLongNamesDetail, makeRun, makeRunningRun, makeSetup } from "../mocks/fixtures/benchmarks";
+import { makeAttemptsRunWithSpread, makeBackends, makeComparison, makeHardwareRun, makeHardwareSeries, makeLongNamesDetail, makeRun, makeRunningRun, makeSetup, toResult } from "../mocks/fixtures/benchmarks";
 import { expect, test } from "./fixtures";
 
 const routes = () => [
@@ -13,7 +13,7 @@ const routes = () => [
   http.get("/api/benchmarks/runs", () => HttpResponse.json({ items: [makeAttemptsRunWithSpread(), makeRun(), makeRunningRun()] })),
   http.get("/api/benchmarks/models/:id", () => HttpResponse.json(makeLongNamesDetail())),
   http.get("/api/benchmarks/compare", () => HttpResponse.json(makeComparison())),
-  http.get("/api/benchmarks/compare/export", () => new HttpResponse("{}", { headers: { "content-type": "application/json", "content-disposition": 'attachment; filename="benchmark-compare-1-7.json"' } })),
+  http.get("/api/benchmarks/compare/export", () => new HttpResponse("{}", { headers: { "content-type": "application/json", "content-disposition": 'attachment; filename="benchmark-compare-11-71.json"' } })),
   http.get("/api/benchmarks/runs/:id/export", ({ params }) => new HttpResponse("{}", { headers: { "content-type": "application/json", "content-disposition": `attachment; filename="benchmark-run-${params.id}.json"` } })),
 ];
 
@@ -67,15 +67,15 @@ test("the run has its save controls beside 'save as' and they download the file"
   expect(download.url()).toContain("/api/benchmarks/runs/7/export?format=json");
 });
 
-test("the comparison has its save links in its head; picking other runs is the page head's compare runs", async ({ page, network }, info) => {
+test("the comparison has its save links in its head; picking other results is the page head's compare results", async ({ page, network }, info) => {
   network.use(...routes());
-  await page.goto("/#/benchmarks/compare/1,7");
-  const heading = page.getByRole("heading", { name: "Runs side by side" });
+  await page.goto("/#/benchmarks/compare/11,71");
+  const heading = page.getByRole("heading", { name: "Results side by side" });
   await expect(heading).toBeVisible();
   const head = heading.locator("xpath=ancestor::div[contains(@class,'fd-panel-head')][1]");
   await checkHead(page, head);
-  await expect(head.getByRole("link", { name: "pick other runs" })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "compare runs" })).toHaveAttribute("href", "#/benchmarks/compare");
+  await expect(head.getByRole("link", { name: "pick other results" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "compare results" })).toHaveAttribute("href", "#/benchmarks/compare");
   await expect(page.getByRole("link", { name: /all runs$/ })).toHaveAttribute("href", "#/benchmarks");
   await noSidewaysScroll(page);
   await shot(page, "compare", info.project.name);
@@ -108,11 +108,11 @@ test("a run that goes cannot be saved: the buttons are off and say why", async (
   await shotOf(head, "run-saves-off", info.project.name);
 });
 
-test("a comparison with a run that goes cannot be saved either", async ({ page, network }, info) => {
+test("a comparison with a result whose run goes cannot be saved either", async ({ page, network }, info) => {
   network.use(...routes());
-  network.use(http.get("/api/benchmarks/compare", () => HttpResponse.json({ ...makeComparison(), runs: [makeRun(), makeRunningRun()] })));
-  await page.goto("/#/benchmarks/compare/1,2");
-  const heading = page.getByRole("heading", { name: "Runs side by side" });
+  network.use(http.get("/api/benchmarks/compare", () => HttpResponse.json({ ...makeComparison(), results: [makeComparison().results[0], toResult(makeRunningRun().models[0], makeRunningRun())] })));
+  await page.goto("/#/benchmarks/compare/11,21");
+  const heading = page.getByRole("heading", { name: "Results side by side" });
   await expect(heading).toBeVisible();
   const head = heading.locator("xpath=ancestor::div[contains(@class,'fd-panel-head')][1]");
   await checkOff(head, "A comparison can be saved once every run in it has finished or been stopped.");
@@ -159,7 +159,7 @@ const pdfRoutes = (sent: Sent[], answer: () => Response = () => new HttpResponse
   http.post("/api/benchmarks/compare/export", async ({ request }) => {
     const url = new URL(request.url);
     sent.push({ url: url.pathname + url.search, body: (await request.json()) as Sent["body"] });
-    return new HttpResponse("%PDF-1.3", { headers: { ...PDF_HEAD, "content-disposition": 'attachment; filename="benchmark-compare-8-9.pdf"' } });
+    return new HttpResponse("%PDF-1.3", { headers: { ...PDF_HEAD, "content-disposition": 'attachment; filename="benchmark-compare-81-82-91.pdf"' } });
   }),
 ];
 
@@ -225,19 +225,19 @@ test("the PDF button sends the page's own charts of every model and level, light
   await noSidewaysScroll(page);
 });
 
-test("the comparison's PDF button sends the charts of the models of all its runs", async ({ page, network }) => {
+test("the comparison's PDF button sends the charts of all its results", async ({ page, network }) => {
   const sent: Sent[] = [];
   const first = makeHardwareRun();
   const second = { ...makeHardwareRun(), id: 9, models: [{ ...makeHardwareRun().models[0], id: 91, run_id: 9 }] };
   network.use(...routes());
-  network.use(...pdfRoutes(sent), http.get("/api/benchmarks/compare", () => HttpResponse.json({ ...makeComparison(), runs: [first, second] })));
-  await page.goto("/#/benchmarks/compare/8,9");
-  const heading = page.getByRole("heading", { name: "Runs side by side" });
+  network.use(...pdfRoutes(sent), http.get("/api/benchmarks/compare", () => HttpResponse.json({ ...makeComparison(), results: [toResult(first.models[0], first), toResult(first.models[1], first), toResult(second.models[0], second)] })));
+  await page.goto("/#/benchmarks/compare/81,82,91");
+  const heading = page.getByRole("heading", { name: "Results side by side" });
   await expect(heading).toBeVisible();
   const head = heading.locator("xpath=ancestor::div[contains(@class,'fd-panel-head')][1]");
   const [download] = await Promise.all([page.waitForEvent("download"), head.getByRole("button", { name: "PDF" }).click()]);
-  expect(download.suggestedFilename()).toBe("benchmark-compare-8-9.pdf");
-  expect(sent[0].url).toBe("/api/benchmarks/compare/export?ids=8&ids=9");
+  expect(download.suggestedFilename()).toBe("benchmark-compare-81-82-91.pdf");
+  expect(sent[0].url).toBe("/api/benchmarks/compare/export?ids=81&ids=82&ids=91");
   expect([...new Set(sent[0].body.charts.map((c) => c.model_id))]).toEqual([81, 82, 91]);
   expect(sent[0].body.charts.every((c) => c.image.startsWith("iVBORw0KGgo")), "every picture is a PNG").toBe(true);
 });

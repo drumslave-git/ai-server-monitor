@@ -91,9 +91,28 @@ test("at 1280x440 the rail itself scrolls, to the automation controls at its foo
 /** The strips (6 px high, at the right end of the list, where no label stands; the test opens a page whose item is in none of them) at the top and at the foot of the list. */
 async function edges(page: Page) {
   const box = (await page.locator("aside.fd-rail nav.fd-nav").boundingBox())!;
-  const strip = (y: number) => page.screenshot({ clip: { x: box.x + box.width - 14, y, width: 10, height: 6 } }).then((b) => b.toString("base64"));
+  // the strip's pixels, decoded by the page itself (an image drawn on a canvas): the RGBA values, row by row
+  const strip = async (y: number) => {
+    const png = (await page.screenshot({ clip: { x: box.x + box.width - 14, y, width: 10, height: 6 } })).toString("base64");
+    return page.evaluate(async (b64) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${b64}`;
+      await img.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(img, 0, 0);
+      return [...ctx.getImageData(0, 0, img.width, img.height).data];
+    }, png);
+  };
   return { top: await strip(box.y + 1), foot: await strip(box.y + box.height - 7) };
 }
+
+/** Whether two strips show the same thing. Chromium dithers a gradient: the same edge drawn at another scroll position comes
+ *  out with some channels 1 off, in a pattern that moves, so the bytes of two shots of one edge need not be equal. Two shots
+ *  of one edge differ by at most 2 in any channel (1 each way); an edge against no edge differs by far more. */
+const same = (a: number[], b: number[]) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= 2);
 
 for (const [hash, name] of [["#/logs/llm", "logs"], ["#/settings", "settings"]] as const) {
   test(`at 1280x700 the active page (${name}) is in view inside the list, and the rail and the page stay where they are`, async ({ page }, info) => {
@@ -132,10 +151,10 @@ test("at 1280x700 a soft edge shows at the side of the list that has more, and n
   await shot(page, "1280x700-nav-middle", info.project.name);
   await to("end");
   const end = await edges(page);
-  expect(mid.top, "no edge at the top once the list is scrolled").not.toBe(start.top);
-  expect(mid.foot, "the foot's edge goes at the end of the list").not.toBe(end.foot);
-  expect(mid.foot, "an edge at the foot while there is more below").toBe(start.foot);
-  expect(end.top, "an edge at the top while there is more above").toBe(mid.top);
+  expect(same(mid.top, start.top), "no edge at the top once the list is scrolled").toBe(false);
+  expect(same(mid.foot, end.foot), "the foot's edge goes at the end of the list").toBe(false);
+  expect(same(mid.foot, start.foot), "an edge at the foot while there is more below").toBe(true);
+  expect(same(end.top, mid.top), "an edge at the top while there is more above").toBe(true);
 });
 
 /** Where the strips lie: the nav, the active page, the scroll position and the foot's strip. */

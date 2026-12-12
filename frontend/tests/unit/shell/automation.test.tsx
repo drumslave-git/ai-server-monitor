@@ -9,7 +9,7 @@ import { FakeEventSource, installFakeEventSource } from "./fake-event-source";
 
 installFakeEventSource();
 
-const running: AutomationState = { paused: false, since: null, by: null, benchmark: { active: false, run_id: null, since: null } };
+const running: AutomationState = { paused: false, since: null, by: null, benchmark: { active: false, run_id: null, since: null, pauses: false } };
 const paused = (over: Partial<AutomationState> = {}): AutomationState => ({ paused: true, since: Date.now() / 1000 - 600, by: "ui", benchmark: running.benchmark, ...over });
 
 /** The real wait: the timers of a test may be fake, the answers of the mock server are not. */
@@ -109,7 +109,7 @@ describe("while the LLM is automatic", () => {
 describe("while a benchmark runs", () => {
   const benchmarking = (over: Partial<AutomationState> = {}): AutomationState => ({
     ...running,
-    benchmark: { active: true, run_id: 7, since: Date.now() / 1000 - 300 },
+    benchmark: { active: true, run_id: 7, since: Date.now() / 1000 - 300, pauses: true },
     ...over,
   });
 
@@ -147,8 +147,19 @@ describe("while a benchmark runs", () => {
     expect(screen.getByText("LLM paused")).toBeInTheDocument();
   });
 
+  it("says nothing and leaves resume on while a run goes whose servers do not pause the app", async () => {
+    serve(benchmarking({ paused: true, since: Date.now() / 1000 - 600, by: "ui", benchmark: { active: true, run_id: 7, since: Date.now() / 1000 - 300, pauses: false } }));
+    renderAutomation();
+    // the owner's own pause shows as ever, with its resume
+    const notice = await screen.findByRole("status");
+    expect(notice).toHaveTextContent("LLM paused");
+    expect(notice).not.toHaveTextContent("A benchmark is running");
+    expect(screen.getByRole("button", { name: "resume LLM" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "resume LLM" })).not.toHaveAttribute("title");
+  });
+
   it("has no link when the run is unknown", async () => {
-    serve(benchmarking({ benchmark: { active: true, run_id: null, since: null } }));
+    serve(benchmarking({ benchmark: { active: true, run_id: null, since: null, pauses: true } }));
     renderAutomation();
     expect(await screen.findByRole("status")).toHaveTextContent("A benchmark is running");
     expect(screen.queryByRole("link", { name: "open the run" })).not.toBeInTheDocument();

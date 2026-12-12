@@ -133,11 +133,15 @@ The design kit with live previews of every component: https://claude.ai/artifact
   the pane that scrolls (use it with `stack`), `fit` is a comparison, whose columns are the things compared (a table at every
   width; past its `minWidth` it scrolls sideways, the row's name standing still; under 640px, where it is wider than its
   place as a table, the row's name takes a line over its values, which share the whole width, a cell keeping 4px at each
-  side and a status's lamp 4px from its word, so "running" stands whole in a column of four at 390): the things compared, every
+  side (a table running across a panel keeps the panel's 20px inset in its rows, its text standing under the title; one in a panel's padded body has that inset already) and a status's lamp 4px from
+  its word, so "running" stands whole in a column of four at 390): the things compared, every
   column but the row's name, are as wide as each other: each an equal share of what the name leaves of the row, so a
   comparison spans its place at every width, a rule at the start of each thing compared making it a band of its own
   (on one line where the row holds them so, else the cells wrap; the name on one line where the shares still hold the widest
-  compared column's longest word, else as wide as those shares leave it, breaking between its words and never inside one, so
+  compared column on one line (its longest value: the values keep their line before the name does; a sentence in a cell, a
+  verdict's reason, and an address are no value and wrap in the room left, nor is a figure's column's own number
+  measure: a check's "inodes used on /var/lib/docker" keeps its line beside "41%"), else as wide as those shares leave it,
+  breaking between its words and never inside one, so
   never narrower than its own longest word; the shares never narrower than theirs; the name of a thing compared breaks between its words
   where the shares are narrower than it, "test-large · medium" over two lines, so a long model name never makes every table
   scroll), and in every table of the comparison (`columnsWith`) the

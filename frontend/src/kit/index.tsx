@@ -3002,7 +3002,7 @@ const LANE_LEAST = 640;
  *  column but the row's name, are as wide as each other (--fd-th-fit), so the values of a row read across at one spacing:
  *  an equal share of what the name leaves of the row, so a comparison spans its place at every width (kit.css draws a rule
  *  at the start of each thing compared, so each reads as a band of its own however wide). The name is
- *  on one line where the shares are still as wide as the widest compared column at its least (its longest word), else as
+ *  on one line where the shares are still as wide as the widest compared column on one line (its longest value), else as
  *  wide as those shares leave it, never narrower than its own longest word; where the shares are narrower than that even
  *  so, each is that wide and the table scrolls sideways, its name standing still. The row is the table's place, or its least width (minWidth) where that is wider. `set`: the tables whose
  *  columns stand under each other get the same widths. */
@@ -3018,33 +3018,45 @@ function compareShares(all: Fitted[], heads: HTMLElement[][], set: number[]) {
     el.style.width = "0px";
     const least = heads[t].map((th) => th.getBoundingClientRect().width);
     // each column at the width of what it holds, measured as the table's one-line width is (`data-measure`): the name's
-    // width on one line
+    // width on one line, a figure's column at least the number measure (kit.css); and each compared column's values alone
+    // on one line (`data-measure="values"`, kit.css: no column's own width, and a sentence in a cell, a verdict's reason,
+    // and an address wrap in whatever the values leave them and do not count)
     const box = all[t].box;
-    const measuring = box.hasAttribute("data-measure");
-    box.setAttribute("data-measure", "");
+    const measuring = box.getAttribute("data-measure");
     el.style.width = "max-content";
+    box.setAttribute("data-measure", "");
     const most = heads[t].map((th) => th.getBoundingClientRect().width);
-    if (!measuring) box.removeAttribute("data-measure");
+    box.setAttribute("data-measure", "values");
+    const values = heads[t].map((th) => th.getBoundingClientRect().width);
+    if (measuring === null) box.removeAttribute("data-measure");
+    else box.setAttribute("data-measure", measuring);
     el.style.width = width;
     el.style.minWidth = minWidth;
-    return { row, least, most };
+    return { row, least, most, values };
   });
   const atLeast = Math.ceil(Math.max(...sizes.flatMap((s) => s.least.slice(1))));
   // the shares fill the row to the 64th of a pixel the browser lays out in (rounded down to whole pixels, the few left over would
   // be handed out by the table unevenly, to the column of the longest content first)
   const share = (name: number) => Math.floor(Math.min(...sizes.map((s) => (s.row - name) / n)) * 64) / 64;
   const oneLine = Math.ceil(Math.max(...sizes.map((s) => s.most[0])));
-  // the name on one line where the shares still hold the widest compared column at its least, else what those leave of the
-  // row, never narrower than its longest word (kit.css: a comparison's row name breaks between its words, never inside one;
-  // squeezed to its least it broke "GPU busy" into a letter or two a line)
-  const left = Math.floor(Math.min(...sizes.map((s) => s.row)) - n * atLeast);
+  // the widest compared column on one line (a figure's at least the number measure), and what its longest value (or its
+  // head's longest line) takes alone, a sentence or an address left out
+  const widest = Math.ceil(Math.max(...sizes.flatMap((s) => s.most.slice(1))));
+  const longest = Math.ceil(Math.max(...sizes.flatMap((s) => s.values.slice(1))));
+  // the name on one line where the shares still hold the longest value of every compared column on one line, else what
+  // those leave of the row, never narrower than its longest word (kit.css: a comparison's row name breaks between its
+  // words, never inside one; squeezed to its least it broke "GPU busy" into a letter or two a line). The values keep their
+  // line before the name does: a scenario's long title on one line took 60 % of the row at 1280 and broke "does not fit"
+  // and "42.5 (38.0–47.1) tok/s" over three lines in 110px columns. A figure's column width is no value: held at the
+  // number measure, a check's numbers in the 1280 run page left "inodes used on /var/lib/docker" two lines beside 160px
+  // columns of "41%"
+  const left = Math.floor(Math.min(...sizes.map((s) => s.row)) - n * Math.max(longest, atLeast));
   const name = Math.max(Math.ceil(Math.max(...sizes.map((s) => s.least[0]))), Math.min(oneLine, left));
   // the things compared are figures (role number: a check's value and its limits): each column is as wide as a figure's
   // column in any table (kit.css: the number measure, or the widest figure where that is wider), never a share of a wide
   // row (at 3440 a check's five figures stood 360px apart, a band each); the rest of the row is left at its end, as any
   // table leaves it (`data-hug`, kit.css)
   const figures = set.every((t) => heads[t].slice(1).every((th) => th.classList.contains("fd-th-number")));
-  const widest = Math.ceil(Math.max(...sizes.flatMap((s) => s.most.slice(1))));
   const fill = share(name);
   const hug = figures && Math.max(widest, atLeast) < fill;
   const each = hug ? Math.max(widest, atLeast) : Math.max(fill, atLeast);
@@ -3797,14 +3809,14 @@ export function Text({
 export function Address({ children }: { children: string }) {
   const parts = children.split(/(?<=[:/.?&=])(?!\/)/);
   return (
-    <>
+    <span className="fd-address">
       {parts.map((part, i) => (
         <Fragment key={i}>
           {i > 0 && <wbr />}
           {part}
         </Fragment>
       ))}
-    </>
+    </span>
   );
 }
 

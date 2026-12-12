@@ -6,7 +6,10 @@ size typed for the pick), as many times (attempts) as the run asked, at each thi
 attempts) is computed and stored. Per decision model: its decision cases run in one scratch app per
 attempt (`decide.py`) -> the verdict is stored; no judge. Models are not unloaded between runs: the
 server's own memory settings decide what stays loaded. The whole run holds the benchmark lock
-(`lock.py`): nothing else uses the models.
+(`lock.py`): one run at a time. When a server of the run has "pause the app during benchmarks" on
+(Settings → LLM servers), the lock also pauses the app's own use of the language model, and the
+host's hardware is sampled while each level plays; without it the app keeps working and nothing is
+sampled (the readings would mix in the app's own load).
 
 A model that fails (the backend errors, the judge gives no rating) is stored as failed with the
 reason, and the run goes on with the next one. Stop cancels the task.
@@ -69,6 +72,7 @@ class Backend:
     server: str = ""
     timeout_s: float = 180.0
     context_sizes: dict[str, int] = field(default_factory=dict)
+    pause_during_benchmarks: bool = False
 
 
 @dataclass
@@ -108,22 +112,18 @@ class BenchmarkService:
         return self._cases
 
     def backends(self) -> list[Backend]:
-        """Every server of Settings → LLM servers (one per base URL), with the app's models
-        that use it: the main model, the worker and decision models while they are on with a
-        model, and the judge."""
+        """Every server of Settings → LLM servers, with the app's models that use it: the main
+        model, the worker and decision models while they are on with a model, and the judge."""
         settings = self.app.settings
         found: dict[str, Backend] = {}
         for server in settings.servers.servers:
-            url = server.base_url.strip().rstrip("/")
-            found.setdefault(
-                url,
-                Backend(
-                    url,
-                    server.api_key.get_secret_value(),
-                    server=server.name,
-                    timeout_s=server.timeout.total_seconds(),
-                    context_sizes={m.name: m.context_size for m in server.models if m.context_size},
-                ),
+            found[server.name] = Backend(
+                server.base_url.strip().rstrip("/"),
+                server.api_key.get_secret_value(),
+                server=server.name,
+                timeout_s=server.timeout.total_seconds(),
+                context_sizes={m.name: m.context_size for m in server.models if m.context_size},
+                pause_during_benchmarks=server.pause_during_benchmarks,
             )
         users = [("Main model", settings.llm_config(settings.llm))]
         if settings.worker.enabled and settings.worker.model.strip():
@@ -133,7 +133,7 @@ class BenchmarkService:
         if settings.benchmark.judge_model.strip():
             users.append(("Judge", judge_config(settings)))
         for label, cfg in users:
-            backend = found.get(cfg.base_url.strip().rstrip("/"))
+            backend = found.get(cfg.server)
             if backend is not None and label not in backend.used_by:
                 backend.used_by.append(label)
         return list(found.values())
@@ -151,6 +151,7 @@ class BenchmarkService:
                 "used_by": backend.used_by,
                 "models": [],
                 "context_sizes": backend.context_sizes,
+                "pause_during_benchmarks": backend.pause_during_benchmarks,
                 "error": None,
             }
             try:
@@ -169,7 +170,14 @@ class BenchmarkService:
     # ------------------------------------------------------------------ lifecycle
 
     async def start(self) -> None:
-        """At app start: a run the last stop left unfinished is marked interrupted."""
+        """At app start: the models played before 0.22.0 get the name of the server at their
+        address (Settings → LLM servers), and a run the last stop left unfinished is marked
+        interrupted."""
+        servers: dict[str, str] = {}
+        for server in self.app.settings.servers.servers:
+            servers.setdefault(str(server.base_url).strip().rstrip("/"), server.name)
+        if named := await self.store.fill_servers(servers):
+            log.info("benchmark results: named the server of %s models", named)
         for run_id in await self.store.running_ids():
             log.warning("benchmark run %s was interrupted by the last stop", run_id)
             await self.store.mark_interrupted(run_id)
@@ -196,13 +204,15 @@ class BenchmarkService:
 
     async def begin(
         self,
-        picks: Sequence[tuple[str, ...]],
+        picks: Sequence[tuple[Any, ...]],
         levels: Sequence[str] = ("auto",),
         attempts: int = 1,
     ) -> int:
-        """Start a run over `picks` ((base_url, model[, role]), in order; the role is "chat" when
-        left out) at the thinking `levels` ticked (each model plays every scenario at each, in the
-        order of `LEVELS`), `attempts` times over; returns its id at once."""
+        """Start a run over `picks` ((server, model[, role[, context_size]]), in order: `server`
+        is a name in Settings → LLM servers; the role is "chat" when left out) at the thinking
+        `levels` ticked (each model plays every scenario at each, in the order of `LEVELS`),
+        `attempts` times over; returns its id at once. The run pauses the app when one of its
+        servers has "pause the app during benchmarks" on."""
         app = self.app
         app.benchmark_lock.guard()  # a run is going (BenchmarkRunning): 409
         if not picks:
@@ -214,17 +224,24 @@ class BenchmarkService:
         if not 1 <= attempts <= MAX_ATTEMPTS:
             raise CannotStart(f"Attempts per scenario: 1 to {MAX_ATTEMPTS}.")
         ticked = [lv for lv in LEVELS if lv in levels]
-        chosen = [Pick(*p) for p in picks]
+        servers = app.settings.servers
+        chosen: list[Pick] = []
+        pause = False
+        for server_name, model, *rest in picks:
+            server = servers.server(server_name)
+            if server is None:
+                raise CannotStart(f"Not a server of Settings → LLM servers: {server_name}")
+            pause = pause or server.pause_during_benchmarks
+            url = str(server.base_url).strip().rstrip("/")
+            chosen.append(Pick(url, model, *rest)._replace(server=server.name))
         judge = app.settings.benchmark.judge_model.strip()
         if not judge and any(p.role == "chat" for p in chosen):
             raise CannotStart(NO_JUDGE)  # only the chat models' dialogs are rated by it
-        known = {b.base_url for b in self.backends()}
-        unknown = sorted({p.base_url for p in chosen if p.base_url.rstrip("/") not in known})
-        if unknown:
-            raise CannotStart(f"Not a backend of the main or the worker model: {unknown[0]}")
-        if app.chat.busy() or await self._summary_running():
+        if judge and app.settings.benchmark.judge_server:
+            judge = f"{app.settings.benchmark.judge_server} · {judge}"
+        # the app's own work is held only by a run that pauses it: wait for what is going on
+        if pause and (app.chat.busy() or await self._summary_running()):
             raise CannotStart(BUSY)
-        chosen = [p._replace(base_url=p.base_url.rstrip("/")) for p in chosen]
         run_id = await self.store.create_run(
             chosen,
             judge=judge,
@@ -233,7 +250,7 @@ class BenchmarkService:
             attempts=attempts,
         )
         try:
-            await app.benchmark_lock.acquire(run_id)
+            await app.benchmark_lock.acquire(run_id, pause=pause)
         except BaseException:
             await self.store.delete_run(run_id)
             raise
@@ -312,10 +329,14 @@ class BenchmarkService:
             facts = sampling_facts(cfg)
             await store.set_model(model_id, facts=facts)
             played: list[_Played] = []
+            # the host is sampled only while the app is paused: else its own load mixes in
+            lock = app.benchmark_lock.state
+            sampling = lock.pauses if lock is not None else False
             for position, level in enumerate(levels, 1):
                 here = _Played(await store.add_level(model_id, position, level), level)
-                sampler = HardwareSampler(app, self._sample())
-                await sampler.start()
+                sampler = HardwareSampler(app, self._sample()) if sampling else None
+                if sampler is not None:
+                    await sampler.start()
                 try:
                     for attempt in range(1, attempts + 1):
                         started = time.monotonic()
@@ -353,8 +374,9 @@ class BenchmarkService:
                             here.invalid += invalid
                         await self._store_level(here, decision, model_id)
                 finally:
-                    await sampler.stop()
-                    await self._store_hardware(here.id, model_id, sampler, facts)
+                    if sampler is not None:
+                        await sampler.stop()
+                        await self._store_hardware(here.id, model_id, sampler, facts)
                 played.append(here)
 
             if not decision:

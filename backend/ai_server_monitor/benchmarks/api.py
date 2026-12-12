@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import Base64Bytes, BaseModel, Field, field_validator, model_validator
 
+from .compare import compare as compare_results
 from .export import Charts, compare_json, compare_pdf, png_size, run_json, run_pdf
 from .runner import judge_config
 from .scenarios import CATEGORIES, DECIDE_CATEGORIES, JUDGED
@@ -48,6 +49,10 @@ class Backend(BaseModel):
     context_sizes: dict[str, int] = Field(
         default_factory=dict,
         description="The context size typed in Settings → LLM servers, by model name.",
+    )
+    pause_during_benchmarks: bool = Field(
+        default=False,
+        description="A run with a model of this server pauses the app's own use of the LLM.",
     )
     error: str | None = Field(default=None, description="Why the models could not be listed.")
 
@@ -200,7 +205,13 @@ class LevelRun(BaseModel):
         default=None, description="Over the attempts (scores, speed); None: played once."
     )
     hardware: LevelHardware | None = Field(
-        default=None, description="None: not recorded (a run from before)."
+        default=None,
+        description="None: not recorded (a run that did not pause the app, or a run from before).",
+    )
+    left_out: int = Field(
+        default=0,
+        description="Compared results only: how many scenarios it played that not every compared "
+        "column did; its scores, verdict and summary are then over the shared ones.",
     )
 
 
@@ -242,6 +253,11 @@ class ModelRun(BaseModel):
     id: int
     run_id: int
     position: int
+    server: str | None = Field(
+        default=None,
+        description="The server's name in Settings → LLM servers; None: a model played before "
+        "0.22.0 at an address no server has (base_url says where).",
+    )
     base_url: str
     model: str
     role: Played = "chat"
@@ -291,12 +307,14 @@ class ModelDetail(ModelRun):
     scenarios: list[ScenarioResult]
 
 
-class Run(BaseModel):
+class RunHead(BaseModel):
+    """A run without its models."""
+
     id: int
     status: RunStatus
     started_at: float
     finished_at: float | None = None
-    judge: str
+    judge: str = Field(description='The judge as "server · model" (just the model before 0.22.0).')
     pass_score: int
     levels: list[Level] | None = Field(
         default=None, description="The thinking levels ticked; None: an old run."
@@ -305,6 +323,9 @@ class Run(BaseModel):
         default=None, description="Times each scenario was played; None: an old run (once)."
     )
     error: str | None = None
+
+
+class Run(RunHead):
     models: list[ModelRun]
 
 
@@ -329,13 +350,49 @@ class ScenarioStat(BaseModel):
     failed: int
 
 
+class StoredResult(BaseModel):
+    """A stored result: one model of a run (a server + model played as chat or decision model),
+    with what tells it apart from the other results of the same model."""
+
+    id: int = Field(description="The model of the run: what compare takes.")
+    run_id: int
+    server: str | None = Field(default=None, description="None: see ModelRun.server.")
+    base_url: str
+    model: str
+    role: Played = "chat"
+    context_size: int | None = None
+    status: ModelStatus
+    started_at: float | None = None
+    finished_at: float | None = None
+    run_started_at: float
+    run_status: RunStatus
+    attempts: int | None = Field(default=None, description="None: an old run (once).")
+    levels: list[Level | None] = Field(description="The thinking levels it played.")
+    scenarios: int = Field(description="How many scenarios (or cases) it played.")
+
+
+class ResultList(BaseModel):
+    items: list[StoredResult] = Field(description="The newest first.")
+
+
+class Result(ModelRun):
+    """A compared result: a model of a run with its levels and the run it is from."""
+
+    run: RunHead
+
+
 class Comparison(BaseModel):
-    runs: list[Run] = Field(description="In the order asked for.")
-    scenarios: list[ScenarioStat] = Field(description="Of every model of these runs.")
+    results: list[Result] = Field(
+        description="In the order asked for; each level is a column of the comparison."
+    )
+    scenarios: list[ScenarioStat] = Field(description="Every scenario each column played.")
+    shared: list[str] = Field(
+        description="The scenario ids every column played (the rest are not in all results)."
+    )
 
 
 class Pick(BaseModel):
-    base_url: str
+    server: str = Field(min_length=1, description="The server's name in Settings → LLM servers.")
     model: str = Field(min_length=1)
     role: Played = Field(default="chat", description="How the model is played in this run.")
     context_size: int | None = Field(
@@ -421,28 +478,53 @@ async def list_runs(request: Request) -> RunList:
     return RunList(items=[Run.model_validate(r) for r in await _service(request).store.runs()])
 
 
+@router.get("/api/benchmarks/results")
+async def list_results(request: Request) -> ResultList:
+    """Every stored result (a model of a run), the newest first: what can be compared. Re-runs
+    of a server + model keep every result."""
+    rows = await _service(request).store.results()
+    return ResultList(items=[StoredResult.model_validate(r) for r in rows])
+
+
+ResultIds = Annotated[
+    list[int], Query(min_length=1, description="Stored results (models of runs) to compare.")
+]
+
+TOO_FEW = "Pick two or more results, or one played at two or more thinking levels."
+
+
 @router.get("/api/benchmarks/compare")
-async def compare(request: Request, ids: Annotated[list[int], Query(min_length=2)]) -> Comparison:
-    """Two or more runs side by side: each with its models, levels, scores, speed and verdicts,
-    and every scenario of every model over its attempts."""
+async def compare(request: Request, ids: ResultIds) -> Comparison:
+    """Stored results side by side, a column to each at each thinking level it played (two or
+    more columns; 400 for fewer, for chat and decision models mixed, or for results with no
+    scenario in common). Results that played different scenarios are compared over the ones every
+    column played: the others are listed as not in all results, and each level says how many it
+    left out."""
     store = _service(request).store
-    runs = []
-    for run_id in dict.fromkeys(ids):
-        run = await store.run(run_id)
-        if run is None:
-            raise HTTPException(status_code=404, detail=f"no benchmark run {run_id}")
-        runs.append(Run.model_validate(run))
-    return Comparison(runs=runs, scenarios=await store.scenario_stats([r.id for r in runs]))
+    wanted = list(dict.fromkeys(ids))
+    results = await store.results_by_ids(wanted)
+    found = {r["id"] for r in results}
+    if (missing := next((i for i in wanted if i not in found), None)) is not None:
+        raise HTTPException(status_code=404, detail=f"no benchmark result {missing}")
+    if sum(len(r["levels"]) or 1 for r in results) < 2:
+        raise HTTPException(status_code=400, detail=TOO_FEW)
+    rows = await store.result_scenarios(wanted)
+    try:
+        comparison = compare_results(results, rows)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return Comparison.model_validate(comparison)
 
 
 @router.post("/api/benchmarks/runs", status_code=202)
 async def start_run(request: Request, body: StartRequest) -> Run:
-    """Start a run over the picked models (one after another). It takes the benchmark lock:
-    jobs, chat and Telegram are held back until it ends."""
+    """Start a run over the picked models (one after another). It takes the benchmark lock; when
+    a server of the run has "pause the app during benchmarks" on, it also turns "pause LLM" on
+    until it ends."""
     service = _service(request)
     try:
         run_id = await service.begin(
-            [(p.base_url, p.model, p.role, p.context_size) for p in body.models],
+            [(p.server, p.model, p.role, p.context_size) for p in body.models],
             body.levels,
             body.attempts,
         )
@@ -627,35 +709,34 @@ async def export_run(request: Request, run_id: int, kind: Saved = "json") -> Res
     return _file(text.encode(), kind, name)
 
 
-async def _compare_pdf(request: Request, ids: list[int], charts: Charts) -> Response:
+async def _comparison(request: Request, ids: list[int]) -> tuple[dict, str]:
+    """The comparison to save, and its file name; 409 if a result's run is still going."""
     comparison = (await compare(request, ids)).model_dump(mode="json")
-    for run in comparison["runs"]:
-        _finished(run)
-    name = "benchmark-compare-" + "-".join(str(r["id"]) for r in comparison["runs"])
+    for result in comparison["results"]:
+        _finished(result["run"])
+    name = "benchmark-compare-" + "-".join(str(r["id"]) for r in comparison["results"])
+    return comparison, name
+
+
+async def _compare_pdf(request: Request, ids: list[int], charts: Charts) -> Response:
+    comparison, name = await _comparison(request, ids)
     return _file(await asyncio.to_thread(compare_pdf, comparison, charts), "pdf", name)
 
 
 @router.post("/api/benchmarks/compare/export", response_class=Response)
-async def export_compare_pdf(
-    request: Request, ids: Annotated[list[int], Query(min_length=2)], body: SavedCharts
-) -> Response:
-    """The comparison as a PDF with the charts the page drew of the hardware readings of its
-    runs' models (409 if one of the runs is still going)."""
+async def export_compare_pdf(request: Request, ids: ResultIds, body: SavedCharts) -> Response:
+    """The comparison as a PDF with the charts the page drew of the hardware readings of the
+    compared results (409 if the run of one is still going)."""
     return await _compare_pdf(request, ids, body.by_model())
 
 
 @router.get("/api/benchmarks/compare/export", response_class=Response)
-async def export_compare(
-    request: Request, ids: Annotated[list[int], Query(min_length=2)], kind: Saved = "json"
-) -> Response:
-    """The comparison of two or more runs as a file to save: the same data as the compare page
-    (409 if one of the runs is still going). PDF: without charts (the page sends those: POST)."""
+async def export_compare(request: Request, ids: ResultIds, kind: Saved = "json") -> Response:
+    """The comparison of stored results as a file to save: the same data as the compare page
+    (409 if the run of one is still going). PDF: without charts (the page sends those: POST)."""
     if kind == "pdf":
         return await _compare_pdf(request, ids, {})
-    comparison = (await compare(request, ids)).model_dump(mode="json")
-    for run in comparison["runs"]:
-        _finished(run)
-    name = "benchmark-compare-" + "-".join(str(r["id"]) for r in comparison["runs"])
+    comparison, name = await _comparison(request, ids)
     return _file(
         json.dumps(compare_json(comparison), ensure_ascii=False, indent=2).encode(), kind, name
     )

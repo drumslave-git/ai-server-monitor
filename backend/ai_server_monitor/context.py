@@ -328,8 +328,8 @@ class AppContext:
     async def resume_llm(self, by: str = "ui") -> None:
         """Turn the switch off: each summary runs at its next scheduled time (the ones missed
         meanwhile are not caught up). Idempotent. Refused (`BenchmarkRunning`) while a benchmark
-        runs: it keeps the LLM paused until it ends."""
-        self.benchmark_lock.guard()
+        that paused the app runs: it keeps the LLM paused until it ends."""
+        self.benchmark_lock.guard_resume()
         async with self._lock:
             if not self.automation.paused:
                 return

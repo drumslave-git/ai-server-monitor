@@ -48,6 +48,7 @@ export function makeBackends(): BackendList {
         models: ["test-small", "test-large", "test-judge"],
         // (only test-judge has one in Settings → LLM servers: the other picks get their size typed)
         context_sizes: { "test-judge": 8192 },
+        pause_during_benchmarks: true,
         error: null,
       },
     ],
@@ -74,6 +75,7 @@ export function makeLevel(over: Partial<LevelRun> = {}): LevelRun {
       decision: { fits: true, reason: "every category reaches 80; weakest Change requests 100" },
     },
     invalid: null,
+    left_out: 0,
     summary: { score: 91.9, pass_rate: 75, median_s: 12.4, tokens_out: 6100, reasoning_chars: 0, empty: 0, limit: 0, failed: 0, attempts: 1 },
     ...over,
   };
@@ -95,6 +97,7 @@ export function makeModel(over: Partial<Omit<ModelRun, "levels">> & Partial<OneL
   return {
     id,
     run_id: 1,
+    server: "gpu",
     position: 1,
     base_url: "http://llm.test:11434/v1",
     model: "test-large",
@@ -432,10 +435,122 @@ export function makeLongNamesDetail(): ModelDetail {
   };
 }
 
-/** Two runs side by side: the first played once (`makeRun`), the second three times (`makeAttemptsRunWithSpread`), the big model at auto in both. */
+const LONG_TITLE = "Finds which of the demo server's three disks is filling up fastest and explains what is writing to it";
+const LONG_CHECK =
+  "the answer named /srv/backups as the directory that grows, but said it grows by 40 GB a day where the du output it was shown had 4 GB a day, and it did not say which job writes there";
+
+/** The scenarios of the first model of `makeRun` as a model's page shows them: played once each, one with a long title and a
+ *  failed check with a long text, and one played three times (a fold of its attempts). */
+export function makeScenariosDetail(): ModelDetail {
+  const detail = makeDetail();
+  const [disk] = detail.scenarios;
+  const attempt = (id: number, n: number, score: number) => ({
+    ...disk,
+    id,
+    scenario_id: "tools-uptime",
+    title: "Reads the uptime",
+    attempt: n,
+    score,
+    checks: [{ label: "ran uptime", passed: score >= 70, detail: score >= 70 ? "" : "read /proc/loadavg instead" }],
+  });
+  return {
+    ...detail,
+    scenarios: [
+      ...detail.scenarios,
+      {
+        ...disk,
+        id: 103,
+        scenario_id: "tools-disk-growth",
+        title: LONG_TITLE,
+        score: 40,
+        checks: [
+          { label: "ran du on the disks", passed: true, detail: "" },
+          { label: "names the right directory and its growth", passed: false, detail: LONG_CHECK },
+        ],
+      },
+      attempt(104, 1, 90),
+      attempt(105, 2, 60),
+      attempt(106, 3, 80),
+    ],
+  };
+}
+
+/** `makeComparison` with more scenarios: three every column played (one with a long title) and one more that only each
+ *  column played, one of them with a long title, under "Not in all results". */
+export function makeScenariosComparison(): Schemas["Comparison"] {
+  const c = makeComparison();
+  const [first, second] = c.results;
+  first.levels[0].left_out = 1;
+  second.levels[0].left_out = 1;
+  const stat = (model_id: number, scenario_id: string, title: string, score: number, failed = 0) => ({
+    ...c.scenarios[0],
+    model_id,
+    scenario_id,
+    title,
+    score,
+    score_range: model_id === second.id ? [Math.max(score - 20, 0), Math.min(score + 20, 100)] : null,
+    attempts: model_id === second.id ? 3 : 1,
+    failed,
+  });
+  return {
+    ...c,
+    scenarios: [
+      ...c.scenarios,
+      stat(first.id, "dialog-greeting", "Answers a short question", 50),
+      stat(second.id, "dialog-greeting", "Answers a short question", 70),
+      stat(first.id, "tools-disk-growth", LONG_TITLE, 40, 1),
+      stat(second.id, "tools-disk-growth", LONG_TITLE, 85),
+      stat(second.id, "tools-log-rotation", "Checks that the logs of every container are rotated before the disk is full", 65),
+    ],
+    shared: ["tools-disk-usage", "dialog-greeting", "tools-disk-growth"],
+  };
+}
+
+/** A model of a run as the comparison gives it: the model with the head of its run. */
+export function toResult(model: ModelRun, run: Run): Schemas["Result"] {
+  const { models: _models, ...head } = run;
+  return { ...model, run: head };
+}
+
+/** The results stored for the compare picker, newest first: the big model twice on the GPU server (run 7 played it three
+ *  times, run 1 once), the small model once, and a decision model on a server that is gone (no name, its address). */
+export function makeStoredResults(): Schemas["ResultList"] {
+  const now = nowSeconds();
+  const row = (over: Partial<Schemas["StoredResult"]>): Schemas["StoredResult"] => ({
+    id: 11,
+    run_id: 1,
+    run_started_at: now - 1000,
+    run_status: "done",
+    server: "gpu",
+    base_url: "http://llm.test:11434/v1",
+    model: "test-large",
+    role: "chat",
+    context_size: null,
+    status: "done",
+    started_at: now - 900,
+    finished_at: now - 300,
+    levels: ["auto"],
+    attempts: 1,
+    scenarios: 2,
+    ...over,
+  });
+  return {
+    items: [
+      row({ id: 71, run_id: 7, run_started_at: now - 200, attempts: 3 }),
+      row({ id: 42, run_id: 4, run_started_at: now - 500, server: null, base_url: "http://old-llm.test:8080/v1", model: "test-tiny", role: "decision" }),
+      row({}),
+      row({ id: 12, model: "test-small", levels: ["auto", "high"] }),
+    ],
+  };
+}
+
+/** Two results side by side: the big model of run 1 played once (`makeRun`) and of run 7 three times
+ *  (`makeAttemptsRunWithSpread`), both at auto. Run 1 also played a scenario run 7 did not: it is left out of run 1's numbers
+ *  and listed apart. */
 export function makeComparison(): Schemas["Comparison"] {
   const first = makeRun();
   const second = makeAttemptsRunWithSpread();
+  first.models[0].levels[0].left_out = 1;
   const stat = (model_id: number, scenario_id: string, title: string, score: number, range: number[] | null, attempts: number) => ({
     model_id,
     level: "auto" as const,
@@ -450,11 +565,13 @@ export function makeComparison(): Schemas["Comparison"] {
     failed: 0,
   });
   return {
-    runs: [first, second],
+    results: [toResult(first.models[0], first), toResult(second.models[0], second)],
     scenarios: [
       stat(first.models[0].id, "tools-disk-usage", "Looks at the disk usage", 100, null, 1),
+      stat(first.models[0].id, "tools-restart", "Restarts a service", 60, null, 1),
       stat(second.models[0].id, "tools-disk-usage", "Looks at the disk usage", 75, [55, 95], 3),
     ],
+    shared: ["tools-disk-usage"],
   };
 }
 

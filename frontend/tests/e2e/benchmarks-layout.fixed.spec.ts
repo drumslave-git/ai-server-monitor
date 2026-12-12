@@ -4,7 +4,7 @@
 // edge, and the label "Attempts per scenario" stands on one line. A fixed-width spec: it sets its own window widths.
 import type { Locator, Page } from "@playwright/test";
 import { http, HttpResponse } from "msw";
-import { makeBackends, makeComparison, makeLevelsDetail, makeLevelsRun, makeRun, makeRunningRun, makeSetup } from "../mocks/fixtures/benchmarks";
+import { makeBackends, makeComparison, makeLevelsDetail, makeLevelsRun, makeRun, makeRunningRun, makeScenariosComparison, makeSetup } from "../mocks/fixtures/benchmarks";
 import { expect, test } from "./fixtures";
 import { box, load, mainWidth, noSideScroll, panelLanes, twoLineRows } from "./layout-support";
 
@@ -58,10 +58,10 @@ for (const width of WIDTHS) {
     });
 
     test("the head has the same two buttons on every page, and the way back to the runs on every page but the list", async ({ page }) => {
-      for (const [hash, back] of [["#/benchmarks", false], ["#/benchmarks/new", true], ["#/benchmarks/compare", true], ["#/benchmarks/compare/1,7", true], ["#/benchmarks/7", true], ["#/benchmarks/6/61", true]] as const) {
+      for (const [hash, back] of [["#/benchmarks", false], ["#/benchmarks/new", true], ["#/benchmarks/compare", true], ["#/benchmarks/compare/11,71", true], ["#/benchmarks/7", true], ["#/benchmarks/6/61", true]] as const) {
         await load(page, hash);
         await expect(head(page).getByRole("link", { name: "new run" }), hash).toBeVisible();
-        await expect(head(page).getByRole("link", { name: "compare runs" }), hash).toBeVisible();
+        await expect(head(page).getByRole("link", { name: "compare results" }), hash).toBeVisible();
         if (back) await expect(head(page).getByRole("link", { name: /all runs/ }), hash).toBeVisible();
         else await expect(head(page).getByRole("link", { name: /all runs/ }), hash).toHaveCount(0);
       }
@@ -161,7 +161,10 @@ for (const width of WIDTHS) {
         const rows = await t.locator("tbody tr").evaluateAll((trs) =>
           trs.map((tr) => {
             const [name, ...values] = [...tr.children].map((td) => td.getBoundingClientRect());
-            return { display: getComputedStyle(tr).display, name, tops: values.map((v) => v.top), width: tr.getBoundingClientRect().width };
+            // (the row's width inside its inset: in a panel a phone's row keeps the panel's inset, kit.css)
+            const style = getComputedStyle(tr);
+            const width = tr.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+            return { display: style.display, name, tops: values.map((v) => v.top), width };
           }),
         );
         for (const r of rows) {
@@ -261,14 +264,14 @@ for (const width of WIDTHS) {
       await load(page, "#/benchmarks/new");
       const form = page.getByRole("form", { name: "New run" });
       const table = form.locator("table", { has: page.getByRole("checkbox", { name: "test-small" }) });
-      await expect(table.locator("thead th")).toHaveText(["model", "backend", "used by"]);
+      await expect(table.locator("thead th")).toHaveText(["model", "server", "during a run", "used by"]);
       await expect(table.locator("tbody tr")).toHaveCount(3);
       await expect(table.getByRole("checkbox", { name: "test-small" })).toBeVisible();
       if (mainWidth(width) >= 1024) {
         const frame = await box(table);
         const last = await box(table.locator("tbody tr").first().locator("td").last());
         expect(last.x + last.width, "the last column is in the table").toBeLessThanOrEqual(frame.x + frame.width + 2);
-        for (const cell of (await table.locator("tbody tr").first().locator("td").all()).slice(0, 2)) expect(await lines(cell), "the model and its backend hold one line").toBe(1);
+        for (const cell of (await table.locator("tbody tr").first().locator("td").all()).slice(0, 2)) expect(await lines(cell), "the model and its server hold one line").toBe(1);
       }
       await noSideScroll(page);
     });
@@ -332,10 +335,15 @@ for (const width of WIDTHS) {
       await noSideScroll(page);
     });
 
-    // a backend's address breaks only after a separator (Address): on a phone it stood "http://llm.test:11" over "434/v1"
-    test("a model's page: the backend's address breaks only after one of its separators, never inside its port", async ({ page }) => {
+    // a model's server is a link to it in Settings; one played at an address no server has now shows that address, which
+    // breaks only after a separator (Address): on a phone it stood "http://llm.test:11" over "434/v1"
+    test("a model's page: the server links to its settings, and an address no server has breaks only after one of its separators", async ({ page, network }) => {
       await load(page, "#/benchmarks/6/61");
-      const value = page.locator(".fd-kv-pair").filter({ has: page.locator("dt", { hasText: /^backend$/ }) }).locator("dd");
+      const fact = page.locator(".fd-kv-pair").filter({ has: page.locator("dt", { hasText: /^server$/ }) }).locator("dd");
+      await expect(fact.getByRole("link", { name: "gpu" })).toHaveAttribute("href", "#/settings/servers/gpu");
+      network.use(http.get("/api/benchmarks/models/:id", () => HttpResponse.json({ ...makeLevelsDetail(), server: null })));
+      await page.reload();
+      const value = page.locator(".fd-kv-pair").filter({ has: page.locator("dt", { hasText: /^server$/ }) }).locator("dd");
       await expect(value).toHaveText("http://llm.test:11434/v1");
       // the address's lines as the browser laid them out: the characters grouped by the line they stand on
       const rows = await value.evaluate((dd) => {
@@ -421,11 +429,11 @@ for (const width of WIDTHS) {
     });
 
     test("the comparison: its panels are as wide as the widest table, and a time keeps together", async ({ page }) => {
-      await load(page, "#/benchmarks/compare/1,7");
-      await expect(page.getByRole("heading", { name: "Runs side by side" })).toBeVisible();
+      await load(page, "#/benchmarks/compare/11,71");
+      await expect(page.getByRole("heading", { name: "Results side by side" })).toBeVisible();
       const pane = page.getByRole("region", { name: "Comparison" });
       const place = await box(page.locator(".fd-cols").first());
-      const titles = ["Runs side by side", "Verdicts", "Scores", "Speed", "Levels", "Scenarios"];
+      const titles = ["Results side by side", "Verdicts", "Scores", "Speed", "Levels", "Scenarios", "Not in all results"];
       const panels = titles.map((title) => page.locator(".fd-panel").filter({ has: page.getByRole("heading", { name: title, exact: true }) }));
       const widest = Math.max(...(await Promise.all(panels.map(async (p) => (await box(p.locator("table").first())).width))));
       for (const [i, p] of panels.entries()) {
@@ -442,8 +450,8 @@ for (const width of WIDTHS) {
       // place; where it does not fit as a table (a phone) a row is its name over its values (a grid), never a stacked block
       const narrow = (await page.locator("main table.fd-table-fit").first().locator("xpath=..").evaluate((w) => w.getAttribute("data-crowded"))) === "names";
       for (const row of await page.locator("main table tbody tr").all()) expect(await row.evaluate((tr) => getComputedStyle(tr).display)).toBe(narrow ? "grid" : "table-row");
-      // every table of the comparison has the same columns at the same places, so a run's values stand under each other
-      // (a verdict breaks between its role and its verdict rather than widen its run's column; it is one string, with no boxes
+      // every table of the comparison has the same columns at the same places, so a result's values stand under each other
+      // (a verdict is one string, with no boxes
       // side by side to leave a gap in its underline); where the tables scroll
       // sideways each in its panel (a phone) they are read one at a time
       expect(await panels[1].locator("tbody .fd-status .fd-whole").count(), "a verdict is one string, no box per word").toBe(0);
@@ -454,8 +462,8 @@ for (const width of WIDTHS) {
       // where the place holds every column at its least (8rem), every table fits it: a row's name wraps like the values
       // beside it rather than widen its column (the 800 window, beside the rail, is such a place)
       if (place.width >= columns[0].length * 8 * 16) expect(widest, "every table fits its place").toBeLessThanOrEqual(place.width + 1);
-      // the columns share their panel's width (a lane: two at 1920, where the longest verdict breaks after "change filing"):
-      // where that gives each 19rem, a verdict stands on one line, the longest too ("change filing does not fit"): the boxes
+      // the columns share their panel's width: where that gives each 19rem, a verdict (its role is the row's name) stands on
+      // one line, the longest too ("does not fit"): the boxes
       // of its words, those whose tops lie within half a line of each other on one line
       if ((await box(panels[1])).width >= columns[0].length * 19 * 16) {
         const verdicts = await panels[1].locator("tbody .fd-status").evaluateAll((els) =>
@@ -466,8 +474,6 @@ for (const width of WIDTHS) {
             return [el.textContent, tops.filter((t, i) => i === 0 || t - tops[i - 1] > 10).length] as const;
           }),
         );
-        // (the words of a name are held by no-break spaces)
-        expect(verdicts.some(([text]) => text?.replaceAll("\u00a0", " ") === "change filing does not fit")).toBe(true);
         for (const [text, n] of verdicts) expect(n, `"${text}" on one line`).toBe(1);
       }
       // (a table wider than its panel scrolls, and then the kit keeps no alignment: it would only make it wider)
@@ -498,13 +504,13 @@ for (const width of WIDTHS) {
 
     test("the comparison picker is as tall as its content", async ({ page }) => {
       await load(page, "#/benchmarks/compare");
-      const pane = await box(page.getByRole("region", { name: "Compare runs" }));
-      // the picker is a padded block of run checkboxes and its button, no longer a form of groups
-      const form = await box(page.getByRole("region", { name: "Compare runs" }).locator(".fd-panel-pad").first());
+      const pane = await box(page.getByRole("region", { name: "Compare results" }));
+      // the picker is a padded block of result checkboxes and its button, no longer a form of groups
+      const form = await box(page.getByRole("region", { name: "Compare results" }).locator(".fd-panel-pad").first());
       expect(pane.height, "no tall empty frame").toBeLessThan(form.height + 200);
-      // the runs are a table with a checkbox column (run | status | attempts | started | models), the names the text that takes the rest
-      const table = page.getByRole("region", { name: "Compare runs" }).locator("table");
-      await expect(table.locator("thead th")).toHaveText(["run", "status", "attempts", "started", "models"]);
+      // the results are a table, a model a row with its checkbox (model | server | result), the result the text that takes the rest
+      const table = page.getByRole("region", { name: "Compare results" }).locator("table");
+      await expect(table.locator("thead th")).toHaveText(["model", "server", "result"]);
       await expect(table.getByRole("checkbox")).toHaveCount(3);
       if (mainWidth(width) >= 1024) {
         const frame = await box(table);
@@ -529,18 +535,18 @@ for (const width of [390, 768, 1920]) {
     const tick = await box(table.getByRole("checkbox", { name: "test-small" }));
     const title = await box(form.getByRole("heading", { name: "Models", exact: true }));
     expect(Math.abs(tick.x - title.x), "the checkbox starts at the group title's edge").toBeLessThanOrEqual(1);
-    const backend = await box(table.locator("tbody tr").first().locator("td").nth(1).locator(".fd-meta"));
+    const server = await box(table.locator("tbody tr").first().locator("td").nth(1).getByRole("link"));
     if (width < 640) {
-      // stacked, each fact's line starts there too, the backend whole on its line beside its column's name
+      // stacked, each fact's line starts there too, the server whole on its line beside its column's name
       for (const cell of await table.locator("tbody tr").first().locator("td").all()) expect(Math.abs((await box(cell)).x - title.x), "a fact starts at the edge").toBeLessThanOrEqual(1);
-      expect(backend.height, "the backend on one line").toBeLessThan(30);
+      expect(server.height, "the server on one line").toBeLessThan(30);
       return;
     }
     const row = await box(table.locator("tbody tr").first());
     const used = await box(table.locator("tbody tr").first().locator("td").last());
     expect(used.y + used.height, "used by stands on the model's line").toBeLessThanOrEqual(row.y + row.height);
     expect(used.y, "not on a line under it").toBeLessThan(tick.y + tick.height);
-    expect(used.x, "used by stands beside the backend").toBeGreaterThan(backend.x + backend.width);
+    expect(used.x, "used by stands beside the server").toBeGreaterThan(server.x + server.width);
   });
 }
 
@@ -610,6 +616,82 @@ for (const width of [1440, 1920, 2560, 3440]) {
     // a run of four models at 1920 does not hold its results beside the runs; at 3440 it does
     if (width === 1920) expect(beside, "under each other at 1920").toBe(false);
     if (width === 3440) expect(beside, "side by side at 3440").toBe(true);
+    await noSideScroll(page);
+  });
+}
+
+// A comparison's values keep their line before the row's name does: at 1280 a scenario's long title on one line took 60 %
+// of the row and left each result 110px, "does not fit" and "42.5 (38.0–47.1) tok/s" over three lines. The name wraps in its
+// own column; each result's column is at least as wide as the widest value in it.
+test("the comparison at 1280 with a long scenario title: each result's column holds its widest value on one line", async ({ page, network }) => {
+  network.use(http.get("/api/benchmarks/compare", () => HttpResponse.json(makeScenariosComparison())), ...routes());
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await load(page, "#/benchmarks/compare/11,71");
+  await expect(page.getByRole("heading", { name: "Not in all results" })).toBeVisible();
+  const short = await page.locator("main .fd-table-wrap > table.fd-table-fit").evaluateAll((tables) =>
+    tables.flatMap((table) =>
+      [...table.querySelectorAll("tbody tr > td:not(:first-child)")].flatMap((td) => {
+        // the value on one line: a copy of it that does not wrap, in the cell's font; a sentence (a verdict's reason) and an
+        // address are no value, they wrap in the room the values leave
+        const copy = document.createElement("div");
+        copy.innerHTML = td.innerHTML;
+        for (const el of copy.querySelectorAll("p, .fd-address")) el.remove();
+        copy.style.cssText = "position: absolute; visibility: hidden; width: max-content; white-space: nowrap;";
+        for (const el of copy.querySelectorAll<HTMLElement>("*")) el.style.whiteSpace = "nowrap";
+        td.appendChild(copy);
+        const need = copy.getBoundingClientRect().width;
+        copy.remove();
+        const style = getComputedStyle(td);
+        const has = td.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        return need > has + 1 ? [`"${td.textContent}" needs ${Math.ceil(need)}px, has ${Math.floor(has)}px`] : [];
+      }),
+    ),
+  );
+  expect(short, "every value on one line in its column").toEqual([]);
+  // and the long title wraps in the name's column, never past it
+  const title = page.getByRole("row", { name: /^Finds which of the demo server/ }).locator("td").first();
+  expect(await lines(title), "the long title wraps").toBeGreaterThan(1);
+  // the name keeps what the values leave: a short name stays on one line, and the name's column is no narrower than a
+  // result's (a verdict's reason counted as a value held each result's column at 420px and left the names 80px, a word a line)
+  for (const name of ["attempts per scenario", "pass score"])
+    expect(await lines(page.getByRole("row", { name: new RegExp(`^${name}`) }).locator("td").first()), `"${name}" on one line`).toBe(1);
+  const widths = await title.evaluate((td) => [...td.parentElement!.children].map((c) => c.getBoundingClientRect().width));
+  expect(widths[0], "the name's column against a result's").toBeGreaterThanOrEqual(Math.max(...widths.slice(1)));
+});
+
+// At 390 a side-by-side table (a comparison) stands each row's name over its values; in a panel its text keeps the panel's
+// inset (20px, where the panel's title stands), not 4px from the border: the comparison and every table of a run.
+for (const hash of ["#/benchmarks/compare/11,71", "#/benchmarks/7"]) {
+  test(`at 390 the side-by-side tables of ${hash} keep their text inside the panel's inset`, async ({ page, network }) => {
+    network.use(...routes());
+    await page.setViewportSize({ width: 390, height: 844 });
+    await load(page, hash);
+    const wraps = page.locator('main .fd-panel .fd-table-wrap:has(> table.fd-table-fit)');
+    await expect(wraps.first()).toBeVisible();
+    const off = await wraps.evaluateAll((all) =>
+      all.flatMap((wrap) => {
+        const panel = wrap.closest(".fd-panel")!;
+        const inset = parseFloat(getComputedStyle(panel.querySelector(".fd-panel-head") ?? panel).paddingLeft);
+        const edge = panel.getBoundingClientRect();
+        const text = (el: Element) => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          const rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+          return rects.length ? { left: Math.min(...rects.map((r) => r.left)), right: Math.max(...rects.map((r) => r.right)) } : null;
+        };
+        const title = panel.querySelector(".fd-panel-head h2")?.textContent ?? "a panel";
+        return [...wrap.querySelectorAll("tbody tr")].flatMap((tr) => {
+          const cells = [...tr.children];
+          const first = text(cells[0]);
+          const last = text(cells[cells.length - 1]);
+          const faults: string[] = [];
+          if (first && first.left < edge.left + inset - 1) faults.push(`${title}: "${cells[0].textContent}" starts ${Math.round(first.left - edge.left)}px in`);
+          if (last && last.right > edge.right - inset + 1) faults.push(`${title}: "${cells[cells.length - 1].textContent}" ends ${Math.round(edge.right - last.right)}px from the end`);
+          return faults;
+        });
+      }),
+    );
+    expect(off, "no text in the panel's inset").toEqual([]);
     await noSideScroll(page);
   });
 }

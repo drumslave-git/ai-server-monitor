@@ -1,5 +1,5 @@
 // Benchmarks with repeated scenarios: the attempts field of the setup, the median with its range in the tables of a run,
-// the scenario that opens into its attempts, the picker of runs and the runs side by side, at every width and in both
+// the scenario that opens into its attempts, the picker of results and the results side by side, at every width and in both
 // themes. Nothing sticks out sideways, a table scrolls inside its panel, a row stays short. With SHOT_DIR set a shot of each
 // state is kept.
 import type { Locator, Page } from "@playwright/test";
@@ -81,21 +81,22 @@ test("a scenario opens into its attempts inside the window", async ({ page, netw
   await shotOf(auto, "model-auto", info.project.name);
 });
 
-test("the picker lists the runs to tick and the comparison fits the window", async ({ page, network }, info) => {
+test("the picker lists the results to tick, an older one in its model's fold, and the comparison fits the window", async ({ page, network }, info) => {
   network.use(...routes());
   await page.goto("/#/benchmarks/compare");
-  await page.getByRole("checkbox", { name: "Run #1", exact: true }).check();
-  await page.getByRole("checkbox", { name: "Run #7", exact: true }).check();
+  await page.getByRole("checkbox", { name: "test-large", exact: true }).check();
+  await page.getByText("1 older result").click();
+  await page.getByRole("checkbox", { name: /^run #1 · / }).check();
   await noSidewaysScroll(page);
   await shot(page, "pick", info.project.name);
   await page.getByRole("link", { name: "compare", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Runs side by side" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Results side by side" })).toBeVisible();
   for (const table of await page.getByRole("table").all()) {
     for (const row of await table.locator("tbody tr").all()) expect((await row.boundingBox())!.height, "a row stays short").toBeLessThan(450);
   }
   await noSidewaysScroll(page);
   await shot(page, "compare", info.project.name);
-  for (const title of ["Runs side by side", "Verdicts", "Scores", "Speed", "Levels", "Scenarios"]) {
+  for (const title of ["Results side by side", "Verdicts", "Scores", "Speed", "Levels", "Scenarios"]) {
     await shotOf(page.getByRole("heading", { name: title }).locator("xpath=ancestor::section[1]"), `compare-${title}`, info.project.name);
   }
 });

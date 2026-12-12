@@ -69,7 +69,7 @@ for (const { width, height } of WIDTHS) {
 
     test("benchmark: one notice with the link to the run, resume LLM is off with its reason", async ({ page, network }, info) => {
       const since = now() - 120;
-      network.use(answers({ paused: true, since, by: "benchmark", benchmark: { active: true, run_id: 7, since } }));
+      network.use(answers({ paused: true, since, by: "benchmark", benchmark: { active: true, run_id: 7, since, pauses: true } }));
       await page.goto("/#/");
       const notice = page.getByRole("status").filter({ hasText: "A benchmark is running" });
       await expect(notice).toBeVisible();

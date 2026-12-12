@@ -832,7 +832,7 @@ for (const { width, height } of WINDOWS) {
           "#/benchmarks",
           "#/benchmarks/6",
           "#/benchmarks/new",
-          "#/benchmarks/compare/1",
+          "#/benchmarks/compare/11,71",
           "#/logs/app",
           "#/logs/llm",
           "#/logs/llm/3",

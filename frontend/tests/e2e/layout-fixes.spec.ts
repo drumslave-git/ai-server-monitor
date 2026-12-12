@@ -1,5 +1,5 @@
-// Three layout checks, at the widths and schemes of the Playwright projects: a comparison of runs names its models whole (a line
-// breaks between two names, not inside one, and a name longer than its cell wraps inside it), a comparison wider than the window
+// Three layout checks, at the widths and schemes of the Playwright projects: a comparison of results names its models whole in
+// its column heads (a name longer than its column wraps inside it), a comparison wider than the window
 // shows by a soft edge that it scrolls sideways, and the list of LLM calls has a short column header and keeps "retry 2" together.
 // With SHOT_DIR set a shot of each state is kept.
 import type { Locator, Page } from "@playwright/test";
@@ -27,8 +27,8 @@ async function open(page: Page, hash: string, heading: string) {
 
 const comparison = () => {
   const c = makeComparison();
-  // a model name as long and as full of hyphens and colons as a real one, in the second run
-  c.runs[1].models[0].model = LONG_NAME;
+  // a model name as long and as full of hyphens and colons as a real one, in the second result
+  c.results[1].model = LONG_NAME;
   return http.get("/api/benchmarks/compare", () => HttpResponse.json(c));
 };
 
@@ -39,30 +39,26 @@ const benchmarkRoutes = () => [
   comparison(),
 ];
 
-test("the comparison's models cell breaks between names, not inside one, and a name longer than its cell wraps inside it", async ({ page, network }, info) => {
+test("the comparison's column heads keep a model's name whole, and a name longer than its column wraps inside it", async ({ page, network }, info) => {
   network.use(...benchmarkRoutes());
-  await open(page, "#/benchmarks/compare/1,7", "Runs side by side");
-  const cell = page.locator("tr", { has: page.getByRole("cell", { name: "models", exact: true }) }).locator("td").nth(1);
-  const names = cell.locator("a");
-  await expect(names).toHaveCount(2);
-  // the short names stand on one line each (one box), wherever the comma falls
-  for (const name of ["test-large", "test-small"]) {
-    const lines = await linesOf(cell.getByRole("link", { name }));
-    expect(lines, `${name} is broken at its hyphen`).toBe(1);
-  }
-  // the long one stays inside its cell, and the cell does not push the table wider than its column
-  const longCell = page.locator("tr", { has: page.getByRole("cell", { name: "models", exact: true }) }).locator("td").nth(2);
-  const box = (await longCell.boundingBox())!;
-  const long = await longCell.getByRole("link", { name: LONG_NAME }).boundingBox();
-  expect(long!.x + long!.width).toBeLessThanOrEqual(box.x + box.width + 1);
-  expect(await longCell.evaluate((td) => td.scrollWidth - td.clientWidth)).toBeLessThanOrEqual(1);
+  await open(page, "#/benchmarks/compare/11,71", "Results side by side");
+  const heads = page.locator(".fd-panel").first().locator("thead th");
+  await expect(heads).toHaveCount(3);
+  // the short name stands on one line (one box)
+  expect(await linesOf(heads.nth(1).getByRole("link", { name: "test-large" })), "test-large is broken at its hyphen").toBe(1);
+  // the long one stays inside its column, and the column does not push the table wider than its share
+  const longHead = heads.nth(2);
+  const box = (await longHead.boundingBox())!;
+  const long = (await longHead.getByRole("link", { name: LONG_NAME }).boundingBox())!;
+  expect(long.x + long.width).toBeLessThanOrEqual(box.x + box.width + 1);
+  expect(await longHead.evaluate((th) => th.scrollWidth - th.clientWidth)).toBeLessThanOrEqual(1);
   await expectNoSidewaysScroll(page);
   await shot(page, "compare", info.project.name);
 });
 
 test("a comparison stacks under its head where it is narrow, and a table wider than its place shows by a soft edge that it scrolls sideways", async ({ page, network }) => {
   network.use(...benchmarkRoutes());
-  await open(page, "#/benchmarks/compare/1,7", "Runs side by side");
+  await open(page, "#/benchmarks/compare/11,71", "Results side by side");
   const wrap = page.locator(".fd-panel > .fd-table-wrap").first();
   const style = await wrap.evaluate((el) => {
     const s = getComputedStyle(el);
@@ -72,16 +68,16 @@ test("a comparison stacks under its head where it is narrow, and a table wider t
   expect(style.attachment).toBe("local, local, scroll, scroll");
   if (style.stacked) {
     // where it does not fit as a table (a phone) every row is its name over its values and nothing scrolls sideways; the head stays
-    // once over the rows, the runs' names links to their pages, each in the track its run's values take below
+    // once over the rows, the results' heads link to their pages, each in the track its values take below
     expect(style.over, "a stacked comparison does not scroll sideways").toBeLessThanOrEqual(1);
     const runs = wrap.locator("thead th").filter({ has: page.getByRole("link") });
     await expect(runs).toHaveCount(2);
-    await expect(runs.first().getByRole("link", { name: "Run #1" })).toBeVisible();
+    await expect(runs.first().getByRole("link", { name: "run #1" })).toBeVisible();
     const values = wrap.locator("tbody tr").first().locator("td");
     for (const i of [0, 1]) {
       const head = (await runs.nth(i).boundingBox())!;
       const value = (await values.nth(i + 1).boundingBox())!;
-      expect(Math.abs(head.x - value.x), `run ${i + 1}'s name over its values`).toBeLessThanOrEqual(1);
+      expect(Math.abs(head.x - value.x), `column ${i + 1}'s head over its values`).toBeLessThanOrEqual(1);
       expect(head.y, "the head over the rows").toBeLessThan(value.y);
     }
     return;

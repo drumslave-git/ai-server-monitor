@@ -23,6 +23,7 @@ from .test_benchmark_runner import _scenarios
 from .test_benchmark_service import (
     BASE,
     RATING,
+    SERVER,
     Backends,
     _answers,
     _app,
@@ -297,7 +298,7 @@ def test_a_decision_pick_plays_only_the_decision_cases_and_no_judge(bootstrap: B
         _app(client).benchmarks._cases = [PICK, JOB, MARKS, SORT]
         _app(client).benchmarks._scenarios = _scenarios()
         body = {
-            "models": [{"base_url": BASE, "model": "small-m", "role": "decision"}],
+            "models": [{"server": SERVER, "model": "small-m", "role": "decision"}],
             "levels": ["auto"],
             "attempts": 1,
         }
@@ -336,12 +337,12 @@ def test_a_decision_only_run_needs_no_judge_but_a_chat_pick_does(bootstrap: Boot
     with _client(bootstrap, backends, judge_model="") as client:
         _app(client).benchmarks._cases = [PICK, JOB, MARKS, SORT]
         chat = {
-            "models": [{"base_url": BASE, "model": "bench-a", "context_size": CTX}],
+            "models": [{"server": SERVER, "model": "bench-a", "context_size": CTX}],
             "levels": ["auto"],
         }
         assert client.post("/api/benchmarks/runs", json=chat).status_code == 409
         body = {
-            "models": [{"base_url": BASE, "model": "small-m", "role": "decision"}],
+            "models": [{"server": SERVER, "model": "small-m", "role": "decision"}],
             "levels": ["auto"],
             "attempts": 1,
         }
@@ -366,7 +367,7 @@ def test_a_decision_model_that_answers_badly_fails_its_verdict_and_counts_invali
     with _client(bootstrap, backends, pass_score=75) as client:
         _app(client).benchmarks._cases = [PICK, JOB, MARKS, SORT]
         body = {
-            "models": [{"base_url": BASE, "model": "small-m", "role": "decision"}],
+            "models": [{"server": SERVER, "model": "small-m", "role": "decision"}],
             "levels": ["auto"],
             "attempts": 1,
         }
@@ -399,8 +400,8 @@ def test_a_run_can_mix_both_roles_and_the_judge_serves_only_the_chat_model(
         _app(client).benchmarks._scenarios = _scenarios()
         body = {
             "models": [
-                {"base_url": BASE, "model": "small-m", "role": "decision"},
-                {"base_url": BASE, "model": "bench-a", "context_size": CTX},
+                {"server": SERVER, "model": "small-m", "role": "decision"},
+                {"server": SERVER, "model": "bench-a", "context_size": CTX},
             ],
             "levels": ["auto"],
             "attempts": 1,
@@ -436,7 +437,7 @@ def test_a_chat_pick_plays_todays_scenarios_and_never_the_decision_cases(
         _app(client).benchmarks._cases = [PICK]
         _app(client).benchmarks._scenarios = _scenarios()
         body = {
-            "models": [{"base_url": BASE, "model": "bench-a", "role": "chat", "context_size": CTX}],
+            "models": [{"server": SERVER, "model": "bench-a", "role": "chat", "context_size": CTX}],
             "levels": ["auto"],
             "attempts": 1,
         }
@@ -464,5 +465,5 @@ def test_the_page_offers_the_decision_cases_and_the_decision_role(bootstrap: Boo
         assert roles["decision_model"]["played_as"] == "decision"
         assert roles["main"]["played_as"] == "chat"
         # a role other than chat or decision is refused
-        bad = {"models": [{"base_url": BASE, "model": "m", "role": "judge"}], "levels": ["auto"]}
+        bad = {"models": [{"server": SERVER, "model": "m", "role": "judge"}], "levels": ["auto"]}
         assert client.post("/api/benchmarks/runs", json=bad).status_code == 422

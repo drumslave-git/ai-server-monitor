@@ -53,7 +53,8 @@ for (const name of ["check-test-run", "check-ai-editor"]) {
           tops: cells.map((c) => Math.round(c.top)),
           out: cells.filter((c) => c.left < place.left - 1 || c.right > place.right + 1).length,
           sticky: getComputedStyle(tr.children[0]).position,
-          name: { bottom: cells[0].bottom, width: cells[0].width, row: tr.getBoundingClientRect().width },
+          // (the row inside its inset: in a panel a phone's row keeps the panel's inset, kit.css)
+          name: { bottom: cells[0].bottom, width: cells[0].width, row: tr.getBoundingClientRect().width - parseFloat(getComputedStyle(tr).paddingLeft) - parseFloat(getComputedStyle(tr).paddingRight) },
           under: cells.slice(1).map((c, i) => Math.abs(c.left - heads[i + 1].left) <= 1 && Math.abs(c.width - heads[i + 1].width) <= 1),
           values: cells.slice(1).map((c) => Math.round(c.top)),
         };

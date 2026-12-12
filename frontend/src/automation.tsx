@@ -11,9 +11,13 @@ export type AutomationState = {
   since: number | null;
   /** Who paused it: "ui", "telegram" or "benchmark". */
   by: string | null;
-  /** A benchmark run pauses the LLM and refuses the resume until it ends. */
-  benchmark: { active: boolean; run_id: number | null; since: number | null };
+  /** A benchmark run is going; one that `pauses` (a server of it has "pause the app during benchmarks" on) keeps the LLM paused and refuses
+   * the resume until it ends. */
+  benchmark: { active: boolean; run_id: number | null; since: number | null; pauses: boolean };
 };
+
+/** A benchmark run holds the switch on: the resume is refused until it ends. */
+const held = (state: AutomationState) => state.benchmark.active && state.benchmark.pauses;
 
 type Value = {
   state: AutomationState | null;
@@ -92,9 +96,9 @@ export function AutomationSwitch() {
       {state.paused ? (
         <Button
           block
-          disabled={busy || state.benchmark.active}
+          disabled={busy || held(state)}
           onClick={resume}
-          title={state.benchmark.active ? "A benchmark is running: the LLM stays paused until it ends." : undefined}
+          title={held(state) ? "A benchmark is running: the LLM stays paused until it ends." : undefined}
         >
           resume LLM
         </Button>
@@ -111,7 +115,7 @@ export function AutomationSwitch() {
 export function AutomationNotice() {
   const { state, busy, error, resume } = useAutomation();
   if (!state) return null;
-  if (state.benchmark.active) {
+  if (held(state)) {
     return (
       <Notice
         title={`A benchmark is running${state.benchmark.since ? ` since ${sinceText(state.benchmark.since)}` : ""}`}

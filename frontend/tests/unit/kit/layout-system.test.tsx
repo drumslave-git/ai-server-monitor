@@ -1863,7 +1863,7 @@ describe("Address", () => {
     expect(container.textContent).toBe("http://host-a.lan:11434/v1/chat?x=1&y=2");
     // the pieces between break chances: each ends at a separator, "://" stays with the scheme
     const pieces: string[] = [""];
-    container.querySelector(".fd-meta")!.childNodes.forEach((n) => {
+    container.querySelector(".fd-meta > .fd-address")!.childNodes.forEach((n) => {
       if (n.nodeName === "WBR") pieces.push("");
       else pieces[pieces.length - 1] += n.textContent;
     });
@@ -1880,7 +1880,7 @@ describe("Address", () => {
     const readme = read("README.md").replace(/\s+/g, " ");
     expect(readme).toContain("`Address` shows an address (a URL): where its line ends it breaks after a separator");
     const page = (f: string) => readFileSync(resolve(process.cwd(), "src", f), "utf8");
-    expect(page("pages/Benchmarks.tsx")).toContain('["backend", <Address key="b">{m.base_url}</Address>]');
+    expect(page("pages/Benchmarks.tsx")).toContain("<Address>{model.base_url}</Address>");
     expect(page("pages/Benchmarks.tsx")).toContain("<Address>{b.base_url}</Address>");
     expect(page("pages/logs/CallDetail.tsx")).toContain("<Address>{call.base_url}</Address>");
     expect(page("components/SchemaForm.tsx")).toContain("<Address>{fields.url}</Address>");

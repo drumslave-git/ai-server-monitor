@@ -1,6 +1,7 @@
 """Repeats in a benchmark run: each scenario is played several times (attempts), scores and speed
 are the median over the attempts with the lowest and highest beside them, every attempt is
-stored, and runs can be put side by side. Plus the migration that gave old runs one attempt."""
+stored, and stored results can be put side by side. Plus the migration that gave old runs one
+attempt."""
 
 from __future__ import annotations
 
@@ -11,6 +12,8 @@ from typing import Any
 
 import pytest
 
+from ai_server_monitor.benchmarks.api import TOO_FEW
+from ai_server_monitor.benchmarks.compare import MIXED_ROLES
 from ai_server_monitor.benchmarks.score import (
     DEFAULT_ATTEMPTS,
     MAX_ATTEMPTS,
@@ -21,13 +24,23 @@ from ai_server_monitor.benchmarks.score import (
     scenario_stats,
     spread,
 )
-from ai_server_monitor.benchmarks.store import BenchmarkStore
+from ai_server_monitor.benchmarks.store import BenchmarkStore, Pick
 from ai_server_monitor.config import Bootstrap
 from ai_server_monitor.db import Database, load_migrations
 
-from .test_benchmark_decide import BASE, JOB, MARKS, PICK, RIGHT, SORT, _decider
+from .conftest import CTX
+from .test_benchmark_decide import JOB, MARKS, PICK, RIGHT, SORT, _decider
 from .test_benchmark_runner import _scenarios
-from .test_benchmark_service import Backends, _answers, _app, _client, _finished, _pick
+from .test_benchmark_service import (
+    BASE,
+    SERVER,
+    Backends,
+    _answers,
+    _app,
+    _client,
+    _finished,
+    _pick,
+)
 from .test_chat import FakeLLM, call
 
 
@@ -264,7 +277,7 @@ def test_a_decision_model_is_played_for_each_attempt(bootstrap: Bootstrap) -> No
     with _client(bootstrap, backends) as client:
         _app(client).benchmarks._cases = [PICK, JOB, MARKS, SORT]
         body = {
-            "models": [{"base_url": BASE, "model": "small-m", "role": "decision"}],
+            "models": [{"server": SERVER, "model": "small-m", "role": "decision"}],
             "levels": ["auto"],
             "attempts": 2,
         }
@@ -277,39 +290,122 @@ def test_a_decision_model_is_played_for_each_attempt(bootstrap: Bootstrap) -> No
         assert backends.log == ["use small-m"]
 
 
-def test_runs_are_compared_side_by_side(bootstrap: Bootstrap) -> None:
+def test_results_are_compared_side_by_side(bootstrap: Bootstrap) -> None:
     backends = Backends(
         **{
-            "bench-a": FakeLLM(*_answers().script * 2),
+            "bench-a": FakeLLM(*_answers().script * 4),
             "judge": FakeLLM(
-                call("final_result", _rating(0.5)), call("final_result", _rating(0.9))
+                call("final_result", _rating(0.5)),
+                call("final_result", _rating(0.9)),
+                call("final_result", _rating(0.5)),
+                call("final_result", _rating(0.5)),
             ),
         }
     )
     with _client(bootstrap, backends) as client:
         _app(client).benchmarks._scenarios = _scenarios()
-        ids = []
-        for _ in range(2):
-            started = client.post("/api/benchmarks/runs", json=_pick("bench-a", attempts=1))
-            ids.append(_finished(client, started.json()["id"])["id"])
+        runs = []
+        for levels in (("auto",), ("auto",), ("none", "high")):
+            body = _pick("bench-a", levels=levels, attempts=1)
+            started = client.post("/api/benchmarks/runs", json=body)
+            runs.append(_finished(client, started.json()["id"]))
+        ids = [run["models"][0]["id"] for run in runs]
+        # every stored result, the newest first: a re-run keeps the results before it
+        listed = client.get("/api/benchmarks/results").json()["items"]
+        assert [r["id"] for r in listed] == ids[::-1]
+        newest = listed[0]
+        assert (newest["server"], newest["model"], newest["role"]) == ("ollama", "bench-a", "chat")
+        assert newest["run_id"] == runs[2]["id"] and newest["levels"] == ["none", "high"]
+        assert newest["scenarios"] == 2 and newest["attempts"] == 1
+        assert newest["run_status"] == "done" and newest["status"] == "done"
+
         got = client.get("/api/benchmarks/compare", params={"ids": [ids[1], ids[0]]})
         assert got.status_code == 200
         body = got.json()
-        assert [r["id"] for r in body["runs"]] == [ids[1], ids[0]]  # in the order asked for
-        assert all(r["attempts"] == 1 for r in body["runs"])
-        by_model = {r["models"][0]["id"] for r in body["runs"]}
-        assert {s["model_id"] for s in body["scenarios"]} == by_model
-        assert len(body["scenarios"]) == 4  # two scenarios of two runs
+        assert [r["id"] for r in body["results"]] == [ids[1], ids[0]]  # in the order asked for
+        assert [r["run"]["id"] for r in body["results"]] == [runs[1]["id"], runs[0]["id"]]
+        assert body["shared"] == ["up", "chat"]
+        assert all(lv["left_out"] == 0 for r in body["results"] for lv in r["levels"])
+        assert {s["model_id"] for s in body["scenarios"]} == {ids[0], ids[1]}
+        assert len(body["scenarios"]) == 4  # two scenarios of two results
         chat = sorted(s["score"] for s in body["scenarios"] if s["scenario_id"] == "chat")
         assert chat == [75.0, 95.0]
         assert all(s["attempts"] == 1 and s["score_range"] is None for s in body["scenarios"])
-        # the same run twice is one run; an unknown run is not found; one run is no comparison
+        # one result played at two levels is two columns: a comparison of its own
+        levels = client.get("/api/benchmarks/compare", params={"ids": [ids[2]]})
+        assert levels.status_code == 200
+        assert [lv["level"] for lv in levels.json()["results"][0]["levels"]] == ["none", "high"]
+        # the same result twice is one; an unknown one is not found; one column is no comparison
         same = client.get("/api/benchmarks/compare", params={"ids": [ids[0], ids[0], ids[1]]})
-        assert [r["id"] for r in same.json()["runs"]] == [ids[0], ids[1]]
-        assert (
-            client.get("/api/benchmarks/compare", params={"ids": [ids[0], 999]}).status_code == 404
+        assert [r["id"] for r in same.json()["results"]] == [ids[0], ids[1]]
+        unknown = client.get("/api/benchmarks/compare", params={"ids": [ids[0], 999]})
+        assert unknown.status_code == 404 and unknown.json()["detail"] == "no benchmark result 999"
+        alone = client.get("/api/benchmarks/compare", params={"ids": [ids[0]]})
+        assert alone.status_code == 400 and alone.json()["detail"] == TOO_FEW
+        assert client.get("/api/benchmarks/compare").status_code == 422
+
+
+async def _stored(store: Any, role: str, played: dict[str, float]) -> int:
+    """A finished run of one model at level "none" that played these scenarios (id: score), as a
+    run of an older scenario set left it; returns the id of the result."""
+    run_id = await store.create_run(
+        [Pick(BASE, "stored-m", role, CTX if role == "chat" else None, SERVER)],
+        judge="j",
+        pass_score=70,
+        levels=["none"],
+        attempts=1,
+    )
+    [model] = (await store.run(run_id))["models"]
+    level_id = await store.add_level(model["id"], 1, "none")
+    category = "tools" if role == "chat" else "decide_domain"
+    for scenario_id, score in played.items():
+        row = {"scenario_id": scenario_id, "category": category, "title": scenario_id}
+        await store.add_scenario(
+            model["id"], {**row, "score": score, "checks": [], "level": "none"}
         )
-        assert client.get("/api/benchmarks/compare", params={"ids": [ids[0]]}).status_code == 422
+    mean = sum(played.values()) / len(played)
+    rows = await store.scenario_rows(model["id"], "none")
+    summary = level_summary(rows, 70)
+    await store.set_level(level_id, scores={category: mean}, summary=summary)
+    await store.set_model(model["id"], status="done")
+    await store.close_run(run_id, "done")
+    return int(model["id"])
+
+
+def test_results_of_other_scenario_sets_are_compared_over_the_ones_they_share(
+    bootstrap: Bootstrap,
+) -> None:
+    with _client(bootstrap, Backends()) as client:
+        store = _app(client).benchmarks.store
+
+        def stored(role: str, played: dict[str, float]) -> int:
+            return client.portal.call(_stored, store, role, played)  # type: ignore[union-attr]
+
+        old = stored("chat", {"a": 100.0})
+        new = stored("chat", {"a": 80.0, "b": 0.0})
+        other = stored("chat", {"c": 50.0})
+        decision = stored("decision", {"a": 100.0})
+        got = client.get("/api/benchmarks/compare", params={"ids": [old, new]})
+        assert got.status_code == 200
+        body = got.json()
+        assert body["shared"] == ["a"]
+        [[first], [second]] = [r["levels"] for r in body["results"]]
+        assert first["left_out"] == 0 and first["scores"] == {"tools": 100.0}
+        # the newer result is rated again over "a" alone
+        assert second["left_out"] == 1 and second["scores"] == {"tools": 80.0}
+        assert {s["scenario_id"] for s in body["scenarios"]} == {"a", "b"}
+        # nothing in common, or chat models beside decision models: nothing to compare
+        apart = client.get("/api/benchmarks/compare", params={"ids": [old, other]})
+        # (the refusal names both picked results, by model, server and run)
+        detail = apart.json()["detail"]
+        assert apart.status_code == 400 and detail.startswith("There is nothing to compare: ")
+        assert detail.count(f"stored-m on {SERVER} (run #") == 2
+        mixed = client.get("/api/benchmarks/compare", params={"ids": [old, decision]})
+        assert mixed.status_code == 400 and mixed.json()["detail"] == MIXED_ROLES
+        saved = client.get(
+            "/api/benchmarks/compare/export", params={"ids": [old, other], "format": "pdf"}
+        )
+        assert saved.status_code == 400
 
 
 # --------------------------------------------------------------------------- migration

@@ -4,13 +4,14 @@ comes back as it was (also after a crash)."""
 from __future__ import annotations
 
 import asyncio
+import functools
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
 from ai_server_monitor.automation import KV_KEY as AUTOMATION_KEY
-from ai_server_monitor.benchmarks.lock import KV_KEY, MESSAGE
+from ai_server_monitor.benchmarks.lock import KV_KEY, MESSAGE, RUNNING, BenchmarkRunning
 from ai_server_monitor.config import Bootstrap, Settings
 from ai_server_monitor.main import create_app
 
@@ -210,3 +211,103 @@ def test_a_crash_keeps_a_pause_that_was_on_before_the_run(bootstrap: Bootstrap) 
         state = client.get("/api/automation").json()
         assert state["paused"] is True and state["by"] == "ui" and state["since"] == since
         assert client.post("/api/automation/resume").status_code == 200
+
+
+def _keep_going(lock: Any, run_id: int) -> Any:
+    """`acquire` for a run whose servers all have "pause the app during benchmarks" off."""
+    return functools.partial(lock.acquire, run_id, pause=False)
+
+
+def test_a_run_that_does_not_pause_holds_the_lock_and_leaves_the_switch_alone(
+    bootstrap: Bootstrap,
+) -> None:
+    app = create_app(bootstrap, seed_settings=_settings())
+    with TestClient(app) as client:
+        ctx = app.state.ctx
+        lock = ctx.benchmark_lock
+        published: list[tuple[str, Any]] = []
+        original = ctx.events.publish
+
+        def record(kind: str, data: Any = None, *args: Any, **kwargs: Any) -> Any:
+            published.append((kind, data))
+            return original(kind, data, *args, **kwargs)
+
+        ctx.events.publish = record
+        _call(client, _keep_going(lock, 6))
+        state = client.get("/api/automation").json()
+        assert state["paused"] is False and state["by"] is None
+        assert state["benchmark"] == {
+            "active": True,
+            "run_id": 6,
+            "since": state["benchmark"]["since"],
+            "pauses": False,
+        }
+        assert _call(client, ctx.db.kv_get, KV_KEY)["pauses"] is False
+        # the owner turns the switch on and off while it goes
+        assert client.post("/api/automation/pause").status_code == 200
+        assert client.post("/api/automation/resume").status_code == 200
+        assert client.post("/api/automation/pause").status_code == 200
+        # one run at a time, told without speaking of a pause
+        with pytest.raises(BenchmarkRunning) as refused:
+            _call(client, lock.acquire, 7)
+        assert str(refused.value) == RUNNING
+        lock.guard_resume()  # nothing refused
+        _call(client, lock.release)
+        # the switch the owner set stays as it is; the lock is gone
+        after = client.get("/api/automation").json()
+        assert after["paused"] is True and after["by"] == "ui"
+        assert after["benchmark"]["active"] is False and after["benchmark"]["pauses"] is False
+        assert _call(client, ctx.db.kv_get, KV_KEY) is None
+        locks = [d["active"] for kind, d in published if kind == "benchmark.lock"]
+        assert locks == [True, False]
+        # the sidebar hears of the lock with the switch, when it is taken and when it is freed
+        changed = [d for kind, d in published if kind == "automation.changed"]
+        assert changed[0]["benchmark"]["active"] is True
+        assert changed[-1]["benchmark"]["active"] is False
+
+
+def test_a_run_that_pauses_refuses_the_resume_with_the_pause_message(
+    bootstrap: Bootstrap,
+) -> None:
+    app = create_app(bootstrap, seed_settings=_settings())
+    with TestClient(app) as client:
+        lock = app.state.ctx.benchmark_lock
+        _call(client, lock.acquire, 8)
+        assert lock.to_dict()["pauses"] is True
+        with pytest.raises(BenchmarkRunning) as refused:
+            lock.guard_resume()
+        assert str(refused.value) == MESSAGE
+        _call(client, lock.release)
+        lock.guard_resume()
+
+
+def test_a_crash_during_a_run_that_did_not_pause_keeps_the_switch_the_owner_set(
+    bootstrap: Bootstrap,
+) -> None:
+    app = create_app(bootstrap, seed_settings=_settings())
+    with TestClient(app) as client:
+        _call(client, _keep_going(app.state.ctx.benchmark_lock, 5))
+        client.post("/api/automation/pause")
+        since = client.get("/api/automation").json()["since"]
+    app = create_app(bootstrap)
+    with TestClient(app) as client:
+        ctx = app.state.ctx
+        assert ctx.interrupted_benchmark == 5 and not ctx.benchmark_lock.active
+        state = client.get("/api/automation").json()
+        assert state["paused"] is True and state["by"] == "ui" and state["since"] == since
+        assert _call(client, ctx.db.kv_get, KV_KEY) is None
+
+
+def test_a_lock_stored_before_servers_had_the_switch_paused_the_app(
+    bootstrap: Bootstrap,
+) -> None:
+    app = create_app(bootstrap, seed_settings=_settings())
+    with TestClient(app) as client:
+        _call(client, app.state.ctx.benchmark_lock.acquire, 3)
+        stored = _call(client, app.state.ctx.db.kv_get, KV_KEY)
+        del stored["pauses"]  # as 0.21 stored it
+        _call(client, app.state.ctx.db.kv_set, KV_KEY, stored)
+    app = create_app(bootstrap)
+    with TestClient(app) as client:
+        assert app.state.ctx.interrupted_benchmark == 3
+        assert client.get("/api/automation").json()["paused"] is False

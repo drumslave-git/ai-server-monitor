@@ -205,6 +205,28 @@ def test_a_run_keeps_the_readings_and_the_facts_of_each_level(
             assert one["points"][0]["gpu_util"] == 61.0
 
 
+def test_a_run_that_does_not_pause_the_app_samples_no_hardware(
+    bootstrap: Bootstrap, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The app keeps working beside such a run, so the machine's readings would not be the
+    model's alone: none are taken."""
+    shell = _gpu_shell(monkeypatch)
+    backends = Backends(**{"bench-a": FakeLLM(*_answers().script), "judge": FakeLLM()})
+    with _client(bootstrap, backends, pause=False) as client:
+        service = _app(client).benchmarks
+        service._scenarios = [s for s in _scenarios() if s.category == "tools"]
+        service._sample_s = 0.01
+        run = _finished(
+            client, client.post("/api/benchmarks/runs", json=_pick("bench-a")).json()["id"]
+        )
+        assert run["status"] == "done"
+        [model] = run["models"]
+        assert [level["hardware"] for level in model["levels"]] == [None]
+        series = client.get(f"/api/benchmarks/models/{model['id']}/hardware").json()
+        assert all(one["points"] == [] for one in series["levels"])
+        assert shell == []  # nvidia-smi was never asked
+
+
 def test_the_readings_of_an_unknown_model_are_not_found(bootstrap: Bootstrap) -> None:
     with _client(bootstrap, Backends()) as client:
         assert client.get("/api/benchmarks/models/999/hardware").status_code == 404
@@ -240,12 +262,12 @@ async def test_a_run_from_before_has_no_readings_and_no_facts(tmp_path: Path) ->
     old.execute("PRAGMA user_version = 32")
     old.execute(
         "INSERT INTO benchmark_runs (id, status, started_at, judge, pass_score) "
-        "VALUES (1, 'done', 1.0, 'j', 70)"
+        "VALUES (2, 'done', 1.0, 'j', 70)"  # run 1 of before levels is deleted (test_db)
     )
     old.execute(
         "INSERT INTO benchmark_models "
         "(id, run_id, position, base_url, model, status, phase) "
-        "VALUES (1, 1, 1, 'u', 'm1', 'done', '')"
+        "VALUES (1, 2, 1, 'u', 'm1', 'done', '')"
     )
     old.execute(
         "INSERT INTO benchmark_levels (id, model_id, position, level, scores) "
@@ -258,7 +280,7 @@ async def test_a_run_from_before_has_no_readings_and_no_facts(tmp_path: Path) ->
     await db.connect()
     try:
         store = BenchmarkStore(db)
-        shown = await store.run(1)
+        shown = await store.run(2)
         assert shown is not None
         [model] = shown["models"]
         assert model["facts"] is None and model["levels"][0]["hardware"] is None

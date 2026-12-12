@@ -170,7 +170,7 @@ async def test_database_at_schema_4_migrates_to_latest(tmp_path: Path) -> None:
     db = Database(path)
     await db.connect()
     try:
-        assert await db.schema_version() == 39
+        assert await db.schema_version() == 40
         info = await db.fetchall("PRAGMA table_info(telegram_batch_messages)")
         cols = {r["name"] for r in info}
         assert cols == {"batch_id", "chat_id", "message_id", "created_ts"}
@@ -193,7 +193,7 @@ async def test_database_at_schema_5_loses_the_planner_query_table(tmp_path: Path
     db = Database(path)
     await db.connect()
     try:
-        assert await db.schema_version() == 39
+        assert await db.schema_version() == 40
         assert not await db.fetchall("PRAGMA table_info(prom_queries)")
     finally:
         await db.close()
@@ -221,5 +221,58 @@ async def test_schema_18_settings_lose_the_mcp_token_budget(tmp_path: Path) -> N
     try:
         for key in ("settings", "settings.backup.1"):
             assert await db.kv_get(key) == {"mcp": {"servers": [], "dry_run": True}}
+    finally:
+        await db.close()
+
+
+async def test_schema_39_keeps_results_per_server_and_loses_the_first_run(tmp_path: Path) -> None:
+    import sqlite3
+
+    path = tmp_path / "v39.db"
+    conn = sqlite3.connect(path)
+    conn.execute("PRAGMA foreign_keys = ON")
+    for _, _, sql in load_migrations()[:39]:
+        conn.executescript(sql)
+    conn.execute("PRAGMA user_version = 39")
+    # run 1 as it was stored before levels and repeats (it goes), run 2 with them (it stays)
+    conn.execute(
+        "INSERT INTO benchmark_runs (id, status, started_at, judge, pass_score) "
+        "VALUES (1, 'done', 1.0, 'j', 80)"
+    )
+    conn.execute(
+        "INSERT INTO benchmark_runs (id, status, started_at, judge, pass_score, levels, attempts) "
+        "VALUES (2, 'done', 2.0, 'j', 80, '[\"auto\"]', 1)"
+    )
+    for model_id, run_id in ((1, 1), (2, 1), (3, 2)):
+        conn.execute(
+            "INSERT INTO benchmark_models (id, run_id, position, base_url, model, status, phase) "
+            "VALUES (?, ?, ?, 'http://a.test/v1', 'm', 'done', '')",
+            (model_id, run_id, model_id),
+        )
+        conn.execute(
+            "INSERT INTO benchmark_levels (id, model_id, position, level) VALUES (?, ?, 1, 'auto')",
+            (model_id, model_id),
+        )
+        conn.execute(
+            "INSERT INTO benchmark_scenarios (model_id, scenario_id, category, title, score, "
+            "checks) VALUES (?, 's', 'tools', 'T', 50.0, '[]')",
+            (model_id,),
+        )
+    conn.commit()
+    conn.close()
+
+    db = Database(path)
+    await db.connect()
+    try:
+        runs = await db.fetchall("SELECT id FROM benchmark_runs ORDER BY id")
+        assert [r["id"] for r in runs] == [2]
+        models = await db.fetchall("SELECT id, server FROM benchmark_models ORDER BY id")
+        assert [(r["id"], r["server"]) for r in models] == [(3, None)]  # named at app start
+        levels = await db.fetchall("SELECT model_id FROM benchmark_levels")
+        assert [r["model_id"] for r in levels] == [3]
+        scenarios = await db.fetchall("SELECT model_id FROM benchmark_scenarios")
+        assert [r["model_id"] for r in scenarios] == [3]
+        index = await db.fetchall("PRAGMA index_info(idx_benchmark_models_server_model)")
+        assert [r["name"] for r in index] == ["server", "model"]
     finally:
         await db.close()

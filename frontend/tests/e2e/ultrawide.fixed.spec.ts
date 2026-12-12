@@ -25,7 +25,7 @@ const ROUTES = [
   "#/benchmarks/1",
   "#/benchmarks/new",
   "#/benchmarks/compare",
-  "#/benchmarks/compare/1,7",
+  "#/benchmarks/compare/11,71",
   "#/logs/app",
   "#/logs/llm",
   ...Object.keys(sectionTitles).map((key) => `#/settings/${key}`),
@@ -240,13 +240,13 @@ for (const size of [
       await sharedLanes(page.getByRole("region", { name: "Run", exact: true }), "the run", size.width >= 3440 ? 2 : 1);
     });
 
-    test("a comparison's runs share the row, each a band of its own between rules, its values right after the names", async ({
+    test("a comparison's results share the row, each a band of its own between rules, its values right after the names", async ({
       page,
     }) => {
-      await load(page, "#/benchmarks/compare/1,7");
+      await load(page, "#/benchmarks/compare/11,71");
       const panel = page.locator(".fd-panel").filter({
         has: page.getByRole("heading", {
-          name: "Runs side by side",
+          name: "Results side by side",
           exact: true,
         }),
       });

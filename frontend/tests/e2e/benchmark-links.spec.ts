@@ -94,9 +94,9 @@ test("a model page opened with ?level= shows one level and its chip, and ?scenar
   await shot(page, "model-scenario", info.project.name);
 });
 
-test("the comparison links its cells to the model pages and stays inside the window", async ({ page, network }, info) => {
+test("the comparison links its heads and scenario scores to the model pages and stays inside the window", async ({ page, network }, info) => {
   network.use(...routes());
-  await open(page, "#/benchmarks/compare/1,7", "Runs side by side");
+  await open(page, "#/benchmarks/compare/11,71", "Results side by side");
   const link = page.getByRole("link", { name: "Run #7" }).first();
   await expect(link).toBeVisible();
   await expect(page.locator("table a[href*='?level=']").first()).toBeVisible();

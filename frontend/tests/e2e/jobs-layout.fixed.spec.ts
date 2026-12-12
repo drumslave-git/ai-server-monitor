@@ -2,6 +2,8 @@
 // columns' rooms and fill the width main gives them, the two tables of the jobs stand their columns under each other,
 // the gallery is a table of records, the run's title is one line, dot-joined lines break only between their
 // parts.
+import { http, HttpResponse } from "msw";
+import { runWithQueue } from "../mocks/fixtures/jobs";
 import { expect, test } from "./fixtures";
 import { box, linesOf, load, noSideScroll, roomsKept, twoLineRows } from "./layout-support";
 
@@ -681,6 +683,17 @@ for (const width of [390, 768, 1280]) {
         widths: cells.slice(1).map((c) => Math.round(c.width)),
         headLefts: heads.slice(1).map((c) => Math.round(c.left)),
         place: place.width,
+        // (in a panel a phone's row keeps the panel's inset, kit.css)
+        inset: parseFloat(getComputedStyle(tr).paddingLeft) + parseFloat(getComputedStyle(tr).paddingRight),
+        // where the name's text starts against the panel's own text (its title): a table in a padded panel body is inset once
+        nameText: (() => {
+          const panel = el.closest(".fd-panel")!;
+          const head = panel.querySelector(".fd-panel-head")!;
+          const range = document.createRange();
+          range.selectNodeContents(tr.children[0]);
+          const left = Math.min(...[...range.getClientRects()].filter((r) => r.width > 0).map((r) => r.left));
+          return left - (panel.getBoundingClientRect().left + parseFloat(getComputedStyle(head).paddingLeft));
+        })(),
         sticky: getComputedStyle(tr.children[0]).position,
       };
     });
@@ -693,7 +706,11 @@ for (const width of [390, 768, 1280]) {
       expect(got.head, "the head stands over the rows: the names of the values").not.toBe("none");
       expect(got.corner, "the head has no row name").toBe(0);
       // the name has its line across the row; its value, limits and range stand on one line under it
-      expect(got.name.width).toBeGreaterThanOrEqual(got.place - 2);
+      expect(got.name.width).toBeGreaterThanOrEqual(got.place - got.inset - 2);
+      // the name's text stands where the panel's text does, give or take a cell's 4px: the table sits in the panel's padded
+      // body, so the inset of a table running across a panel is not added again (it stood 22px further in)
+      expect(got.nameText).toBeGreaterThanOrEqual(-1);
+      expect(got.nameText).toBeLessThanOrEqual(5);
       for (const top of got.values) expect(top).toBeGreaterThanOrEqual(got.name.bottom - 1);
       for (const top of got.values) expect(Math.abs(top - got.values[0])).toBeLessThanOrEqual(1);
       // equal columns, each under its name in the head
@@ -717,6 +734,30 @@ test.describe("Run and Dashboard at 1280", () => {
     const lineHeight = await title.evaluate((el) => parseFloat(getComputedStyle(el).lineHeight));
     expect((await box(title)).height).toBeLessThan(lineHeight * 1.5);
     expect(await page.getByText(/exit code 127/).count()).toBeLessThanOrEqual(2);
+  });
+
+  // A check's numbers on its run's page: each figure's column hugs its figures (the number measure), and the name of a
+  // number has the rest of the row on one line. A figure's column width counted as a value took the name's room: beside
+  // five 160px columns of "41%" and "80%", "inodes used on /var/lib/docker" broke onto two lines
+  test("a run's numbers: the name of a number on one line beside its figures", async ({ page, network }) => {
+    const perf = [
+      { label: "used", value: 41, uom: "%", warn: "80", crit: "90", warn_value: 80, crit_value: 90, min: 0, max: 100 },
+      { label: "inodes used on /var/lib/docker", value: 12, uom: "%", warn: "80", crit: "90", warn_value: 80, crit_value: 90, min: 0, max: 100 },
+    ];
+    network.use(http.get("/api/jobs/runs/:id", () => HttpResponse.json({ ...runWithQueue(51)!, perf })));
+    await load(page, "#/jobs/script:disk/runs/51");
+    const table = page.locator("main table.fd-table-fit");
+    await expect(table.locator("tbody tr")).toHaveCount(2);
+    const got = await table.evaluate((el) => {
+      const lines = (cell: Element) => {
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        return new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top))).size;
+      };
+      return [...el.querySelectorAll("tbody tr")].map((tr) => [...tr.children].map(lines));
+    });
+    for (const row of got) expect(row, "every cell of a number's row on one line").toEqual(row.map(() => 1));
+    await noSideScroll(page);
   });
 
   test("the dashboard's lane notes and legend break only between their parts", async ({ page }) => {

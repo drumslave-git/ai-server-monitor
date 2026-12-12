@@ -1,7 +1,8 @@
-"""Benchmark runs in SQLite (migrations 0027, 0030-0032, 0035): runs, their models (each played as a
-chat model or as a decision model), the thinking levels a model was played at (each with its
-scores, speed and verdict), and the scenarios (or decision cases) it played at each level, once
-per attempt."""
+"""Benchmark runs in SQLite (migrations 0027, 0030-0032, 0035, 0040): runs, their models (each
+played as a chat model or as a decision model, on a server of Settings → LLM servers), the thinking
+levels a model was played at (each with its scores, speed and verdict), and the scenarios (or
+decision cases) it played at each level, once per attempt. A model of a run is a stored result of
+that server + model: results are compared across runs."""
 
 from __future__ import annotations
 
@@ -26,6 +27,8 @@ class Pick(NamedTuple):
     context_size: int | None = None
     """The context window typed for a chat model (the scratch app is sized from it); none for a
     decision model."""
+    server: str = ""
+    """The name of the server in Settings → LLM servers (`base_url` is its address then)."""
 
 
 def _loads(raw: Any) -> Any:
@@ -81,11 +84,24 @@ class BenchmarkStore:
         )
         await self.db.executemany(
             "INSERT INTO benchmark_models "
-            "(run_id, position, base_url, model, role, context_size, status) "
-            "VALUES (?, ?, ?, ?, ?, ?, 'queued')",
+            "(run_id, position, base_url, model, role, context_size, server, status) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, 'queued')",
             [(run_id, i, *Pick(*pick)) for i, pick in enumerate(models, 1)],
         )
         return run_id
+
+    async def fill_servers(self, servers: dict[str, str]) -> int:
+        """Name the server of the models played before 0.22.0: `servers` maps an address (without
+        a trailing slash) to the name of the server at it. Models at no such address keep none.
+        Returns how many were named."""
+        named = 0
+        for url, name in servers.items():
+            named += await self.db.write(
+                "UPDATE benchmark_models SET server = ? "
+                "WHERE server IS NULL AND rtrim(base_url, '/') = ?",
+                (name, url),
+            )
+        return named
 
     async def finish_run(self, run_id: int, status: str, error: str | None = None) -> None:
         await self.db.write(
@@ -250,6 +266,65 @@ class BenchmarkStore:
             tuple(run_ids),
         )
         return scenario_stats(dict(r) for r in rows)
+
+    # ------------------------------------------------------------------ results, for comparing
+
+    async def results(self) -> list[dict[str, Any]]:
+        """Every stored result (a model of a run), newest first: the model row without its facts,
+        with the run's start, status and attempts, the levels it played and how many scenarios
+        (or cases) it played."""
+        rows = await self.db.fetchall(
+            "SELECT m.id, m.run_id, m.server, m.base_url, m.model, m.role, m.context_size, "
+            "m.status, m.started_at, m.finished_at, r.started_at AS run_started_at, "
+            "r.status AS run_status, r.attempts, "
+            "(SELECT COUNT(DISTINCT s.scenario_id) FROM benchmark_scenarios s "
+            "WHERE s.model_id = m.id) AS scenarios "
+            "FROM benchmark_models m JOIN benchmark_runs r ON r.id = m.run_id "
+            "ORDER BY r.started_at DESC, m.run_id DESC, m.position"
+        )
+        levels = await self.db.fetchall(
+            "SELECT model_id, level FROM benchmark_levels ORDER BY position, id"
+        )
+        by: dict[int, list[str | None]] = {}
+        for row in levels:
+            by.setdefault(int(row["model_id"]), []).append(row["level"])
+        return [{**dict(r), "levels": by.get(int(r["id"]), [])} for r in rows]
+
+    async def results_by_ids(self, model_ids: Sequence[int]) -> list[dict[str, Any]]:
+        """These results (models of runs) with their levels and their run (without its models),
+        in the order asked; an id that is not stored is left out."""
+        out: list[dict[str, Any]] = []
+        runs: dict[int, dict[str, Any] | None] = {}
+        for model_id in model_ids:
+            row = await self.db.fetchone("SELECT * FROM benchmark_models WHERE id = ?", (model_id,))
+            if row is None:
+                continue
+            result = _model_row(row)
+            levels = await self.db.fetchall(
+                "SELECT * FROM benchmark_levels WHERE model_id = ? ORDER BY position, id",
+                (model_id,),
+            )
+            result["levels"] = [_level(r) for r in levels]
+            run_id = int(result["run_id"])
+            if run_id not in runs:
+                head = await self.db.fetchone(
+                    "SELECT * FROM benchmark_runs WHERE id = ?", (run_id,)
+                )
+                runs[run_id] = _run(head) if head is not None else None
+            result["run"] = runs[run_id]
+            out.append(result)
+        return out
+
+    async def result_scenarios(self, model_ids: Sequence[int]) -> list[dict[str, Any]]:
+        """The stored scenario rows of these results (every attempt), without the transcripts."""
+        marks = ", ".join("?" * len(model_ids))
+        rows = await self.db.fetchall(
+            "SELECT model_id, level, scenario_id, category, title, score, duration_s, error, "
+            "attempt, reasoning_chars, tokens_out, answer_issue FROM benchmark_scenarios "
+            f"WHERE model_id IN ({marks}) ORDER BY id",
+            tuple(model_ids),
+        )
+        return [dict(r) for r in rows]
 
     async def model(self, model_id: int) -> dict[str, Any] | None:
         """One model of a run with every scenario it played."""

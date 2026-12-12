@@ -60,7 +60,7 @@ test.describe("390 px", () => {
   });
 
   test("Benchmarks compare: the first lines of a row's cells stand on one line, however many lines each takes", async ({ page }) => {
-    await load(page, "#/benchmarks/compare/1,7");
+    await load(page, "#/benchmarks/compare/11,71");
     const rows = page.locator("main table.fd-table-fit tbody tr");
     await expect(rows.first()).toBeVisible();
     const spread = await rows.evaluateAll((all) =>

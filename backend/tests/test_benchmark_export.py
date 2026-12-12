@@ -217,20 +217,29 @@ def test_numbers_are_written_as_the_page_writes_them() -> None:
     assert export._label("brand_new") == "brand new"
 
 
-def test_a_model_is_found_again_in_another_run_by_its_role_name_and_level() -> None:
-    a = _run(1, [_model(11, "demo-a", [_level("none", 90), _level("high", 95)])])
-    b = _run(
-        2, [_model(21, "demo-a", [_level("high", 80)]), _model(22, "demo-b", [], role="decision")]
+def test_a_row_is_a_model_at_a_level_and_a_name_on_two_servers_says_its_server() -> None:
+    run = _run(
+        1,
+        [
+            _model(11, "demo-a", [_level("none", 90), _level("high", 95)], server="alpha"),
+            _model(12, "demo-a", [_level("high", 80)], server="beta"),
+            _model(13, "demo-b", [], role="decision", server=None),
+        ],
     )
-    entries = export._entries([a, b])
+    entries = export._entries(run)
     assert [e["label"] for e in entries] == [
-        "demo-a · none",
-        "demo-a · high",
+        "demo-a on alpha · none",
+        "demo-a on alpha · high",
+        "demo-a on beta · high",
         "demo-b (decision model)",
     ]
-    assert export._level_in(b, entries[1])["scores"]["tools"] == 80
-    assert export._level_in(b, entries[0]) is None
-    assert export._level_in(a, entries[2]) is None
+    # each row is found by its model, not by its name
+    assert export._level_in(run, entries[1])["scores"]["tools"] == 95
+    assert export._level_in(run, entries[2])["scores"]["tools"] == 80
+    assert export._level_in(run, entries[3]) is None
+    # a model played at an address no server has is told apart by the address
+    other = _run(2, [_model(21, "demo-a", [], server=None), _model(22, "demo-a", [])])
+    assert export._entries(other)[0]["label"] == "demo-a on http://llama.test:8080/v1"
 
 
 # --------------------------------------------------------------------------- the PDF
@@ -386,41 +395,73 @@ def test_a_pdf_of_many_scenarios_runs_over_pages_and_repeats_the_heading_row() -
     assert sum("scenario" in p and "Run #5" in p for p in pages) >= 2
 
 
-def test_a_comparison_pdf_puts_the_runs_side_by_side_a_column_each() -> None:
-    a = _run(
-        1,
-        [
-            _model(11, "demo-a", [_level("none", 92, attempts=3)]),
-            _model(12, "demo-small", [_level("auto", 50)], role="decision"),
-        ],
+def _result(model: dict[str, Any], run: dict[str, Any], **over: Any) -> dict[str, Any]:
+    """A compared result as the comparison sends it: the model with the head of its run, and how
+    many scenarios each level left out."""
+    head = {k: v for k, v in run.items() if k != "models"}
+    levels = [{**lv, "left_out": lv.get("left_out", 0)} for lv in model["levels"]]
+    return {**model, "run_id": run["id"], "run": head, "levels": levels, **over}
+
+
+def test_a_comparison_pdf_puts_the_results_side_by_side_a_column_each() -> None:
+    a = _run(1, [], attempts=3)
+    b = _run(2, [], attempts=1, pass_score=60)
+    first = _result(
+        _model(11, "demo-a", [_level("none", 92, attempts=3), _level("high", 60)]),
+        a,
+        server="alpha",
     )
-    b = _run(2, [_model(21, "demo-a", [_level("none", 55)])], attempts=1, pass_score=60)
+    second = _result(
+        _model(21, "demo-a", [{**_level("none", 55), "left_out": 1}]), b, server="beta"
+    )
+    failed = _result(
+        _model(22, "demo-c", [], status="error", error="the server did not answer"),
+        b,
+        server="beta",
+    )
     stats = [
         _stat(11, "none", "chat", 91.0),
+        _stat(11, "high", "chat", 61.0),
         _stat(21, "none", "chat", 52.0, score_range=None, attempts=1, failed=1),
         _stat(21, "none", "only-b", 30.0),
-        _stat(12, "auto", "case", 100.0),
     ]
-    charts = {
-        **_charts(11, "none"),
-        **_charts(12, "auto", power=False),
-        **_charts(21, "none"),
-    }
-    pdf = export.compare_pdf({"runs": [a, b], "scenarios": stats}, charts)
+    charts = {**_charts(11, "none"), **_charts(11, "high", power=False), **_charts(21, "none")}
+    comparison = {"results": [first, second, failed], "scenarios": stats, "shared": ["chat"]}
+    pdf = export.compare_pdf(comparison, charts)
     reader = PdfReader(io.BytesIO(pdf))
-    assert reader.metadata.title == "Benchmark runs #1, #2 side by side"
+    assert reader.metadata.title == "Benchmark results side by side"
     text = _flat(pdf)
-    assert "Runs side by side" in text and "Run #1" in text and "Run #2" in text
-    assert "demo-small (decision model) · auto" in text
-    # what each run recorded: its hardware figures and model info in a column each, and the charts
+    # a column to each result at each level it played, one to a result that played none
+    assert "Results side by side" in text and "run #1" in text and "run #2" in text
+    assert "alpha · none" in text and "alpha · high" in text and "beta · none" in text
+    assert "demo-c" in text and "the server did not answer" in text
+    assert "left out" in text and "1 scenarios" in text
+    # what each column recorded: its hardware figures and model info, and the charts
     assert "Hardware" in text and "GPU busy 98 % (avg 74 %)" in text
     assert "VRAM 12.0 GB of 25.8 GB" in text
     assert "Model info" in text and "Ollama 0.99.1" in text and "Q4_K_M" in text
-    assert "Hardware over time" in text and "Run #1 · demo-a · none" in text
-    assert "Run #2 · demo-a · none" in text and _images(pdf) == 5  # 2 + 1 (no power) + 2
+    assert "Hardware over time" in text and "demo-a · alpha · none · run #1" in text
+    assert "demo-a · beta · none · run #2" in text and _images(pdf) == 5  # 2 + 1 (no power) + 2
     assert "worker fits" in text and "worker fits:" not in text  # no reasons side by side
-    assert "52 · 1 failed" in text and "Scenario only-b" in text
-    assert "—" in text  # run 2 did not play the decision model
+    # the shared scenarios first, then the ones not every column played
+    assert "Scenarios" in text and "52 · 1 failed" in text
+    assert "Not in all results" in text and "Scenario only-b" in text
+    assert text.index("Scenario chat") < text.index("Not in all results")
+    assert text.index("Not in all results") < text.index("Scenario only-b")
+    assert "—" in text  # the column of the failed model played nothing
+
+
+def test_a_comparison_whose_columns_played_the_same_scenarios_has_no_list_apart() -> None:
+    run = _run(3, [], attempts=1)
+    one = _result(_model(31, "demo-a", [_level("none", 80)], server=None), run)
+    two = _result(_model(32, "demo-b", [_level("none", 70)], server=None), run)
+    stats = [_stat(31, "none", "chat", 80.0), _stat(32, "none", "chat", 70.0)]
+    text = _flat(
+        export.compare_pdf({"results": [one, two], "scenarios": stats, "shared": ["chat"]})
+    )
+    assert "Not in all results" not in text and "left out" not in text
+    # a model at an address no server has is shown at the address; no charts were sent
+    assert "http://llama.test:8080/v1" in text and "the charts come from the page" in text
 
 
 def test_a_pdf_asked_for_without_charts_says_where_the_charts_come_from() -> None:
@@ -583,14 +624,14 @@ def test_the_page_sends_its_charts_and_they_are_in_the_pdf(bootstrap: Bootstrap)
         # the same run asked for with no body of charts: the tables only
         assert _images(client.post(url, json={}).content) == 0
         assert _images(client.get(url, params={"format": "pdf"}).content) == 0
-        # a comparison takes the charts of the models of its runs
+        # a comparison takes the charts of the results it compares
         [other] = _model_ids(client, second)
         sent = _sent(model, "none")["charts"] + _sent(other, "none")["charts"]
         both = client.post(
-            "/api/benchmarks/compare/export", params={"ids": [first, second]}, json={"charts": sent}
+            "/api/benchmarks/compare/export", params={"ids": [model, other]}, json={"charts": sent}
         )
         assert both.status_code == 200 and _images(both.content) == 4
-        assert both.headers["content-disposition"].endswith(f'-{first}-{second}.pdf"')
+        assert both.headers["content-disposition"].endswith(f'-{model}-{other}.pdf"')
 
 
 def test_a_chart_that_is_not_a_png_picture_is_refused(bootstrap: Bootstrap) -> None:
@@ -603,7 +644,7 @@ def test_a_chart_that_is_not_a_png_picture_is_refused(bootstrap: Bootstrap) -> N
             bad = {"charts": [{"model_id": model, "level": "none", "image": image}]}
             assert client.post(url, json=bad).status_code == 422
         assert client.post(url, json={"charts": [{"level": "none"}]}).status_code == 422
-        both = {"ids": [first, second]}
+        both = {"ids": [model, *_model_ids(client, second)]}
         bad = {"charts": [{"model_id": model, "image": text}]}
         assert (
             client.post("/api/benchmarks/compare/export", params=both, json=bad).status_code == 422
@@ -613,7 +654,8 @@ def test_a_chart_that_is_not_a_png_picture_is_refused(bootstrap: Bootstrap) -> N
 
 def test_a_comparison_is_saved_as_json_and_as_pdf(bootstrap: Bootstrap) -> None:
     with _client(bootstrap, _backends()) as client:
-        [first, second] = _two_runs(client)
+        [run_a, run_b] = _two_runs(client)
+        [[first], [second]] = [_model_ids(client, run_a), _model_ids(client, run_b)]
         params = {"ids": [second, first]}
         got = client.get("/api/benchmarks/compare/export", params={**params, "format": "json"})
         assert got.headers["content-disposition"] == (
@@ -626,10 +668,10 @@ def test_a_comparison_is_saved_as_json_and_as_pdf(bootstrap: Bootstrap) -> None:
         assert pdf.headers["content-type"] == "application/pdf"
         assert pdf.headers["content-disposition"].endswith(f'-{second}-{first}.pdf"')
         text = _flat(pdf.content)
-        assert f"Run #{second}" in text and f"Run #{first}" in text and "bench-a · none" in text
-        assert (
-            client.get("/api/benchmarks/compare/export", params={"ids": [first]}).status_code == 422
-        )
+        assert f"run #{run_b}" in text and f"run #{run_a}" in text and "ollama · none" in text
+        assert text.index(f"run #{run_b}") < text.index(f"run #{run_a}")  # in the order asked
+        # one result at two levels is two columns: enough to compare
+        assert client.get("/api/benchmarks/compare/export", params={"ids": [first]}).is_success
         missing = client.get("/api/benchmarks/compare/export", params={"ids": [first, 999]})
         assert missing.status_code == 404
 
@@ -645,25 +687,27 @@ def test_a_run_still_going_cannot_be_saved_nor_compared_until_it_has_ended(
         await release.wait()
 
     with _client(bootstrap, backends) as client:
-        [first, _] = _two_runs(client)  # two runs that have ended
+        [ended, _] = _two_runs(client)  # two runs that have ended
+        [first] = _model_ids(client, ended)
         backends.hold = hold
         running = client.post("/api/benchmarks/runs", json=_pick("bench-a")).json()["id"]
         _until(client, running, lambda r: "scenario 1/" in r["models"][0]["phase"])
         got = client.get(f"/api/benchmarks/runs/{running}/export", params={"format": kind})
         assert got.status_code == 409 and f"Run #{running} is still running" in got.json()["detail"]
-        both = {"ids": [first, running], "format": kind}
+        [going] = _model_ids(client, running)
+        both = {"ids": [first, going], "format": kind}
         assert client.get("/api/benchmarks/compare/export", params=both).status_code == 409
         if kind == "pdf":
             held = client.post(f"/api/benchmarks/runs/{running}/export", json={})
             assert held.status_code == 409 and "is still running" in held.json()["detail"]
             assert (
                 client.post(
-                    "/api/benchmarks/compare/export", params={"ids": [first, running]}, json={}
+                    "/api/benchmarks/compare/export", params={"ids": [first, going]}, json={}
                 ).status_code
                 == 409
             )
         assert client.get(
-            f"/api/benchmarks/runs/{first}/export", params={"format": kind}
+            f"/api/benchmarks/runs/{ended}/export", params={"format": kind}
         ).is_success
         # stopped, it can be saved, and compared
         assert client.post(f"/api/benchmarks/runs/{running}/stop").status_code == 200

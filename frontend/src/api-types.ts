@@ -184,8 +184,11 @@ export interface paths {
         };
         /**
          * Compare
-         * @description Two or more runs side by side: each with its models, levels, scores, speed and verdicts,
-         *     and every scenario of every model over its attempts.
+         * @description Stored results side by side, a column to each at each thinking level it played (two or
+         *     more columns; 400 for fewer, for chat and decision models mixed, or for results with no
+         *     scenario in common). Results that played different scenarios are compared over the ones every
+         *     column played: the others are listed as not in all results, and each level says how many it
+         *     left out.
          */
         get: operations["compare_api_benchmarks_compare_get"];
         put?: never;
@@ -205,15 +208,15 @@ export interface paths {
         };
         /**
          * Export Compare
-         * @description The comparison of two or more runs as a file to save: the same data as the compare page
-         *     (409 if one of the runs is still going). PDF: without charts (the page sends those: POST).
+         * @description The comparison of stored results as a file to save: the same data as the compare page
+         *     (409 if the run of one is still going). PDF: without charts (the page sends those: POST).
          */
         get: operations["export_compare_api_benchmarks_compare_export_get"];
         put?: never;
         /**
          * Export Compare Pdf
-         * @description The comparison as a PDF with the charts the page drew of the hardware readings of its
-         *     runs' models (409 if one of the runs is still going).
+         * @description The comparison as a PDF with the charts the page drew of the hardware readings of the
+         *     compared results (409 if the run of one is still going).
          */
         post: operations["export_compare_pdf_api_benchmarks_compare_export_post"];
         delete?: never;
@@ -262,6 +265,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/benchmarks/results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Results
+         * @description Every stored result (a model of a run), the newest first: what can be compared. Re-runs
+         *     of a server + model keep every result.
+         */
+        get: operations["list_results_api_benchmarks_results_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/benchmarks/runs": {
         parameters: {
             query?: never;
@@ -277,8 +301,9 @@ export interface paths {
         put?: never;
         /**
          * Start Run
-         * @description Start a run over the picked models (one after another). It takes the benchmark lock:
-         *     jobs, chat and Telegram are held back until it ends.
+         * @description Start a run over the picked models (one after another). It takes the benchmark lock; when
+         *     a server of the run has "pause the app during benchmarks" on, it also turns "pause LLM" on
+         *     until it ends.
          */
         post: operations["start_run_api_benchmarks_runs_post"];
         delete?: never;
@@ -1728,6 +1753,12 @@ export interface components {
             /** Models */
             models: string[];
             /**
+             * Pause During Benchmarks
+             * @description A run with a model of this server pauses the app's own use of the LLM.
+             * @default false
+             */
+            pause_during_benchmarks: boolean;
+            /**
              * Server
              * @description The server's name in Settings → LLM servers.
              */
@@ -2106,15 +2137,20 @@ export interface components {
         /** Comparison */
         Comparison: {
             /**
-             * Runs
-             * @description In the order asked for.
+             * Results
+             * @description In the order asked for; each level is a column of the comparison.
              */
-            runs: components["schemas"]["Run"][];
+            results: components["schemas"]["Result"][];
             /**
              * Scenarios
-             * @description Of every model of these runs.
+             * @description Every scenario each column played.
              */
             scenarios: components["schemas"]["ScenarioStat"][];
+            /**
+             * Shared
+             * @description The scenario ids every column played (the rest are not in all results).
+             */
+            shared: string[];
         };
         /**
          * ConnectionTestResult
@@ -2855,7 +2891,7 @@ export interface components {
         };
         /** LevelRun */
         LevelRun: {
-            /** @description None: not recorded (a run from before). */
+            /** @description None: not recorded (a run that did not pause the app, or a run from before). */
             hardware?: components["schemas"]["LevelHardware"] | null;
             /** Id */
             id: number;
@@ -2864,6 +2900,12 @@ export interface components {
              * @description Decision model: replies that could not be used.
              */
             invalid?: number | null;
+            /**
+             * Left Out
+             * @description Compared results only: how many scenarios it played that not every compared column did; its scores, verdict and summary are then over the shared ones.
+             * @default 0
+             */
+            left_out: number;
             /**
              * Level
              * @description None: an old run, played as configured then (not recorded).
@@ -3599,6 +3641,11 @@ export interface components {
             run_id: number;
             /** Scenarios */
             scenarios: components["schemas"]["ScenarioResult"][];
+            /**
+             * Server
+             * @description The server's name in Settings → LLM servers; None: a model played before 0.22.0 at an address no server has (base_url says where).
+             */
+            server?: string | null;
             /** Started At */
             started_at?: number | null;
             /**
@@ -3689,6 +3736,11 @@ export interface components {
             role: "chat" | "decision";
             /** Run Id */
             run_id: number;
+            /**
+             * Server
+             * @description The server's name in Settings → LLM servers; None: a model played before 0.22.0 at an address no server has (base_url says where).
+             */
+            server?: string | null;
             /** Started At */
             started_at?: number | null;
             /**
@@ -3878,8 +3930,6 @@ export interface components {
         };
         /** Pick */
         Pick: {
-            /** Base Url */
-            base_url: string;
             /**
              * Context Size
              * @description The model's context window in tokens, as configured on the server. Required for a chat model (the scratch app is sized from it); a decision model needs none.
@@ -3894,6 +3944,11 @@ export interface components {
              * @enum {string}
              */
             role: "chat" | "decision";
+            /**
+             * Server
+             * @description The server's name in Settings → LLM servers.
+             */
+            server: string;
         };
         /**
          * PromptSplit
@@ -4042,6 +4097,75 @@ export interface components {
             /** Reasoning Effort */
             reasoning_effort?: ("none" | "low" | "medium" | "high") | null;
         };
+        /**
+         * Result
+         * @description A compared result: a model of a run with its levels and the run it is from.
+         */
+        Result: {
+            /** Base Url */
+            base_url: string;
+            /**
+             * Context Size
+             * @description The context window typed for a chat model of this run (None: a decision model, or a run from before 0.16.0).
+             */
+            context_size?: number | null;
+            /** Error */
+            error?: string | null;
+            /** @description None: not recorded (a run from before). */
+            facts?: components["schemas"]["ModelFacts"] | null;
+            /** Finished At */
+            finished_at?: number | null;
+            /** Id */
+            id: number;
+            /**
+             * Levels
+             * @description One per thinking level it was played at.
+             */
+            levels: components["schemas"]["LevelRun"][];
+            /**
+             * Levels Note
+             * @description Runs from before 0.16.0: why it was played at fewer levels than ticked.
+             */
+            levels_note?: string | null;
+            /** Model */
+            model: string;
+            /**
+             * Phase
+             * @description What it is doing now (while running).
+             */
+            phase: string;
+            /** Position */
+            position: number;
+            /**
+             * Role
+             * @default chat
+             * @enum {string}
+             */
+            role: "chat" | "decision";
+            run: components["schemas"]["RunHead"];
+            /** Run Id */
+            run_id: number;
+            /**
+             * Server
+             * @description The server's name in Settings → LLM servers; None: a model played before 0.22.0 at an address no server has (base_url says where).
+             */
+            server?: string | null;
+            /** Started At */
+            started_at?: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "judging" | "done" | "failed" | "stopped";
+        };
+        /** ResultList */
+        ResultList: {
+            /**
+             * Items
+             * @description The newest first.
+             */
+            items: components["schemas"]["StoredResult"][];
+        };
         /** Role */
         Role: {
             /**
@@ -4076,7 +4200,10 @@ export interface components {
             finished_at?: number | null;
             /** Id */
             id: number;
-            /** Judge */
+            /**
+             * Judge
+             * @description The judge as "server · model" (just the model before 0.22.0).
+             */
             judge: string;
             /**
              * Levels
@@ -4085,6 +4212,42 @@ export interface components {
             levels?: ("auto" | "none" | "low" | "medium" | "high")[] | null;
             /** Models */
             models: components["schemas"]["ModelRun"][];
+            /** Pass Score */
+            pass_score: number;
+            /** Started At */
+            started_at: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "done" | "stopped" | "interrupted" | "error";
+        };
+        /**
+         * RunHead
+         * @description A run without its models.
+         */
+        RunHead: {
+            /**
+             * Attempts
+             * @description Times each scenario was played; None: an old run (once).
+             */
+            attempts?: number | null;
+            /** Error */
+            error?: string | null;
+            /** Finished At */
+            finished_at?: number | null;
+            /** Id */
+            id: number;
+            /**
+             * Judge
+             * @description The judge as "server · model" (just the model before 0.22.0).
+             */
+            judge: string;
+            /**
+             * Levels
+             * @description The thinking levels ticked; None: an old run.
+             */
+            levels?: ("auto" | "none" | "low" | "medium" | "high")[] | null;
             /** Pass Score */
             pass_score: number;
             /** Started At */
@@ -4658,6 +4821,68 @@ export interface components {
              * @example 30d
              */
             retention: string;
+        };
+        /**
+         * StoredResult
+         * @description A stored result: one model of a run (a server + model played as chat or decision model),
+         *     with what tells it apart from the other results of the same model.
+         */
+        StoredResult: {
+            /**
+             * Attempts
+             * @description None: an old run (once).
+             */
+            attempts?: number | null;
+            /** Base Url */
+            base_url: string;
+            /** Context Size */
+            context_size?: number | null;
+            /** Finished At */
+            finished_at?: number | null;
+            /**
+             * Id
+             * @description The model of the run: what compare takes.
+             */
+            id: number;
+            /**
+             * Levels
+             * @description The thinking levels it played.
+             */
+            levels: (("auto" | "none" | "low" | "medium" | "high") | null)[];
+            /** Model */
+            model: string;
+            /**
+             * Role
+             * @default chat
+             * @enum {string}
+             */
+            role: "chat" | "decision";
+            /** Run Id */
+            run_id: number;
+            /** Run Started At */
+            run_started_at: number;
+            /**
+             * Run Status
+             * @enum {string}
+             */
+            run_status: "running" | "done" | "stopped" | "interrupted" | "error";
+            /**
+             * Scenarios
+             * @description How many scenarios (or cases) it played.
+             */
+            scenarios: number;
+            /**
+             * Server
+             * @description None: see ModelRun.server.
+             */
+            server?: string | null;
+            /** Started At */
+            started_at?: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "judging" | "done" | "failed" | "stopped";
         };
         /**
          * SummaryState
@@ -5293,6 +5518,7 @@ export interface operations {
     compare_api_benchmarks_compare_get: {
         parameters: {
             query: {
+                /** @description Stored results (models of runs) to compare. */
                 ids: number[];
             };
             header?: never;
@@ -5324,6 +5550,7 @@ export interface operations {
     export_compare_api_benchmarks_compare_export_get: {
         parameters: {
             query: {
+                /** @description Stored results (models of runs) to compare. */
                 ids: number[];
                 /** @description The file to save. */
                 format?: "json" | "pdf";
@@ -5355,6 +5582,7 @@ export interface operations {
     export_compare_pdf_api_benchmarks_compare_export_post: {
         parameters: {
             query: {
+                /** @description Stored results (models of runs) to compare. */
                 ids: number[];
             };
             header?: never;
@@ -5443,6 +5671,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_results_api_benchmarks_results_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResultList"];
                 };
             };
         };

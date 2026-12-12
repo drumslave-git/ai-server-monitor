@@ -1,5 +1,6 @@
-"""Saving a run or a comparison: a JSON file with everything stored, and a PDF with the tables of
-the page (setup, verdicts, scores, speed, levels, hardware, model info, every scenario). The PDF
+"""Saving a run or a comparison of stored results: a JSON file with everything stored, and a PDF
+with the tables of the page (setup, verdicts, scores, speed, levels, hardware, model info, every
+scenario; a comparison has a column to each result at each level it played). The PDF
 is drawn with fpdf2; its tables are fpdf2's own (a row is never split across pages, the heading
 row repeats on every page). Both take the plain dicts the API models dump to."""
 
@@ -41,8 +42,8 @@ Cell = str | tuple[str, str | None]
 
 Charts = dict[tuple[int, str | None], list[bytes]]
 """The charts of the model page as PNG pictures, in the order the page shows them, by the model
-(its id in the run) and the thinking level they were drawn for. The page draws them (it sends
-them with the PDF request); this module only places them."""
+(its id in the run: a stored result) and the thinking level they were drawn for. The page draws
+them (it sends them with the PDF request); this module only places them."""
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
@@ -127,36 +128,23 @@ def _tone(score: float | None, pass_score: int) -> str | None:
 # ------------------------------------------------------------------------------------- matching
 
 
-def _entries(runs: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The models of the runs, each at each of its levels, a model found again in another run by
-    its role, name and level."""
-    seen: dict[str, dict[str, Any]] = {}
-    for run in runs:
-        for m in run["models"]:
-            for level in [lv["level"] for lv in m["levels"]] or [None]:
-                key = f"{m['role']}|{m['model']}|{level or ''}"
-                suffix = " (decision model)" if m["role"] == "decision" else ""
-                label = f"{m['model']}{suffix}{f' · {level}' if level else ''}"
-                seen.setdefault(
-                    key,
-                    {
-                        "key": key,
-                        "label": label,
-                        "role": m["role"],
-                        "model": m["model"],
-                        "level": level,
-                    },
-                )
-    return list(seen.values())
+def _entries(run: dict[str, Any]) -> list[dict[str, Any]]:
+    """The models of the run, each at each of its levels (a row of its tables). A model name the
+    run played on two servers is told apart by the server."""
+    names = [m["model"] for m in run["models"]]
+    out: list[dict[str, Any]] = []
+    for m in run["models"]:
+        for level in [lv["level"] for lv in m["levels"]] or [None]:
+            suffix = " (decision model)" if m["role"] == "decision" else ""
+            where = f" on {_where(m)}" if names.count(m["model"]) > 1 else ""
+            label = f"{m['model']}{where}{suffix}{f' · {level}' if level else ''}"
+            out.append({"label": label, "model_id": m["id"], "level": level})
+    return out
 
 
 def _level_in(run: dict[str, Any], entry: dict[str, Any]) -> dict[str, Any] | None:
-    for m in run["models"]:
-        if m["role"] == entry["role"] and m["model"] == entry["model"]:
-            for lv in m["levels"]:
-                if lv["level"] == entry["level"]:
-                    return lv
-    return None
+    model = next(m for m in run["models"] if m["id"] == entry["model_id"])
+    return next((lv for lv in model["levels"] if lv["level"] == entry["level"]), None)
 
 
 # ------------------------------------------------------------------------------------- the PDF
@@ -300,16 +288,48 @@ def _fit_lines(level: dict[str, Any] | None, detail: bool) -> str:
     return "\n".join(lines) or "—"
 
 
-def _render(
-    runs: Sequence[dict[str, Any]],
-    stats: Sequence[dict[str, Any]],
-    charts: Charts,
-    title: str,
-) -> bytes:
-    """One run is told in full; several are put side by side, a column each. `charts` are the
-    pictures of the hardware readings over time that the page drew."""
-    single = len(runs) == 1
-    doc = _Doc(title)
+def _speed_text(lv: dict[str, Any], full: bool) -> str:
+    """Tokens per second and time to the first token (with their range over the attempts); in
+    `full` also the time and requests."""
+    sp, spread = lv.get("speed"), lv.get("spread") or {}
+    if not sp:
+        return "—"
+
+    def part(n: float | None, rng: Any, unit: str, digits: int) -> str:
+        if n is None:
+            return "—"
+        text = _with_range(f"{n:.{digits}f}", rng, lambda x: f"{x:.{digits}f}")
+        return f"{text} {unit}"
+
+    rate = part(sp["tokens_per_s"], spread.get("tokens_per_s"), "tok/s", 1)
+    first = part(sp["ttft_ms"], spread.get("ttft_ms"), "ms", 0)
+    text = f"{rate} · {first}"
+    return f"{text}\n{_seconds(sp['wall_s'])} · {sp['requests']} requests" if full else text
+
+
+def _level_text(lv: dict[str, Any], full: bool) -> str:
+    """What a level did over its scenarios; in `full` also the reasoning and the answers that
+    went wrong."""
+    s = lv.get("summary")
+    if not s:
+        return "—"
+    score = "—" if s["score"] is None else _with_range(_whole(s["score"]), s["score_range"], _whole)
+    median = (
+        "—"
+        if s["median_s"] is None
+        else _with_range(_seconds(s["median_s"]), s["time_range"], _seconds)
+    )
+    lines = [
+        f"score {score} · pass {_dash(s['pass_rate'], lambda x: f'{x:.0f} %')}",
+        f"median {median} · {_count(s['tokens_out'])} tokens out",
+    ]
+    if full:
+        lines.append(f"{_count(s['reasoning_chars'])} chars of reasoning")
+        lines.append(f"empty {s['empty']} · cut off {s['limit']} · failed {s['failed']}")
+    return "\n".join(lines)
+
+
+def _title_block(doc: _Doc, title: str) -> None:
     doc.alias_nb_pages()
     doc.set_font("body", "B", 16)
     doc.cell(0, 9, doc.clean(title), new_x="LMARGIN", new_y="NEXT")
@@ -322,77 +342,68 @@ def _render(
         new_x="LMARGIN",
         new_y="NEXT",
     )
-    entries = _entries(runs)
-    head = lambda first: [first, *(f"Run #{r['id']}" for r in runs)]  # noqa: E731
-    widths = [2.2, *(3 for _ in runs)]
-    by_model = {m["id"]: (r, m) for r in runs for m in r["models"]}
 
-    def stat_key(model_id: int, level: str | None) -> str:
-        _, m = by_model[model_id]
-        return f"{m['role']}|{m['model']}|{level or ''}"
 
-    def per_entry(show: Callable[[dict[str, Any], dict[str, Any]], Cell]) -> list[list[Cell]]:
-        out: list[list[Cell]] = []
-        for e in entries:
-            cells: list[Cell] = [e["label"]]
-            for r in runs:
-                lv = _level_in(r, e)
-                cells.append("—" if lv is None else show(r, lv))
-            out.append(cells)
-        return out
+def _render(
+    run: dict[str, Any],
+    stats: Sequence[dict[str, Any]],
+    charts: Charts,
+    title: str,
+) -> bytes:
+    """A run told in full: a row to each model at each level. `charts` are the pictures of the
+    hardware readings over time that the page drew."""
+    doc = _Doc(title)
+    _title_block(doc, title)
+    entries = _entries(run)
+    head = lambda first: [first, f"Run #{run['id']}"]  # noqa: E731
+    widths = [2.2, 3]
+
+    def per_entry(show: Callable[[dict[str, Any]], Cell]) -> list[list[Cell]]:
+        return [
+            [e["label"], "—" if (lv := _level_in(run, e)) is None else show(lv)] for e in entries
+        ]
 
     # setup
-    doc.heading("Setup" if single else "Runs side by side")
-    setup: list[tuple[str, Callable[[dict[str, Any]], str]]] = [
-        ("status", lambda r: r["status"]),
-        ("started", lambda r: _when(r["started_at"])),
-        ("judge", lambda r: r["judge"] or "—"),
-        ("pass score", lambda r: f"{r['pass_score']} of 100"),
-        ("thinking levels", lambda r: ", ".join(r["levels"]) if r["levels"] else "as configured"),
-        ("attempts per scenario", lambda r: str(_attempts(r))),
-        ("models", lambda r: ", ".join(m["model"] for m in r["models"]) or "—"),
+    doc.heading("Setup")
+    setup: list[tuple[str, str]] = [
+        ("status", run["status"]),
+        ("started", _when(run["started_at"])),
+        ("judge", run["judge"] or "—"),
+        ("pass score", f"{run['pass_score']} of 100"),
+        ("thinking levels", ", ".join(run["levels"]) if run["levels"] else "as configured"),
+        ("attempts per scenario", str(_attempts(run))),
+        (
+            "models",
+            ", ".join(f"{m['model']} on {_where(m)}" for m in run["models"]) or "—",
+        ),
     ]
-    if any(r.get("error") for r in runs):
-        setup.append(("error", lambda r: r.get("error") or "—"))
-    doc.grid(head(""), [[name, *(show(r) for r in runs)] for name, show in setup], widths)
+    if run.get("error"):
+        setup.append(("error", run["error"]))
+    doc.grid(head(""), [list(row) for row in setup], widths)
 
     # verdicts
     doc.heading("Verdicts", "can the model do the job?")
-    doc.grid(head("model"), per_entry(lambda _r, lv: _fit_lines(lv, single)), widths)
-    if single:
-        notes = [
-            f"{m['model']}: {m[k]}"
-            for m in runs[0]["models"]
-            for k in ("levels_note", "error")
-            if m.get(k)
-        ]
-        if notes:
-            doc.heading("Notes")
-            doc.multi_cell(0, 4.4, doc.clean("\n".join(notes)), new_x="LMARGIN", new_y="NEXT")
+    doc.grid(head("model"), per_entry(lambda lv: _fit_lines(lv, True)), widths)
+    notes = [
+        f"{m['model']}: {m[k]}" for m in run["models"] for k in ("levels_note", "error") if m.get(k)
+    ]
+    if notes:
+        doc.heading("Notes")
+        doc.multi_cell(0, 4.4, doc.clean("\n".join(notes)), new_x="LMARGIN", new_y="NEXT")
 
     # scores
-    several = max(_attempts(r) for r in runs) > 1
-    categories = list(
-        dict.fromkeys(
-            c for r in runs for m in r["models"] for lv in m["levels"] for c in (lv["scores"] or {})
-        )
-    )
+    several = _attempts(run) > 1
     score_rows: list[list[Cell]] = []
     for e in entries:
-        for cat in categories:
-            if not any((lv := _level_in(r, e)) and cat in (lv["scores"] or {}) for r in runs):
-                continue
-            cells: list[Cell] = [f"{e['label']} · {_label(cat)}"]
-            for r in runs:
-                lv = _level_in(r, e)
-                score = (lv["scores"] or {}).get(cat) if lv else None
-                rng = ((lv.get("spread") or {}).get("scores") or {}).get(cat) if lv else None
-                cells.append(
-                    "—"
-                    if score is None
-                    else (_with_range(_whole(score), rng, _whole), _tone(score, r["pass_score"]))
-                )
-            score_rows.append(cells)
+        lv = _level_in(run, e)
+        for cat, score in ((lv or {}).get("scores") or {}).items():
+            rng = ((lv.get("spread") or {}).get("scores") or {}).get(cat) if lv else None
+            score_rows.append(
+                [
+                    f"{e['label']} · {_label(cat)}",
+                    (_with_range(_whole(score), rng, _whole), _tone(score, run["pass_score"])),
+                ]
+            )
     if score_rows:
         note = "0–100 per category" + (
             "; the median, the lowest and highest in brackets" if several else ""
@@ -401,103 +412,53 @@ def _render(
         doc.grid(head("model · category"), score_rows, widths)
 
     # speed
-    def speed(r: dict[str, Any], lv: dict[str, Any]) -> Cell:
-        sp, spread = lv.get("speed"), lv.get("spread") or {}
-        if not sp:
-            return "—"
-
-        def part(n: float | None, rng: Any, unit: str, digits: int) -> str:
-            if n is None:
-                return "—"
-            text = _with_range(f"{n:.{digits}f}", rng, lambda x: f"{x:.{digits}f}")
-            return f"{text} {unit}"
-
-        rate = part(sp["tokens_per_s"], spread.get("tokens_per_s"), "tok/s", 1)
-        first = part(sp["ttft_ms"], spread.get("ttft_ms"), "ms", 0)
-        text = f"{rate} · {first}"
-        return f"{text}\n{_seconds(sp['wall_s'])} · {sp['requests']} requests" if single else text
-
-    if any(lv.get("speed") for r in runs for m in r["models"] for lv in m["levels"]):
+    if any(lv.get("speed") for m in run["models"] for lv in m["levels"]):
         doc.heading(
             "Speed",
             "tokens per second · time to the first token"
             + ("; the median, the lowest and highest in brackets" if several else ""),
         )
-        doc.grid(head("model"), per_entry(speed), widths)
+        doc.grid(head("model"), per_entry(lambda lv: _speed_text(lv, True)), widths)
 
     # levels
-    def level_text(r: dict[str, Any], lv: dict[str, Any]) -> Cell:
-        s = lv.get("summary")
-        if not s:
-            return "—"
-        score = (
-            "—" if s["score"] is None else _with_range(_whole(s["score"]), s["score_range"], _whole)
-        )
-        median = (
-            "—"
-            if s["median_s"] is None
-            else _with_range(_seconds(s["median_s"]), s["time_range"], _seconds)
-        )
-        lines = [
-            f"score {score} · pass {_dash(s['pass_rate'], lambda x: f'{x:.0f} %')}",
-            f"median {median} · {_count(s['tokens_out'])} tokens out",
-        ]
-        if single:
-            lines.append(f"{_count(s['reasoning_chars'])} chars of reasoning")
-            lines.append(f"empty {s['empty']} · cut off {s['limit']} · failed {s['failed']}")
-        return "\n".join(lines)
-
-    if any(lv.get("summary") for r in runs for m in r["models"] for lv in m["levels"]):
+    if any(lv.get("summary") for m in run["models"] for lv in m["levels"]):
         doc.heading("Levels", "what each thinking level did, over its scenarios")
-        doc.grid(head("model"), per_entry(level_text), widths)
+        doc.grid(head("model"), per_entry(lambda lv: _level_text(lv, True)), widths)
 
-    # hardware and model info: what each run recorded
-    _hardware(doc, runs, entries, head, widths)
-    _charts(doc, runs, charts)
-    _model_info(doc, runs, head)
+    # hardware and model info: what the run recorded
+    _hardware(doc, run, entries)
+    drawn = [
+        (m["model"] + (f" · {lv['level']}" if lv["level"] else ""), pngs)
+        for m in run["models"]
+        for lv in m["levels"]
+        if (pngs := charts.get((m["id"], lv["level"])))
+    ]
+    kept = any(lv.get("hardware") for m in run["models"] for lv in m["levels"])
+    _draw_charts(doc, drawn, kept)
+    _model_info(doc, run)
 
     # scenarios
-    _scenarios(doc, runs, entries, stats, stat_key, head, widths)
+    _scenarios(doc, run, entries, stats, head, widths)
     return bytes(doc.output())
 
 
-def _hardware(
-    doc: _Doc,
-    runs: Sequence[dict[str, Any]],
-    entries: list[dict[str, Any]],
-    head: Callable[[str], list[str]],
-    widths: list[float],
-) -> None:
-    """What the machine did while each level was played: a row of figures for one run, a line of
-    each figure in a column per run for several."""
-    levels = [lv for r in runs for m in r["models"] for lv in m["levels"] if lv.get("hardware")]
-    if not levels:
-        return
-    note = (
-        "the highest reading with the average in brackets; read on the whole machine "
-        "while the level was played"
-    )
-    if len(runs) == 1:
-        rows: list[list[Cell]] = []
-        for e in entries:
-            lv = _level_in(runs[0], e)
-            h = lv.get("hardware") if lv else None
-            if h:
-                rows.append([e["label"], *_hardware_cells(h)])
-        doc.heading("Hardware", note)
-        doc.grid(["model", *HARDWARE_COLUMNS], rows, [2.4, 2, 2.4, 2, 2, 2.4])
-        return
-    rows = []
+def _hardware(doc: _Doc, run: dict[str, Any], entries: list[dict[str, Any]]) -> None:
+    """What the machine did while each level was played: a row of figures each. Only a run that
+    paused the app read them."""
+    rows: list[list[Cell]] = []
     for e in entries:
-        cells: list[Cell] = [e["label"]]
-        for r in runs:
-            lv = _level_in(r, e)
-            h = lv.get("hardware") if lv else None
-            lines = zip(HARDWARE_COLUMNS, _hardware_cells(h), strict=True) if h else []
-            cells.append("\n".join(f"{name} {value}" for name, value in lines) or "—")
-        rows.append(cells)
-    doc.heading("Hardware", note)
-    doc.grid(head("model"), rows, widths)
+        lv = _level_in(run, e)
+        h = lv.get("hardware") if lv else None
+        if h:
+            rows.append([e["label"], *_hardware_cells(h)])
+    if not rows:
+        return
+    doc.heading(
+        "Hardware",
+        "the highest reading with the average in brackets; read on the whole machine while the "
+        "level was played",
+    )
+    doc.grid(["model", *HARDWARE_COLUMNS], rows, [2.4, 2, 2.4, 2, 2, 2.4])
 
 
 HARDWARE_COLUMNS = ["GPU busy", "VRAM", "GPU power", "CPU", "RAM"]
@@ -524,20 +485,10 @@ def png_size(png: bytes) -> tuple[int, int]:
     return int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")
 
 
-def _charts(doc: _Doc, runs: Sequence[dict[str, Any]], charts: Charts) -> None:
-    """The charts of the model page, for each level of each model (the load and the GPU power
-    over time), as the page drew them. A PDF asked for without the charts says where they come
-    from; a run that kept no readings has none."""
-    drawn: list[tuple[str, list[bytes]]] = []
-    kept = False
-    for r in runs:
-        for m in r["models"]:
-            for lv in m["levels"]:
-                kept = kept or bool(lv.get("hardware"))
-                pngs = charts.get((m["id"], lv["level"]), [])
-                if pngs:
-                    label = m["model"] + (f" · {lv['level']}" if lv["level"] else "")
-                    drawn.append((f"Run #{r['id']} · {label}" if len(runs) > 1 else label, pngs))
+def _draw_charts(doc: _Doc, drawn: list[tuple[str, list[bytes]]], kept: bool) -> None:
+    """The charts of the model page (the load and the GPU power over time) as the page drew them,
+    each set under its label. A PDF asked for without the charts says where they come from when
+    readings were `kept`; with none kept there are none."""
     if not drawn:
         if kept:
             doc.heading(
@@ -565,70 +516,37 @@ def _charts(doc: _Doc, runs: Sequence[dict[str, Any]], charts: Charts) -> None:
     doc.set_font("body", "", 8.5)
 
 
-def _model_info(
-    doc: _Doc, runs: Sequence[dict[str, Any]], head: Callable[[str], list[str]]
-) -> None:
-    """What the backend says about each model and how it was run; for several runs, a column
-    each, the model found again in another run by its role and name."""
-    models = list(dict.fromkeys((m["role"], m["model"]) for r in runs for m in r["models"]))
-    if len(runs) == 1:
-        rows: list[list[Cell]] = []
-        for m in runs[0]["models"]:
-            for i, (name, value) in enumerate(_facts(m)):
-                rows.append([m["model"] if i == 0 else "", name, value])
-        doc.heading("Model info", "how each model was run")
-        doc.grid(["model", "", ""], rows, [3, 2, 5])
-        return
-    rows = []
-    for role, name in models:
-        facts = []
-        for r in runs:
-            m = next((x for x in r["models"] if x["role"] == role and x["model"] == name), None)
-            facts.append(dict(_facts(m)) if m else {})
-        fields = list(dict.fromkeys(f for per_run in facts for f in per_run))
-        for i, field in enumerate(fields):
-            rows.append(
-                [name if i == 0 else "", field, *(per_run.get(field, "—") for per_run in facts)]
-            )
+def _model_info(doc: _Doc, run: dict[str, Any]) -> None:
+    """What is known of each model of the run and how it was run."""
+    rows: list[list[Cell]] = []
+    for m in run["models"]:
+        for i, (name, value) in enumerate(_facts(m)):
+            rows.append([m["model"] if i == 0 else "", name, value])
     doc.heading("Model info", "how each model was run")
-    doc.grid(["model", "", *head("")[1:]], rows, [2.2, 1.6, *(3 for _ in runs)])
+    doc.grid(["model", "", ""], rows, [3, 2, 5])
+
+
+def _scenario_cell(st: dict[str, Any], pass_score: int) -> Cell:
+    text = _with_range(_whole(st["score"]), st["score_range"], _whole)
+    if st["failed"]:
+        text += f" · {st['failed']} failed"
+    return (text, _tone(st["score"], pass_score))
 
 
 def _scenarios(
     doc: _Doc,
-    runs: Sequence[dict[str, Any]],
+    run: dict[str, Any],
     entries: list[dict[str, Any]],
     stats: Sequence[dict[str, Any]],
-    stat_key: Callable[[int, str | None], str],
     head: Callable[[str], list[str]],
     widths: list[float],
 ) -> None:
-    """The score of every scenario of every model at every level, found again in each run."""
-    stat = {(s["model_id"], s["level"], s["scenario_id"]): s for s in stats}
-    owners: dict[str, dict[int, int]] = {}  # entry key -> run id -> model id
-    for r in runs:
-        for m in r["models"]:
-            for s in {(m["id"], s["level"]) for s in stats if s["model_id"] == m["id"]}:
-                owners.setdefault(stat_key(s[0], s[1]), {})[r["id"]] = m["id"]
+    """The score of every scenario of every model at every level."""
     rows: list[list[Cell]] = []
     for e in entries:
-        ids: dict[str, str] = {}
-        for s in stats:
-            if stat_key(s["model_id"], s["level"]) == e["key"]:
-                ids.setdefault(s["scenario_id"], s["title"])
-        for scenario_id, title in ids.items():
-            cells: list[Cell] = [f"{title}\n{e['label']}"]
-            for r in runs:
-                model_id = owners.get(e["key"], {}).get(r["id"])
-                st = stat.get((model_id, e["level"], scenario_id)) if model_id is not None else None
-                if st is None:
-                    cells.append("—")
-                    continue
-                text = _with_range(_whole(st["score"]), st["score_range"], _whole)
-                if st["failed"]:
-                    text += f" · {st['failed']} failed"
-                cells.append((text, _tone(st["score"], r["pass_score"])))
-            rows.append(cells)
+        for st in stats:
+            if st["model_id"] == e["model_id"] and st["level"] == e["level"]:
+                rows.append([f"{st['title']}\n{e['label']}", _scenario_cell(st, run["pass_score"])])
     if rows:
         doc.heading(
             "Scenarios",
@@ -643,14 +561,187 @@ def run_pdf(
 ) -> bytes:
     """`run["models"]` are model runs; `stats` the scenarios of the run (see `scenario_stats`);
     `charts` the pictures the page drew of each model's hardware readings (none: no charts)."""
-    return _render([run], stats, charts or {}, f"Benchmark run #{run['id']}")
+    return _render(run, stats, charts or {}, f"Benchmark run #{run['id']}")
+
+
+# ------------------------------------------------------------------------------------- comparing
+
+Column = tuple[dict[str, Any], dict[str, Any] | None]
+"""A column of a comparison: a compared result at one of its levels (None: it played none)."""
+
+
+def _where(result: dict[str, Any]) -> str:
+    """The result's server, or its address for a model played at one no server has."""
+    return result.get("server") or result["base_url"]
+
+
+def _column_label(result: dict[str, Any], level: dict[str, Any] | None) -> str:
+    role = " (decision model)" if result["role"] == "decision" else ""
+    parts = [_where(result), *([level["level"]] if level and level["level"] else [])]
+    return f"{result['model']}{role}\n{' · '.join(parts)}\nrun #{result['run_id']}"
 
 
 def compare_pdf(comparison: dict[str, Any], charts: Charts | None = None) -> bytes:
-    ids = ", ".join(f"#{r['id']}" for r in comparison["runs"])
-    return _render(
-        comparison["runs"],
-        comparison["scenarios"],
-        charts or {},
-        f"Benchmark runs {ids} side by side",
+    """Compared results (`Comparison` dumped) side by side: a column to each result at each
+    level it played, a row to each fact; the scenarios not every column played are listed apart.
+    `charts` are the pictures the page drew of the hardware readings (none: no charts)."""
+    title = "Benchmark results side by side"
+    results = comparison["results"]
+    columns: list[Column] = [(r, lv) for r in results for lv in (r["levels"] or [None])]
+    doc = _Doc(title)
+    _title_block(doc, title)
+    head = lambda first: [first, *(_column_label(r, lv) for r, lv in columns)]  # noqa: E731
+    widths = [2.2, *(3 for _ in columns)]
+    several = max(_attempts(r["run"]) for r in results) > 1
+
+    def every(show: Callable[[dict[str, Any], dict[str, Any] | None], Cell]) -> list[Cell]:
+        return [show(r, lv) for r, lv in columns]
+
+    def played(show: Callable[[dict[str, Any], dict[str, Any]], Cell]) -> list[Cell]:
+        return ["—" if lv is None else show(r, lv) for r, lv in columns]
+
+    # setup
+    setup: list[tuple[str, Callable[[dict[str, Any], dict[str, Any] | None], Cell]]] = [
+        ("server", lambda r, _: _where(r)),
+        ("model", lambda r, _: r["model"]),
+        ("thinking level", lambda _, lv: (lv and lv["level"]) or "as configured"),
+        ("run", lambda r, _: f"#{r['run_id']} · {_when(r['run']['started_at'])}"),
+        ("status", lambda r, _: r["status"]),
+        ("judge", lambda r, _: r["run"]["judge"] or "—"),
+        ("pass score", lambda r, _: f"{r['run']['pass_score']} of 100"),
+        ("attempts per scenario", lambda r, _: str(_attempts(r["run"]))),
+    ]
+    if any(lv and lv.get("left_out") for _, lv in columns):
+        setup.append(
+            (
+                "left out",
+                lambda _, lv: f"{lv['left_out']} scenarios" if lv and lv["left_out"] else "—",
+            )
+        )
+    if any(r.get("error") for r in results):
+        setup.append(("error", lambda r, _: r.get("error") or "—"))
+    doc.heading("Results side by side")
+    doc.grid(head(""), [[name, *every(show)] for name, show in setup], widths)
+
+    # verdicts
+    roles = list(dict.fromkeys(role for _, lv in columns if lv for role in lv.get("verdict") or {}))
+
+    def fit(role: str) -> Callable[[dict[str, Any], dict[str, Any]], Cell]:
+        def cell(_r: dict[str, Any], lv: dict[str, Any]) -> Cell:
+            f = (lv.get("verdict") or {}).get(role)
+            if f is None or f["fits"] is None:
+                return "—" if f is None else "not rated"
+            return ("fits", "ok") if f["fits"] else ("does not fit", "crit")
+
+        return cell
+
+    if roles:
+        doc.heading("Verdicts", "can the model do the job?")
+        rows = [[ROLE_LABELS.get(role, role), *played(fit(role))] for role in roles]
+        doc.grid(head("role"), rows, widths)
+
+    # scores
+    categories = list(dict.fromkeys(c for _, lv in columns if lv for c in (lv.get("scores") or {})))
+
+    def score(category: str) -> Callable[[dict[str, Any], dict[str, Any]], Cell]:
+        def cell(r: dict[str, Any], lv: dict[str, Any]) -> Cell:
+            value = (lv.get("scores") or {}).get(category)
+            if value is None:
+                return "—"
+            rng = ((lv.get("spread") or {}).get("scores") or {}).get(category)
+            return (_with_range(_whole(value), rng, _whole), _tone(value, r["run"]["pass_score"]))
+
+        return cell
+
+    if categories:
+        note = "0–100 per category" + (
+            "; the median, the lowest and highest in brackets" if several else ""
+        )
+        doc.heading("Scores", note)
+        doc.grid(head("category"), [[_label(c), *played(score(c))] for c in categories], widths)
+
+    # speed and levels
+    if any(lv and lv.get("speed") for _, lv in columns):
+        doc.heading(
+            "Speed",
+            "tokens per second · time to the first token"
+            + ("; the median, the lowest and highest in brackets" if several else ""),
+        )
+        doc.grid(head(""), [["speed", *played(lambda _r, lv: _speed_text(lv, True))]], widths)
+    if any(lv and lv.get("summary") for _, lv in columns):
+        doc.heading("Levels", "what each thinking level did, over its scenarios")
+        doc.grid(head(""), [["level", *played(lambda _r, lv: _level_text(lv, True))]], widths)
+
+    # hardware
+    if any(lv and lv.get("hardware") for _, lv in columns):
+        cells = [
+            _hardware_cells(lv["hardware"]) if lv and lv.get("hardware") else None
+            for _, lv in columns
+        ]
+        rows = [
+            [name, *(c[i] if c else "—" for c in cells)] for i, name in enumerate(HARDWARE_COLUMNS)
+        ]
+        doc.heading(
+            "Hardware",
+            "the highest reading with the average in brackets; read on the whole machine while "
+            "the level was played, only by runs that paused the app",
+        )
+        doc.grid(head(""), rows, widths)
+    drawn = [
+        (_column_label(r, lv).replace("\n", " · "), pngs)
+        for r, lv in columns
+        if lv and (pngs := (charts or {}).get((r["id"], lv["level"])))
+    ]
+    kept = any(lv and lv.get("hardware") for _, lv in columns)
+    _draw_charts(doc, drawn, kept)
+
+    # model info
+    facts = [dict(_facts(r)) for r, _ in columns]
+    fields = list(dict.fromkeys(f for per in facts for f in per))
+    if fields:
+        doc.heading("Model info", "how each model was run")
+        doc.grid(head(""), [[f, *(per.get(f, "—") for per in facts)] for f in fields], widths)
+
+    # scenarios
+    _compared_scenarios(doc, comparison, columns, head, widths)
+    return bytes(doc.output())
+
+
+def _compared_scenarios(
+    doc: _Doc,
+    comparison: dict[str, Any],
+    columns: list[Column],
+    head: Callable[[str], list[str]],
+    widths: list[float],
+) -> None:
+    """The score of every scenario in each column: first the ones every column played, then the
+    ones that are not in all results."""
+    stat = {(s["model_id"], s["level"], s["scenario_id"]): s for s in comparison["scenarios"]}
+    titles = {s["scenario_id"]: s["title"] for s in comparison["scenarios"]}
+    shared = comparison["shared"]
+    rest = [s for s in titles if s not in set(shared)]
+
+    def rows(ids: list[str]) -> list[list[Cell]]:
+        out: list[list[Cell]] = []
+        for scenario_id in ids:
+            cells: list[Cell] = [titles[scenario_id]]
+            for r, lv in columns:
+                st = stat.get((r["id"], lv["level"], scenario_id)) if lv else None
+                cells.append("—" if st is None else _scenario_cell(st, r["run"]["pass_score"]))
+            out.append(cells)
+        return out
+
+    note = (
+        "score of every scenario; the median, the lowest and highest in brackets when it was "
+        "played several times"
     )
+    if shared:
+        doc.heading("Scenarios", f"{note}; the ones every column played")
+        doc.grid(head("scenario"), rows(shared), widths)
+    if rest:
+        doc.heading(
+            "Not in all results",
+            "scenarios some columns did not play (added or changed between runs): left out of "
+            "the scores, verdicts and levels above",
+        )
+        doc.grid(head("scenario"), rows(rest), widths)

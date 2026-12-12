@@ -1,5 +1,5 @@
 import { Fragment, useState, type ReactNode } from "react";
-import { api, type Schemas } from "../api";
+import { api, ApiError, type Schemas } from "../api";
 import { ago, bytes, plural, seconds } from "../fmt";
 import { ActiveFilters, type ActiveFilter } from "../components/ActiveFilters";
 import { errorText } from "../jobs";
@@ -55,14 +55,14 @@ import { useMatchMedia, useNow, usePoll } from "../ui";
 
 /* Which models fit which job. The owner picks models from the backends the app already uses, the benchmark plays the same
    scenarios against a made-up server with each of them in turn, and the page shows per model a score per category, its
-   speed and whether it fits as the main model, the worker or the one that files change requests, with the reason. While a run goes,
-   everything else in the app is locked (see the notice on every page).
+   speed and whether it fits as the main model, the worker or the one that files change requests, with the reason. A run of a
+   server whose switch "pause the app during benchmarks" is on pauses the app while it goes (see the notice on every page).
      #/benchmarks                 the list of runs, and the form for a new one (a phone shows the list only)
      #/benchmarks/new             the form for a new run
      #/benchmarks/<run>           a run: verdicts, scores and speed of its models
      #/benchmarks/<run>/<model>   one model: every scenario with its checks, the judge's rating and the transcript
-     #/benchmarks/compare          tick two or more runs
-     #/benchmarks/compare/<a>,<b>  those runs side by side
+     #/benchmarks/compare          tick the stored results to compare (the newest of a model, or an older one)
+     #/benchmarks/compare/<a>,<b>  those results (model ids) side by side, a column to each at each level
    Every scenario is played several times (attempts): the numbers shown are the median over the attempts with the lowest and
    highest in brackets, and a scenario opens into its attempts. */
 
@@ -74,7 +74,9 @@ type ModelDetail = Schemas["ModelDetail"];
 type BackendList = Schemas["BackendList"];
 type Pick = Schemas["Pick"];
 type Comparison = Schemas["Comparison"];
-type Spread = Schemas["Spread"];
+type StoredResult = Schemas["StoredResult"];
+type ResultList = Schemas["ResultList"];
+type Result = Schemas["Result"];
 type Played = Schemas["Pick"]["role"];
 type Reading = Schemas["Reading"];
 type ModelFacts = Schemas["ModelFacts"];
@@ -153,7 +155,7 @@ const median = (values: number[]) => {
 const attemptsOf = (run: RunT) => run.attempts ?? 1;
 
 const COMPARE = "compare";
-const compareHref = (runs?: number[]) => `#/benchmarks/${COMPARE}${runs && runs.length > 0 ? `/${runs.join(",")}` : ""}`;
+const compareHref = (results?: number[]) => `#/benchmarks/${COMPARE}${results && results.length > 0 ? `/${results.join(",")}` : ""}`;
 
 export function BenchmarksPage({ params }: { params: string[] }) {
   const [rawRun, rawModel] = params;
@@ -210,15 +212,15 @@ export function BenchmarksPage({ params }: { params: string[] }) {
           new run
         </LinkButton>
         <LinkButton icon="test" href={compareHref()}>
-          compare runs
+          compare results
         </LinkButton>
       </PageHeader>
       {(setup.error || runs.error) && <ErrorText>{setup.error ?? runs.error}</ErrorText>}
       {creating ? (
         <NewRun setup={setup.data} />
       ) : comparing ? (
-        // the comparison: its tables share the width of main, a column to each run (`Table fit`); picking the runs is a list
-        <Cols from="l">{compared.length >= 2 ? <CompareView ids={compared} /> : <ComparePick runs={runs.data.items} now={now} />}</Cols>
+        // the comparison: its tables share the width of main, a column to each result at each level (`Table fit`); picking is a list
+        <Cols from="l">{compared.length > 0 ? <CompareView ids={compared} setup={setup.data} /> : <ResultPick now={now} />}</Cols>
       ) : (
         // the table of runs; with a run chosen its results (or one model's page) are the lead and the runs stand beside them in
         // the assist column, with the run's setup under them. Source order is reading order: the results come first where the
@@ -317,7 +319,11 @@ function NewRun({ setup }: { setup: Setup }) {
   // one row per model of every backend (a backend that could not list its models or has none is told apart under the table)
   const models = (backends.data?.items ?? []).flatMap((b) => (b.error ? [] : b.models.map((m) => ({ b, m }))));
 
-  const same = (a: Pick, b: Pick) => a.base_url === b.base_url && a.model === b.model;
+  // the servers of the picked models that pause the app while a run goes: one is enough (the server decides it again at the start)
+  const pausing = [...new Set(picked.map((p) => p.server))].filter((s) => backends.data?.items.some((b) => b.server === s && b.pause_during_benchmarks));
+  const pauses = pausing.length > 0;
+
+  const same = (a: Pick, b: Pick) => a.server === b.server && a.model === b.model;
   const has = (p: Pick) => picked.some((x) => same(x, p));
   const toggle = (p: Pick, on: boolean) => setPicked(on ? [...picked, p] : picked.filter((x) => !same(x, p)));
   const size = (p: Pick, value: string) => setPicked(picked.map((x) => (same(x, p) ? { ...x, context_size: /^\d+$/.test(value) ? Number(value) : null } : x)));
@@ -391,21 +397,22 @@ function NewRun({ setup }: { setup: Setup }) {
                   {/* who uses a backend is a fact, a short list of roles, not a text that takes the rest of the row: as the
                       text it kept 20rem beside the facts and at 768 went onto a line of its own; as a fact it wraps between
                       its words on the model's line */}
-                  <Table stack head={[{ label: "model", role: "source", line: true }, { label: "backend", line: true }, { label: "used by", line: true }]}>
+                  <Table stack head={[{ label: "model", role: "source", line: true }, { label: "server", line: true }, { label: "during a run", line: true }, { label: "used by", line: true }]}>
                     <tbody>
                       {models.map(({ b, m }) => (
                         <Tr key={`${b.base_url} ${m}`}>
                           <Td nowrap>
                             {/* a model the server list gives a context size starts with it (Settings → LLM servers) */}
-                            <Checkbox label={m} checked={has({ base_url: b.base_url, model: m, role: "chat" })} onChange={(on) => toggle({ base_url: b.base_url, model: m, role: "chat", ...(b.context_sizes?.[m] ? { context_size: b.context_sizes[m] } : {}) }, on)} />
+                            <Checkbox label={m} checked={has({ server: b.server, model: m, role: "chat" })} onChange={(on) => toggle({ server: b.server, model: m, role: "chat", ...(b.context_sizes?.[m] ? { context_size: b.context_sizes[m] } : {}) }, on)} />
                           </Td>
                           <Td nowrap>
-                            <Parts>
-                              <TitleLink href={`#/settings/servers/${encodeURIComponent(b.server)}`} mono>{b.server}</TitleLink>
-                              <Meta>
-                                <Address>{b.base_url}</Address>
-                              </Meta>
-                            </Parts>
+                            {/* the server by its name, a link to it in Settings, where its address is: beside "during a run" the
+                                name and the address no longer stood on one line in the form's width at 1920 */}
+                            <TitleLink href={`#/settings/servers/${encodeURIComponent(b.server)}`} mono>{b.server}</TitleLink>
+                          </Td>
+                          <Td nowrap>
+                            {/* the server's switch "pause the app during benchmarks", where it is set */}
+                            <TitleLink href={`#/settings/servers/${encodeURIComponent(b.server)}`}>{b.pause_during_benchmarks ? "pauses the app" : "app goes on"}</TitleLink>
                           </Td>
                           <Td>{b.used_by.join(", ")}</Td>
                         </Tr>
@@ -429,7 +436,7 @@ function NewRun({ setup }: { setup: Setup }) {
                 <FormWide>
                   <Stack gap={2}>
                       {picked.map((p, i) => (
-                        <Actions key={`${p.base_url} ${p.model}`}>
+                        <Actions key={`${p.server} ${p.model}`}>
                           <Chip label={`remove ${p.model}`} onRemove={() => toggle(p, false)}>
                             {`${i + 1} · ${p.model}`}
                           </Chip>
@@ -451,6 +458,13 @@ function NewRun({ setup }: { setup: Setup }) {
                         </Actions>
                       ))}
                   </Stack>
+                </FormWide>
+                <FormWide>
+                  <Text block>
+                    {pauses
+                      ? `The app is paused while this run goes (${pausing.join(", ")} ${pausing.length === 1 ? "has" : "have"} “pause the app during benchmarks” on): the LLM is paused, so scheduled summaries do not run, and the machine’s hardware is recorded for each level.`
+                      : "The app goes on while this run goes: none of its servers has “pause the app during benchmarks” on, so the LLM is not paused and no hardware is recorded."}
+                  </Text>
                 </FormWide>
               </FormGroup>
             )}
@@ -541,8 +555,27 @@ function NewRun({ setup }: { setup: Setup }) {
 
 // ---- a run -----------------------------------------------------------------------------------------------------------------
 
-/** One fact of the comparison of a run's models: its name and what each model (at each level) shows for it. */
-type Fact = { name: string; cell: (r: Row) => ReactNode; tone?: (r: Row) => Tone | undefined };
+/** One fact of models side by side: its name and what each column (a model of a run at a level, or a compared result at a
+ *  level) shows for it. */
+type Fact<T = Row> = { name: string; cell: (r: T) => ReactNode; tone?: (r: T) => Tone | undefined };
+
+/** Where a model was played: the server's name in Settings → LLM servers, or the address of a model played before servers
+ *  had names at an address no server has now. */
+const whereOf = (m: { server?: string | null; base_url: string }) => m.server || m.base_url;
+
+/** The server of a model, a link to it in Settings; the address of one no server has now. */
+function ServerOf({ model }: { model: { server?: string | null; base_url: string } }) {
+  return model.server ? (
+    <TitleLink href={`#/settings/servers/${encodeURIComponent(model.server)}`} mono>
+      {model.server}
+    </TitleLink>
+  ) : (
+    <Address>{model.base_url}</Address>
+  );
+}
+
+/** A model of a run by its name, with its server where the run played the same name on two servers. */
+const modelName = (m: ModelRun, models: ModelRun[]) => (models.some((x) => x.id !== m.id && x.model === m.model) ? `${m.model} on ${whereOf(m)}` : m.model);
 
 /** The least width of a column of a run's tables (the row's name and each model at each level), in rem: the columns share the
  *  width evenly, and where it holds less than this for each of them the tables scroll sideways instead of squeezing. 8rem holds
@@ -550,7 +583,7 @@ type Fact = { name: string; cell: (r: Row) => ReactNode; tone?: (r: Row) => Tone
  *  them and hid the fourth). */
 const RUN_COLUMN_MIN = 8;
 
-const columnName = (r: Row) => (r.level?.level ? `${r.model.model} · ${r.level.level}` : r.model.model);
+const columnName = (r: Row, models: ModelRun[]) => (r.level?.level ? `${modelName(r.model, models)} · ${r.level.level}` : modelName(r.model, models));
 
 /** The models of a run side by side: a column to each model at each level, a row to each fact, one table for each kind of
  *  result. All the tables of a page share their columns (`columnsWith`), so a model's values stand under each other all the
@@ -564,7 +597,7 @@ function Measures({ run, models, facts }: { run: RunT; models: ModelRun[]; facts
       minWidth={`${(columns.length + 1) * RUN_COLUMN_MIN}rem`}
       head={[
         { label: "" },
-        ...columns.map((r) => ({ label: columnName(r), head: <Link href={runHref(run.id, r.model.id, { level: r.level?.level })}>{columnName(r)}</Link> })),
+        ...columns.map((r) => ({ label: columnName(r, models), head: <Link href={runHref(run.id, r.model.id, { level: r.level?.level })}>{columnName(r, models)}</Link> })),
       ]}
     >
       <tbody>
@@ -583,13 +616,70 @@ function Measures({ run, models, facts }: { run: RunT; models: ModelRun[]; facts
   );
 }
 
-/** The facts of a table kept to the ones some model has a value for. */
-const withValues = (models: ModelRun[], facts: Fact[], has: (r: Row, f: Fact) => boolean) => {
-  const columns = rowsOf(models);
-  return facts.filter((f) => columns.some((r) => has(r, f)));
-};
+const passTone = (passScore: number, score: number | null | undefined): Tone | undefined => (score == null ? undefined : score >= passScore ? "ok" : "crit");
 
-const passTone = (run: RunT, score: number | null | undefined): Tone | undefined => (score == null ? undefined : score >= run.pass_score ? "ok" : "crit");
+/** The roles a verdict is given for: the three of a chat model, the one of a decision model. */
+const VERDICT_ROLES = ["worker", "main", "decision", "decision_model"] as const;
+
+/** The facts of each kind of result, for any columns: `level` is what a column shows, `pass` its run's pass score and `href`
+ *  the model's page at that level. A fact only some columns have a value for is kept where one of them has it. */
+function verdictFacts<T>(columns: T[], level: (c: T) => LevelRun | null | undefined, href: (c: T) => string): Fact<T>[] {
+  return VERDICT_ROLES.filter((role) => columns.some((c) => level(c)?.verdict?.[role])).map((role) => ({
+    name: roleLabel(role),
+    cell: (c) => <Fit fit={level(c)?.verdict?.[role]} href={href(c)} />,
+  }));
+}
+
+function scoreFacts<T>(columns: T[], setup: Setup, level: (c: T) => LevelRun | null | undefined, pass: (c: T) => number): Fact<T>[] {
+  const ids = [...new Set(columns.flatMap((c) => Object.keys(level(c)?.scores ?? {})))];
+  // in the order of the setup; a category the setup no longer has goes last, by its id
+  const known = setup.categories.filter((c) => ids.includes(c.id)).map((c) => ({ id: c.id, label: c.label }));
+  const gone = ids.filter((id) => !known.some((c) => c.id === id)).map((id) => ({ id, label: id.replaceAll("_", " ") }));
+  return [...known, ...gone].map((cat) => ({
+    name: cat.label,
+    cell: (c) => {
+      const score = level(c)?.scores?.[cat.id];
+      return score === undefined ? "—" : withRange(score.toFixed(0), level(c)?.spread?.scores[cat.id]);
+    },
+    tone: (c) => passTone(pass(c), level(c)?.scores?.[cat.id]),
+  }));
+}
+
+/** What each level did over its scenarios: the score, how many scenarios pass, the median time of one, the tokens written and
+ *  characters of reasoning, and how many ended empty, were cut off by the output limit or failed. */
+function levelFacts<T>(columns: T[], level: (c: T) => LevelRun | null | undefined, pass: (c: T) => number): Fact<T>[] {
+  const sum = (c: T) => level(c)?.summary;
+  return [
+    { name: "score", cell: (c) => (sum(c)?.score == null ? "—" : withRange(sum(c)!.score!.toFixed(0), sum(c)!.score_range)), tone: (c) => passTone(pass(c), sum(c)?.score) },
+    { name: "pass rate", cell: (c) => numberOrDash(sum(c)?.pass_rate, "%") },
+    { name: "median time", cell: (c) => (sum(c)?.median_s == null ? "—" : timeRange(sum(c)!.median_s!, sum(c)!.time_range)) },
+    { name: "tokens out", cell: (c) => (sum(c) ? count(sum(c)!.tokens_out) : "—") },
+    { name: "reasoning", cell: (c) => (sum(c) ? `${count(sum(c)!.reasoning_chars)} chars` : "—") },
+    { name: "empty", cell: (c) => (sum(c) ? sum(c)!.empty : "—"), tone: (c) => (sum(c) && sum(c)!.empty > 0 ? "warn" : undefined) },
+    { name: "cut off", cell: (c) => (sum(c) ? sum(c)!.limit : "—"), tone: (c) => (sum(c) && sum(c)!.limit > 0 ? "warn" : undefined) },
+    { name: "failed", cell: (c) => (sum(c) ? sum(c)!.failed : "—"), tone: (c) => (sum(c) && sum(c)!.failed > 0 ? "crit" : undefined) },
+    ...(columns.some((c) => level(c)?.invalid != null) ? [{ name: "invalid replies", cell: (c: T) => level(c)?.invalid ?? "—" }] : []),
+  ];
+}
+
+const speedFacts = <T,>(level: (c: T) => LevelRun | null | undefined): Fact<T>[] => [
+  { name: "tokens/s", cell: (c) => speedText(level(c)?.speed?.tokens_per_s, level(c)?.spread?.tokens_per_s, "tok/s", 1) },
+  { name: "first token", cell: (c) => speedText(level(c)?.speed?.ttft_ms, level(c)?.spread?.ttft_ms, "ms") },
+  { name: "wall time", cell: (c) => (level(c)?.speed ? seconds(level(c)!.speed!.wall_s) : "—") },
+  { name: "requests", cell: (c) => level(c)?.speed?.requests ?? "—" },
+];
+
+/** What the machine was doing while each level was played: the GPU, its memory and power, the processor and the memory. */
+const hardwareFacts = <T,>(level: (c: T) => LevelRun | null | undefined): Fact<T>[] => {
+  const h = (c: T) => level(c)?.hardware;
+  return [
+    { name: "GPU busy", cell: (c) => peakText(h(c)?.gpu_util, percent) },
+    { name: "VRAM", cell: (c) => memoryText(h(c)?.vram_used, h(c)?.vram_total) },
+    { name: "GPU power", cell: (c) => peakText(h(c)?.power_w, watts) },
+    { name: "CPU", cell: (c) => peakText(h(c)?.cpu, percent) },
+    { name: "RAM", cell: (c) => memoryText(h(c)?.ram_used, h(c)?.ram_total) },
+  ];
+};
 
 /** A run: its models side by side, one table for each kind of result (the state of each, the verdicts, the scores, the levels,
  *  the speed, the hardware), a column to each model at each level; what the run is doing now is a line over the first. The
@@ -604,26 +694,14 @@ function RunResults({ run, setup, now }: { run: RunT; setup: Setup; now: number 
   // what each model is, and what is wrong with it
   const state: Fact[] = [
     { name: "status", cell: (r) => <ModelStatus model={r.model} /> },
+    { name: "server", cell: (r) => <ServerOf model={r.model} /> },
     ...(columns.some((r) => r.first && r.model.levels_note) ? [{ name: "levels", cell: (r: Row) => (r.first && r.model.levels_note ? <Text block>{r.model.levels_note}</Text> : "—") }] : []),
     ...(columns.some((r) => r.first && r.model.error) ? [{ name: "error", cell: (r: Row) => (r.first && r.model.error ? <ErrorText>{r.model.error}</ErrorText> : "—") }] : []),
   ];
-  // the verdict of each role: the three of a chat model, the one of a decision model
-  const roles = ["worker", "main", "decision", "decision_model"] as const;
-  const verdicts: Fact[] = roles
-    .filter((role) => columns.some((r) => r.level?.verdict?.[role]))
-    .map((role) => ({
-      name: roleLabel(role),
-      cell: (r) => <Fit fit={r.level?.verdict?.[role]} href={runHref(run.id, r.model.id, { level: r.level?.level })} />,
-    }));
-  const categories = setup.categories.filter((c) => columns.some((r) => r.level?.scores && c.id in r.level.scores));
-  const scores: Fact[] = categories.map((c) => ({
-    name: c.label,
-    cell: (r) => {
-      const score = r.level?.scores?.[c.id];
-      return score === undefined ? "—" : withRange(score.toFixed(0), r.level?.spread?.scores[c.id]);
-    },
-    tone: (r) => passTone(run, r.level?.scores?.[c.id]),
-  }));
+  const level = (r: Row) => r.level;
+  const pass = () => run.pass_score;
+  const verdicts = verdictFacts(columns, level, (r) => runHref(run.id, r.model.id, { level: r.level?.level }));
+  const scores = scoreFacts(columns, setup, level, pass);
   const hasHardware = some((r) => r.level?.hardware);
   return (
     <Pane bare label="Run">
@@ -657,16 +735,7 @@ function RunResults({ run, setup, now }: { run: RunT; setup: Setup; now: number 
       )}
       {run.models.some((m) => m.levels.some((l) => l.speed)) && (
         <Panel title="Speed" note={`measured on the model’s own requests${attemptsOf(run) > 1 ? "; the median of the attempts, the lowest and highest in brackets" : ""}`}>
-          <Measures
-            run={run}
-            models={run.models}
-            facts={[
-              { name: "tokens/s", cell: (r) => speedText(r.level?.speed?.tokens_per_s, r.level?.spread?.tokens_per_s, "tok/s", 1) },
-              { name: "first token", cell: (r) => speedText(r.level?.speed?.ttft_ms, r.level?.spread?.ttft_ms, "ms") },
-              { name: "wall time", cell: (r) => (r.level?.speed ? seconds(r.level.speed.wall_s) : "—") },
-              { name: "requests", cell: (r) => r.level?.speed?.requests ?? "—" },
-            ]}
-          />
+          <Measures run={run} models={run.models} facts={speedFacts(level)} />
         </Panel>
       )}
       {hasHardware && (
@@ -745,24 +814,6 @@ function RunSetup({ run, onChanged }: { run: RunT; onChanged: () => void }) {
   );
 }
 
-/** What each level of the models did over its scenarios: the score, how many scenarios pass, the median time of one,
- *  the tokens written and characters of reasoning, and how many ended empty, were cut off by the output limit or failed. */
-function LevelTable({ run, models }: { run: RunT; models: ModelRun[] }) {
-  const sum = (r: Row) => r.level?.summary;
-  const facts: Fact[] = [
-    { name: "score", cell: (r) => (sum(r)?.score == null ? "—" : withRange(sum(r)!.score!.toFixed(0), sum(r)!.score_range)), tone: (r) => passTone(run, sum(r)?.score) },
-    { name: "pass rate", cell: (r) => numberOrDash(sum(r)?.pass_rate, "%") },
-    { name: "median time", cell: (r) => (sum(r)?.median_s == null ? "—" : timeRange(sum(r)!.median_s!, sum(r)!.time_range)) },
-    { name: "tokens out", cell: (r) => (sum(r) ? count(sum(r)!.tokens_out) : "—") },
-    { name: "reasoning", cell: (r) => (sum(r) ? `${count(sum(r)!.reasoning_chars)} chars` : "—") },
-    { name: "empty", cell: (r) => (sum(r) ? sum(r)!.empty : "—"), tone: (r) => (sum(r) && sum(r)!.empty > 0 ? "warn" : undefined) },
-    { name: "cut off", cell: (r) => (sum(r) ? sum(r)!.limit : "—"), tone: (r) => (sum(r) && sum(r)!.limit > 0 ? "warn" : undefined) },
-    { name: "failed", cell: (r) => (sum(r) ? sum(r)!.failed : "—"), tone: (r) => (sum(r) && sum(r)!.failed > 0 ? "crit" : undefined) },
-    ...(withValues(models, [{ name: "invalid replies", cell: (r: Row) => r.level?.invalid ?? "—" }], (r) => r.level?.invalid != null)),
-  ];
-  return <Measures run={run} models={models} facts={facts} />;
-}
-
 /** A verdict's reason with each number kept on the line of the word before it ("Tool calls 92", "reaches 80"): a narrow
  *  role column broke a reason after a category's name and stood its score alone at the start of the next line. */
 export const reasonText = (reason: string) => reason.replace(/ (?=\d)/g, "\u00a0");
@@ -790,22 +841,12 @@ const watts = (n: number) => `${n.toFixed(0)} W`;
 const memoryText = (r: Reading | null | undefined, total: number | null | undefined) =>
   r ? (total ? reading(bytes(r.peak), `of ${bytes(total)}`) : together(bytes(r.peak))) : "—";
 
-/** What the machine was doing while each level of the models was played: the GPU, its memory and power, the processor and the memory. */
+function LevelTable({ run, models }: { run: RunT; models: ModelRun[] }) {
+  return <Measures run={run} models={models} facts={levelFacts(rowsOf(models), (r: Row) => r.level, () => run.pass_score)} />;
+}
+
 function HardwareTable({ run, models }: { run: RunT; models: ModelRun[] }) {
-  const h = (r: Row) => r.level?.hardware;
-  return (
-    <Measures
-      run={run}
-      models={models}
-      facts={[
-        { name: "GPU busy", cell: (r) => peakText(h(r)?.gpu_util, percent) },
-        { name: "VRAM", cell: (r) => memoryText(h(r)?.vram_used, h(r)?.vram_total) },
-        { name: "GPU power", cell: (r) => peakText(h(r)?.power_w, watts) },
-        { name: "CPU", cell: (r) => peakText(h(r)?.cpu, percent) },
-        { name: "RAM", cell: (r) => memoryText(h(r)?.ram_used, h(r)?.ram_total) },
-      ]}
-    />
-  );
+  return <Measures run={run} models={models} facts={hardwareFacts((r: Row) => r.level)} />;
 }
 
 /** What is known of the model and how it was run: the context size typed for the run and the sampling values with where
@@ -878,7 +919,7 @@ function ModelView({ run, modelId, setup, filters }: { run: RunT; modelId: numbe
       <Pad>
         <KeyValue
           items={[
-            ["backend", <Address key="b">{m.base_url}</Address>],
+            ["server", <ServerOf key="b" model={m} />],
             ["played as", playedLabel(m.role)],
             ["status", <ModelStatus key="s" model={m} />],
             [
@@ -1121,320 +1162,290 @@ function Played({ s, category, only }: { s: ModelDetail["scenarios"][number]; ca
   );
 }
 
-// ---- two or more runs side by side ------------------------------------------------------------------------------------------
+// ---- stored results side by side -------------------------------------------------------------------------------------------
 
-/** Tick the runs to compare (two or more, as many as there are). */
-function ComparePick({ runs, now }: { runs: RunT[]; now: number }) {
+/** The results of one model: the same name on the same server, played the same way (chat or decision model), newest first. */
+type ResultGroup = { key: string; model: string; role: StoredResult["role"]; results: StoredResult[] };
+
+function groupsOf(items: StoredResult[]): ResultGroup[] {
+  const seen = new Map<string, ResultGroup>();
+  for (const r of items) {
+    const key = `${whereOf(r)}|${r.model}|${r.role}`;
+    const group = seen.get(key) ?? { key, model: r.model, role: r.role, results: [] };
+    group.results.push(r);
+    seen.set(key, group);
+  }
+  return [...seen.values()];
+}
+
+/** A result is a column of the comparison for each thinking level it played (one with none, as a result that failed early). */
+const columnsIn = (r: StoredResult) => Math.max(1, r.levels.length);
+
+const resultText = (r: StoredResult, now: number) =>
+  [`run #${r.run_id}`, ago(r.run_started_at, now), r.levels.map(levelLabel).join(", ") || "no level", plural(r.attempts ?? 1, "attempt"), plural(r.scenarios, "scenario"), r.status].join(" · ");
+
+/** Tick the results to compare: a model's row ticks its newest result, and the older results of the model are ticked in its
+ *  row's fold, so a re-run can be put beside the run before it. Two or more columns make a comparison, so one result played
+ *  at two levels is one of its own. */
+function ResultPick({ now }: { now: number }) {
+  const list = usePoll(() => api.get<ResultList>("/api/benchmarks/results"), 60_000);
+  useStream(["benchmark"], list.reload);
+  // the results ticked, in the order they were ticked (the order of the comparison's columns)
   const [ticked, setTicked] = useState<number[]>([]);
+  if (!list.data)
+    return (
+      <Pane label="Compare results">
+        <Pad>{list.error ? <ErrorText>{list.error}</ErrorText> : <Text>Loading…</Text>}</Pad>
+      </Pane>
+    );
+  const groups = groupsOf(list.data.items);
+  const picked = ticked.map((id) => list.data!.items.find((r) => r.id === id)).filter((r): r is StoredResult => Boolean(r));
+  const columns = picked.reduce((n, r) => n + columnsIn(r), 0);
   const tick = (id: number, on: boolean) => setTicked(on ? [...ticked, id] : ticked.filter((x) => x !== id));
   return (
-    <Pane label="Compare runs" title="Compare runs">
+    <Pane label="Compare results" title="Compare results">
       <Pad>
         <Text block>
-          The runs are put side by side: how they were set up, then the verdicts, the scores of every category, the speed and every scenario.
+          Each result is a column for every thinking level it played: how it was run, then the verdicts, the scores, the levels, the speed and every scenario.
+          Results that played other scenarios are compared over the ones they all played; the rest are listed apart.
         </Text>
-        <Table stack head={[{ label: "run", name: true }, { label: "status", role: "status" }, { label: "attempts", role: "number" }, { label: "started", role: "time" }, "models"]}>
-          <tbody>
-            {runs.map((r) => (
-              <Tr key={r.id}>
-                <Td nowrap>
-                  <Checkbox label={`Run #${r.id}`} checked={ticked.includes(r.id)} onChange={(on) => tick(r.id, on)} />
-                </Td>
-                <Td nowrap>
-                  <Status tone={RUN_TONE[r.status]} blink={r.status === "running"}>
-                    {r.status}
-                  </Status>
-                </Td>
-                <Td nowrap right>
-                  {attemptsOf(r)}
-                </Td>
-                <Td nowrap>
-                  <Text nowrap>{ago(r.started_at, now)}</Text>
-                </Td>
-                <Td fill>
-                  {/* a name stays whole: the line breaks between the names, never inside one */}
-                  {r.models.map((m, i) => (
-                    <Fragment key={m.id}>
-                      {i > 0 && " "}
-                      <Text kind="data" nowrap>
-                        {m.model}
-                        {i < r.models.length - 1 && ","}
-                      </Text>
-                    </Fragment>
-                  ))}
-                </Td>
-              </Tr>
-            ))}
-          </tbody>
-        </Table>
+        {groups.length === 0 ? (
+          <Empty>No results yet.</Empty>
+        ) : (
+          <Table stack head={[{ label: "model", name: true }, { label: "server", line: true }, { label: "result", line: true }]}>
+            <tbody>
+              {groups.map((g) => {
+                const [newest, ...older] = g.results;
+                const name = `${g.model}${g.role === "decision" ? " (decision model)" : ""}`;
+                return (
+                  <Tr key={g.key}>
+                    <Td nowrap>
+                      <Checkbox label={name} checked={ticked.includes(newest.id)} onChange={(on) => tick(newest.id, on)} />
+                    </Td>
+                    <Td nowrap>
+                      <ServerOf model={newest} />
+                    </Td>
+                    <Td fill>
+                      <Stack gap={1}>
+                        <Link href={runHref(newest.run_id, newest.id)}>{resultText(newest, now)}</Link>
+                        {older.length > 0 && (
+                          <Fold inline title={plural(older.length, "older result")}>
+                            <Stack gap={1}>
+                              {older.map((r) => (
+                                <Checkbox key={r.id} label={resultText(r, now)} checked={ticked.includes(r.id)} onChange={(on) => tick(r.id, on)} />
+                              ))}
+                            </Stack>
+                          </Fold>
+                        )}
+                      </Stack>
+                    </Td>
+                  </Tr>
+                );
+              })}
+            </tbody>
+          </Table>
+        )}
         <Actions>
-          {ticked.length < 2 ? (
+          {columns < 2 ? (
             <Button variant="primary" icon="test" disabled>
               compare
             </Button>
           ) : (
-            <LinkButton variant="primary" icon="test" href={compareHref([...ticked].sort((a, b) => a - b))}>
+            <LinkButton variant="primary" icon="test" href={compareHref(picked.map((r) => r.id))}>
               compare
             </LinkButton>
           )}
-          <Meta>{ticked.length < 2 ? "tick two or more runs" : `${ticked.length} runs`}</Meta>
+          <Meta>{columns < 2 ? "tick results with two or more columns between them" : `${plural(picked.length, "result")}, ${plural(columns, "column")}`}</Meta>
         </Actions>
       </Pad>
     </Pane>
   );
 }
 
-/** What a model of a run is called across runs: the same model, played the same way, at the same level. */
-type Entry = { key: string; label: string; model: string; level: LevelRun["level"]; role: ModelRun["role"] };
-const entryKey = (m: ModelRun, level: LevelRun["level"]) => `${m.role}|${m.model}|${level ?? ""}`;
-const entryLabel = (m: ModelRun, level: LevelRun["level"]) => `${m.model}${m.role === "decision" ? " (decision model)" : ""}${level ? ` · ${level}` : ""}`;
+/** A column of the comparison: a result at one of its levels (a result with no level is one column). */
+type Column = { result: Result; level: LevelRun | null };
+const columnsOf = (results: Result[]): Column[] => results.flatMap((result): Column[] => (result.levels.length === 0 ? [{ result, level: null }] : result.levels.map((level) => ({ result, level }))));
+const columnKey = (c: Column) => `${c.result.id}-${c.level?.id ?? 0}`;
+const columnHref = (c: Column, scenario?: string) => runHref(c.result.run.id, c.result.id, { level: c.level?.level, scenario });
+const columnLabel = (c: Column) => `${c.result.model}${c.result.role === "decision" ? " (decision model)" : ""}`;
 
-function entriesOf(runs: RunT[]): Entry[] {
-  const seen = new Map<string, Entry>();
-  for (const run of runs)
-    for (const m of run.models)
-      for (const level of m.levels.length === 0 ? [null] : m.levels.map((l) => l.level)) {
-        const key = entryKey(m, level);
-        if (!seen.has(key)) seen.set(key, { key, label: entryLabel(m, level), model: m.model, level, role: m.role });
-      }
-  return [...seen.values()];
-}
-
-/** The level of `entry` in `run`, if the run played it. */
-const levelIn = (run: RunT, entry: Entry): LevelRun | undefined => run.models.find((m) => m.role === entry.role && m.model === entry.model)?.levels.find((l) => l.level === entry.level);
-
-/** The page of the model an entry is in a run, at its level (and one scenario of it): where a cell of the comparison leads. */
-const modelHref = (run: RunT, entry: Entry, scenario?: string) => {
-  const model = run.models.find((m) => m.role === entry.role && m.model === entry.model);
-  return model ? runHref(run.id, model.id, { level: entry.level, scenario }) : undefined;
-};
-/** A cell's words as a link to that model's page, where the run has the model. */
-const toModel = (href: string | undefined, text: ReactNode) => (href ? <Link href={href}>{text}</Link> : text);
-
-function fitText(role: string, fit: Schemas["Fit"] | undefined, href?: string) {
-  if (!fit) return null;
-  const verdict = fit.fits === null ? "not rated" : fit.fits ? "fits" : "does not fit";
-  // the role and its verdict read as one line ("change filing does not fit") where the run's column holds it; narrower the
-  // line breaks between them only (each part keeps its words together, one string: no gap between boxes to underline)
-  return (
-    <Status key={role} tone={fit.fits === null ? "off" : fit.fits ? "ok" : "crit"} hollow={fit.fits === null} href={href}>
-      {reading(roleLabel(role), verdict)}
-    </Status>
-  );
-}
-
-/** The least width of a column of the comparison (the row's name and each compared run), in rem: the columns share the width of
+/** The least width of a column of the comparison (the row's name and each column), in rem: the columns share the width of
  *  the comparison evenly, and where it holds less than this for each of them its tables scroll sideways instead of squeezing.
  *  The same least as a run's columns (RUN_COLUMN_MIN). */
 const COMPARE_COLUMN_MIN = 8;
 
-function CompareView({ ids }: { ids: number[] }) {
+/** The facts of the comparison as a table: a column to each result at each level, a row to each fact. All its tables share
+ *  their columns (`columnsWith`), so a column's values stand under each other all the way down. */
+function Compared({ columns, facts, first = "" }: { columns: Column[]; facts: Fact<Column>[]; first?: string }) {
+  return (
+    <Table
+      fit
+      columnsWith="compare"
+      minWidth={`${(columns.length + 1) * COMPARE_COLUMN_MIN}rem`}
+      head={[
+        { label: first },
+        ...columns.map((c) => ({
+          label: `${columnLabel(c)} · ${whereOf(c.result)} · ${levelLabel(c.level?.level ?? null)} · run #${c.result.run.id}`,
+          head: (
+            <Stack gap={1}>
+              <Link href={columnHref(c)}>{columnLabel(c)}</Link>
+              {/* an address in place of a server breaks after its separators, never inside a name ("example." over "test") */}
+              <Text>
+                {c.result.server ? together(c.result.server) : <Address>{c.result.base_url}</Address>} {reading("·", levelLabel(c.level?.level ?? null))}
+              </Text>
+              <Link href={runHref(c.result.run.id)}>{`run #${c.result.run.id}`}</Link>
+            </Stack>
+          ),
+        })),
+      ]}
+    >
+      <tbody>
+        {facts.map((f) => (
+          <Tr key={f.name}>
+            {/* a row's name wraps like the cells beside it: kept on one line it widened its column past the other tables' */}
+            <Td wrap>{f.name}</Td>
+            {columns.map((c) => (
+              <Td key={columnKey(c)} wrap tone={f.tone?.(c)}>
+                {f.cell(c)}
+              </Td>
+            ))}
+          </Tr>
+        ))}
+      </tbody>
+    </Table>
+  );
+}
+
+/** Stored results side by side, a column to each result at each level: how each was run, then the verdicts, the scores, the
+ *  levels, the speed, the hardware and every scenario. Results that played other scenarios are rated again over the ones every
+ *  column played (the server does that); the scenarios not in all results are a table of their own at the end. */
+function CompareView({ ids, setup }: { ids: number[]; setup: Setup }) {
   const query = ids.map((id) => `ids=${id}`).join("&");
-  const data = usePoll(() => api.get<Comparison>(`/api/benchmarks/compare?${query}`), 60_000, [query]);
+  // a refusal (400: no scenario in common, chat and decision models mixed, too few columns) is an answer, said in its own
+  // words, which name the picked results; anything else is an error
+  const data = usePoll(
+    () =>
+      api.get<Comparison>(`/api/benchmarks/compare?${query}`).catch((e: unknown) => {
+        if (e instanceof ApiError && e.status === 400) return { refused: e.message };
+        throw e;
+      }),
+    60_000,
+    [query],
+  );
   useStream(["benchmark"], data.reload);
   const c = data.data;
-  if (!c)
+  if (!c || "refused" in c)
     return (
       <Pane label="Comparison">
-        <Pad>{data.error ? <ErrorText>{data.error}</ErrorText> : <Text>Loading…</Text>}</Pad>
+        <Pad>
+          {c ? (
+            <Notice title="These results cannot be compared">{c.refused}</Notice>
+          ) : data.error ? (
+            <ErrorText>{data.error}</ErrorText>
+          ) : (
+            <Text>Loading…</Text>
+          )}
+        </Pad>
       </Pane>
     );
-  const entries = entriesOf(c.runs);
-  // the row's name and the compared runs are equal columns that share the whole width of the comparison: their cells wrap
-  // within them, so every table of the comparison is as wide as the next and a run's values stand under each other from table
-  // to table; where a column would get less than COMPARE_COLUMN_MIN the table scrolls sideways instead of squeezing them, the
-  // row's name standing still (a comparison is a table at every width, never stacked).
-  // `role` is what the first column holds (a model of the runs)
-  const least = `${(c.runs.length + 1) * COMPARE_COLUMN_MIN}rem`;
-  const head = (first: string, role?: "source") => [
-    { label: first, role },
-    ...c.runs.map((r) => ({ label: `Run #${r.id}`, head: <Link href={runHref(r.id)}>{`Run #${r.id}`}</Link> })),
+  const columns = columnsOf(c.results);
+  const level = (col: Column) => col.level;
+  const pass = (col: Column) => col.result.run.pass_score;
+  const some = (pick: (col: Column) => unknown) => columns.some((col) => pick(col) != null && pick(col) !== false);
+  const narrowed = some((col) => (col.level?.left_out ?? 0) > 0);
+  const many = c.results.some((r) => (r.run.attempts ?? 1) > 1);
+  const brackets = many ? "; the median of the attempts, the lowest and highest in brackets" : "";
+
+  const setupFacts: Fact<Column>[] = [
+    { name: "server", cell: (col) => <ServerOf model={col.result} /> },
+    { name: "run", cell: (col) => <EntityLink kind="run" href={runHref(col.result.run.id)}>{`Run #${col.result.run.id}`}</EntityLink> },
+    { name: "started", cell: (col) => <Text nowrap>{ago(col.result.run.started_at, Date.now() / 1000)}</Text> },
+    { name: "status", cell: (col) => <ModelStatus model={col.result} /> },
+    { name: "judge", cell: (col) => col.result.run.judge || "—" },
+    { name: "pass score", cell: (col) => `${col.result.run.pass_score} of 100` },
+    { name: "attempts per scenario", cell: (col) => String(col.result.run.attempts ?? 1) },
+    ...(some((col) => col.result.context_size) ? [{ name: "context size", cell: (col: Column) => (col.result.context_size ? `${count(col.result.context_size)} tokens` : "—") }] : []),
+    ...(narrowed
+      ? [
+          {
+            name: "left out",
+            cell: (col: Column) => (col.level?.left_out ? plural(col.level.left_out, "scenario") : "none"),
+            tone: (col: Column): Tone | undefined => (col.level?.left_out ? "warn" : undefined),
+          },
+        ]
+      : []),
+    ...(some((col) => col.result.error) ? [{ name: "error", cell: (col: Column) => (col.result.error ? <ErrorText>{col.result.error}</ErrorText> : "—") }] : []),
   ];
-  const levelCell = (run: RunT, e: Entry, show: (l: LevelRun) => React.ReactNode) => {
-    const l = levelIn(run, e);
-    return l ? show(l) : "—";
-  };
-  const categories = c.runs.flatMap((r) => r.models.flatMap((m) => m.levels.flatMap((l) => Object.keys(l.scores ?? {}))));
-  const categoryIds = [...new Set(categories)];
-  // the scenario rows: every (model, level, scenario) any run played, found again in the other runs by its names
-  const modelOf = new Map(c.runs.flatMap((r) => r.models.map((m) => [m.id, { run: r.id, model: m }] as const)));
-  const stat = (runId: number, e: Entry, scenarioId: string) =>
-    c.scenarios.find((s) => modelOf.get(s.model_id)?.run === runId && entryKey(modelOf.get(s.model_id)!.model, s.level ?? null) === e.key && s.scenario_id === scenarioId);
-  const scenarioRows = entries.flatMap((e) => {
-    const ids = new Set<string>();
-    for (const s of c.scenarios) {
-      const owner = modelOf.get(s.model_id);
-      if (owner && entryKey(owner.model, s.level ?? null) === e.key) ids.add(s.scenario_id);
-    }
-    return [...ids].map((scenarioId) => ({ entry: e, scenarioId, title: c.scenarios.find((s) => s.scenario_id === scenarioId)!.title }));
-  });
+  const verdicts = verdictFacts(columns, level, (col) => columnHref(col));
+  const scores = scoreFacts(columns, setup, level, pass);
+
+  // the scenarios: the ones every column played first (in the server's order), then the rest, as the columns played them
+  const stat = (col: Column, scenarioId: string) =>
+    c.scenarios.find((s) => s.model_id === col.result.id && (s.level ?? null) === (col.level?.level ?? null) && s.scenario_id === scenarioId);
+  const titleOf = (scenarioId: string) => c.scenarios.find((s) => s.scenario_id === scenarioId)?.title ?? scenarioId;
+  const apart = [...new Set(c.scenarios.map((s) => s.scenario_id))].filter((id) => !c.shared.includes(id));
+  const scenarioFacts = (ids: string[]): Fact<Column>[] =>
+    ids.map((id) => ({
+      name: titleOf(id),
+      cell: (col) => {
+        const st = stat(col, id);
+        return st ? <Link href={columnHref(col, id)}>{`${withRange(st.score.toFixed(0), st.score_range)}${st.failed > 0 ? ` · ${st.failed} failed` : ""}`}</Link> : "—";
+      },
+      tone: (col) => passTone(pass(col), stat(col, id)?.score),
+    }));
+  const running = c.results.some((r) => r.run.status === "running");
+
   return (
     <Pane bare label="Comparison">
       <PanelLanes>
-      <Panel title="Runs side by side" meta={`${c.runs.length} runs`} aside={
-          <Actions>
-            {/* (picking other runs is the page head's "compare runs") */}
-            <Saves href={`/api/benchmarks/compare/export?${query}`} models={c.runs.flatMap((r) => r.models)} waiting={c.runs.some((r) => r.status === "running") ? "A comparison can be saved once every run in it has finished or been stopped." : undefined} />
-          </Actions>
-        }
-      >
-        <Table fit columnsWith="compare" minWidth={least} head={head("")}>
-          <tbody>
-            {(
-              [
-                ["started", (r: RunT) => <Text nowrap>{ago(r.started_at, Date.now() / 1000)}</Text>],
-                ["judge", (r: RunT) => r.judge || "—"],
-                ["pass score", (r: RunT) => `${r.pass_score} of 100`],
-                ["thinking levels", (r: RunT) => (r.levels ? r.levels.join(", ") : "as configured")],
-                ["attempts per scenario", (r: RunT) => String(attemptsOf(r))],
-                ["models", (r: RunT) => r.models.map((m, i) => <Fragment key={m.id}>{i > 0 && ", "}<Text whole><Link href={runHref(r.id, m.id)}>{m.model}</Link></Text></Fragment>)],
-              ] as [string, (r: RunT) => ReactNode][]
-            ).map(([name, show]) => (
-              <Tr key={name}>
-                {/* a row's name wraps like the cells beside it: kept on one line it widened its column past the other tables' */}
-                <Td wrap>{name}</Td>
-                {c.runs.map((r) => (
-                  <Td key={r.id} wrap>
-                    {show(r)}
-                  </Td>
-                ))}
-              </Tr>
-            ))}
-          </tbody>
-        </Table>
-      </Panel>
-      <Panel title="Verdicts" note="can the model do the job?">
-        <Table fit columnsWith="compare" minWidth={least} head={head("model", "source")}>
-          <tbody>
-            {entries.map((e) => (
-              <Tr key={e.key}>
-                <Td wrap>{e.label}</Td>
-                {c.runs.map((r) => (
-                  <Td key={r.id} wrap>
-                    <Stack gap={1}>{levelCell(r, e, (l) => Object.entries(l.verdict ?? {}).map(([role, fit]) => fitText(role, fit, modelHref(r, e))))}</Stack>
-                  </Td>
-                ))}
-              </Tr>
-            ))}
-          </tbody>
-        </Table>
-      </Panel>
-      <Panel title="Scores" note="0–100 per category; the median, the lowest and highest in brackets when a run played a scenario several times">
-        <Table fit columnsWith="compare" minWidth={least} head={head("model · category")}>
-          <tbody>
-            {entries.flatMap((e) =>
-              categoryIds
-                .filter((cat) => c.runs.some((r) => levelIn(r, e)?.scores?.[cat] !== undefined))
-                .map((cat) => (
-                  <Tr key={`${e.key}|${cat}`}>
-                    <Td wrap>
-                      <Parts>
-                        {e.label}
-                        {cat.replaceAll("_", " ")}
-                      </Parts>
-                    </Td>
-                    {c.runs.map((r) => {
-                      const l = levelIn(r, e);
-                      const score = l?.scores?.[cat];
-                      return (
-                        <Td key={r.id} nowrap tone={score === undefined ? undefined : score >= r.pass_score ? "ok" : "crit"}>
-                          {score === undefined ? "—" : toModel(modelHref(r, e), withRange(score.toFixed(0), (l?.spread as Spread | null | undefined)?.scores[cat]))}
-                        </Td>
-                      );
-                    })}
-                  </Tr>
-                )),
-            )}
-          </tbody>
-        </Table>
-      </Panel>
-      <Panel title="Speed" note="tokens per second and time to the first token">
-        <Table fit columnsWith="compare" minWidth={least} head={head("model", "source")}>
-          <tbody>
-            {entries.map((e) => (
-              <Tr key={e.key}>
-                <Td wrap>{e.label}</Td>
-                {c.runs.map((r) => (
-                  <Td key={r.id} wrap>
-                    {levelCell(r, e, (l) =>
-                      l.speed ? toModel(
-                          modelHref(r, e),
-                          <Parts>
-                            {speedText(l.speed.tokens_per_s, l.spread?.tokens_per_s, "tok/s", 1)}
-                            {speedText(l.speed.ttft_ms, l.spread?.ttft_ms, "ms")}
-                          </Parts>,
-                        ) : "—",
-                    )}
-                  </Td>
-                ))}
-              </Tr>
-            ))}
-          </tbody>
-        </Table>
-      </Panel>
-      <Panel title="Levels" note="what each thinking level did, over its scenarios">
-        <Table fit columnsWith="compare" minWidth={least} head={head("model", "source")}>
-          <tbody>
-            {entries.map((e) => (
-              <Tr key={e.key}>
-                <Td wrap>{e.label}</Td>
-                {c.runs.map((r) => (
-                  <Td key={r.id} wrap>
-                    {levelCell(r, e, (l) =>
-                      l.summary ? (
-                        <Stack gap={1}>
-                          <Text>
-                            {toModel(
-                              modelHref(r, e),
-                              <Parts>
-                                {together(`score ${l.summary.score == null ? "—" : withRange(l.summary.score.toFixed(0), l.summary.score_range)}`)}
-                                {together(`pass ${numberOrDash(l.summary.pass_rate, "%")}`)}
-                              </Parts>,
-                            )}
-                          </Text>
-                          <Meta>
-                            <Parts>
-                              {`median ${l.summary.median_s == null ? "—" : timeRange(l.summary.median_s, l.summary.time_range)}`}
-                              {`${count(l.summary.tokens_out)} tokens out`}
-                            </Parts>
-                          </Meta>
-                        </Stack>
-                      ) : (
-                        "—"
-                      ),
-                    )}
-                  </Td>
-                ))}
-              </Tr>
-            ))}
-          </tbody>
-        </Table>
-      </Panel>
-      {/* the scenarios, many rows: one more panel of a lane */}
-      <Panel title="Scenarios" note="score of every scenario; the median, the lowest and highest in brackets when it was played several times">
-        <Table fit columnsWith="compare" minWidth={least} head={head("scenario")}>
-          <tbody>
-            {scenarioRows.map(({ entry, scenarioId, title }) => (
-              <Tr key={`${entry.key}|${scenarioId}`}>
-                <Td wrap>
-                  <Stack gap={1}>
-                    <Text>{title}</Text>
-                    <Meta>{entry.label}</Meta>
-                  </Stack>
-                </Td>
-                {c.runs.map((r) => {
-                  const st = stat(r.id, entry, scenarioId);
-                  return (
-                    <Td key={r.id} nowrap tone={st ? (st.score >= r.pass_score ? "ok" : "crit") : undefined}>
-                      {st ? toModel(modelHref(r, entry, scenarioId), `${withRange(st.score.toFixed(0), st.score_range)}${st.failed > 0 ? ` · ${st.failed} failed` : ""}`) : "—"}
-                    </Td>
-                  );
-                })}
-              </Tr>
-            ))}
-          </tbody>
-        </Table>
-      </Panel>
+        <Panel
+          title="Results side by side"
+          meta={`${plural(c.results.length, "result")}, ${plural(columns.length, "column")}`}
+          aside={
+            <Actions>
+              {/* (picking other results is the page head's "compare results") */}
+              <Saves href={`/api/benchmarks/compare/export?${query}`} models={c.results} waiting={running ? "A comparison can be saved once every run in it has finished or been stopped." : undefined} />
+            </Actions>
+          }
+        >
+          <Compared columns={columns} facts={setupFacts} />
+        </Panel>
+        {verdicts.length > 0 && (
+          <Panel title="Verdicts" note={narrowed ? "can the model do the job? over the scenarios every column played" : "can the model do the job?"}>
+            <Compared columns={columns} facts={verdicts} first="role" />
+          </Panel>
+        )}
+        {scores.length > 0 && (
+          <Panel title="Scores" note={`0–100 per category${narrowed ? ", over the scenarios every column played" : ""}${brackets}`}>
+            <Compared columns={columns} facts={scores} first="category" />
+          </Panel>
+        )}
+        {some((col) => col.level?.summary) && (
+          <Panel title="Levels" note={`what each thinking level did${narrowed ? ", over the scenarios every column played" : ", over its scenarios"}${brackets}`}>
+            <Compared columns={columns} facts={levelFacts(columns, level, pass)} />
+          </Panel>
+        )}
+        {some((col) => col.level?.speed) && (
+          <Panel title="Speed" note={`measured on the model’s own requests, over every scenario it played${brackets}`}>
+            <Compared columns={columns} facts={speedFacts(level)} />
+          </Panel>
+        )}
+        {some((col) => col.level?.hardware) && (
+          <Panel title="Hardware" note="the highest reading with the average in brackets; read on the whole machine while the level was played">
+            <Compared columns={columns} facts={hardwareFacts(level)} />
+          </Panel>
+        )}
+        {/* the scenarios, many rows: one more panel of a lane */}
+        {c.shared.length > 0 && (
+          <Panel title="Scenarios" note={`score of every scenario every column played${brackets}`}>
+            <Compared columns={columns} facts={scenarioFacts(c.shared)} first="scenario" />
+          </Panel>
+        )}
+        {apart.length > 0 && (
+          <Panel title="Not in all results" note="played by some of the columns only: left out of their verdicts, scores and levels above">
+            <Compared columns={columns} facts={scenarioFacts(apart)} first="scenario" />
+          </Panel>
+        )}
       </PanelLanes>
     </Pane>
   );

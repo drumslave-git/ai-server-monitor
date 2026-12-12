@@ -25,6 +25,7 @@ from .test_benchmark_decide import (
 from .test_benchmark_runner import _scenarios
 from .test_benchmark_service import (
     RATING,
+    SERVER,
     Backends,
     _answers,
     _app,
@@ -170,7 +171,7 @@ def test_the_ticked_levels_must_be_some_known_ones(bootstrap: Bootstrap) -> None
         )
         bad = client.post("/api/benchmarks/runs", json=_pick("bench-a", levels=("extreme",)))
         assert bad.status_code == 422
-        no_levels = {"models": [{"base_url": BASE, "model": "bench-a"}]}
+        no_levels = {"models": [{"server": SERVER, "model": "bench-a"}]}
         assert client.post("/api/benchmarks/runs", json=no_levels).status_code == 422
         assert client.get("/api/benchmarks/setup").json()["levels"] == [
             "auto",
@@ -189,7 +190,7 @@ def test_a_decision_model_is_played_at_each_level_with_a_verdict_for_each(
     with _client(bootstrap, backends) as client:
         _app(client).benchmarks._cases = [PICK, JOB, MARKS, SORT]
         body = {
-            "models": [{"base_url": BASE, "model": "small-m", "role": "decision"}],
+            "models": [{"server": SERVER, "model": "small-m", "role": "decision"}],
             "levels": ["none", "high", "none"],
             "attempts": 1,
         }
@@ -216,16 +217,17 @@ async def test_an_old_run_keeps_its_results_as_a_single_level_without_a_name(
     for _version, _name, sql in load_migrations()[:30]:
         old.executescript(sql)
     old.execute("PRAGMA user_version = 30")
+    # run 2: the migration to 0.22.0 deletes run 1 of before levels (test_db)
     old.execute(
         "INSERT INTO benchmark_runs (id, status, started_at, judge, pass_score) "
-        "VALUES (1, 'done', 1.0, 'j', 80)"
+        "VALUES (2, 'done', 1.0, 'j', 80)"
     )
     verdict = {"main": {"fits": True, "reason": "ok"}}
     for model_id, name, scores in ((1, "m1", {"tools": 90.0}), (2, "m2", None)):
         old.execute(
             "INSERT INTO benchmark_models (id, run_id, position, base_url, model, status, "
             "phase, scores, speed, verdict, invalid) "
-            "VALUES (?, 1, ?, 'u', ?, 'done', '', ?, ?, ?, ?)",
+            "VALUES (?, 2, ?, 'u', ?, 'done', '', ?, ?, ?, ?)",
             (
                 model_id,
                 model_id,
@@ -272,19 +274,19 @@ async def test_an_old_run_is_shown_through_the_store_with_one_level(tmp_path: Pa
     old.execute("PRAGMA user_version = 30")
     old.execute(
         "INSERT INTO benchmark_runs (id, status, started_at, judge, pass_score) "
-        "VALUES (1, 'done', 1.0, 'j', 80)"
+        "VALUES (2, 'done', 1.0, 'j', 80)"
     )
     old.execute(
         "INSERT INTO benchmark_models "
         "(id, run_id, position, base_url, model, status, phase, scores) "
-        "VALUES (1, 1, 1, 'u', 'm1', 'done', '', '{\"tools\": 50.0}')"
+        "VALUES (1, 2, 1, 'u', 'm1', 'done', '', '{\"tools\": 50.0}')"
     )
     old.commit()
     old.close()
     db = Database(path)
     await db.connect()
     try:
-        run: dict[str, Any] | None = await BenchmarkStore(db).run(1)
+        run: dict[str, Any] | None = await BenchmarkStore(db).run(2)
         assert run is not None and run["levels"] is None
         [model] = run["models"]
         assert [(lv["level"], lv["scores"]) for lv in model["levels"]] == [(None, {"tools": 50.0})]
@@ -300,11 +302,11 @@ async def test_a_saved_verdict_reason_names_the_change_requests_category(tmp_pat
     old.execute("PRAGMA user_version = 33")
     old.execute(
         "INSERT INTO benchmark_runs (id, status, started_at, judge, pass_score) "
-        "VALUES (1, 'done', 1.0, 'j', 80)"
+        "VALUES (2, 'done', 1.0, 'j', 80)"
     )
     old.execute(
         "INSERT INTO benchmark_models (id, run_id, position, base_url, model, status, phase) "
-        "VALUES (1, 1, 1, 'u', 'demo-m', 'done', '')"
+        "VALUES (1, 2, 1, 'u', 'demo-m', 'done', '')"
     )
     reasons = {
         "decision": {"fits": False, "reason": "below 80: Decisions 40, Prompt cards 70"},
