@@ -37,7 +37,7 @@ def echo_shell(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """A host shell that runs `echo WORD` (prints WORD) and records the commands."""
     commands: list[str] = []
 
-    async def run(self: HostShell, command: str, *, timeout_s: float, max_chars: int) -> Any:
+    async def run(self: HostShell, command: str, *, timeout_s: float, **_: Any) -> Any:
         commands.append(command)
         output = command.removeprefix("echo ").strip() + "\n"
         return ShellResult(exit_code=0, output=output, duration_s=0.01, output_bytes=len(output))

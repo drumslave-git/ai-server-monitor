@@ -36,7 +36,7 @@ describe("HostCommand", () => {
 
   describe("executed", () => {
     it("shows exit code 0, the duration and the output", () => {
-      render(<HostCommand item={action({ status: "executed", result: { exit_code: 0, duration_s: 0.46, stopped: "exit", truncated: false, output: "Total reclaimed space: 1.2GB" } })} />);
+      render(<HostCommand item={action({ status: "executed", result: { exit_code: 0, duration_s: 0.46, stopped: "exit", output: "Total reclaimed space: 1.2GB" } })} />);
       expect(screen.getByText("exit code 0")).toBeInTheDocument();
       expect(screen.getByText("exit code 0").closest(".fd-meta")).toHaveTextContent("exit code 0 · 0.5 s");
       expect(screen.getByText("Total reclaimed space: 1.2GB")).toBeInTheDocument();
@@ -45,11 +45,16 @@ describe("HostCommand", () => {
     });
 
     it("shows a non-zero exit code too", () => {
-      render(<HostCommand item={action({ status: "executed", result: { exit_code: 2, duration_s: 1, stopped: "exit", truncated: false, output: "failed" } })} />);
+      render(<HostCommand item={action({ status: "executed", result: { exit_code: 2, duration_s: 1, stopped: "exit", output: "failed" } })} />);
       expect(screen.getByText("exit code 2")).toBeInTheDocument();
     });
 
-    it("says what stopped it when it did not end by itself, and that the output was shortened", () => {
+    it("says what stopped it when it did not end by itself", () => {
+      render(<HostCommand item={action({ status: "executed", result: { exit_code: 124, duration_s: 30, stopped: "timeout", output: "partial" } })} />);
+      expect(screen.getByText("exit code 124").closest(".fd-meta")).toHaveTextContent("exit code 124 · 30.0 s · timeout");
+    });
+
+    it("a record from before 0.22.0 whose output was cut still says so", () => {
       render(<HostCommand item={action({ status: "executed", result: { exit_code: 124, duration_s: 30, stopped: "timeout", truncated: true, output: "partial" } })} />);
       expect(screen.getByText("exit code 124").closest(".fd-meta")).toHaveTextContent("exit code 124 · 30.0 s · timeout · output shortened");
     });

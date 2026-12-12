@@ -90,7 +90,7 @@ describe("a stored conversation", () => {
 
   it("a command the owner ran is a card with its exit code and output", async () => {
     store([
-      msg({ role: "user", content: "", meta: { run: { command: "du -sh /var", mode: "read-only", exit_code: 0, duration_s: 0.5, stopped: "exit", truncated: false, output: "3.1G /var" } } }),
+      msg({ role: "user", content: "", meta: { run: { command: "du -sh /var", mode: "read-only", exit_code: 0, duration_s: 0.5, stopped: "exit", output: "3.1G /var" } } }),
       msg({ role: "assistant", content: "That is 3 GB." }),
     ]);
     renderChat("#/chat/s-x");
@@ -102,11 +102,19 @@ describe("a stored conversation", () => {
   });
 
   it("a write command is said to run as root", async () => {
-    store([msg({ role: "user", content: "", meta: { run: { command: "rm x", mode: "write", exit_code: 1, duration_s: 0.1, stopped: "exit", truncated: true, output: "no such file" } } })]);
+    store([msg({ role: "user", content: "", meta: { run: { command: "rm x", mode: "write", exit_code: 1, duration_s: 0.1, stopped: "exit", output: "no such file" } } })]);
     renderChat("#/chat/s-x");
     expect(await screen.findByText("you ran this command as root (it can change the server)")).toBeInTheDocument();
     expect(screen.getByText("exit code 1")).toBeInTheDocument();
-    expect(screen.getByText("exit code 1").closest(".fd-meta")).toHaveTextContent("exit code 1 · 0.1 s · output shortened");
+    expect(screen.getByText("exit code 1").closest(".fd-meta")).toHaveTextContent("exit code 1 · 0.1 s");
+    expect(screen.getByText("exit code 1").closest(".fd-meta")).not.toHaveTextContent("output shortened");
+  });
+
+  it("a run stored before 0.22.0 whose output was cut still says so", async () => {
+    store([msg({ role: "user", content: "", meta: { run: { command: "journalctl -b", mode: "read-only", exit_code: 0, duration_s: 0.3, stopped: "exit", truncated: true, output: "-- Boot 1 --" } } })]);
+    renderChat("#/chat/s-x");
+    expect(await screen.findByText("you ran this command in the read-only shell")).toBeInTheDocument();
+    expect(screen.getByText("exit code 0").closest(".fd-meta")).toHaveTextContent("exit code 0 · 0.3 s · output shortened");
   });
 
   it("a turn the model failed ends in its error after a reload, under the tools it had run", async () => {
@@ -126,7 +134,7 @@ describe("a stored conversation", () => {
   });
 
   it("a command that could not run shows why", async () => {
-    store([msg({ role: "user", content: "", meta: { run: { command: "ls", exit_code: null, duration_s: 0, stopped: "error", truncated: false, output: "the shell is not available" } } })]);
+    store([msg({ role: "user", content: "", meta: { run: { command: "ls", exit_code: null, duration_s: 0, stopped: "error", output: "the shell is not available" } } })]);
     renderChat("#/chat/s-x");
     expect(await screen.findByText("Could not run: the shell is not available")).toBeInTheDocument();
     expect(screen.queryByText(/exit code/)).not.toBeInTheDocument();
@@ -193,7 +201,7 @@ describe("running a command from an answer", () => {
     runPosts(() => stream.response());
     renderChat("#/chat/s-disk");
     await user.click(await screen.findByRole("button", { name: "run (may change the server)" }));
-    stream.send("run", { command: "df -h", mode: "write", action_id: 3, exit_code: null, duration_s: 0, stopped: "error", truncated: false, output: "no change shell" });
+    stream.send("run", { command: "df -h", mode: "write", action_id: 3, exit_code: null, duration_s: 0, stopped: "error", output: "no change shell" });
     expect(await screen.findByText("Could not run: no change shell")).toBeInTheDocument();
     stream.send("error", { message: "The model could not answer." });
     expect(await screen.findByText("The model could not answer.")).toBeInTheDocument();

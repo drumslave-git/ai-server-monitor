@@ -406,6 +406,14 @@ describe("Code and Command", () => {
     expect(pre.style.maxHeight).toBe("120px");
   });
 
+  it("lines scrolls inside that many whole lines: the stylesheet makes the box as tall as them plus its padding", () => {
+    const { container } = render(<Code lines={5}>long</Code>);
+    const pre = container.querySelector("pre") as HTMLElement;
+    expect(pre).toHaveClass("fd-code-scroll", "fd-code-lines");
+    expect(pre.style.getPropertyValue("--code-lines")).toBe("5");
+    expect(pre.style.maxHeight).toBe("");
+  });
+
   it("wrap is marked", () => {
     const { container } = render(<Code wrap>x</Code>);
     expect(container.querySelector("pre")).toHaveClass("fd-code-wrap");

@@ -239,7 +239,7 @@ export const answerEvents = (text = "About 12 GB of memory is free.", session = 
 
 /** The events of the answer to a command the owner ran. */
 export const runEvents = (command: string): ChatEvent[] => [
-  ["run", { command, mode: "read-only", action_id: null, exit_code: 0, duration_s: 0.4, stopped: "exit", truncated: false, output: "3.1G  /var/lib/docker/overlay2" }],
+  ["run", { command, mode: "read-only", action_id: null, exit_code: 0, duration_s: 0.4, stopped: "exit", output: "3.1G  /var/lib/docker/overlay2" }],
   ["session", { session_id: "s-disk" }],
   ["token", { text: "Overlay storage is the biggest part." }],
   ["done", { session_id: "s-disk", message_id: 9, steps: 1, usage: {}, stopped: null, trace_turn: "t-run" }],
@@ -277,7 +277,7 @@ export type AuthorNote = { label: string; source: string; check: string | null; 
 export const authorEvents = (author: AuthorNote, session = "s-author"): ChatEvent[] => [
   ["session", { session_id: session, author }],
   ["tool_call", { id: "call-test", name: "check_test", args: { script: TESTED_SCRIPT }, kind: null }],
-  ["tool_result", { id: "call-test", name: "check_test", ok: true, truncated: false, size: 300, preview: "DISK OK - 41% used, inodes 3%", text: JSON.stringify(TESTED_RESULT) }],
+  ["tool_result", { id: "call-test", name: "check_test", ok: true, ref: null, size: 300, preview: "DISK OK - 41% used, inodes 3%", text: JSON.stringify(TESTED_RESULT) }],
   ["token", { text: "The script passes: it reads `df` for space and inodes." }],
   ["done", { session_id: session, message_id: 4, steps: 2, usage: {}, stopped: null, trace_turn: "t-author" }],
 ];

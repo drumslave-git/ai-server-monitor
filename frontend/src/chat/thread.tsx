@@ -7,7 +7,7 @@ import { ProposalRef, ToolName, callsOfHref, llmCallsHref, mcpToolsHref } from "
 import { HostCommand } from "../components/HostCommand";
 import { PromptCard, type ChatCard } from "../components/PromptCard";
 import { RunnableMarkdown } from "../components/RunnableMarkdown";
-import { ThinkingFold, ThinkingPreview, ToolArguments } from "../components/Thinking";
+import { ThinkingFold, ThinkingPreview, TOOL_BOX_LINES, ToolArguments } from "../components/Thinking";
 import { bytes, millis, plural } from "../fmt";
 import {
   AttachmentChip,
@@ -50,7 +50,15 @@ export type ToolUse = {
   approval?: { id: number; status: string };
   /** The proposal a `propose` call filed (its result says `"proposal": <id>`). */
   proposal?: number;
+  /** The result was too big for the model's context: kept whole under `ref` (r1, r2, …), `size` characters; the model got a preview. */
+  kept?: KeptResult;
 };
+export type KeptResult = { ref: string; size: number };
+
+/** A result's `ref` and `size` (stored message meta or `tool_result` event) when it was kept whole. */
+export function keptOf(from: { ref?: unknown; size?: unknown } | null | undefined): KeptResult | undefined {
+  return typeof from?.ref === "string" && typeof from.size === "number" ? { ref: from.ref, size: from.size } : undefined;
+}
 /** The first message of an Explain, Write with AI or Fix with AI conversation: shown as its label, the source data folded. */
 export type ExplainNote = { label: string; source: string };
 /** Where a Write with AI or Fix with AI conversation opens a tested script: the check, or a new one called `name`. */
@@ -64,7 +72,8 @@ export type CommandRun = {
   duration_s: number;
   /** "running" while it runs (only here), "error" when it could not run. */
   stopped: string | null;
-  truncated: boolean;
+  /** Only in runs stored before 0.22.0: the output was cut. Newer runs keep it whole. */
+  truncated?: boolean;
   output: string;
 };
 export type Turn =
@@ -280,6 +289,7 @@ export function toTurns(doc: SessionDoc): Turn[] {
       const use = turn.tools.find((t) => t.id === m.tool_call_id) ?? { id: m.tool_call_id ?? "", name: m.name ?? "tool" };
       if (!turn.tools.includes(use)) turn.tools.push(use);
       use.ok = (m.meta as any)?.ok;
+      use.kept = keptOf(m.meta as any);
       use.preview = (m.content ?? "").slice(0, 400);
       use.approval = approvalOf(m.content ?? "");
       use.proposal = proposalOf(use.name, m.content ?? "");
@@ -430,8 +440,13 @@ function AssistantMessage({
                   <ToolName name={t.name} />
                 </Status>
                 <ToolArguments args={t.args} />
+                {t.kept && (
+                  <Text>
+                    kept whole as {t.kept.ref} · {t.kept.size.toLocaleString()} chars
+                  </Text>
+                )}
                 {t.preview && (
-                  <Code wrap maxHeight={120}>
+                  <Code wrap lines={TOOL_BOX_LINES}>
                     {t.preview}
                   </Code>
                 )}

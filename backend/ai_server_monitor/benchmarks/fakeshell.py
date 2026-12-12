@@ -102,21 +102,30 @@ class FakeShell:
     def missing_tools(self) -> list[str]:
         return []
 
-    async def run(self, command: str, *, timeout_s: float, max_chars: int) -> ShellResult:
+    async def run(
+        self,
+        command: str,
+        *,
+        timeout_s: float,
+        max_chars: int | None = None,
+        stdin: bytes | None = None,
+    ) -> ShellResult:
         self.commands.append(command)
         started = time.monotonic()
         try:
-            text, code = _Run(self.world).script(command)
+            text, code = _Run(self.world, (stdin or b"").decode(errors="replace")).script(command)
         except ShellError as exc:
             text, code = f"bash: {exc}\n", exc.code
-        sink = HeadTail(max_chars * 35 // 100, max_chars * 65 // 100)
+        if max_chars is None:
+            sink = HeadTail(len(text.encode()), 0)
+        else:
+            sink = HeadTail(max_chars * 35 // 100, max_chars * 65 // 100)
         sink.feed(text.encode())
         return ShellResult(
             exit_code=code,
             output=sink.render(),
             duration_s=round(time.monotonic() - started, 2),
             output_bytes=sink.total,
-            truncated=sink.truncated,
         )
 
     async def run_script(self, script: str, env: dict[str, str], timeout_s: float) -> ScriptRun:
@@ -175,8 +184,10 @@ def _split_top(text: str, separators: tuple[str, ...]) -> list[tuple[str, str]]:
 
 
 class _Run:
-    def __init__(self, world: World):
+    def __init__(self, world: World, stdin: str = ""):
         self.world = world
+        self.stdin = stdin
+        """What the script's stdin holds: the first stage of each command line reads it."""
         self.env: dict[str, str] = {"HOSTNAME": world.host, "HOME": "/root", "USER": "root"}
         self.status = 0
         self.depth = 0
@@ -202,7 +213,7 @@ class _Run:
         if re.match(r"(while|until|if|case|function)\b", text) or text.startswith("{"):
             raise ShellError(f"line 1: `{text.split()[0]}` is not supported here", 2)
         stages = [p for p, _ in _split_top(text, ("|",))]
-        data = ""
+        data = self.stdin
         for stage in stages:
             data = self.simple(stage, data)
         return data

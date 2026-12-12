@@ -65,6 +65,7 @@ def test_migrations_are_contiguous_and_complete() -> None:
         (38, "0038_llm_call_server.sql"),
         (39, "0039_llm_stats.sql"),
         (40, "0040_benchmark_results_per_server.sql"),
+        (41, "0041_chat_tool_results.sql"),
     ]
     names = {e.name for e in resources.files("ai_server_monitor.migrations").iterdir()}
     assert not any("placeholder" in n for n in names)
@@ -74,7 +75,7 @@ async def test_fresh_database_migrates_to_latest(tmp_path: Path) -> None:
     db = Database(tmp_path / "fresh.db")
     await db.connect()
     try:
-        assert await db.schema_version() == 40
+        assert await db.schema_version() == 41
         tables = {
             r["name"]
             for r in await db.fetchall("SELECT name FROM sqlite_master WHERE type='table'")
@@ -82,6 +83,7 @@ async def test_fresh_database_migrates_to_latest(tmp_path: Path) -> None:
         assert {
             "actions",
             "chat_sessions",
+            "chat_tool_results",
             "llm_calls",
             "jobs",
             "job_runs",
@@ -108,7 +110,7 @@ async def test_database_at_the_old_main_schema_upgrades(tmp_path: Path) -> None:
     db = Database(path)
     await db.connect()
     try:
-        assert await db.schema_version() == 40
+        assert await db.schema_version() == 41
         assert await db.kv_get("keep") == 1  # data survives
         await db.execute(
             "INSERT INTO actions (ts, updated, action, policy, status, source) "

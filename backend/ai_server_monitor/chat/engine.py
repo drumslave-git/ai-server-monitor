@@ -27,6 +27,7 @@ from pydantic_ai.exceptions import AgentRunError, UnexpectedModelBehavior
 from pydantic_ai.messages import TextPart
 from pydantic_ai.models.openai import OpenAIChatModelSettings
 
+from ..agent.kept import ChatResults, Fitted, ToolText, fit, kept_section
 from ..agent.output import scrub_output
 from ..agent.prompts import chat_prompt, host_line
 from ..agent.runtime import (
@@ -298,19 +299,28 @@ class ChatEngine:
         ):
             yield event
 
+    async def _fit_run(
+        self, session_id: str, tool: str, command: str, value: Any, scrub: Scrubber
+    ) -> Fitted:
+        """The output of a Run-button command as the model gets it: whole within the main
+        model's share of its window, else kept in the chat (rN) and previewed, as a tool's."""
+        app = self.app
+        return await fit(
+            value,
+            limit=result_chars(
+                app.models.context_window("main"), app.models.chars_per_token("main")
+            ),
+            store=ChatResults(app.db, session_id),
+            tool=tool,
+            about=command,
+            scrub=scrub,
+        )
+
     async def _run_read_only(self, session_id: str, command: str) -> tuple[dict[str, Any], str]:
         app = self.app
         chat = app.settings.chat
         scrub = Scrubber(app.settings)
-        result = await app_shell(app).run(
-            command,
-            timeout_s=chat.command_timeout.total_seconds(),
-            max_chars=max(
-                result_chars(app.models.context_window("main"), app.models.chars_per_token("main"))
-                - 400,
-                400,
-            ),
-        )
+        result = await app_shell(app).run(command, timeout_s=chat.command_timeout.total_seconds())
         await record_call(
             app.db,
             "shell",
@@ -322,16 +332,20 @@ class ChatEngine:
             stopped=result.stopped,
             by="user",
         )
+        body, footer = result.parts()
+        fitted = await self._fit_run(
+            session_id, "bash", command, ToolText(scrub_output(body), footer), scrub
+        )
         run = {
             "command": command,
             "mode": "read-only",
             "exit_code": result.exit_code,
             "duration_s": round(result.duration_s, 2),
             "stopped": result.stopped,
-            "truncated": result.truncated,
-            "output": scrub.text(scrub_output(result.output)),
+            "output": fitted.text if fitted.kept else scrub.text(scrub_output(result.output)),
+            **kept_fields(fitted),
         }
-        return run, scrub.text(scrub_output(result.text()))
+        return run, fitted.text
 
     async def _run_write(self, session_id: str, command: str) -> tuple[dict[str, Any], str]:
         """A `host_command` action approved by the click (the Approvals log keeps it, decided
@@ -381,11 +395,14 @@ class ChatEngine:
             "exit_code": result.get("exit_code") if ran else None,
             "duration_s": round(float(result.get("duration_s") or 0), 2),
             "stopped": result.get("stopped") if ran else "error",
-            "truncated": bool(result.get("truncated")),
             "output": scrub.text(str(output or (record["status"] if not ran else ""))),
         }
         seen = command_outcome(record) if record.get("id") else f"not run: {run['output']}"
-        return run, scrub.text(seen if isinstance(seen, str) else json.dumps(seen))
+        text = seen if isinstance(seen, str) else json.dumps(seen)
+        fitted = await self._fit_run(session_id, "bash_write", command, text, scrub)
+        if fitted.kept:
+            run.update(output=fitted.text, **kept_fields(fitted))
+        return run, fitted.text
 
     # ------------------------------------------------------------------ titles
 
@@ -710,6 +727,9 @@ class ChatEngine:
         notes.append(WRITER_NOTE)
         if titles := titles_section(await app.memory.notes()):
             notes.append(titles)
+        kept = ChatResults(app.db, session_id)
+        if listing := kept_section(await kept.listing()):
+            notes.append(listing)
         instructions = chat_prompt(
             host, settings.general.language, notes, owner=settings.general.instructions
         )
@@ -734,6 +754,7 @@ class ChatEngine:
             notes=lambda: "\n".join([*mcp.unavailable(), *turn.notes()]),
             zone=zone,
             live=True,
+            kept=kept,
         )
         if effort is not None:
             cfg.model_settings = OpenAIChatModelSettings(openai_reasoning_effort=effort)
@@ -821,8 +842,8 @@ class ChatEngine:
                     name=event["name"],
                     meta={
                         "ok": event["ok"],
-                        "truncated": event["truncated"],
                         "step": event["step"],
+                        **({"ref": event["ref"], "size": event["size"]} if event["ref"] else {}),
                     },
                 )
                 shown = {k: v for k, v in event.items() if k not in ("text", "step")}
@@ -1227,6 +1248,11 @@ _DECIDED = {
     "rejected": "rejected",
     "expired": "expired without a decision",
 }
+
+
+def kept_fields(fitted: Fitted) -> dict[str, Any]:
+    """`ref` and `size` of a Run-button output kept whole (the model got a preview)."""
+    return {"ref": fitted.kept.ref, "size": fitted.kept.size} if fitted.kept else {}
 
 
 def outcome_line(record: dict[str, Any]) -> str:

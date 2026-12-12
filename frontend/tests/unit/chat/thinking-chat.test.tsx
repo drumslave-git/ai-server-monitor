@@ -69,7 +69,7 @@ describe("while the model thinks", () => {
     const stream = await ask();
     stream.send("thinking", { text: "First I look at df.", step: 1 });
     stream.send("tool_call", { id: "c1", name: "bash", args: { command: "df -h" }, kind: "read", step: 1 });
-    stream.send("tool_result", { id: "c1", name: "bash", ok: true, truncated: false, size: 4, preview: "40%" });
+    stream.send("tool_result", { id: "c1", name: "bash", ok: true, ref: null, size: 4, preview: "40%" });
     stream.send("thinking", { text: "Forty percent is fine.", step: 2 });
     stream.send("token", { text: "All fine." });
     await screen.findByText("All fine.");
@@ -89,7 +89,7 @@ describe("while the model thinks", () => {
   it("places each thinking where it happened in a turn of several steps, the live one under the label", async () => {
     const stream = await ask();
     const call = (id: string, step: number) => stream.send("tool_call", { id, name: "bash", args: { command: `cmd-${id}` }, kind: "read", step });
-    const result = (id: string) => stream.send("tool_result", { id, name: "bash", ok: true, truncated: false, size: 1, preview: "ok" });
+    const result = (id: string) => stream.send("tool_result", { id, name: "bash", ok: true, ref: null, size: 1, preview: "ok" });
     stream.send("thinking", { text: "Thought one.", step: 1 });
     call("c1", 1);
     result("c1");
@@ -169,7 +169,7 @@ describe("what the model says before a tool call", () => {
     const stream = await ask();
     stream.send("token", { text: "Let me check the root disk." });
     stream.send("tool_call", { id: "c1", name: "bash", args: { command: "df -h /" }, kind: "read", step: 1 });
-    stream.send("tool_result", { id: "c1", name: "bash", ok: true, truncated: false, size: 4, preview: "40%" });
+    stream.send("tool_result", { id: "c1", name: "bash", ok: true, ref: null, size: 4, preview: "40%" });
     expect(await screen.findByText("Let me check the root disk.")).toBeInTheDocument();
     const tool = screen.getByText("used a tool: bash").closest("details")!;
     // the narration is above the tool, and the arguments are in the tool as readable JSON

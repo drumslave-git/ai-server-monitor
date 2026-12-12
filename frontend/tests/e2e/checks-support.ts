@@ -1,6 +1,7 @@
 // The states of the check pages that checks.spec.ts measures at every width and checks-shots.fixed.spec.ts photographs:
 // each one opens a page and brings it into a state with something open (the AI card, its conversation, a test result, a dialog).
 import type { Page } from "@playwright/test";
+import { testResult } from "../mocks/fixtures/jobs";
 import { centre, expect } from "./fixtures";
 
 export type CheckState = { name: string; run: (page: Page) => Promise<void> };
@@ -25,8 +26,15 @@ export const STATES: CheckState[] = [
     name: "check-test-run",
     run: async (page) => {
       await load(page, "#/jobs/script:disk");
-      await page.getByRole("button", { name: "test run" }).click();
-      await expect(page.getByText("DISK OK").first()).toBeVisible();
+      // in view before the click, and still: the page head turns compact a frame after its pane scrolls and moves the pane
+      // up, so a click that scrolls the button into view itself can land under it
+      const button = page.getByRole("button", { name: "test run" });
+      await centre(button);
+      await button.click();
+      // the test run's answer: its raw output under the editor ("DISK OK" alone is in the script, on the page from the start)
+      const output = page.getByText(testResult().output!);
+      await expect(output).toBeVisible();
+      await centre(output);
     },
   },
   { name: "check-ai-card", run: (page) => writeWithAi(page, false) },

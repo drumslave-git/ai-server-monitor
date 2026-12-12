@@ -103,7 +103,7 @@ def test_the_approve_call_returns_before_a_long_command_has_finished(
 
     gate = threading.Event()
 
-    async def slow_run(self: ChangeShell, command: str, *, timeout_s: float, max_chars: int) -> Any:
+    async def slow_run(self: ChangeShell, command: str, *, timeout_s: float, **_: Any) -> Any:
         while not gate.is_set():
             await asyncio.sleep(0.01)
         return ShellResult(exit_code=0, output="done\n", duration_s=60.0)

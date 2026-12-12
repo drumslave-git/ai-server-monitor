@@ -8,6 +8,7 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
+from ai_server_monitor.agent.kept import ChatResults
 from ai_server_monitor.config import Bootstrap
 from ai_server_monitor.jobs.tools import _job_line
 
@@ -61,10 +62,13 @@ def test_the_chat_lists_runs_and_reads_results(
 
         # one check in full: script, note, parameters, last runs and the latest output
         models.script = [tool("check_read", slug="storage:usage", limit=3), "It reads df."]
-        [read] = results(ask(client, "show me the storage check"))
-        assert (
-            read["ok"] and "#!/bin/bash" in read["preview"]
-        )  # the preview is cut; the model gets it all
+        events = ask(client, "show me the storage check")
+        [read] = results(events)
+        # over the share: kept whole as r1, the model gets its preview and reads it with stdin
+        assert read["ok"] and read["ref"] == "r1" and "full result: r1]" in read["preview"]
+        db = client.app.state.ctx.db  # type: ignore[attr-defined]
+        kept = client.portal.call(ChatResults(db, events[0]["session_id"]).read, "r1")
+        assert kept is not None and len(kept) == read["size"] and "#!/bin/bash" in kept
         models.script = [
             tool("check_read", slug="summary:health"),
             tool("check_read", slug="no"),

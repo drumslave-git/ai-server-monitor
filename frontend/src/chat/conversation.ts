@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Schemas } from "../api";
 import { useStream } from "../live";
 import { pendingToThread, type Pending } from "./attachments";
-import { approvalOf, authorTarget, proposalOf, toTurns, type CommandRun, type ExplainNote, type Turn } from "./thread";
+import { approvalOf, authorTarget, keptOf, proposalOf, toTurns, type CommandRun, type ExplainNote, type Turn } from "./thread";
 
 type SessionDoc = Schemas["ChatSession"];
 
@@ -206,6 +206,7 @@ export function useConversation(
               const use = t.tools.find((x) => x.id === data.id);
               if (use) {
                 use.ok = data.ok;
+                use.kept = keptOf(data);
                 use.preview = data.preview;
                 if (use.kind === "write") use.approval = approvalOf(data.preview);
                 use.proposal = proposalOf(use.name, data.preview);
@@ -351,7 +352,7 @@ export function useConversation(
     runCommand: async (command: string) => {
       const id = sessionId.current;
       if (!id || busy || resuming) return;
-      const placeholder: CommandRun = { command, exit_code: null, duration_s: 0, stopped: "running", truncated: false, output: "" };
+      const placeholder: CommandRun = { command, exit_code: null, duration_s: 0, stopped: "running", output: "" };
       await stream(`/api/chat/sessions/${id}/run`, { command }, { role: "run", run: placeholder });
     },
     /** Stops the answer that is streaming. */

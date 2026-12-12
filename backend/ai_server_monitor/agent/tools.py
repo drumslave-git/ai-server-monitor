@@ -8,7 +8,8 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, Literal
 
 from ..llm.text import strip_reasoning
-from ..llm.window import run_result_chars
+from ..llm.window import result_chars
+from .kept import ToolText, current_kept, ref_number, worker_brief
 from .output import scrub_output
 from .runtime import (
     MINUTE_S,
@@ -29,13 +30,28 @@ Audit = Callable[..., Awaitable[None]]
 
 BASH_DESCRIPTION = (
     "Run a bash script on the server, read-only (it cannot change anything). Returns stdout "
-    "and stderr as printed plus the exit code; long output keeps its head and tail."
+    "and stderr as printed plus the exit code. A tool result too big for the context is kept "
+    'whole as rN and you get its start: give `stdin: "rN"` to read it with the script '
+    "(jq, grep, awk, sed -n, python3)."
 )
 DELEGATE_DESCRIPTION = (
     "Hand one self-contained sub-task to a smaller, faster model that has only `bash` on the "
     "same server. It returns its findings as text. Write the whole task in `task`: it sees "
-    "nothing of this conversation and cannot ask back."
+    "nothing of this conversation and cannot ask back. Kept results it should work through go "
+    'in `results` (["r3"]): it gets their start and reads the rest with `bash` and `stdin`.'
 )
+
+
+async def kept_text(ref: Any) -> str:
+    """The kept result `ref` (r1, r2, ...) of the run this call belongs to."""
+    if not isinstance(ref, str) or ref_number(ref) is None:
+        raise ToolError(f"{ref!r} is not a kept result's id; they look like r1, r2, ...")
+    ref = ref.strip()
+    store = current_kept()
+    text = await store.read(ref) if store is not None else None
+    if text is None:
+        raise ToolError(f"no kept result {ref} in this {store.where if store else 'run'}")
+    return text
 
 
 def bash_tool(
@@ -43,10 +59,12 @@ def bash_tool(
     *,
     default_timeout_s: float,
     max_timeout_s: float,
-    max_chars: Callable[[], int],
     audit: Audit | None = None,
 ) -> AgentTool:
-    async def handler(args: dict[str, Any]) -> str:
+    """`bash`: the output comes back whole; when it is too big for the model's context the
+    runtime keeps it and the model gets a preview (`kept.fit`)."""
+
+    async def handler(args: dict[str, Any]) -> ToolText:
         command = args.get("command")
         if not isinstance(command, str) or not command.strip():
             raise ToolError("bash needs `command`: the script to run")
@@ -55,7 +73,9 @@ def bash_tool(
             timeout = min(max(float(timeout), 1.0), max_timeout_s)
         except (TypeError, ValueError):
             raise ToolError("timeout_s must be a number of seconds") from None
-        result = await shell.run(command, timeout_s=timeout, max_chars=max_chars())
+        ref = args.get("stdin")
+        stdin = None if ref in (None, "") else (await kept_text(ref)).encode()
+        result = await shell.run(command, timeout_s=timeout, stdin=stdin)
         if audit is not None:
             await audit(
                 cmd=command[:500],
@@ -66,7 +86,8 @@ def bash_tool(
             )
         if result.stopped == "error":
             raise ToolError(f"bash could not run: {result.output}")
-        return scrub_output(result.text())
+        body, footer = result.parts()
+        return ToolText(scrub_output(body), footer)
 
     return AgentTool(
         name="bash",
@@ -85,6 +106,14 @@ def bash_tool(
                         f"at most {max_timeout_s:.0f})."
                     ),
                 },
+                "stdin": {
+                    "type": "string",
+                    "description": (
+                        "A kept result (r1, r2, ...) fed to the script's stdin, e.g. with "
+                        "`jq '.items[].name'`, `grep -c ERROR`, `sed -n '200,400p'` or "
+                        "`python3 -c '...'`."
+                    ),
+                },
             },
             "required": ["command"],
         },
@@ -92,12 +121,20 @@ def bash_tool(
     )
 
 
-def delegate_tool(run_worker: Callable[[str], Awaitable[str]]) -> AgentTool:
+def delegate_tool(run_worker: Callable[[str, list[str]], Awaitable[str]]) -> AgentTool:
     async def handler(args: dict[str, Any]) -> str:
         task = args.get("task")
         if not isinstance(task, str) or not task.strip():
             raise ToolError("delegate needs `task`: the whole sub-task in words")
-        return await run_worker(task.strip())
+        results = args.get("results") or []
+        if not isinstance(results, list):
+            raise ToolError('results must be a list of kept results\' ids, like ["r3"]')
+        refs: list[str] = []
+        for ref in results:
+            await kept_text(ref)  # it exists
+            if ref.strip() not in refs:
+                refs.append(ref.strip())
+        return await run_worker(task.strip(), refs)
 
     return AgentTool(
         name="delegate",
@@ -108,7 +145,12 @@ def delegate_tool(run_worker: Callable[[str], Awaitable[str]]) -> AgentTool:
                 "task": {
                     "type": "string",
                     "description": "The sub-task, complete: what to find out and how to report it.",
-                }
+                },
+                "results": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Kept results (r1, r2, ...) the sub-task is about.",
+                },
             },
             "required": ["task"],
         },
@@ -320,7 +362,6 @@ def app_bash(
         shell or app_shell(app),
         default_timeout_s=min(chat.command_timeout.total_seconds(), longest),
         max_timeout_s=longest,
-        max_chars=lambda: max(run_result_chars() - 400, 400),
         audit=audit if audit_session is not None else None,
     )
 
@@ -332,13 +373,21 @@ def app_delegate(
     host: str,
     shell: HostShell | None = None,
 ) -> AgentTool:
-    """`delegate`: a fresh worker-model agent with only `bash` (traced as `subagent`)."""
+    """`delegate`: a fresh worker-model agent with only `bash` (traced as `subagent`). It
+    shares the kept results of the run that calls it: those named in `results` come with a
+    preview in its task, and it reads them with `bash` and `stdin`."""
     from ..chat.explain import host_zone
     from .prompts import worker_prompt
 
     settings = app.settings
 
-    async def run_worker(task: str) -> str:
+    async def run_worker(task: str, refs: list[str]) -> str:
+        store = current_kept()
+        if refs and store is not None:
+            share = result_chars(
+                app.models.context_window("worker"), app.models.chars_per_token("worker")
+            )
+            task = f"{task}\n\n{await worker_brief(store, refs, share)}"
         cfg = AgentConfig(
             model=app.models.model("worker"),
             instructions=worker_prompt(
@@ -353,6 +402,7 @@ def app_delegate(
             trace={"purpose": "subagent"},
             zone=host_zone(app),
             trace_tool_prefix="worker:",
+            kept=store,
         )
         output, steps, stopped = "", 0, None
         with sub_run():  # the main run does not stall while this one runs; this one may

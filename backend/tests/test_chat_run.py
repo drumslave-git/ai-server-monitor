@@ -10,9 +10,13 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from ai_server_monitor.agent.kept import ChatResults
 from ai_server_monitor.agent.shell import HostShell, ShellResult
 from ai_server_monitor.config import Bootstrap
+from ai_server_monitor.llm.rates import START
+from ai_server_monitor.llm.window import result_chars
 
+from .conftest import CTX
 from .jobfakes import ScriptedModels
 from .test_jobs import make_app
 
@@ -89,7 +93,7 @@ def test_a_write_or_unmarked_command_runs_as_an_approved_host_command(
 
 @pytest.fixture
 def failing(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def run(self: HostShell, command: str, *, timeout_s: float, max_chars: int) -> Any:
+    async def run(self: HostShell, command: str, *, timeout_s: float, **_: Any) -> Any:
         output = "ls: cannot access '/nope': No such file or directory\n"
         return ShellResult(exit_code=2, output=output, duration_s=0.02, output_bytes=len(output))
 
@@ -107,6 +111,43 @@ def test_a_failing_command_is_stored_with_its_exit_code(
         assert run["exit_code"] == 2 and "No such file" in run["output"]
         stored = client.get(f"/api/chat/sessions/{session_id}").json()["messages"][-2]
         assert stored["meta"]["run"]["exit_code"] == 2 and "exit code 2" in stored["content"]
+
+
+LONG = "".join(f"line {n}\n" for n in range(2000))
+
+
+@pytest.fixture
+def chatty(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def run(self: HostShell, command: str, *, timeout_s: float, **_: Any) -> Any:
+        return ShellResult(exit_code=0, output=LONG, duration_s=0.1, output_bytes=len(LONG))
+
+    monkeypatch.setattr(HostShell, "run", run)
+
+
+@pytest.mark.usefixtures("chatty")
+def test_a_long_output_is_kept_whole_and_the_model_and_the_card_get_its_preview(
+    bootstrap: Bootstrap, models: ScriptedModels
+) -> None:
+    models.script = ["ok", "It is kept as r1.", "Still r1."]
+    with TestClient(make_app(bootstrap)) as client:
+        session_id = ask(client, "hi")
+        run = press(client, session_id, "# [read-only] count\nseq 0 1999")[0]
+        assert run["ref"] == "r1" and run["size"] == len(LONG)
+        assert run["output"].startswith(
+            f"[result too big for the context: {len(LONG):,} chars, 2,000 lines — "
+            "full result: r1]\nfirst part:\nline 0\n"
+        )
+        assert "[exit code 0" in run["output"] and "line 1999" not in run["output"]
+        assert len(run["output"]) <= result_chars(CTX, START)
+        seen = models.requests[-1]["text"]
+        assert "full result: r1]" in seen and "line 1999" not in seen
+        stored = client.get(f"/api/chat/sessions/{session_id}").json()["messages"][-2]
+        assert stored["meta"]["run"]["ref"] == "r1"
+        db = client.app.state.ctx.db  # type: ignore[attr-defined]
+        assert client.portal.call(ChatResults(db, session_id).read, "r1") == LONG
+        # the next turn's instructions name it
+        client.post("/api/chat", json={"message": "where is it?", "session_id": session_id})
+        assert "- r1: bash `# [read-only] count seq 0 1999`" in models.requests[-1]["instructions"]
 
 
 def test_running_in_a_missing_session_is_404(bootstrap: Bootstrap) -> None:

@@ -125,6 +125,23 @@ async def test_probe_real_bash_pipes_exit_codes_and_merged_stderr(tmp_path: Path
 
 
 @linux_only
+async def test_probe_stdin_reaches_the_command_whole(tmp_path: Path) -> None:
+    shell = HostShell(tmp_path)
+    if shell.isolated:
+        pytest.skip("as root the shell chroots into the host root")
+    result = await shell.run("sort", timeout_s=10, stdin=b"b\na\n")
+    assert result.exit_code == 0 and result.output.splitlines() == ["a", "b"]
+    counted = await shell.run("wc -c", timeout_s=10, stdin=b"x" * 1_000_000)
+    assert counted.output.strip() == "1000000"
+    # a command that does not read its stdin just ends: the write stops, nothing hangs
+    ignored = await shell.run("echo done", timeout_s=10, stdin=b"y" * 5_000_000)
+    assert ignored.exit_code == 0 and ignored.output == "done\n" and ignored.stopped is None
+    # without max_chars nothing is cut (the runtime keeps a long output whole)
+    long = await shell.run("head -c 300000 /dev/zero | tr '\\0' y", timeout_s=10)
+    assert long.output == "y" * 300_000 and long.output_bytes == 300_000
+
+
+@linux_only
 async def test_probe_timeout_kills_the_whole_process_group(tmp_path: Path) -> None:
     shell = HostShell(tmp_path)
     if shell.isolated:
@@ -142,7 +159,7 @@ async def test_probe_long_output_keeps_head_and_tail(
     if shell.isolated:
         pytest.skip("as root the shell chroots into the host root")
     result = await shell.run("seq 1 20000", timeout_s=10, max_chars=1000)
-    assert result.exit_code == 0 and result.truncated
+    assert result.exit_code == 0 and result.output_bytes > 1000
     lines = result.output.splitlines()
     assert lines[0] == "1" and lines[-1] == "20000" and "lines cut" in result.output
     monkeypatch.setattr(shell_module, "MAX_STREAM_BYTES", 1000)

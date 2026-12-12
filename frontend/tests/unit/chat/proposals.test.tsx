@@ -55,7 +55,7 @@ describe("the propose tool in the chat", () => {
     await user.type(screen.getByRole("textbox", { name: "Message" }), "propose it{Enter}");
     stream.send("session", { session_id: "s-new" });
     stream.send("tool_call", { id: "call-1", name: "propose", args: { kind: "disable" }, kind: "write" });
-    stream.send("tool_result", { id: "call-1", name: "propose", ok: true, truncated: false, size: 30, preview: '{"proposal": 7, "status": "pending"}' });
+    stream.send("tool_result", { id: "call-1", name: "propose", ok: true, ref: null, size: 30, preview: '{"proposal": 7, "status": "pending"}' });
     const link = await screen.findByRole("link", { name: /proposal #7/ });
     expect(link).toHaveAttribute("href", "#/proposals/7");
     stream.send("done", { session_id: "s-new", message_id: 2, steps: 1, usage: {}, stopped: null, trace_turn: "t-new" });

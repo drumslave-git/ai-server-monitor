@@ -20,7 +20,7 @@ from ai_server_monitor.chat.explain import MIN_BUDGET_CHARS, SOURCE_SHARE, budge
 from ai_server_monitor.config import Bootstrap, Settings
 from ai_server_monitor.db import Database
 from ai_server_monitor.llm.rates import START, TokenRates
-from ai_server_monitor.llm.window import _current, result_chars, run_result_chars, use_run_window
+from ai_server_monitor.llm.window import result_chars
 from ai_server_monitor.settings_store import SettingsStore
 
 from .conftest import LLM_URL
@@ -73,19 +73,6 @@ def test_the_decision_model_is_configured_without_a_context_size() -> None:
     )
     hub = ModelHub(settings, transport=httpx.MockTransport(FakeLLM().handler))
     assert hub.configured("decision")
-
-
-def test_outside_a_run_there_is_no_window_and_inside_one_it_is_the_run_s() -> None:
-    with pytest.raises(LookupError):
-        run_result_chars()
-    rate = [2.0]
-    token = use_run_window(1000, lambda: rate[0])
-    try:
-        assert run_result_chars() == result_chars(1000, 2.0) == 200
-        rate[0] = 3.0  # measured during the run: the next result is sized by it
-        assert run_result_chars() == 300
-    finally:
-        _current.reset(token)
 
 
 # --------------------------------------------------------------------------- compaction
@@ -249,7 +236,7 @@ async def big(_: dict[str, Any]) -> str:
     return "x" * 15_000
 
 
-async def test_a_tool_result_is_cut_to_a_tenth_of_the_window() -> None:
+async def test_a_tool_result_over_a_tenth_of_the_window_is_kept_and_previewed() -> None:
 
     tool = AgentTool(
         name="dump", description="A long output.", parameters={"type": "object"}, handler=big
@@ -270,13 +257,14 @@ async def test_a_tool_result_is_cut_to_a_tenth_of_the_window() -> None:
             await hub.aclose()
             await summary_hub.aclose()
         [result] = [e for e in events if e["type"] == "tool_result"]
-        assert result["truncated"] is (window == 1000)
-        # nothing counted yet: a 1000 token window allows 100 characters (a little more for
-        # the cut marker); a 200000 token window, 20000
-        assert (result["size"] < 1000) is (window == 1000)
+        # nothing counted yet: a 1000 token window allows 100 characters, and the model gets a
+        # preview of that size; a 200000 token window, 20000: the result goes whole
+        assert result["ref"] == ("r1" if window == 1000 else None)
+        assert result["size"] == 15_000
+        assert len(result["text"]) == (100 if window == 1000 else 15_000)
 
 
-async def test_a_tool_result_is_cut_at_the_rate_the_model_s_server_counted(
+async def test_a_tool_result_s_preview_is_sized_at_the_rate_the_model_s_server_counted(
     db: Database,
 ) -> None:
     tool = AgentTool(
@@ -305,7 +293,7 @@ async def test_a_tool_result_is_cut_at_the_rate_the_model_s_server_counted(
         finally:
             await hub.aclose()
         [result] = [e for e in events if e["type"] == "tool_result"]
-        assert result["truncated"]
-        sizes[rate] = result["size"]
-    # 100 characters at START, 400 at four characters per token (each with the cut marker)
-    assert 100 <= sizes[START] < 300 and 400 <= sizes[4.0] < 600
+        assert result["ref"] == "r1" and result["size"] == 15_000
+        sizes[rate] = len(result["text"])
+    # 100 characters at START, 400 at four characters per token
+    assert sizes == {START: 100, 4.0: 400}

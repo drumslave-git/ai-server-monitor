@@ -89,7 +89,8 @@ class ChangeShell:
                 )
         return self.status
 
-    async def run(self, command: str, *, timeout_s: float, max_chars: int) -> ShellResult:
+    async def run(self, command: str, *, timeout_s: float) -> ShellResult:
+        """Run `command` on the host as root; all of its output is kept (`run_process`)."""
         if not self.status.available:
             return ShellResult(None, self.status.reason or "not available", 0.0, stopped="error")
-        return await run_process(nsenter_argv(command), dict(ENV), timeout_s, max_chars)
+        return await run_process(nsenter_argv(command), dict(ENV), timeout_s)

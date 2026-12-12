@@ -140,7 +140,7 @@ async def test_unsupported_syntax_and_broken_lines_say_so(world: World) -> None:
 async def test_long_output_keeps_head_and_tail(world: World) -> None:
     shell = FakeShell(world)
     result = await shell.run("cat /var/log/orchard/postgres.log", timeout_s=5, max_chars=200)
-    assert result.truncated and result.output_bytes > 200
+    assert "lines cut" in result.output and result.output_bytes > 200
     assert shell.commands == ["cat /var/log/orchard/postgres.log"]
 
 

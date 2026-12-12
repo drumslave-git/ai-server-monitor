@@ -4,8 +4,9 @@ The loop itself is Pydantic AI's. This module only adds what the monitor needs a
 - plain event dicts for the caller (token, tool_call, tool_progress, tool_result, end), with
   `tool_progress` every few seconds while a tool runs (keeps the chat stream alive);
 - every tool call recorded in `llm_tool_calls` (LLM calls are recorded by the tracing
-  transport under the HTTP client, see `models.py`), scrubbed of secrets, size-capped and
-  marked as untrusted data for the model;
+  transport under the HTTP client, see `models.py`), scrubbed of secrets and marked as
+  untrusted data for the model; a result too big for its share of the window is kept whole
+  (r1, r2, ...) and the model gets a preview of it (`kept.py`);
 - no step or time limit of its own: a run ends with its answer, when it makes no progress for
   `no_progress_minutes` (no text, thinking, tool call or tool result: the end event says
   stopped="stalled"), or when the caller stops it (closing the iterator). A caller may set a
@@ -78,13 +79,14 @@ from pydantic_ai.toolsets import AbstractToolset
 from pydantic_ai.usage import RunUsage
 
 from ..llm.rates import model_rate
-from ..llm.window import result_chars, use_run_window
+from ..llm.window import result_chars
 from ..tracing import trace_scope
 from ..tracing.scope import TraceScope, current_scope
 from .compaction import compaction
+from .kept import Fitted, Kept, KeptResults, RunResults, about_call, fit, use_kept
 from .models import AnswerRetry, live_answer
 from .prompts import STEP_LIMIT_NOTE, now_line
-from .safety import Scrubber, cap_text, shrink, wrap_untrusted
+from .safety import Scrubber, wrap_untrusted
 
 log = logging.getLogger(__name__)
 
@@ -264,7 +266,7 @@ class AgentConfig:
     approved and executed before a resume): the tool returns it instead of running."""
     toolsets: Sequence[AbstractToolset[Any]] = ()
     """Pydantic AI toolsets besides `tools` (the MCP servers). Connected in parallel when the
-    run starts; their calls get the same tracing, scrubbing, cap and untrusted wrapping."""
+    run starts; their calls get the same tracing, scrubbing, keeping and untrusted wrapping."""
     approval_tool: Callable[[str], AgentTool | None] | None = None
     """For approval-required calls of a toolset's tool (no AgentTool of that name): the tool
     whose handler files the approval request."""
@@ -279,8 +281,8 @@ class AgentConfig:
     adds `load_capability` and the catalog). Which ones the run loaded: `end` event `loaded`."""
     context_window: int = field(kw_only=True)
     """The model's context window in tokens (`ModelHub.context_window`, the Context size typed
-    in Settings): the conversation is compacted before it fills it and a tool result is cut to
-    a share of it."""
+    in Settings): the conversation is compacted before it fills it, and a tool result longer
+    than a share of it is kept whole and previewed (`kept.py`)."""
     summarizer: Model | None = None
     """The model that writes the summary when the conversation is compacted (the worker model);
     None: `model`."""
@@ -288,6 +290,10 @@ class AgentConfig:
     """The answer is passed on as it streams in (the chat). Otherwise each model request is read
     whole first, so a stream that breaks off is retried like any failed request (`max_retries`);
     the `token` events then come all at once."""
+    kept: KeptResults | None = None
+    """Where the run keeps tool results too big for the context (`kept.py`): the chat's store
+    (`ChatResults`), the store of the run that started this one (`delegate`), or None: a store
+    of its own, in memory, gone with the run."""
 
 
 @dataclass
@@ -309,8 +315,13 @@ class _ToolCalls(AbstractCapability[Any]):
 @dataclass
 class _ToolOutcome:
     ok: bool
-    truncated: bool
     text: str
+    kept: Kept | None = None
+
+    @property
+    def size(self) -> int:
+        """Characters of the whole result."""
+        return self.kept.size if self.kept is not None else len(self.text)
 
 
 def history_messages(history: Sequence[dict[str, Any]]) -> list[ModelMessage]:
@@ -359,20 +370,24 @@ class _Run:
         self.round_resolved: dict[str, str] = {}
         self.scope: TraceScope | None = None
         """The run's trace scope: the numbers of the calls it made (`TraceScope.calls`)."""
+        self.kept = cfg.kept or RunResults()
 
     def calls(self) -> list[dict[str, Any]]:
         return list(self.scope.calls) if self.scope is not None else []
 
     # ------------------------------------------------------------------ tools
 
-    def _shape(self, name: str, value: Any) -> tuple[str, bool]:
-        scrub = self.cfg.scrub
-        limit = result_chars(self.window, model_rate(self.cfg.model))
-        if isinstance(value, str):
-            text = scrub.text(value) if scrub else value
-            return cap_text(text, limit)
-        cleaned = scrub.clean(value) if scrub else value
-        return shrink(cleaned, limit)
+    async def _fit(self, name: str, args: dict[str, Any], value: Any) -> Fitted:
+        """The result as the model gets it: whole within its share of the window, else kept
+        whole and previewed (`kept.fit`)."""
+        return await fit(
+            value,
+            limit=result_chars(self.window, model_rate(self.cfg.model)),
+            store=self.kept,
+            tool=self.cfg.trace_tool_prefix + name,
+            about=about_call(args),
+            scrub=self.cfg.scrub,
+        )
 
     async def execute(
         self,
@@ -386,28 +401,28 @@ class _Run:
         timer = None
         if self.cfg.tracing is not None:
             timer = self.cfg.tracing.start_tool(self.cfg.trace_tool_prefix + name, args)
-        ok, truncated = True, False
+        ok = True
         if call_id in self.cfg.resolved:  # approved and run already (by the approval service)
-            text = self.cfg.resolved[call_id]
+            fitted = await self._fit(name, args, self.cfg.resolved[call_id])
             if timer is not None:
-                timer.finish(ok=True, result=text, result_size=len(text))
-            self.outcomes[call_id] = _ToolOutcome(True, False, text)
-            return wrap_untrusted(name, text)
+                timer.finish(ok=True, result=fitted.full, result_size=len(fitted.full))
+            self.outcomes[call_id] = _ToolOutcome(True, fitted.text, fitted.kept)
+            return wrap_untrusted(name, fitted.text)
         try:
-            result = await call()
-            text, truncated = self._shape(name, result)
+            fitted = await self._fit(name, args, await call())
         except (ApprovalRequired, CallDeferred):
             if timer is not None:
                 timer.finish(ok=True, result="deferred")
             raise
         except ToolError as exc:
-            ok, text = False, self._shape(name, str(exc))[0]
+            ok, fitted = False, await self._fit(name, args, str(exc))
         except ValidationError as exc:
             details = "; ".join(
                 f"{'.'.join(map(str, e['loc'])) or 'args'}: {e['msg']}"
                 for e in exc.errors(include_url=False, include_input=False, include_context=False)
             )
-            ok, text = False, f"invalid arguments for {name}: {details}"
+            text = f"invalid arguments for {name}: {details}"
+            ok, fitted = False, Fitted(text, text)
         except asyncio.CancelledError:
             if timer is not None:
                 timer.finish(ok=False, error="cancelled")
@@ -415,11 +430,12 @@ class _Run:
         except Exception as exc:
             if not isinstance(exc, ToolCallFailures):
                 log.exception("agent tool %s crashed", name)
-            ok, text = False, self._shape(name, f"{name} failed: {_failure(exc)}")[0]
+            ok, fitted = False, await self._fit(name, args, f"{name} failed: {_failure(exc)}")
         if timer is not None:
-            timer.finish(ok=ok, result=text, error=None if ok else text, result_size=len(text))
-        self.outcomes[call_id] = _ToolOutcome(ok, truncated, text)
-        return wrap_untrusted(name, text)
+            full = fitted.full
+            timer.finish(ok=ok, result=full, error=None if ok else full, result_size=len(full))
+        self.outcomes[call_id] = _ToolOutcome(ok, fitted.text, fitted.kept)
+        return wrap_untrusted(name, fitted.text)
 
     def pydantic_tool(self, tool: AgentTool) -> Tool[Any]:
         async def call(ctx: RunContext[Any], **kwargs: Any) -> str:
@@ -519,9 +535,8 @@ class _Run:
         # tools (see mcp_client.toolsets.Reachable). Pydantic AI enters them again per run.
         stack = contextlib.AsyncExitStack()
         await asyncio.gather(*(stack.enter_async_context(t) for t in cfg.toolsets))
-        model = cfg.model
         # (this task's own context: the run's tools read it)
-        use_run_window(self.window, lambda: model_rate(model))
+        use_kept(self.kept)
         _nested.set(lambda delta: self.queue.put_nowait(("nested", delta)))
         try:
             with trace_scope(**cfg.trace) as self.scope, live_answer(cfg.live):
@@ -587,7 +602,7 @@ class _Run:
             if requests.kind(part.tool_call_id) != "question":
                 continue
             questions[part.tool_call_id] = _args_dict(part)
-            self.outcomes[part.tool_call_id] = _ToolOutcome(True, False, WAITING_FOR_ANSWER)
+            self.outcomes[part.tool_call_id] = _ToolOutcome(True, WAITING_FOR_ANSWER)
             await self.queue.put(("approval", (part.tool_call_id, part.tool_name)))
         return questions
 
@@ -605,7 +620,7 @@ class _Run:
             call_id = part.tool_call_id
             if tool is None or self.cfg.on_approval is None:
                 message = f"{part.tool_name} cannot run here: nothing can approve it"
-                self.outcomes[call_id] = _ToolOutcome(False, False, message)
+                self.outcomes[call_id] = _ToolOutcome(False, message)
             else:
                 timer = None
                 if self.cfg.tracing is not None:
@@ -621,7 +636,7 @@ class _Run:
                 message = outcome.message if isinstance(outcome, PendingApproval) else outcome
                 if timer is not None:
                     timer.finish(ok=ok, result=message, error=None if ok else message)
-                self.outcomes[call_id] = _ToolOutcome(ok, False, message)
+                self.outcomes[call_id] = _ToolOutcome(ok, message)
                 if isinstance(outcome, PendingApproval):
                     self.pending[call_id] = outcome
                 elif ok:
@@ -653,7 +668,7 @@ async def run_agent(
     scrub = cfg.scrub
 
     def result_event(call_id: str, name: str, fallback: str, ok: bool) -> Event:
-        outcome = run.outcomes.get(call_id) or _ToolOutcome(ok, False, fallback)
+        outcome = run.outcomes.get(call_id) or _ToolOutcome(ok, fallback)
         reported.add(call_id)
         running.pop(call_id, None)
         return {
@@ -661,8 +676,9 @@ async def run_agent(
             "id": call_id,
             "name": name,
             "ok": outcome.ok,
-            "truncated": outcome.truncated,
-            "size": len(outcome.text),
+            # kept whole as `ref` (the model got a preview); `size`: of the whole result
+            "ref": outcome.kept.ref if outcome.kept is not None else None,
+            "size": outcome.size,
             "preview": outcome.text[:PREVIEW],
             "text": outcome.text,
             "step": run.steps,

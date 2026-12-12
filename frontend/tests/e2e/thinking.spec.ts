@@ -1,6 +1,7 @@
 // The model's thinking in the chat, in real Chromium at the width of each project and in both colour schemes: the
 // rolling preview is about ten lines tall, shows the newest text without a scrollbar and fades at its edges, the closed fold and the open fold stay inside
-// the pane, the narration reads as text above its tool, and the arguments of a tool call wrap inside the pane.
+// the pane, the narration reads as text above its tool, and the arguments of a tool call wrap inside the pane. A tool row's
+// arguments and result boxes are five lines tall: five lines show whole with the padding under them, more scroll.
 import { http, HttpResponse } from "msw";
 import type { Locator, Page } from "@playwright/test";
 import { sseResponse } from "../mocks/fixtures/chat";
@@ -27,6 +28,49 @@ const stored = [
   { id: 3, ts: 1, role: "tool", name: "bash", tool_call_id: "c1", content: "3.1G /var/lib/docker/containers/abc", meta: { ok: true } },
   { id: 4, ts: 1, role: "assistant", content: "The container logs hold 3 GB.", thinking: "Three gigabytes of logs is the answer." },
 ];
+
+// A turn with two calls: the first one's arguments ("arguments" and four lines of JSON) and result are five lines each,
+// the second one's are longer.
+const rows = [
+  { id: 1, ts: 1, role: "user", content: "how busy is host-a?" },
+  {
+    id: 2,
+    ts: 1,
+    role: "assistant",
+    content: null,
+    tool_calls: [
+      { id: "c1", type: "function", function: { name: "bash", arguments: JSON.stringify({ command: "uptime", timeout: 20 }) } },
+      { id: "c2", type: "function", function: { name: "bash", arguments: JSON.stringify(Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`key${i + 1}`, i + 1]))) } },
+    ],
+  },
+  { id: 3, ts: 1, role: "tool", name: "bash", tool_call_id: "c1", content: "up 3 days\nload 0.12\nload 0.10\nload 0.08\nusers 2", meta: { ok: true } },
+  { id: 4, ts: 1, role: "tool", name: "bash", tool_call_id: "c2", content: Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join("\n"), meta: { ok: true } },
+  { id: 5, ts: 1, role: "assistant", content: "host-a is idle." },
+];
+
+/** A code box: whether it scrolls, how many lines its window is tall, and the room between its last character and its
+ *  bottom border while it stands scrolled to its top (the bottom padding is `pb`). */
+const codeBox = (box: Locator) =>
+  box.evaluate((node) => {
+    const el = node as HTMLElement;
+    el.scrollTop = 0;
+    const cs = getComputedStyle(el);
+    const [pt, pb] = [parseFloat(cs.paddingTop), parseFloat(cs.paddingBottom)];
+    let last: Node | null = null;
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.textContent?.trim()) last = n;
+    const end = last!.textContent!.trimEnd().length;
+    const range = document.createRange();
+    range.setStart(last!, end - 1);
+    range.setEnd(last!, end);
+    const inner = el.getBoundingClientRect().top + parseFloat(cs.borderTopWidth) + el.clientHeight;
+    return {
+      scrolls: el.scrollHeight > el.clientHeight,
+      lines: (el.clientHeight - pt - pb) / parseFloat(cs.lineHeight),
+      below: inner - range.getBoundingClientRect().bottom,
+      pb,
+    };
+  });
 
 /** Whole inside the pane that scrolls the thread and inside the window. */
 async function expectInside(page: Page, what: Locator) {
@@ -162,7 +206,7 @@ test.describe("Chat, thinking", () => {
 
   test("in a streamed turn of several steps each thinking stands where it happened and the live one under the label", async ({ page, network }) => {
     const call = (id: string, step: number): [string, object] => ["tool_call", { id, name: "bash", args: { command: `cmd-${id}` }, kind: "read", step }];
-    const result = (id: string): [string, object] => ["tool_result", { id, name: "bash", ok: true, truncated: false, size: 1, preview: "ok" }];
+    const result = (id: string): [string, object] => ["tool_result", { id, name: "bash", ok: true, ref: null, size: 1, preview: "ok" }];
     network.use(
       http.post("/api/chat", () =>
         sseResponse([
@@ -232,7 +276,7 @@ test.describe("Chat, thinking", () => {
     await feed("session", { session_id: "s-think" });
     await feed("thinking", { text: "First I look at df.", step: 1 });
     await feed("tool_call", { id: "c1", name: "bash", args: { command: "df -h" }, kind: "read", step: 1 });
-    await feed("tool_result", { id: "c1", name: "bash", ok: true, truncated: false, size: 1, preview: "40%" });
+    await feed("tool_result", { id: "c1", name: "bash", ok: true, ref: null, size: 1, preview: "40%" });
     await feed("thinking", { text: LONG_THOUGHT, step: 2 });
     await expect(page.getByTestId("thinking-preview")).toBeVisible();
     await expect(page.getByText("thinking…")).toBeVisible();
@@ -283,5 +327,24 @@ test.describe("Chat, thinking", () => {
     const [n, t] = await Promise.all([narration.boundingBox(), tool.boundingBox()]);
     expect(n!.y).toBeLessThan(t!.y);
     await expectNoSidewaysScroll(page);
+  });
+
+  test("a tool row's arguments and result of five lines show whole over their padding, longer ones show five whole lines and scroll", async ({ page, network }) => {
+    network.use(doc(rows));
+    await page.goto("/#/chat/s-think");
+    const tool = page.locator("details", { has: page.locator("summary", { hasText: "used 2 tools: bash" }) });
+    await tool.locator("summary").click();
+    await expect(tool.getByText("line 12")).toBeAttached();
+    const boxes = tool.locator("pre");
+    await expect(boxes).toHaveCount(4);
+    const [args, result, longArgs, longResult] = await Promise.all([0, 1, 2, 3].map((i) => codeBox(boxes.nth(i))));
+    for (const [name, box] of [["arguments", args], ["result", result]] as const) {
+      expect(box.scrolls, `the ${name} box of five lines scrolls`).toBe(false);
+      expect(box.below, `room under the last character of the ${name} box (its padding is ${box.pb}px)`).toBeGreaterThanOrEqual(box.pb);
+    }
+    for (const [name, box] of [["longer arguments", longArgs], ["longer result", longResult]] as const) {
+      expect(box.scrolls, `the ${name} box scrolls`).toBe(true);
+      expect(box.lines, `the ${name} box's window, in lines`).toBeCloseTo(5, 1);
+    }
   });
 });

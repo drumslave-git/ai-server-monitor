@@ -414,7 +414,9 @@ export interface paths {
          *     (the `token`s before it were said to the owner: they stay as that call's narration),
          *     `tool_progress` {id, name,
          *     elapsed_s} (every few seconds while a tool is still running), `tool_result` {id, name, ok,
-         *     truncated, size, preview; for `check_test` its whole result `text` too}, `token` {text}
+         *     ref (the id the result is kept whole under when it was too big for the model's context, the
+         *     model got a preview; else null), size (of the whole result), preview; for `check_test` its
+         *     whole result `text` too}, `token` {text}
          *     (the answer, in pieces), `retry` {attempt, of}
          *     (the answer broke off and is asked for again: drop its text shown since the last
          *     `tool_call`/`tool_result`; attempt 2 of `of` = 1 + `max_retries`), `card` {card} (the model
@@ -659,8 +661,9 @@ export interface paths {
          *     `# [read-only]` runs in the read-only shell, any other as root through the change shell (a
          *     `host_command` action decided by `user:run-button`). SSE: first `run` {command, mode
          *     (read-only | write), action_id, exit_code, duration_s, stopped ('error': could not run,
-         *     `output` says why), truncated, output}, then the model's answer to it with the events of
-         *     `/api/chat` (session, tool_call, token, done | error).
+         *     `output` says why), output; ref and size when the output was too big for the model's
+         *     context: kept whole as `ref`, `output` is the preview}, then the model's answer to it with
+         *     the events of `/api/chat` (session, tool_call, token, done | error).
          */
         post: operations["run_command_api_chat_sessions__session_id__run_post"];
         delete?: never;

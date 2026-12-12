@@ -32,7 +32,7 @@ GPU_LINE = "Demo Accelerator 9000, 61, 4096, 16384, 150.5\n"
 def _gpu_shell(monkeypatch: pytest.MonkeyPatch, output: str = GPU_LINE) -> list[str]:
     commands: list[str] = []
 
-    async def run(self: HostShell, command: str, *, timeout_s: float, max_chars: int) -> Any:
+    async def run(self: HostShell, command: str, *, timeout_s: float, **_: Any) -> Any:
         commands.append(command)
         return ShellResult(exit_code=0, output=output, duration_s=0.01)
 
@@ -116,7 +116,7 @@ async def test_a_host_without_a_gpu_still_gives_cpu_and_ram(
 async def test_a_failing_reading_does_not_stop_the_sampler(
     bootstrap: Bootstrap, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def broken(self: HostShell, command: str, *, timeout_s: float, max_chars: int) -> Any:
+    async def broken(self: HostShell, command: str, *, timeout_s: float, **_: Any) -> Any:
         raise OSError("no shell")
 
     monkeypatch.setattr(HostShell, "run", broken)

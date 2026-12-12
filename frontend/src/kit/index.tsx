@@ -2332,13 +2332,32 @@ export function Code({
   wrap,
   comment,
   maxHeight,
+  lines,
   children,
   ...where
-}: { inline?: boolean; wrap?: boolean; comment?: ReactNode; /** Scroll inside this height (px). */ maxHeight?: number; children: ReactNode } & Place) {
-  const className = cx("fd-code", inline && "fd-code-inline", wrap && "fd-code-wrap", maxHeight !== undefined && "fd-code-scroll");
+}: {
+  inline?: boolean;
+  wrap?: boolean;
+  comment?: ReactNode;
+  /** Scroll inside this height (px). */
+  maxHeight?: number;
+  /** Scroll inside this many lines (the comment counts as one): the box is as tall as they are plus its padding, so a text
+   *  of that many lines shows whole with the padding under it, and a longer one shows that many whole lines, the top of the next in the padding under them, and scrolls. */
+  lines?: number;
+  children: ReactNode;
+} & Place) {
+  const className = cx(
+    "fd-code",
+    inline && "fd-code-inline",
+    wrap && "fd-code-wrap",
+    (maxHeight !== undefined || lines !== undefined) && "fd-code-scroll",
+    lines !== undefined && "fd-code-lines",
+  );
   if (inline) return <code className={className}>{children}</code>;
+  const style =
+    lines !== undefined ? ({ ...place(where), "--code-lines": lines } as CSSProperties) : maxHeight !== undefined ? { ...place(where), maxHeight } : place(where);
   return (
-    <pre className={className} style={maxHeight !== undefined ? { ...place(where), maxHeight } : place(where)}>
+    <pre className={className} style={style}>
       {comment && <span className="fd-code-comment">{comment}{"\n"}</span>}
       {children}
     </pre>

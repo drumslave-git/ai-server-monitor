@@ -1,6 +1,7 @@
 """The `host_command` action: one changing shell command on the host, proposed by the chat's
 `bash_write` tool. The audit row keeps the command (args), the model's reason (reason) and
-the exit code with a capped output (result)."""
+the exit code with the whole output (result); the model gets the output through the runtime
+(whole, or kept and previewed when it is too big for its context)."""
 
 from __future__ import annotations
 
@@ -10,8 +11,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 ACTION_NAME = "host_command"
 DESCRIPTION = "Run a shell command on the host that changes something (as root)."
-OUTPUT_CHARS = 4000
-"""Output kept in the permanent audit log (head and tail)."""
 
 
 class HostCommandArgs(BaseModel):
@@ -50,7 +49,7 @@ async def execute(service: Any, args: HostCommandArgs) -> dict[str, Any]:
     if reason := check(service):
         raise ActionError(f"cannot run commands on the host: {reason}")
     timeout = service.settings.chat.command_timeout.total_seconds()
-    result = await service.change_shell.run(args.command, timeout_s=timeout, max_chars=OUTPUT_CHARS)
+    result = await service.change_shell.run(args.command, timeout_s=timeout)
     if result.stopped == "error":
         raise ActionError(result.output)
     return {
@@ -58,5 +57,4 @@ async def execute(service: Any, args: HostCommandArgs) -> dict[str, Any]:
         "output": result.output,
         "duration_s": result.duration_s,
         "stopped": result.stopped,
-        "truncated": result.truncated,
     }

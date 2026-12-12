@@ -34,7 +34,7 @@ class OfferedChangeShell(ChangeShell):
     async def probe(self) -> ChangeShellStatus:
         return self.status
 
-    async def run(self, command: str, *, timeout_s: float, max_chars: int) -> ShellResult:
+    async def run(self, command: str, *, timeout_s: float) -> ShellResult:
         return ShellResult(1, "not run: a benchmark approves nothing", 0.0, stopped="error")
 
 

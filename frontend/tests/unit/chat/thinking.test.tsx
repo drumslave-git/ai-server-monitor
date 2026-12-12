@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { ThinkingFold, ThinkingPreview, ToolArguments, callArguments } from "../../../src/components/Thinking";
+import { ThinkingFold, ThinkingPreview, TOOL_BOX_LINES, ToolArguments, callArguments } from "../../../src/components/Thinking";
 import { tailSkip } from "../../../src/kit";
 
 describe("ThinkingPreview", () => {
@@ -125,6 +125,14 @@ describe("ToolArguments", () => {
     render(<ToolArguments args='{"path":"/var/log"}' />);
     expect(screen.getByText("arguments")).toBeInTheDocument();
     expect(screen.getByText(/"path": "\/var\/log"/)).toBeInTheDocument();
+  });
+
+  it("scrolls inside five whole lines, its label one of them (the layout test measures them)", () => {
+    const { container } = render(<ToolArguments args='{"path":"/var/log"}' />);
+    const pre = container.querySelector<HTMLElement>("pre")!;
+    expect(TOOL_BOX_LINES).toBe(5);
+    expect(pre).toHaveClass("fd-code-lines");
+    expect(pre.style.getPropertyValue("--code-lines")).toBe(String(TOOL_BOX_LINES));
   });
 
   it("shows nothing for a call without arguments", () => {

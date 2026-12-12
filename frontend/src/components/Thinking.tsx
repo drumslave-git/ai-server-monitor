@@ -44,12 +44,15 @@ export function callArguments(args: unknown): string | null {
   return JSON.stringify(value, null, 2);
 }
 
+/** How many lines a tool row's arguments box and result box show before they scroll (the "arguments" comment is one). */
+export const TOOL_BOX_LINES = 5;
+
 /** A tool call's arguments, quoted like its output. */
 export function ToolArguments({ args }: { args: unknown }) {
   const text = callArguments(args);
   if (!text) return null;
   return (
-    <Code wrap maxHeight={120} comment="arguments">
+    <Code wrap lines={TOOL_BOX_LINES} comment="arguments">
       {text}
     </Code>
   );

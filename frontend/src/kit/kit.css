@@ -720,6 +720,9 @@ a.fd-seg-item { display: inline-flex; align-items: center; justify-content: cent
 
 /* Code that scrolls inside a height limit */
 .fd-code-scroll { overflow: auto; }
+/* Code `lines`: as tall as that many lines plus the padding and the border of .fd-code, so that many lines show whole; a
+   longer text shows that many whole lines, the top of the next in the padding under them, and scrolls */
+.fd-code-lines { max-height: calc(var(--code-lines) * 1lh + 2 * var(--space-2) + 2px); }
 
 /* Text that keeps its line breaks, and text cut after a few lines */
 .fd-pre-line { white-space: pre-line; }

@@ -414,7 +414,15 @@ policy in the list that Load tools opens.
   reads it from the server. It is required once a model is set: without it the model counts as not
   configured, and Settings shows *Required* next to the field and refuses the save. The decision
   model needs none. One tool result may take at most
-  a tenth of the window; a longer one is cut in the middle. The summary lives only in the run
+  a tenth of the window. A longer one is not cut: it is kept whole for the conversation (in a job
+  run, for the run) under an id, `r1`, `r2`, …, and the model gets its size, its shape when it is
+  JSON, its first part and the id. The model reads the rest by giving the id to `bash` as `stdin`
+  (`jq`, `grep`, `awk`, `sed -n`, `python3`), or hands it to a `delegate` sub-task. The chat's
+  instructions list the conversation's kept results, one line each, and the tool's row in the
+  chat says "kept whole as r3 · 123,456 chars". A branch keeps the results kept up to where it
+  branches, under the same ids. A long output of a command you run with an answer's run button is
+  kept the same way, and an approved MCP call's result and an approved command's output are stored
+  whole in the action's record. The summary lives only in the run
   (the stored conversation is not changed), so a long conversation is summarised again, with
   one worker-model call, on each turn that is over the limit. The room for the answer is the
   rest of the window: a *Max output tokens* near the window size leaves little for the

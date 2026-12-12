@@ -130,7 +130,7 @@ def shell(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     commands: list[str] = []
 
-    async def run(self: HostShell, command: str, *, timeout_s: float, max_chars: int) -> Any:
+    async def run(self: HostShell, command: str, *, timeout_s: float, **_: Any) -> Any:
         commands.append(command)
         if "sleep" in command:
             await asyncio.sleep(0.4)
@@ -153,7 +153,7 @@ def root_shell(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         self.status = ChangeShellStatus(True)
         return self.status
 
-    async def run(self: ChangeShell, command: str, *, timeout_s: float, max_chars: int) -> Any:
+    async def run(self: ChangeShell, command: str, *, timeout_s: float, **_: Any) -> Any:
         commands.append(command)
         return ShellResult(exit_code=0, output="nginx restarted\n", duration_s=0.4)
 

@@ -24,6 +24,10 @@ def make_title(message: str, limit: int = TITLE_LENGTH) -> str:
     return cut.rstrip(" ,.;:-") + "…"
 
 
+NAMED_REF = "COALESCE(json_extract(meta, '$.ref'), json_extract(meta, '$.run.ref'))"
+"""SQL: the kept result a stored message names (`r3`): a tool result's or a Run card's."""
+
+
 def _message(row: Any) -> dict[str, Any]:
     out = dict(row)
     for key in ("tool_calls", "meta"):
@@ -271,10 +275,12 @@ class ChatStore:
         upto: int,
         meta_of: Callable[[dict[str, Any], str], dict[str, Any]],
     ) -> tuple[str, list[dict[str, Any]]]:
-        """A new session with the messages of this one up to message `upto` (with it), and the
-        answered cards their tool calls asked. `meta_of(meta, new session id)` gives the meta a
-        copied question with attachments gets (its files in the new session). Returns the new
-        id and the copied questions' old meta (to copy their files)."""
+        """A new session with the messages of this one up to message `upto` (with it), the
+        answered cards their tool calls asked, and the tool results kept whole by then that no
+        later message names (same ids: the copied previews name them). `meta_of(meta, new
+        session id)` gives the meta a copied question with attachments gets (its files in the
+        new session). Returns the new id and the copied questions' old meta (to copy their
+        files)."""
         source = await self.db.fetchone(
             "SELECT channel, title FROM chat_sessions WHERE id = ?", (session_id,)
         )
@@ -341,6 +347,19 @@ class ChatStore:
                         m["thinking"],
                         m["narration"],
                     ),
+                )
+            if messages:
+                # Kept by the time of the last copied message, less those a later message names
+                # (tool result meta `ref`, Run card meta `run.ref`): the Run button keeps its
+                # result before its card waits for the turn being answered, so that result can
+                # be older than the branch point while its card comes after it.
+                await conn.execute(
+                    "INSERT INTO chat_tool_results (session_id, ref, ts, tool, about, size, body) "
+                    "SELECT ?, ref, ts, tool, about, size, body FROM chat_tool_results "
+                    "WHERE session_id = ? AND ts <= ? AND 'r' || ref NOT IN ("
+                    f"SELECT {NAMED_REF} FROM chat_messages WHERE session_id = ? AND id > ? "
+                    f"AND json_valid(meta) AND {NAMED_REF} IS NOT NULL)",
+                    (new_id, session_id, messages[-1]["ts"], session_id, upto),
                 )
         return new_id, copied
 

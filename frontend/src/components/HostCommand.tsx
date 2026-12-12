@@ -29,6 +29,7 @@ export function HostCommand({ item }: { item: Pick<ActionRecord, "args" | "reaso
               <Status tone={result.exit_code === 0 ? "ok" : "crit"}>exit code {String(result.exit_code ?? "?")}</Status>
               {typeof result.duration_s === "number" && `${result.duration_s.toFixed(1)} s`}
               {result.stopped && result.stopped !== "exit" && String(result.stopped)}
+              {/* (records from before 0.22.0, whose output was cut at 4000 chars; newer ones keep it whole) */}
               {result.truncated && "output shortened"}
             </Parts>
           </Meta>

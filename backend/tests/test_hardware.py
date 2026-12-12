@@ -20,7 +20,7 @@ TWO_GPUS = "Demo Accelerator 9000, 37, 2048, 16384, 112.50\nTest Card, Mk II, 5,
 def fake_shell(monkeypatch: pytest.MonkeyPatch, result: ShellResult) -> list[str]:
     commands: list[str] = []
 
-    async def run(self: HostShell, command: str, *, timeout_s: float, max_chars: int) -> Any:
+    async def run(self: HostShell, command: str, *, timeout_s: float, **_: Any) -> Any:
         commands.append(command)
         return result
 

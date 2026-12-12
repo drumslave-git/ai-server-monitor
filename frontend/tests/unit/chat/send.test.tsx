@@ -214,7 +214,7 @@ describe("the streamed answer", () => {
     expect(await screen.findByText("running test-server · list_files for 2 min 5 s")).toBeInTheDocument();
     stream.send("tool_progress", { id: "call-1", name: "test-server__list_files", elapsed_s: 45 });
     expect(await screen.findByText("running test-server · list_files for 45 s")).toBeInTheDocument();
-    stream.send("tool_result", { id: "call-1", name: "test-server__list_files", ok: true, truncated: false, size: 12, preview: "a.txt b.txt" });
+    stream.send("tool_result", { id: "call-1", name: "test-server__list_files", ok: true, ref: null, size: 12, preview: "a.txt b.txt" });
     expect(await screen.findByText("used a tool: test-server · list_files")).toBeInTheDocument();
     expect(screen.queryByText(/^running /)).not.toBeInTheDocument();
     expect(screen.getByText(/"path": "\/data"/)).toBeInTheDocument();

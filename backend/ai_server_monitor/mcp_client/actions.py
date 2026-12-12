@@ -19,7 +19,6 @@ from .toolsets import McpServers
 
 ACTION_NAME = "mcp_call"
 DESCRIPTION = "Call a tool of an MCP server that may change something outside this monitor."
-RESULT_CHARS = 2000
 
 
 class McpCallArgs(BaseModel):
@@ -74,7 +73,8 @@ def check(settings: McpSettings, args: McpCallArgs) -> str | None:
 
 
 async def execute(servers: McpServers, args: McpCallArgs) -> dict[str, Any]:
-    """Run the approved call. Failures raise ActionError (recorded as `failed`)."""
+    """Run the approved call. Failures raise ActionError (recorded as `failed`). The result is
+    recorded whole; the model gets it through the runtime (whole, or kept and previewed)."""
     from ..actions import ActionError  # lazy: the action package imports settings types
 
     try:
@@ -82,6 +82,4 @@ async def execute(servers: McpServers, args: McpCallArgs) -> dict[str, Any]:
     except RuntimeError as exc:
         raise ActionError(str(exc)) from None
     text = result if isinstance(result, str) else str(result)
-    if len(text) > RESULT_CHARS:
-        text = text[: RESULT_CHARS - 1] + "…"
     return {"server": args.server, "tool": args.tool, "result": text}

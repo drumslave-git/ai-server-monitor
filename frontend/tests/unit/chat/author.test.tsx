@@ -168,13 +168,13 @@ describe("Write with AI on a check's page", () => {
     const [session, call] = authorEvents(WRITE);
     stream.send(...session);
     stream.send("tool_call", { id: "call-bash", name: "bash", args: { command: "echo '#!/bin/bash'" }, kind: null });
-    stream.send("tool_result", { id: "call-bash", name: "bash", ok: true, truncated: false, size: 12, preview: "#!/bin/bash" });
+    stream.send("tool_result", { id: "call-bash", name: "bash", ok: true, ref: null, size: 12, preview: "#!/bin/bash" });
     await screen.findByText(/^used a tool/);
     expect(screen.getByRole("textbox", { name: "Script" })).toHaveTextContent("df --output");
     stream.send(...call);
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Script" })).toHaveTextContent("inodes 3%"));
     expect(screen.getByRole("button", { name: "testing…" })).toBeDisabled();
-    stream.send("tool_result", { id: "call-test", name: "check_test", ok: false, truncated: false, size: 40, preview: "the script cannot be saved", text: "the script cannot be saved: no shebang" });
+    stream.send("tool_result", { id: "call-test", name: "check_test", ok: false, ref: null, size: 40, preview: "the script cannot be saved", text: "the script cannot be saved: no shebang" });
     expect(await screen.findByRole("button", { name: "test run" })).toBeEnabled();
     expect(screen.getByRole("textbox", { name: "Script" })).toHaveTextContent("inodes 3%");
     expect(screen.queryByText("41% used, inodes 3%")).not.toBeInTheDocument();

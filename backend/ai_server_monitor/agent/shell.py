@@ -39,6 +39,8 @@ SEARCH_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 HOST_TOOLS = ("env", "bash", "prlimit", "nice", "ionice", "setpriv")
 MAX_STREAM_BYTES = 32 * 1024 * 1024
 """Stop a command that has printed this much: nobody will read it."""
+STREAM_CHUNK = 65536
+"""Bytes read from a command's output at a time."""
 ADDRESS_SPACE = 4 << 30
 CAP_NOTE = (
     "Note: root-only paths are unreadable for this shell because the monitor's container "
@@ -107,12 +109,12 @@ class ShellResult:
     exit_code: int | None
     """None when the command was stopped."""
     output: str
-    """stdout and stderr as printed, head + tail kept when it was long."""
+    """stdout and stderr as printed (head + tail kept, with a line saying how much was cut, when
+    the run was capped)."""
     duration_s: float
     stopped: str | None = None
     """'timeout' or 'output limit' when the command was stopped early."""
     output_bytes: int = 0
-    truncated: bool = False
     note: str | None = None
 
     @property
@@ -121,7 +123,14 @@ class ShellResult:
 
     def text(self) -> str:
         """What the model reads."""
-        body = self.output.rstrip("\n") if self.output.strip() else "(no output)"
+        body, footer = self.parts()
+        return "\n".join(p for p in (body.rstrip("\n"), footer) if p)
+
+    def parts(self) -> tuple[str, str]:
+        """What the model reads in two parts: the output as printed (its last newline too, so a
+        kept copy read back through stdin ends like the original), and the lines about it (the
+        exit code or why it was stopped, a note)."""
+        body = self.output if self.output.strip() else "(no output)"
         if self.stopped == "timeout":
             status = (
                 f"stopped after {self.duration_s:.0f}s (time limit); above is what it printed "
@@ -131,7 +140,7 @@ class ShellResult:
             status = f"stopped after {human(self.output_bytes)} of output; narrow the command"
         else:
             status = f"exit code {self.exit_code}, {self.duration_s:.1f}s"
-        return "\n".join(p for p in (body, f"[{status}]", self.note) if p)
+        return body, "\n".join(p for p in (f"[{status}]", self.note) if p)
 
 
 @dataclass(frozen=True)
@@ -251,9 +260,17 @@ class HostShell:
             return ["bash", "-c", command]
         return [*self.isolation(timeout_s, self.environment()), "bash", "-c", command]
 
-    async def run(self, command: str, *, timeout_s: float, max_chars: int) -> ShellResult:
-        """Run `command` with bash; stdout and stderr merged, at most `timeout_s` seconds.
-        Cancelling the call kills the command."""
+    async def run(
+        self,
+        command: str,
+        *,
+        timeout_s: float,
+        max_chars: int | None = None,
+        stdin: bytes | None = None,
+    ) -> ShellResult:
+        """Run `command` with bash; stdout and stderr merged, at most `timeout_s` seconds, `stdin`
+        fed to it (else /dev/null). `max_chars`: keep only a head and a tail of that many
+        characters (the GPU meters); None keeps it all. Cancelling the call kills the command."""
         if not self.available:
             return ShellResult(None, "the shell needs Linux with bash", 0.0, stopped="error")
         if self.isolated and (missing := self.missing_tools()):
@@ -265,7 +282,9 @@ class HostShell:
                 stopped="error",
             )
         env = {"PATH": SEARCH_PATH} if self.isolated else self.environment()
-        result = await run_process(self.argv(command, timeout_s), env, timeout_s, max_chars)
+        result = await run_process(
+            self.argv(command, timeout_s), env, timeout_s, max_chars, stdin=stdin
+        )
         if self.isolated and not self.read_all and read_denied(result.output):
             result.note = CAP_NOTE
         return result
@@ -324,7 +343,7 @@ class HostShell:
             writer.write(script.encode())
             writer.close()
             async with asyncio.timeout(timeout_s):
-                while chunk := await proc.stdout.read(65536):
+                while chunk := await proc.stdout.read(STREAM_CHUNK):
                     output += chunk
                     total += len(chunk)
                     if total > MAX_STREAM_BYTES:
@@ -346,6 +365,15 @@ class HostShell:
         )
 
 
+async def _feed(proc: asyncio.subprocess.Process, data: bytes) -> None:
+    """Write `data` to the stdin of `proc` and close it."""
+    assert proc.stdin is not None
+    with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+        proc.stdin.write(data)
+        await proc.stdin.drain()
+    proc.stdin.close()
+
+
 async def kill_group(proc: asyncio.subprocess.Process) -> None:
     """Kill the process group of `proc` if it still runs and reap it."""
     if proc.returncode is None:
@@ -356,15 +384,26 @@ async def kill_group(proc: asyncio.subprocess.Process) -> None:
 
 
 async def run_process(
-    argv: list[str], env: dict[str, str], timeout_s: float, max_chars: int
+    argv: list[str],
+    env: dict[str, str],
+    timeout_s: float,
+    max_chars: int | None = None,
+    *,
+    stdin: bytes | None = None,
 ) -> ShellResult:
-    """Run `argv` in its own process group, stdout and stderr merged and capped (head + tail),
-    at most `timeout_s` seconds; the whole group is killed on timeout or cancellation."""
+    """Run `argv` in its own process group, stdout and stderr merged, at most `timeout_s`
+    seconds; the whole group is killed on timeout or cancellation. `max_chars`: keep a head and
+    a tail of that size; None: keep everything (up to MAX_STREAM_BYTES, where it is stopped).
+    `stdin` is written to the process's stdin (a command that does not read it all just ends
+    the write); without it stdin is /dev/null."""
     started = time.monotonic()
-    sink = HeadTail(max_chars * 35 // 100, max_chars * 65 // 100)
+    if max_chars is None:
+        sink = HeadTail(MAX_STREAM_BYTES + STREAM_CHUNK, 0)
+    else:
+        sink = HeadTail(max_chars * 35 // 100, max_chars * 65 // 100)
     proc = await asyncio.create_subprocess_exec(
         *argv,
-        stdin=asyncio.subprocess.DEVNULL,
+        stdin=asyncio.subprocess.DEVNULL if stdin is None else asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
         env=env,
@@ -373,10 +412,11 @@ async def run_process(
         start_new_session=True,
     )
     assert proc.stdout is not None
+    feeder = None if stdin is None else asyncio.create_task(_feed(proc, stdin))
     stopped: str | None = None
     try:
         async with asyncio.timeout(timeout_s):
-            while chunk := await proc.stdout.read(65536):
+            while chunk := await proc.stdout.read(STREAM_CHUNK):
                 sink.feed(chunk)
                 if sink.total > MAX_STREAM_BYTES:
                     stopped = "output limit"
@@ -386,6 +426,10 @@ async def run_process(
     except TimeoutError:
         stopped = "timeout"
     finally:
+        if feeder is not None:
+            feeder.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await feeder
         await kill_group(proc)
     return ShellResult(
         exit_code=None if stopped else proc.returncode,
@@ -393,5 +437,4 @@ async def run_process(
         duration_s=round(time.monotonic() - started, 2),
         stopped=stopped,
         output_bytes=sink.total,
-        truncated=sink.truncated,
     )

@@ -8,15 +8,20 @@ import json
 import time
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
+from ai_server_monitor.agent.kept import ChatResults
+from ai_server_monitor.agent.shell import HostShell, ShellResult
 from ai_server_monitor.chat import attachments
 from ai_server_monitor.config import Bootstrap
 
 from .conftest import CTX
+from .jobfakes import ScriptedModels
 from .test_chat import FakeLLM, answer, ask, call, llm_rows, make_app, say
 from .test_chat_attachments import events_of, session_of, upload
 from .test_chat_attachments import make_app as make_upload_app
+from .test_jobs import make_app as make_job_app
 
 
 def messages(client: TestClient, session_id: str) -> list[dict[str, Any]]:
@@ -225,6 +230,63 @@ def test_a_branch_copies_the_conversation_up_to_the_answer_with_its_files(
 
         assert client.delete(f"/api/chat/sessions/{sid}").status_code == 204
         assert client.get(file_url).content == b"hello\n"
+
+
+LONG = "".join(f"line {n}\n" for n in range(2000))
+
+
+def kept_refs(client: TestClient, session_id: str) -> dict[str, str]:
+    """command -> the id its result was kept under, from the stored tool messages."""
+    stored = messages(client, session_id)
+    asked = {
+        call["id"]: json.loads(call["arguments"])["command"]
+        for m in stored
+        for call in m["tool_calls"] or []
+    }
+    return {asked[m["tool_call_id"]]: m["meta"]["ref"] for m in stored if m["role"] == "tool"}
+
+
+def test_a_branch_takes_the_results_its_turns_kept_and_none_of_the_next_one_s(
+    bootstrap: Bootstrap, models: ScriptedModels, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A branch is made only at a finished answer, so the results kept by then are its own
+    turns': two parallel calls of the first turn each keep theirs, the next question's call
+    keeps one after that answer and it stays in the original."""
+
+    async def run(self: HostShell, command: str, *, timeout_s: float, **_: Any) -> Any:
+        output = f"{command}\n{LONG}"
+        return ShellResult(exit_code=0, output=output, duration_s=0.01, output_bytes=len(output))
+
+    monkeypatch.setattr(HostShell, "run", run)
+    models.script = [
+        [("bash", {"command": "df -h /"}), ("bash", {"command": "du -sh /var"})],
+        "Both are kept.",
+        ("bash", {"command": "free -m"}),
+        "Kept too.",
+        ("bash", {"command": "uptime"}),
+        "In the branch.",
+    ]
+    with TestClient(make_job_app(bootstrap)) as client:
+        sid = sid_of(ask(client, "disk?"))
+        ask(client, "memory?", sid)
+        refs = kept_refs(client, sid)
+        assert sorted(refs.values()) == ["r1", "r2", "r3"] and refs["free -m"] == "r3"
+        first, _ = answers(client, sid)
+
+        branched = client.post(turn_url(sid, first, "branch"))
+        assert branched.status_code == 200, branched.text
+        new = branched.json()["session_id"]
+        db = client.app.state.ctx.db  # type: ignore[attr-defined]
+        listing = client.portal.call(ChatResults(db, new).listing)  # type: ignore[union-attr]
+        assert sorted((k.ref, k.about) for k in listing) == sorted(
+            (refs[c], c) for c in ("df -h /", "du -sh /var")
+        )
+        # the branch goes on from r3; the original keeps its own r3
+        ask(client, "and the load?", new)
+        assert kept_refs(client, new)["uptime"] == "r3"
+        read_new, read_old = ChatResults(db, new).read, ChatResults(db, sid).read
+        assert client.portal.call(read_new, "r3").startswith("uptime\n")  # type: ignore[union-attr]
+        assert client.portal.call(read_old, "r3").startswith("free -m\n")  # type: ignore[union-attr]
 
 
 def test_a_long_file_read_from_a_path_is_pointed_at_the_new_session() -> None:
