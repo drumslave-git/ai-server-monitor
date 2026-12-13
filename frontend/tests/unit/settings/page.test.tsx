@@ -591,9 +591,12 @@ describe("edit, discard, save", () => {
     const busy = await screen.findByRole("button", { name: "saving…" });
     expect(off(busy)).toBe(true);
     expect(off(discard())).toBe(true);
+    // at work: on a phone the button is its icon alone, and its icon blinks while it saves (kit.css aria-busy)
+    expect(busy).toHaveAttribute("aria-busy", "true");
     release();
     expect(await screen.findByText("Saved and applied.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "save" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "save" })).toHaveAttribute("aria-busy", "false");
   });
 
   it("takes the saved message away after four seconds", async () => {

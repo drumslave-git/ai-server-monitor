@@ -422,7 +422,7 @@ export function SettingsPage() {
       <Button icon="discard" disabled={!dirty || saving} onClick={() => { setValues(doc.values); setErrors({}); setStatus(null); }}>
         discard
       </Button>
-      <Button type="submit" form={formId} variant="primary" icon="save" disabled={!dirty || saving}>
+      <Button type="submit" form={formId} variant="primary" icon="save" disabled={!dirty || saving} aria-busy={saving}>
         {saving ? "saving…" : "save"}
       </Button>
     </>

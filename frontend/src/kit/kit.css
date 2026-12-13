@@ -51,13 +51,48 @@
    whole line (no measure). */
 .fd-head { display: flex; flex-direction: column; }
 .fd-head-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3) var(--space-4); }
-/* the title wraps between its words, never inside one: it is never narrower than its longest word (a flex item's automatic
-   least width), so the buttons go to a row of their own before a word is broken; only a word wider than the whole line
-   breaks (that least width is held to the max-width, 100 % of the line). The title and the note under it run the whole line:
-   on a wide window a long title stays one line instead of wrapping at a measure beside an empty row */
-.fd-head h1 { flex: 1 1 20rem; max-width: 100%; margin: 0; font: 800 3.5rem/0.88 var(--font-display); letter-spacing: 0.01em; text-transform: uppercase; overflow-wrap: break-word; text-wrap: balance; }
+/* the title is one line at every width: it takes the room the way back and the buttons leave, so the buttons always stand
+   beside it and the head stays low, and a longer title is cut at its end (its whole text is the title's hint, stays in the
+   page, a form's name field, and is read out whole). A long title took two or three lines (a rule's name of 200 characters
+   at 1280: the head 130px of 800, at 390 135px of 844). The title and the note under it run the whole line: on a wide window
+   a long title stays one line instead of wrapping at a measure beside an empty row */
+.fd-head h1 { flex: 1 1 0; min-width: 0; margin: 0; font: 800 3.5rem/0.88 var(--font-display); letter-spacing: 0.01em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fd-head-actions { align-self: flex-start; margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; }
+/* the head's buttons stand in that row as they are; on a phone two or more are a menu behind "more actions" (below) */
+.fd-head-acts { display: contents; }
+.fd-head-more { display: none; }
+/* the menu "more actions" opens on a phone: the head's buttons under each other, each with its icon and word, under the
+   button at the right, over the page (a popover: a tap outside or Escape shuts it) */
+.fd-head-acts:popover-open { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-1); min-width: 14rem; padding: var(--space-2); border: 1px solid var(--line-strong); background: var(--panel); color: var(--text); }
+.fd-head .fd-head-acts:popover-open > .fd-btn:is(.fd-btn-head, .fd-btn-head-main) { width: auto; padding-inline: 12px; justify-content: flex-start; }
+/* an icon button among them shows its name there too */
+.fd-head .fd-head-acts:popover-open > .fd-btn-icon { padding-inline: 12px; justify-content: flex-start; }
+.fd-head-acts:popover-open > .fd-btn-icon::after { content: attr(aria-label); }
+.fd-head-acts:popover-open .fd-btn-word { position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: normal; }
+/* a long name wraps inside its item, so the menu stays in the window: a check in a summary's "Run Disk usage alone, without
+   Example daily" on one line made the menu 455px wide in a 390px window, its items cut at the window's edge */
+.fd-head-acts:popover-open > .fd-btn { max-inline-size: 100%; white-space: normal; text-align: start; overflow-wrap: anywhere; padding-block: var(--space-1); }
+.fd-head-acts:popover-open { max-inline-size: calc(100vw - 2 * var(--space-2)); }
+.fd-head-acts:popover-open .fd-hint-word { display: none; }
+@supports (position-area: block-end) {
+  .fd-head-more .fd-btn-icon { anchor-name: --fd-head-more; }
+  /* the menu keeps the page's edge (its padding) at its start, as at its end under the button: a check's menu, its run
+     button's long name wrapped, reached the window's edge (x 0 at 390) */
+  .fd-head-acts:popover-open { inset: auto; margin: var(--space-1) 0 0 var(--fd-main-x); position-anchor: --fd-head-more; position-area: block-end span-inline-start; }
+  /* the page's main action is not in the menu: it stays where it stood, its icon alone beside "more actions", while the
+     menu is open (its button is in the menu's element, which the open menu lifts over the page) */
+  .fd-head .fd-head-acts:popover-open > .fd-btn.fd-btn-head-main { position: fixed; inset: auto; margin: 0 10px 0 0; position-anchor: --fd-head-more; position-area: center inline-start; width: var(--control); padding: 0; justify-content: center; }
+  .fd-head-acts:popover-open > .fd-btn-head-main > .fd-btn-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .fd-head-actions:has(> .fd-head-acts:popover-open > .fd-btn-head-main) > .fd-head-more { margin-inline-start: calc(var(--control) + 10px); }
+}
 .fd-head-under { margin-top: var(--space-2); display: flex; flex-direction: column; gap: var(--space-1); }
+/* PageHeader status: on the title's line, at its end beside the buttons (left of save), where the whole title leaves it
+   room; else under the line at its end (on a phone at its start, under the title). The title and the status are a row of
+   their own that wraps, the title first at its whole width, so the status never cuts the title. Under the buttons at
+   every width it made the head taller where the line had room ("database is locked" on a rule at 3440) */
+.fd-head-title { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-4); }
+.fd-head-title > h1 { flex: 0 1 auto; }
+.fd-head-status { align-self: center; min-width: 0; margin-left: auto; display: flex; justify-content: flex-end; text-align: end; overflow-wrap: anywhere; }
 .fd-head-note { color: var(--text); }
 /* in a main part narrower than L (a phone, a tablet, a window up to 1291px beside the rail) the head is a tablet's: the
    title is smaller and asks for less of its line, and a head's button that is not the page's main action shows its icon alone
@@ -66,8 +101,8 @@
    asks the room main has, not the window: in a window of 1024 main holds 756px, a tablet's room, and three labelled buttons
    beside a 3.5rem title squeezed it to 263px, three lines, the head 219px of 800 */
 @container fd-main (width < 1024px) {
-  .fd-head h1 { flex-basis: 12rem; font-size: 2.5rem; }
-  .fd-head .fd-head-actions > .fd-btn.fd-btn-head { position: relative; width: var(--control); padding-inline: 0; }
+  .fd-head h1 { font-size: 2.5rem; }
+  .fd-head .fd-head-acts > .fd-btn.fd-btn-head { position: relative; width: var(--control); padding-inline: 0; }
   .fd-btn-head > .fd-btn-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 
@@ -222,6 +257,10 @@ a.fd-link.fd-counter { padding-block: 6px; padding-left: 6px; margin-block: -6px
 /* Fields */
 .fd-field { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .fd-field-label { font: 500 0.9375rem/1.5 var(--font-mono); }
+/* Field aside: the label and the field's own button on one line, the button at the line's end (its right edge is the
+   control's, as both span the field) */
+.fd-field-head { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.fd-field-head > .fd-field-label { min-width: 0; }
 .fd-field-help { font: 400 0.9375rem/1.5 var(--font-sans); color: var(--text); }
 .fd-input, .fd-select, .fd-textarea { width: 100%; min-height: var(--control); padding: 0 var(--space-3); border: 1px solid var(--line-strong); border-radius: var(--radius-0); background: var(--bg); color: var(--text); font: 400 0.9375rem/1.5 var(--font-mono); }
 .fd-input::placeholder, .fd-textarea::placeholder { color: var(--text); opacity: 1; font-style: italic; }
@@ -380,7 +419,8 @@ a.fd-link.fd-counter { padding-block: 6px; padding-left: 6px; margin-block: -6px
 .fd-form-cols { display: grid; align-items: start; gap: var(--space-5) var(--space-6); }
 :is(.fd-form-cols, .fd-form) { grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--field-min)), 1fr)); }
 :is(.fd-form-cols, .fd-form) .fd-field > :is(.fd-input, .fd-select):not([type="number"]),
-:is(.fd-form-cols, .fd-form) .fd-field > .fd-joined > :is(.fd-input, .fd-select):not([type="number"]) { max-width: none; }
+:is(.fd-form-cols, .fd-form) .fd-field > .fd-joined > :is(.fd-input, .fd-select):not([type="number"]),
+:is(.fd-form-cols, .fd-form) .fd-field > .fd-inline > :is(.fd-input, .fd-select):not([type="number"]) { max-width: none; }
 .fd-form-cols > * { min-width: 0; }
 .fd-form-cols > :not(.fd-field) { grid-column: 1 / -1; }
 /* a row of choices (log level, reasoning effort) shares its column by the width of its words, not into equal parts */
@@ -582,6 +622,7 @@ a.fd-seg-item { display: inline-flex; align-items: center; justify-content: cent
 .fd-seg-item:disabled { background: var(--panel); outline: 1px dashed var(--line-strong); outline-offset: -1px; color: var(--text); cursor: not-allowed; }
 .fd-input[aria-invalid="true"], .fd-select[aria-invalid="true"], .fd-textarea[aria-invalid="true"] { border-color: var(--crit-text); }
 .fd-field-error { font-size: 0.9375rem; color: var(--crit-text); }
+.fd-field-required { color: var(--crit-text); }
 
 /* Checkbox */
 .fd-field > .fd-check { min-height: 32px; }
@@ -597,7 +638,10 @@ a.fd-seg-item { display: inline-flex; align-items: center; justify-content: cent
 /* Spinner: a lamp that blinks while something runs (it dims, the square never goes) */
 .fd-spin { animation: fd-blink 1s step-end infinite; }
 @keyframes fd-blink { 50% { opacity: 0.5; } }
-@media (prefers-reduced-motion: reduce) { .fd-spin { animation: none; } }
+/* a button at work (aria-busy: save while it saves) blinks its icon as the spinner does: on a phone the page's main action
+   is its icon alone, and its word ("saving…") is its name and hint only */
+.fd-btn[aria-busy="true"] > .fd-icon { animation: fd-blink 1s step-end infinite; }
+@media (prefers-reduced-motion: reduce) { .fd-spin, .fd-btn[aria-busy="true"] > .fd-icon { animation: none; } }
 
 /* Markdown written by the model */
 .fd-md { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
@@ -740,6 +784,9 @@ dialog.fd-dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(
 dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
 .fd-dialog-body { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--fd-dialog-pad); }
 .fd-dialog-body > h2 { display: flex; align-items: center; min-height: var(--band-height); margin: calc(-1 * var(--fd-dialog-pad)) calc(-1 * var(--fd-dialog-pad)) 0; padding: var(--space-2) var(--fd-dialog-pad); border-bottom: 1px solid var(--line); background: var(--band); font: 600 1.25rem/1.4 var(--font-sans); }
+/* a title that wraps fills its first line (the page's pretty wrap moved words down to lengthen the last line, and "Delete
+   the rule Battery low and discharging?" broke at about 215px in a 330px dialog on a phone) */
+.fd-dialog-body > h2 { text-wrap: wrap; }
 @media (max-width: 760px) {
   dialog.fd-dialog { --fd-dialog-pad: var(--space-4); }
 }
@@ -810,7 +857,8 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
 /* Chip: one of several chosen things with its remove button */
 .fd-chip { display: inline-flex; align-items: stretch; min-height: 30px; border: 1px solid var(--line-strong); font: 500 0.9375rem/1.5 var(--font-mono); }
 .fd-chip > span { display: flex; align-items: center; padding: 0 var(--space-2); }
-.fd-chip > button { padding: 0 var(--space-2); border: 0; border-left: 1px solid var(--line-strong); border-radius: 0; background: var(--raised); color: var(--text); font: inherit; cursor: pointer; }
+/* its remove is the Carbon close icon (a small action, as an IconButton's), on a square as tall as the chip */
+.fd-chip > button { display: flex; align-items: center; justify-content: center; min-width: 30px; padding: 0 var(--space-1); border: 0; border-left: 1px solid var(--line-strong); border-radius: 0; background: var(--raised); color: var(--text); font: inherit; cursor: pointer; }
 .fd-chip > button:hover { color: var(--text); }
 
 /* List item: its own control (delete) shows while the row is pointed at, focused or selected; always where nothing can point */
@@ -887,8 +935,16 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
 /* Table: the wrap is the container its stacked layout asks about. A table of records that is wider than its place even crowded
    (Table measures it, `data-crowded="stack"`) stacks as it does under 640px: its container says so (--fd-stacked, which the
    stacked rules below ask about with a style query; a sticky table's container is its pane's scroll). A browser without style
-   queries lets it scroll sideways instead */
-.fd-table-wrap { container-type: inline-size; --fd-stacked: 0; }
+   queries lets it scroll sideways instead. A table that stacks only where it must (Table stack "over": a rule the chat
+   drafted, in the chat's column) is no record for being under 640px (--fd-stack-over): it stays a table with its column
+   names while its place holds it, two lines a row where it has a text (below), and stacks where Table measures it wider
+   than its place. The stacked rules ask only "under 640px, or stacked", as before stack "over": a block after each undoes
+   them for such a table, and only that block asks about --fd-stack-over, so a browser without style queries never applies
+   it and stands such a table as every other under 640px: stacked where it reads the style() it does not know as unknown
+   (Firefox before 151), not stacked where it reads the whole query as false (Chromium and WebKit read an unknown function
+   so). The e2e stack-over plays both */
+.fd-table-wrap { container-type: inline-size; --fd-stacked: 0; --fd-stack-over: 0; }
+.fd-table-wrap[data-stack-over] { --fd-stack-over: 1; }
 .fd-table-wrap[data-crowded="stack"], .fd-pane-scroll:has(.fd-table-wrap-sticky[data-crowded="stack"]) { --fd-stacked: 1; }
 /* Stamp: the day over the time in a table's column; in a stacked table's block they share a line (below) */
 .fd-stamp { display: flex; flex-direction: column; gap: var(--space-1); }
@@ -977,9 +1033,13 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
   .fd-table-wrap:not([data-tight], [data-measure]) > .fd-table:not(.fd-table-fit, :has(td.fd-cut, td.fd-fill, th.fd-th-grow)) tr.fd-group::after,
   .fd-table-wrap:not([data-tight], [data-measure]) > .fd-table:not(.fd-table-fit, :has(td.fd-cut, td.fd-fill, th.fd-th-grow)) tr[aria-selected="true"]::after { background: var(--raised); }
   /* tight: the text takes the rest and keeps its room among the wrapping cells; several texts in a row (a run's verdict for
-     each role) share the rest evenly, each keeping 12rem */
+     each role, a rule's conditions and its actions) share the rest evenly, each keeping 12rem. The columns that keep their
+     line are held at it (--fd-th-fit), so the shares are of what they leave; left to the table's own sharing the longer
+     text took nearly all of it (at 3440 a rule's actions 1335px beside its conditions at 278px, a condition broken over two
+     lines). Where the texts stand on lines of their own under the facts (data-crowded) each spans the row instead */
   .fd-table-wrap[data-tight] > .fd-table td.fd-fill { min-width: 20rem; max-width: none; }
   .fd-table-wrap[data-tight] > .fd-table tr:has(> td.fd-fill ~ td.fd-fill) > td.fd-fill { min-width: 12rem; }
+  .fd-table-wrap[data-tight]:not([data-crowded]) > .fd-table tr:has(> td.fd-fill ~ td.fd-fill) > td.fd-fill { width: 50%; }
   .fd-table-wrap[data-tight][data-aligned] > .fd-table td.fd-fill { width: 100%; }
   .fd-table-wrap[data-tight][data-aligned] > .fd-table tr:has(> td.fd-fill ~ td.fd-fill) > td.fd-fill { width: 50%; }
   /* crowded: the columns' rooms and the text's 20rem are wider than the place even so (Table measures it). The text's
@@ -988,6 +1048,14 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
   .fd-table-wrap[data-crowded] > .fd-table td.fd-fill,
   .fd-table-wrap[data-crowded] > .fd-table tr:has(> td.fd-fill ~ td.fd-fill) > td.fd-fill { min-width: 0; }
   .fd-table-wrap[data-crowded="rooms"] > .fd-table th { --fd-rooms: 100000vw; }
+}
+/* Two lines a row hold in a place of 640px or more. A table that stacks only where it must (Table stack "over", with a
+   text: a rule the chat drafted) has them under 640px too: a place under 640px holds no text beside the facts, so there it
+   stands so (Table sets it), and stacks only where its facts are wider than its place even so. That is the block after
+   this one, the same rules again: here "640px or more" is asked alone, as before stack "over", because a browser
+   without style queries may read a query that asks about style as false as a whole (Chromium and WebKit read an unknown
+   function so), and the two blocks are kept the same (kit unit test) */
+@container (width >= 640px) {
   /* line: a table with a text (Td fill) whose facts do not all keep their line beside the text's 20rem (Table measures it)
      stays a table of two lines a row: the facts in their columns under their names, each as wide as what it holds and on
      one line where the row holds them (they wrap where it does not), and the text on a line of its own under them, across
@@ -995,10 +1063,13 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
      grid of the facts' columns (--fd-facts, which Table sets) and the rest of the row, each row on it (subgrid). The text
      column's head (data-text) stands over the rest of the row with its name not shown, so the head's band runs to the row's
      end (the text's name stands at the start of the text instead); a column's name breaks between its words; a row's rule
-     and its ground are the row's; a group row spans the row; the row's buttons stay on the facts' line. */
-  .fd-table-wrap[data-crowded="line"] > .fd-table { display: grid; grid-template-columns: repeat(var(--fd-facts, 1), auto) minmax(0, 1fr); }
+     and its ground are the row's; a group row spans the row; the row's buttons stay on the facts' line. A table with a
+     column that grows (TableColumn grow) has its own columns (--fd-line-cols, which Table sets): that column takes the rest
+     of the facts' line, the text's column none, and the other facts keep their rooms where the line holds them all
+     (--fd-line-rooms): at 1280 the rules' facts ended 350px before the row did, and stood elsewhere in every list */
+  .fd-table-wrap[data-crowded="line"] > .fd-table { display: grid; grid-template-columns: var(--fd-line-cols, repeat(var(--fd-facts, 1), auto) minmax(0, 1fr)); }
   .fd-table-wrap[data-crowded="line"] > .fd-table :is(thead, thead > tr, tbody) { display: contents; }
-  .fd-table-wrap[data-crowded="line"] > .fd-table th { --fd-rooms: 100000vw; grid-row: 1; width: auto; white-space: normal; }
+  .fd-table-wrap[data-crowded="line"] > .fd-table th { --fd-rooms: var(--fd-line-rooms, 100000vw); grid-row: 1; width: auto; white-space: normal; }
   .fd-table-wrap[data-crowded="line"] > .fd-table th[data-text] { grid-column: -2 / -1; padding-inline: 0; font-size: 0; }
   .fd-table-wrap[data-crowded="line"] > .fd-table th[data-text] ~ th[data-text] { display: none; }
   .fd-table-wrap[data-crowded="line"] > .fd-table tbody > tr { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; border-top: 1px solid var(--line); }
@@ -1016,6 +1087,37 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
      the facts with no name: its name repeated in bold in every row was a column of the same words down the list */
   .fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill::before { margin-inline-end: var(--space-3); font: 600 0.9375rem/1.5 var(--font-mono); color: var(--text); }
   /* a text of lines (a status over its message) keeps its name beside its first line, not on a line of its own above it */
+  .fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill:has(> .fd-stack:only-child) { display: flex; align-items: baseline; }
+  .fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill > .fd-stack:only-child { flex: 1; min-width: 0; }
+  .fd-table-wrap[data-crowded="line"] > .fd-table tr:is(:only-child, :has(> td.fd-fill ~ td.fd-fill)) > td.fd-fill:nth-child(1)::before { content: var(--fd-l1, none); }
+  .fd-table-wrap[data-crowded="line"] > .fd-table tr:is(:only-child, :has(> td.fd-fill ~ td.fd-fill)) > td.fd-fill:nth-child(2)::before { content: var(--fd-l2, none); }
+  .fd-table-wrap[data-crowded="line"] > .fd-table tr:is(:only-child, :has(> td.fd-fill ~ td.fd-fill)) > td.fd-fill:nth-child(3)::before { content: var(--fd-l3, none); }
+  .fd-table-wrap[data-crowded="line"] > .fd-table tr:is(:only-child, :has(> td.fd-fill ~ td.fd-fill)) > td.fd-fill:nth-child(4)::before { content: var(--fd-l4, none); }
+  .fd-table-wrap[data-crowded="line"] > .fd-table tr:is(:only-child, :has(> td.fd-fill ~ td.fd-fill)) > td.fd-fill:nth-child(5)::before { content: var(--fd-l5, none); }
+  .fd-table-wrap[data-crowded="line"] > .fd-table tr:is(:only-child, :has(> td.fd-fill ~ td.fd-fill)) > td.fd-fill:nth-child(6)::before { content: var(--fd-l6, none); }
+  .fd-table-wrap[data-crowded="line"] > .fd-table tr:is(:only-child, :has(> td.fd-fill ~ td.fd-fill)) > td.fd-fill:nth-child(7)::before { content: var(--fd-l7, none); }
+  .fd-table-wrap[data-crowded="line"] > .fd-table tr:is(:only-child, :has(> td.fd-fill ~ td.fd-fill)) > td.fd-fill:nth-child(8)::before { content: var(--fd-l8, none); }
+  .fd-table-wrap[data-crowded="line"] > .fd-table tr:is(:only-child, :has(> td.fd-fill ~ td.fd-fill)) > td.fd-fill:nth-child(9)::before { content: var(--fd-l9, none); }
+  .fd-table-wrap[data-crowded="line"] > .fd-table tr:is(:only-child, :has(> td.fd-fill ~ td.fd-fill)) > td.fd-fill:nth-child(10)::before { content: var(--fd-l10, none); }
+  .fd-table-wrap[data-crowded="line"] > .fd-table tr:is(:only-child, :has(> td.fd-fill ~ td.fd-fill)) > td.fd-fill:nth-child(11)::before { content: var(--fd-l11, none); }
+  .fd-table-wrap[data-crowded="line"] > .fd-table tr:is(:only-child, :has(> td.fd-fill ~ td.fd-fill)) > td.fd-fill:nth-child(12)::before { content: var(--fd-l12, none); }
+  .fd-table-wrap[data-crowded="line"] > .fd-table tr.fd-group td::before { content: none; }
+}
+/* the same rules, for a table that stacks only where it must, under 640px (above) */
+@container (width < 640px) and style(--fd-stack-over: 1) {
+  .fd-table-wrap[data-crowded="line"] > .fd-table { display: grid; grid-template-columns: var(--fd-line-cols, repeat(var(--fd-facts, 1), auto) minmax(0, 1fr)); }
+  .fd-table-wrap[data-crowded="line"] > .fd-table :is(thead, thead > tr, tbody) { display: contents; }
+  .fd-table-wrap[data-crowded="line"] > .fd-table th { --fd-rooms: var(--fd-line-rooms, 100000vw); grid-row: 1; width: auto; white-space: normal; }
+  .fd-table-wrap[data-crowded="line"] > .fd-table th[data-text] { grid-column: -2 / -1; padding-inline: 0; font-size: 0; }
+  .fd-table-wrap[data-crowded="line"] > .fd-table th[data-text] ~ th[data-text] { display: none; }
+  .fd-table-wrap[data-crowded="line"] > .fd-table tbody > tr { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; border-top: 1px solid var(--line); }
+  .fd-table-wrap[data-crowded="line"] > .fd-table tbody > tr.fd-folded { display: none; }
+  .fd-table-wrap[data-crowded="line"] > .fd-table td { border-top: 0; }
+  .fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill { grid-row: 2; grid-column: 1 / -1; width: auto; max-width: none; padding-top: 0; padding-inline: var(--space-5); }
+  .fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill ~ td.fd-fill { grid-row: 3; }
+  .fd-table-wrap[data-crowded="line"] > .fd-table tr.fd-group { background: var(--raised); border-top: 2px solid var(--line-strong); }
+  .fd-table-wrap[data-crowded="line"] > .fd-table tr.fd-group > td:only-child { grid-column: 1 / -1; }
+  .fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill::before { margin-inline-end: var(--space-3); font: 600 0.9375rem/1.5 var(--font-mono); color: var(--text); }
   .fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill:has(> .fd-stack:only-child) { display: flex; align-items: baseline; }
   .fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill > .fd-stack:only-child { flex: 1; min-width: 0; }
   .fd-table-wrap[data-crowded="line"] > .fd-table tr:is(:only-child, :has(> td.fd-fill ~ td.fd-fill)) > td.fd-fill:nth-child(1)::before { content: var(--fd-l1, none); }
@@ -1147,6 +1249,74 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
   .fd-table-stack tr.fd-group.fd-group-facts > td:first-child { flex: 1 1 100%; }
   .fd-table-stack tr.fd-group.fd-group-facts > td:first-child::before { content: none; }
 }
+/* A table that stacks only where it must (Table stack "over") is no record for being under 640px: where its place is under
+   640px and it is not measured wider than its place (--fd-stack-over, no --fd-stacked), every rule of the stacked table
+   above is undone, each by the same selector, so the table stands as it does with no stacking at all (a table, or two lines
+   a row where Table measures it so). Each value is the one the table's own rules give it there: a stacked rule added above
+   is undone here too (the stack-over e2e compares every element's style with the same table that does not stack). The undo
+   asks about style, the stacking does not: a browser without style queries never applies the undo, and stands such a table
+   as every other under 640px (see the wrap above) */
+@container (width < 640px) and style(--fd-stack-over: 1) and (not style(--fd-stacked: 1)) {
+  .fd-table-stack { display: table; min-width: auto !important; }
+  .fd-table-stack tbody { display: table-row-group; }
+  .fd-table-stack thead { display: table-header-group; }
+  .fd-table-stack .fd-stamp { display: flex; flex-direction: column; flex-wrap: nowrap; column-gap: var(--space-1); }
+  .fd-table-stack tr { --fd-row-gap: inherit; display: table-row; flex-wrap: nowrap; align-items: normal; gap: normal; padding: 0; border-top: none; }
+  .fd-table-stack[data-name] tr:not(.fd-group)::before { content: normal; order: 0; flex-basis: auto; margin-block-end: 0; }
+  .fd-table-stack tbody:first-of-type tr:first-child { border-top: none; }
+  :where(.fd-table-wrap[data-crowded="line"]) > .fd-table-stack tbody:first-of-type tr:first-child { border-top: 1px solid var(--line); }
+  .fd-table-stack tr.fd-folded { display: table-row; }
+  .fd-table-stack td, .fd-table-stack td:first-child, .fd-table-stack td:last-child { display: table-cell; min-width: auto !important; max-width: none; padding: 12px 14px; border: 0; border-top: 1px solid var(--line); }
+  .fd-table-stack td:first-child { padding-left: var(--space-5); }
+  .fd-table-stack td:last-child { padding-right: var(--space-5); }
+  :where(.fd-table-dense).fd-table-stack td, :where(.fd-table-dense).fd-table-stack td:first-child, :where(.fd-table-dense).fd-table-stack td:last-child { padding-top: 6px; padding-bottom: 6px; }
+  .fd-table-stack tr:not(.fd-group) > td:nth-child(n) { order: 0; flex: 0 1 auto; }
+  .fd-table-stack td.fd-wrap, .fd-table-stack tr.fd-group td { width: auto; max-width: none; }
+  .fd-table-stack td.fd-fill, .fd-table-stack tr.fd-group td:where(.fd-fill) { width: auto; max-width: 40rem; }
+  .fd-table-stack td.fd-cut, .fd-table-stack tr.fd-group td:where(.fd-cut) { width: 100%; max-width: 0; }
+  .fd-table-stack tr.fd-group td { grid-column: auto; }
+  .fd-table-wrap:not([data-tight], [data-measure]) > .fd-table.fd-table-stack:not(.fd-table-fit) tr::after { content: normal; }
+  .fd-table-stack tr:not(.fd-group) > td:is(.fd-fill, .fd-wrap, .fd-cut, :has(.fd-input, .fd-select, .fd-clamp)) { order: 0; flex: 0 1 auto; }
+  .fd-table-stack tr:not(.fd-group) > td:is(
+    [data-name="1"] td:nth-child(-n + 1), [data-name="2"] td:nth-child(-n + 2), [data-name="3"] td:nth-child(-n + 3),
+    [data-name="4"] td:nth-child(-n + 4), [data-name="5"] td:nth-child(-n + 5), [data-name="6"] td:nth-child(-n + 6)
+  ) { order: 0; flex: 0 1 auto; align-self: auto; }
+  .fd-table-stack tr:not(.fd-group) > td:is(
+    [data-name="1"] td:nth-child(1), [data-name="2"] td:nth-child(2), [data-name="3"] td:nth-child(3),
+    [data-name="4"] td:nth-child(4), [data-name="5"] td:nth-child(5), [data-name="6"] td:nth-child(6)
+  ) { flex: 0 1 auto; }
+  .fd-table-stack tr:not(.fd-group) > td:is(
+    [data-name="1"] td:nth-child(-n + 1), [data-name="2"] td:nth-child(-n + 2), [data-name="3"] td:nth-child(-n + 3),
+    [data-name="4"] td:nth-child(-n + 4), [data-name="5"] td:nth-child(-n + 5), [data-name="6"] td:nth-child(-n + 6)
+  )::before { content: normal; }
+  .fd-table-stack tr:not(.fd-group) > td:has(button, [role="switch"]) { align-self: auto; }
+  .fd-table-act.fd-table-stack tr:not(.fd-group) > td:last-child:not(:only-child) { margin-inline-start: 0; }
+  .fd-table-stack td.fd-cut { overflow: hidden; white-space: nowrap; overflow-wrap: inherit; }
+  .fd-table-stack td.fd-cut:where(.fd-wrap) { overflow-wrap: anywhere; }
+  .fd-table-stack .fd-text-cut { overflow: hidden; white-space: nowrap; overflow-wrap: inherit; }
+  .fd-table-stack .fd-text-cut:where(.fd-keep) { white-space: pre-wrap; }
+  .fd-table-stack .fd-text-cut:where(.fd-wrap, .fd-keep, .fd-whole) { overflow-wrap: anywhere; }
+  .fd-table-stack .fd-meta-clamp { display: -webkit-box; -webkit-line-clamp: 3; overflow: hidden; }
+  .fd-table-stack td.fd-nowrap { white-space: nowrap; }
+  .fd-table-stack td :is(.fd-input, .fd-select) { max-width: var(--measure-control); }
+  .fd-table-stack td .fd-input:where([type="number"]) { max-width: var(--measure-number); }
+  .fd-table-stack td:empty { display: table-cell; }
+  .fd-table-stack td::before { display: inline; margin-inline-end: 0; font: inherit; color: inherit; }
+  .fd-table-stack td:is(.fd-fill, .fd-wrap, .fd-cut, :has(.fd-input, .fd-select, .fd-clamp))::before { display: inline; margin-inline-end: 0; }
+  .fd-table-stack td.fd-fill:has(> .fd-stack > .fd-status:first-child) { display: table-cell; grid-template-columns: none; column-gap: normal; align-items: normal; }
+  .fd-table-stack td.fd-fill:has(> .fd-stack > .fd-status:first-child) > .fd-stack { display: flex; }
+  .fd-table-stack td.fd-fill:has(> .fd-stack > .fd-status:first-child) > .fd-stack > :not(:first-child) { grid-column: auto; }
+  .fd-table-stack td:nth-child(n)::before { content: normal; }
+  .fd-table-stack tr.fd-group:not(.fd-group-facts) td::before { content: normal; }
+  .fd-table-stack tr.fd-group { display: table-row; grid-template-columns: none; gap: normal; align-items: normal; background-color: transparent; background-image: none; border-top: none; }
+  .fd-table-stack tr.fd-group:where([aria-selected="true"]) { background: var(--raised); }
+  .fd-table-stack tr.fd-group td { background: var(--raised); border-top: 2px solid var(--line-strong); }
+  .fd-table-stack tr.fd-group td:first-child { grid-column: auto; grid-row: auto; }
+  .fd-table-stack tr.fd-group td:not(:first-child, .fd-fill):not(:has(~ td:not(.fd-fill))) { grid-column: auto; grid-row: auto; justify-self: auto; }
+  .fd-table-stack tr.fd-group.fd-group-facts { display: table-row; }
+  .fd-table-stack tr.fd-group.fd-group-facts > td:first-child { flex: 0 1 auto; }
+  .fd-table-stack tr.fd-group.fd-group-facts > td:first-child::before { content: normal; }
+}
 /* A comparison (Table fit) wider than its place as a table, its values at their least beside the row's name (a phone, a
    narrow pane; Table measures it: `data-crowded="names"`), stays a table, its row's name on a line of its own over the row's
    values: the things compared (a run's models, a check's value and limits) share the whole width in columns as wide as each
@@ -1192,6 +1362,13 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
 .fd-align-center { align-items: center; }
 .fd-align-end { align-items: flex-end; }
 .fd-align-baseline { align-items: baseline; }
+/* stretch: the things of a line as tall as the tallest, and an editor in a field among them grows to the field's foot (as
+   CodeEditor fill does in a column), its text and its line numbers too, so two editors side by side end on one line */
+.fd-align-stretch { align-items: stretch; }
+.fd-align-stretch > .fd-field > .fd-editor, .fd-align-stretch > .fd-field > .fd-editor > div { flex: 1 0 auto; display: flex; flex-direction: column; }
+.fd-align-stretch > .fd-field > .fd-editor .cm-editor { flex: 1 0 auto; }
+.fd-align-stretch > .fd-field > .fd-editor .cm-editor > .cm-scroller { flex: 1 0 auto; height: auto !important; }
+.fd-align-stretch > .fd-field > .fd-editor .cm-scroller > :is(.cm-gutters, .cm-content) { height: auto; align-self: stretch; }
 
 /* Stacked table: a cell that stood at the right edge (the row's button) stays at the end of its block;
    a dense one (a log, a check's figures) keeps its lines close, each value under its column's name as in every stacked table */
@@ -1206,13 +1383,29 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
   .fd-table-stack td.fd-right .fd-parts-sep { display: inline; }
   .fd-table-stack td.fd-right .fd-parts > .fd-whole::after { content: none; }
 }
+/* undone for a table that stacks only where it must (as above) */
+@container (width < 640px) and style(--fd-stack-over: 1) and (not style(--fd-stacked: 1)) {
+  .fd-table-dense.fd-table-stack tr { --fd-row-gap: inherit; gap: normal; padding: 0; }
+  .fd-table-stack td.fd-right { text-align: right; }
+  .fd-table-stack td.fd-right .fd-parts { margin-inline: 0 calc(-1 * var(--fd-sep)); clip-path: inset(-100vmax calc(var(--fd-sep) - 4px) -100vmax -100vmax); }
+  .fd-table-stack td.fd-right .fd-parts > .fd-whole { padding-inline: 0 var(--fd-sep); }
+  .fd-table-stack td.fd-right .fd-parts-sep { display: none; }
+  .fd-table-stack td.fd-right .fd-parts > .fd-whole::after { content: normal; }
+  .fd-table-stack td.fd-right .fd-parts > .fd-whole:where(:not(:last-child))::after { content: "·"; }
+}
 
 /* A table among a form's fields (a benchmark's models) stands in its group's pad already: it keeps no gutter of its own at
    its sides, so its lines start where the group's title and its fields start and end where they end (with a row's 20px
    it stood that far in from them, and at 768 the 40px put the models' "used by" on a line of its own) */
 .fd-form-group .fd-table :is(th, td):first-child { padding-left: 0; }
 .fd-form-group .fd-table :is(th, td):last-child { padding-right: 0; }
-.fd-form-group .fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill { padding-inline: 0; }
+/* (two lines a row: where they hold, as the line blocks above ask it) */
+@container (width >= 640px) {
+  .fd-form-group .fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill { padding-inline: 0; }
+}
+@container (width < 640px) and style(--fd-stack-over: 1) {
+  .fd-form-group .fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill { padding-inline: 0; }
+}
 @container (width < 640px) or style(--fd-stacked: 1) {
   .fd-form-group .fd-table-stack tr { padding-inline: 0; }
 }
@@ -1225,6 +1418,17 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
   .fd-form-group .fd-panel-inset .fd-table-dense.fd-table-stack tr { padding-inline: var(--space-4); }
   /* stacked, the row holds the inset and its cells none, so a name stands over the labels under it */
   .fd-form-group .fd-panel-inset .fd-table-stack :is(th, td):is(:first-child, :last-child) { padding-inline: 0; }
+}
+/* undone for a table that stacks only where it must (as above; the group's row above it sets no more than such a row has) */
+@container (width < 640px) and style(--fd-stack-over: 1) and (not style(--fd-stacked: 1)) {
+  .fd-form-group .fd-panel-inset .fd-table-stack tr { padding-inline: 0; }
+  .fd-form-group .fd-panel-inset .fd-table-dense.fd-table-stack tr { padding-inline: 0; }
+  .fd-form-group .fd-panel-inset .fd-table-stack :is(th, td):is(:first-child, :last-child) { padding-inline: 14px; }
+  .fd-form-group .fd-panel-inset .fd-table-stack :is(th, td):first-child { padding-left: var(--space-5); }
+  .fd-form-group .fd-panel-inset .fd-table-stack :is(th, td):last-child { padding-right: var(--space-5); }
+  .fd-form-group .fd-panel-inset :where(.fd-table-wrap[data-crowded="line"]) > .fd-table-stack th[data-text]:is(:first-child, :last-child) { padding-inline: 0; }
+  .fd-form-group .fd-panel-inset :where(.fd-table-wrap[data-crowded="line"]) > .fd-table-stack th[data-text]:first-child { padding-left: var(--space-5); }
+  .fd-form-group .fd-panel-inset :where(.fd-table-wrap[data-crowded="line"]) > .fd-table-stack th[data-text]:last-child { padding-right: var(--space-5); }
 }
 
 /* List item in a narrow list: what does not fit beside the title goes under it */
@@ -1292,18 +1496,20 @@ dialog.fd-sheet > .fd-dialog-body > h2 { position: sticky; top: calc(-1 * var(--
 @media (min-width: 761px) {
   .fd { height: 100dvh; overflow: hidden; flex-wrap: nowrap; }
   /* the rail is tight enough that every page, the gauges and the automation box stand in a 900 px window without scrolling
-     (the pointer rail has no need of the 44 px touch height: its items and buttons are 32 px (eleven pages), the gaps 16 px, its top and bottom
-     padding 12 px, the gap in a gauge 4 px) */
+     (the pointer rail has no need of the 44 px touch height: its items and buttons are 32 px (twelve pages), the gaps 16 px, its top and bottom
+     padding 12 px, the gap in a gauge 4 px); in a shorter one (a 1280x800 laptop) the brand's two lines under the mark (the
+     name, the version) go, as they do in the phone's top bar, and every page still stands in an 800 px window */
   .fd-rail { --control: 32px; flex-grow: 0; overflow-y: auto; gap: var(--space-4); padding-block: var(--space-3); }
   /* in a window too short even for that, the list of pages scrolls inside the rail and the gauges and the automation box below it stay in view (the rail itself scrolls only when even those do not fit) */
-  .fd-rail .fd-nav { flex: 1 1 auto; min-height: calc(3 * var(--control)); overflow-y: auto; scroll-padding-block: 20px; }
-  /* scroll-padding-block 20 px (more than the 14 px strip): the Rail keeps the current page that far from the edge it scrolled toward, so the strip lies on the gap and the next page's start, unless the list ends there.
-     a soft edge over the top or foot of the list where there is more of it: a 14 px strip of --scroll-edge, painted above the items (so an item's fill, hovered, focused or current, never hides it), that lets clicks through; it fades in over the first 24 px of scrolling (top) and out over the last 24 px (foot), and with a list that does not scroll it stays off.
-     Each strip sits over the edge of the list and takes no room (its -16 px margin is its 14 px and the 2 px gap). */
-  .fd-rail .fd-nav::before, .fd-rail .fd-nav::after { content: ""; flex: none; position: sticky; height: 14px; z-index: 1; pointer-events: none; opacity: 0;
+  .fd-rail .fd-nav { flex: 1 1 auto; min-height: calc(3 * var(--control)); overflow-y: auto; scroll-padding-block: 28px; }
+  /* scroll-padding-block 28 px (more than the 24 px fade): the Rail keeps the current page that far from the edge it scrolled toward, so the fade lies on the gap and the next page's start, unless the list ends there.
+     a soft edge over the top or foot of the list where there is more of it: the list fades into the rail's background over 24 px (a band of a grey of its own read as a bar in the light theme),
+     painted above the items (so an item's fill, hovered, focused or current, fades with its label) and letting clicks through; it comes in over the first 24 px of scrolling (top) and goes over the last 24 px (foot), and with a list that does not scroll it stays off.
+     Each fade sits over the edge of the list and takes no room (its -26 px margin is its 24 px and the 2 px gap). */
+  .fd-rail .fd-nav::before, .fd-rail .fd-nav::after { content: ""; flex: none; position: sticky; height: 24px; z-index: 1; pointer-events: none; opacity: 0;
     animation: fd-edge-in linear both; animation-timeline: scroll(nearest block); }
-  .fd-rail .fd-nav::before { top: 0; margin-bottom: -16px; background: linear-gradient(var(--scroll-edge), transparent); animation-range: 0 24px; }
-  .fd-rail .fd-nav::after { bottom: 0; margin-top: -16px; background: linear-gradient(to top, var(--scroll-edge), transparent); animation-name: fd-edge-out; animation-range: calc(100% - 24px) 100%; }
+  .fd-rail .fd-nav::before { top: 0; margin-bottom: -26px; background: linear-gradient(var(--bg), transparent); animation-range: 0 24px; }
+  .fd-rail .fd-nav::after { bottom: 0; margin-top: -26px; background: linear-gradient(to top, var(--bg), transparent); animation-name: fd-edge-out; animation-range: calc(100% - 24px) 100%; }
   @keyframes fd-edge-in { from { opacity: 0; } to { opacity: 1; } }
   @keyframes fd-edge-out { from { opacity: 1; } to { opacity: 0; } }
   .fd-rail .fd-gauges, .fd-rail .fd-auto { flex: none; }
@@ -1325,6 +1531,28 @@ dialog.fd-sheet > .fd-dialog-body > h2 { position: sticky; top: calc(-1 * var(--
      the window's foot */
   .fd-panes > .fd-pane:not(.fd-pane-thread, .fd-pane-bare) { align-self: flex-start; max-height: 100%; }
   .fd-main > .fd-pane:not(.fd-pane-thread, .fd-pane-bare) { flex-grow: 0; }
+}
+/* a desktop window shorter than 900 px (a 1280x800 laptop): the brand's two lines under the mark (the name, the version) go,
+   as they do in the phone's top bar, so every page of the rail still stands in it (the lamp still says live) */
+@media (min-width: 761px) and (max-height: 899px) {
+  .fd-rail .fd-brand .fd-meta { display: none; }
+}
+/* a desktop window shorter than 600 px (1280x440), where the list scrolling on its own would keep three to six pages in view
+   under the gauges and the automation box: the list, the gauges and the box scroll together in the rail instead, under the
+   brand, which stays whole at the rail's top (the list gets the rail's height; the gauges and the box come after its last
+   page). The brand spans the rail's width and covers what scrolls under it; the rail fades into its background under the
+   brand and at its foot where there is more, as the list does in a taller window, and the Rail keeps the current page in
+   view under the brand. */
+@media (min-width: 761px) and (max-height: 599px) {
+  .fd-rail .fd-brand { position: sticky; top: calc(-1 * var(--space-3)); z-index: 2; margin: calc(-1 * var(--space-3)) calc(-1 * var(--space-4)) 0;
+    padding: var(--space-3) calc(var(--space-3) + var(--space-4)) 0; background: var(--bg); }
+  .fd-rail .fd-brand::after { content: ""; position: absolute; inset-inline: 0; top: 100%; height: 24px; pointer-events: none; opacity: 0;
+    background: linear-gradient(var(--bg), transparent); animation: fd-edge-in linear both; animation-timeline: scroll(nearest block); animation-range: 0 24px; }
+  .fd-rail .fd-nav { flex: none; min-height: 0; overflow: visible; }
+  .fd-rail .fd-nav::before, .fd-rail .fd-nav::after { display: none; }
+  .fd-rail::after { content: ""; flex: none; position: sticky; bottom: calc(-1 * var(--space-3)); z-index: 2; height: 24px; margin: calc(-24px - var(--space-4)) calc(-1 * var(--space-4)) 0;
+    pointer-events: none; opacity: 0; background: linear-gradient(to top, var(--bg), transparent);
+    animation: fd-edge-out linear both; animation-timeline: scroll(nearest block); animation-range: calc(100% - 24px) 100%; }
 }
 
 /* Panes: a narrow side pane (a list) beside the lead one (what is open in it) */
@@ -1641,25 +1869,36 @@ dialog.fd-sheet > .fd-dialog-body > h2 { position: sticky; top: calc(-1 * var(--
   /* the head: the arrow back, the title and its buttons on one line where they fit; the buttons are one group in the
      order the page gives them, as at every width: beside the title where all of them fit, else together on a row of their
      own at the right (never one beside the title and the rest staggered under it) */
-  .fd-head-line { column-gap: var(--space-3); }
-  /* the title is 2rem here, a phone's large title, and asks for 6rem of the line: the buttons stand beside a short title
-     (Jobs and its three buttons), and a long one takes two lines beside them, where at 2.5rem they took a row of their own
-     under it (a quarter of the phone was the head); a title whose longest word is wider gets a row of its own */
-  .fd-head h1 { flex-basis: 6rem; font-size: 2rem; }
+  .fd-head-line, .fd-head-title { column-gap: var(--space-3); }
+  /* the title is 1.125rem here, on one line as at every width: beside the way back, its save and the "more actions"
+     button a rule's name such as "Battery below half" stands whole in a 390px window (at 2rem it was cut to "BATTE…"
+     beside three buttons; at 1.5rem it had 165px for its 215px once save stood beside it) */
+  .fd-head h1 { font-size: 1.125rem; }
+  .fd-head-status { margin-left: 0; justify-content: flex-start; text-align: start; }
+  /* the page's main action (save, new run) stands beside the title, its icon alone (below), with what it says while it
+     works (saving: its icon blinks); two or more of the other buttons of the head are the menu behind "more actions", so the
+     title keeps the line; one stands beside the title as it is (as wide as "more actions" would be), and so does what is
+     not a button (the Settings page's "unsaved changes"). Save in the menu took two taps, and "saving…" went out of view
+     as the menu shut */
+  .fd-head-acts:has(> .fd-btn:not(.fd-btn-head-main) ~ .fd-btn:not(.fd-btn-head-main)):not(:popover-open) > .fd-btn:not(.fd-btn-head-main) { display: none; }
+  .fd-head-actions:has(> .fd-head-acts > .fd-btn:not(.fd-btn-head-main) ~ .fd-btn:not(.fd-btn-head-main)) > .fd-head-more { display: block; }
   /* the way back keeps its word ("← jobs", as at every width: a bare arrow says nothing of where it goes), on the
      title's baseline, a 44px target; the target reaches into the head's room above the title and the gap under the line
      (its negative margins), so the line is as tall as the title alone and the title stands where it stands on a page with
-     no way back */
-  .fd-head-back { margin: -12px 0 -12px -14px; padding: 12px 14px; }
-  .fd-head .fd-head-actions > .fd-btn:not(.fd-btn-icon) { padding-inline: 12px; }
+     no way back; at its end it reaches over the line's gap up to the title, so the gap is not counted twice and the title
+     keeps those 12px ("Battery below half" stands whole in a 390px window: it had 207px for its 215px); above it reaches
+     16px, as the 1.125rem title's line is lower than its word's (at -12px the word's line set the line's top, and the
+     title stood 2px lower than on a page with no way back) */
+  .fd-head-back { margin: -16px -12px -12px -14px; padding: 12px 14px; }
+  .fd-head .fd-head-acts > .fd-btn:not(.fd-btn-icon) { padding-inline: 12px; }
   /* the page's main action shows its icon alone here too (Button and LinkButton in a PageHeader), so the buttons stand
      beside the title on every page alike, never on a row of their own on one page and beside the title on the next */
-  .fd-head .fd-head-actions > .fd-btn.fd-btn-head-main { position: relative; width: var(--control); padding-inline: 0; }
+  .fd-head .fd-head-acts > .fd-btn.fd-btn-head-main { position: relative; width: var(--control); padding-inline: 0; }
   .fd-btn-head-main > .fd-btn-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   /* the card or panel a link points at comes to rest below the page head, which stays at the top of the page here:
-     the head as it is once the page has scrolled (compact), one row of the title (2rem at line-height 0.88)
+     the head as it is once the page has scrolled (compact), one row of the title (1.125rem at line-height 0.88)
      or its buttons, whichever is taller, its padding and its line */
-  .fd-card-focus, .fd-panel-focus { scroll-margin-top: calc(max(1.76rem, var(--control)) + 2 * var(--space-3) + 1px); }
+  .fd-card-focus, .fd-panel-focus { scroll-margin-top: calc(max(0.99rem, var(--control)) + 2 * var(--space-3) + 1px); }
 }
 
 /* A tablet (761 to 1023px): the rail beside main left a 768px window 499px of main, too narrow for a table, which stacked
@@ -1758,6 +1997,27 @@ a.fd-attach-main:hover .fd-attach-name { text-decoration: underline; }
 /* Code editor and diff view (CodeMirror 6): the colours are the tokens, so both schemes follow the system. */
 .fd-editor, .fd-diff { min-width: 0; }
 .fd-editor .cm-editor, .fd-diff .cm-editor { max-width: 100%; }
+/* FieldPair: stacked, each field as tall as its text; from two control measures and the gap (the pair's own width) side
+   by side on the rows of one grid (subgrid): labels, controls, errors, help (an error directly under its control). The second's editor has no height of its own
+   (contain: size), so the controls' row is as tall as the first control (its editor's minimum at least) and the second
+   editor fills that row and scrolls inside it. Its columns are those of two fields one gap apart (.fd-inline gap 2), so
+   they stand under two such fields above them. */
+.fd-pair { min-width: 0; container-type: inline-size; }
+.fd-pair-in { display: flex; flex-direction: column; gap: var(--space-4); }
+/* (52.5rem: 2 × --measure-control 26rem + --space-2 0.5rem; a query cannot read a token) */
+@container (width >= 52.5rem) {
+  .fd-pair-in { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(4, auto); gap: 0 var(--space-2); }
+  .fd-pair-in > .fd-field { grid-row: 1 / span 4; display: grid; grid-template-rows: subgrid; row-gap: 0; }
+  .fd-pair-in > .fd-field > :first-child { grid-row: 1; }
+  .fd-pair-in > .fd-field > :nth-child(2) { grid-row: 2; margin-top: 6px; }
+  .fd-pair-in > .fd-field > .fd-field-error { grid-row: 3; margin-top: 6px; }
+  .fd-pair-in > .fd-field > .fd-field-help { grid-row: 4; margin-top: 6px; }
+  .fd-pair-in > .fd-field + .fd-field > .fd-editor { contain: size; }
+  .fd-pair-in > .fd-field + .fd-field > .fd-editor > div,
+  .fd-pair-in > .fd-field + .fd-field > .fd-editor .cm-editor { height: 100%; }
+}
+/* CodeEditor invalid: the border of an invalid input (.fd-input[aria-invalid]) */
+.fd-editor-invalid .cm-editor { border-color: var(--crit-text); }
 /* CodeEditor fill: in a column of Cols that stands beside another (it has the height of the row and scrolls), the boxes
    from the column down to the editor grow into the height the column leaves, and so does the editor: the script being
    written takes the room under it instead of the page ground. Stacked nothing grows: a column of Cols says whether its

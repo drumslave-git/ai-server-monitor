@@ -58,6 +58,10 @@ class McpTool(BaseModel):
     set_by: Literal["model", "owner"]
     sort_error: str | None
     seen_ts: float
+    input_schema: dict[str, Any] | None = Field(
+        description="The tool's JSON Schema for its arguments, as the server last listed it "
+        "(None for a tool listed before 0.22.0, until its server is listed again)."
+    )
 
 
 class McpToolsPage(BaseModel):
@@ -245,7 +249,7 @@ async def sort_tested(ctx: AppContext, body: dict[str, Any], details: dict[str, 
     (the test waits for it). Returns a sentence for the test result."""
     server = str(body.get("name") or "")
     tools = [
-        ListedTool(t["name"], t.get("description") or "", t.get("read_only"))
+        ListedTool(t["name"], t.get("description") or "", t.get("read_only"), t.get("input_schema"))
         for t in details.get("tools", [])
     ]
     unsorted = await ctx.domains.record_listing(server, tools)

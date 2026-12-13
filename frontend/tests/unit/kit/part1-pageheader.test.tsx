@@ -44,7 +44,7 @@ describe("PageHeader", () => {
     expect(screen.getByText("jobs")).toHaveClass("fd-head-back-label");
     const kit = readFileSync(resolve(process.cwd(), "src/kit/kit.css"), "utf8");
     expect(kit).not.toContain(".fd-head-back-label {");
-    expect(kit).toContain(".fd-head-back { margin: -12px 0 -12px -14px; padding: 12px 14px; }");
+    expect(kit).toContain(".fd-head-back { margin: -16px -12px -12px -14px; padding: 12px 14px; }");
   });
 
   it("lets a head's button with an icon that is not the main action show its icon alone on a phone, its word its name and hint", () => {
@@ -101,20 +101,20 @@ describe("PageHeader", () => {
     const kit = readFileSync(resolve(process.cwd(), "src/kit/kit.css"), "utf8");
     // the block of a main part narrower than L, the room main has, not the window (a window of 1024 has a main of 756px):
     // it holds the tablet's title and the head buttons' rules
-    const narrow = kit.slice(kit.lastIndexOf("@container fd-main (width < 1024px) {", kit.indexOf(".fd-head .fd-head-actions > .fd-btn.fd-btn-head")));
+    const narrow = kit.slice(kit.lastIndexOf("@container fd-main (width < 1024px) {", kit.indexOf(".fd-head .fd-head-acts > .fd-btn.fd-btn-head")));
     const block = narrow.slice(0, narrow.indexOf("\n}\n"));
-    expect(block).toContain(".fd-head h1 { flex-basis: 12rem; font-size: 2.5rem; }");
-    expect(block).toContain(".fd-head .fd-head-actions > .fd-btn.fd-btn-head { position: relative; width: var(--control); padding-inline: 0; }");
+    expect(block).toContain(".fd-head h1 { font-size: 2.5rem; }");
+    expect(block).toContain(".fd-head .fd-head-acts > .fd-btn.fd-btn-head { position: relative; width: var(--control); padding-inline: 0; }");
     expect(block).toContain(".fd-btn-head > .fd-btn-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }");
     // no rule of the head asks the window below 1024px any more
     expect(kit).not.toContain("@media (max-width: 1023px) { .fd-head h1");
-    // the phone's own block keeps its large title: 2rem, where a tablet's is 2.5rem
-    const phone = kit.slice(kit.lastIndexOf("@media (max-width: 760px) {", kit.indexOf(".fd-head h1 { flex-basis: 6rem;")));
+    // the phone's own block has its title: 1.125rem, where a tablet's is 2.5rem, on one line beside the way back, save and the menu
+    const phone = kit.slice(kit.lastIndexOf("@media (max-width: 760px) {", kit.indexOf(".fd-head h1 { font-size: 1.125rem; }")));
     const phoneBlock = phone.slice(0, phone.indexOf("\n}\n"));
-    expect(phoneBlock).toContain(".fd-head h1 { flex-basis: 6rem; font-size: 2rem; }");
+    expect(phoneBlock).toContain(".fd-head h1 { font-size: 1.125rem; }");
     expect(phoneBlock).not.toContain(".fd-btn.fd-btn-head {");
     // on a phone the main action shows its icon alone too, so the buttons stand beside the title on every page alike
-    expect(phoneBlock).toContain(".fd-head .fd-head-actions > .fd-btn.fd-btn-head-main { position: relative; width: var(--control); padding-inline: 0; }");
+    expect(phoneBlock).toContain(".fd-head .fd-head-acts > .fd-btn.fd-btn-head-main { position: relative; width: var(--control); padding-inline: 0; }");
     expect(phoneBlock).toContain(".fd-btn-head-main > .fd-btn-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }");
     expect(kit).toContain(".fd-hint-word::before { content: attr(data-word); }");
     expect(kit).toContain("@container fd-main (width >= 1024px) { .fd-hint-word { display: none; } }");
@@ -143,6 +143,60 @@ describe("PageHeader", () => {
       </PageHeader>,
     );
     expect(screen.getByRole("button", { name: "new job" })).toBeInTheDocument();
+  });
+
+  it("holds its buttons in the menu a phone opens with \"more actions\", a popover the button opens and a tap outside shuts", () => {
+    render(
+      <PageHeader title="Battery below half" back={{ label: "rules", href: "#/rules" }}>
+        <Button icon="remove" variant="danger">
+          delete
+        </Button>
+        <Button icon="discard">discard</Button>
+        <Button icon="save" variant="primary">
+          save
+        </Button>
+      </PageHeader>,
+    );
+    const acts = document.querySelector(".fd-head-acts")!;
+    expect(acts).toHaveAttribute("popover", "auto");
+    expect([...acts.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["delete", "discard", "save"]);
+    const more = screen.getByRole("button", { name: "more actions" });
+    expect(more).toHaveAttribute("popovertarget", acts.id);
+    expect(more.closest(".fd-head-more")!.parentElement).toHaveClass("fd-head-actions");
+    // the menu's buttons stay the page's own: no copy of them stands anywhere
+    expect(screen.getAllByRole("button", { name: "save" })).toHaveLength(1);
+  });
+
+  it("has no \"more actions\" button without buttons", () => {
+    render(<PageHeader title="Dashboard" />);
+    expect(screen.queryByRole("button", { name: "more actions" })).not.toBeInTheDocument();
+    expect(document.querySelector(".fd-head-acts")).toBeNull();
+  });
+
+  it("shows the menu on a phone only, for two or more buttons, each with its word, under the button and over the page", () => {
+    const kit = readFileSync(resolve(process.cwd(), "src/kit/kit.css"), "utf8");
+    // at every width the buttons stand in the head's row as they are and the menu button is not there
+    expect(kit).toContain(".fd-head-acts { display: contents; }");
+    expect(kit).toContain(".fd-head-more { display: none; }");
+    const phone = kit.slice(kit.lastIndexOf("@media (max-width: 760px) {", kit.indexOf(".fd-head h1 { font-size: 1.125rem; }")));
+    const phoneBlock = phone.slice(0, phone.indexOf("\n}\n"));
+    // two or more buttons besides the page's main action are the menu (the main action stands beside the title, round 4);
+    // one stands beside the title as it is, and so does what is not a button (a status)
+    expect(phoneBlock).toContain(
+      ".fd-head-acts:has(> .fd-btn:not(.fd-btn-head-main) ~ .fd-btn:not(.fd-btn-head-main)):not(:popover-open) > .fd-btn:not(.fd-btn-head-main) { display: none; }",
+    );
+    expect(phoneBlock).toContain(
+      ".fd-head-actions:has(> .fd-head-acts > .fd-btn:not(.fd-btn-head-main) ~ .fd-btn:not(.fd-btn-head-main)) > .fd-head-more { display: block; }",
+    );
+    // open, the buttons stand under each other with their icon and word, under the menu button
+    expect(kit).toMatch(/\.fd-head-acts:popover-open \{ display: flex; flex-direction: column;/);
+    expect(kit).toContain(".fd-head-acts:popover-open .fd-btn-word { position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: normal; }");
+    // a long name wraps inside its item, so the menu stays in the window
+    expect(kit).toContain(".fd-head-acts:popover-open > .fd-btn { max-inline-size: 100%; white-space: normal; text-align: start; overflow-wrap: anywhere; padding-block: var(--space-1); }");
+    expect(kit).toContain(".fd-head-acts:popover-open { max-inline-size: calc(100vw - 2 * var(--space-2)); }");
+    expect(kit).toContain(".fd-head-acts:popover-open .fd-hint-word { display: none; }");
+    expect(kit).toContain(".fd-head-acts:popover-open > .fd-btn-icon::after { content: attr(aria-label); }");
+    expect(kit).toContain("position-anchor: --fd-head-more; position-area: block-end span-inline-start;");
   });
 
   it("shows the tools (a filter row) with the title", () => {

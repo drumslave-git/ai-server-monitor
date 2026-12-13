@@ -122,6 +122,7 @@ class ScratchApp(AppContext):
         )
 
     async def stop(self) -> None:
+        await self.rules.close()
         await self.jobs.close()
         await self.models.aclose()
         self.events.close()

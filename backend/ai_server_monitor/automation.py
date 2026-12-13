@@ -31,7 +31,7 @@ class AutomationState:
     paused: bool = False
     since: float | None = None
     by: str | None = None
-    """Who paused it: "ui", "telegram" or "benchmark"."""
+    """Who paused it: "ui", "telegram", "benchmark" or "rule: <name>" (rules/engine.py)."""
 
     def to_dict(self) -> dict[str, Any]:
         return {"paused": self.paused, "since": self.since, "by": self.by}

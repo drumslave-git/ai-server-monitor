@@ -6,6 +6,7 @@ import { ApprovalCards } from "../components/ApprovalCards";
 import { ProposalRef, ToolName, callsOfHref, llmCallsHref, mcpToolsHref } from "../components/EntityRefs";
 import { HostCommand } from "../components/HostCommand";
 import { PromptCard, type ChatCard } from "../components/PromptCard";
+import { RuleDraftCard } from "../components/RuleTable";
 import { RunnableMarkdown } from "../components/RunnableMarkdown";
 import { ThinkingFold, ThinkingPreview, TOOL_BOX_LINES, ToolArguments } from "../components/Thinking";
 import { bytes, millis, plural } from "../fmt";
@@ -29,6 +30,7 @@ import {
   Text,
   type Tone,
 } from "../kit";
+import { ruleDraftOf } from "../rules";
 import { storedToThread, type ThreadAttachment } from "./attachments";
 import type { Conversation } from "./conversation";
 
@@ -467,6 +469,13 @@ function AssistantMessage({
                 )
               );
             })}
+          {/* a rule the model drafted (and the tool checked): it is saved only from the rule's editor */}
+          {group.map((t) => {
+            const draft = ruleDraftOf(t.name, t.ok, t.args);
+            return (
+              draft && <RuleDraftCard key={`${t.id}-rule`} draft={draft} />
+            );
+          })}
         </Column>
       ))}
       {folded.length > 0 && <ThinkingFold steps={folded} />}

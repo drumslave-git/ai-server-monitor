@@ -17,12 +17,14 @@ const McpToolsPage = lazy(() => import("./pages/McpTools").then((m) => ({ defaul
 const BenchmarksPage = lazy(() => import("./pages/Benchmarks").then((m) => ({ default: m.BenchmarksPage })));
 const ModelsPage = lazy(() => import("./pages/Models").then((m) => ({ default: m.ModelsPage })));
 const MemoryPage = lazy(() => import("./pages/Memory").then((m) => ({ default: m.MemoryPage })));
+const RulesPage = lazy(() => import("./pages/Rules").then((m) => ({ default: m.RulesPage })));
 const ProposalsPage = lazy(() => import("./pages/Proposals").then((m) => ({ default: m.ProposalsPage })));
 const SettingsPage = lazy(() => import("./pages/Settings").then((m) => ({ default: m.SettingsPage })));
 
 const PAGES: { key: string & IconName; title: string; label: string }[] = [
   { key: "dashboard", title: "Dashboard", label: "dashboard" },
   { key: "jobs", title: "Jobs", label: "jobs" },
+  { key: "rules", title: "Rules", label: "rules" },
   { key: "approvals", title: "Approvals", label: "approvals" },
   { key: "proposals", title: "Proposals", label: "proposals" },
   { key: "chat", title: "Chat", label: "chat" },
@@ -117,6 +119,8 @@ export function App() {
           <Suspense fallback={<Meta>Loading…</Meta>}>
             {page === "jobs" ? (
               <JobsPage params={params} />
+            ) : page === "rules" ? (
+              <RulesPage params={params} />
             ) : page === "approvals" ? (
               <ApprovalsPage params={params} />
             ) : page === "proposals" ? (

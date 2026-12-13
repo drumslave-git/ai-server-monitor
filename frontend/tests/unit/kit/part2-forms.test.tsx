@@ -159,6 +159,28 @@ describe("Field", () => {
     expect(screen.getByText("Not a number")).toHaveClass("fd-field-error");
   });
 
+  it("marks a required field with a star in the error colour, which its name is read without", () => {
+    render(
+      <Field label="name" required>
+        <Input />
+      </Field>,
+    );
+    expect(screen.getByRole("textbox", { name: "name" })).toBeInTheDocument();
+    const mark = screen.getByTitle("required");
+    expect(mark).toHaveClass("fd-field-required");
+    expect(mark).toHaveAttribute("aria-hidden", "true");
+    expect(mark).toHaveTextContent("*");
+  });
+
+  it("has no mark when it is not required", () => {
+    render(
+      <Field label="note">
+        <Input />
+      </Field>,
+    );
+    expect(screen.queryByTitle("required")).not.toBeInTheDocument();
+  });
+
   it("FieldError is the error line a field shows, also for a row that is not a Field", () => {
     render(<FieldError>Name already used</FieldError>);
     expect(screen.getByText("Name already used")).toHaveClass("fd-field-error");
@@ -346,7 +368,11 @@ describe("Joined, FieldValue, Chip", () => {
       </Chip>,
     );
     expect(screen.getByText("host-a")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "remove host-a" }));
+    // its remove is the Carbon close icon, not a word
+    const remove = screen.getByRole("button", { name: "remove host-a" });
+    expect(remove).toHaveTextContent("");
+    expect(remove.querySelector("svg")).not.toBeNull();
+    await user.click(remove);
     expect(onRemove).toHaveBeenCalledTimes(1);
   });
 

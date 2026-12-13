@@ -247,6 +247,7 @@ def test_bash_answers_the_question_and_everything_is_persisted(
             "propose",
             "job_results",
             "job_run",
+            "rule_draft",
             "ask_owner",
             "memory_list",
             "memory_read",

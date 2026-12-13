@@ -2,7 +2,7 @@
 // each one opens a page and brings it into a state with something open (the AI card, its conversation, a test result, a dialog).
 import type { Page } from "@playwright/test";
 import { testResult } from "../mocks/fixtures/jobs";
-import { centre, expect } from "./fixtures";
+import { centre, expect, headAction } from "./fixtures";
 
 export type CheckState = { name: string; run: (page: Page) => Promise<void> };
 
@@ -63,7 +63,7 @@ export const STATES: CheckState[] = [
     name: "check-delete-dialog",
     run: async (page) => {
       await load(page, "#/jobs/script:disk");
-      await page.getByRole("button", { name: "delete" }).click();
+      await (await headAction(page.getByRole("button", { name: "delete" }))).click();
       await expect(page.getByRole("dialog")).toBeVisible();
     },
   },

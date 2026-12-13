@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "../../api";
 import { ActiveFilters, type ActiveFilter } from "../../components/ActiveFilters";
 import { CheckResult } from "../../components/CheckResult";
+import { CheckRules } from "../../components/CheckRules";
 import { jobRunsHref, RunRef } from "../../components/EntityRefs";
 import { CheckProposals } from "../../components/Proposals";
 import { ScriptDiff } from "../../components/ScriptDiff";
@@ -368,6 +369,15 @@ function CheckEditor({
             </Parts>
           )
         }
+        status={
+          error ? (
+            <ErrorText>{error}</ErrorText>
+          ) : saved ? (
+            <Status tone="ok" plain>
+              saved
+            </Status>
+          ) : undefined
+        }
       >
         {job && (
           <Button icon="remove" variant="danger" onClick={() => setAsking("delete")} disabled={busy}>
@@ -384,12 +394,6 @@ function CheckEditor({
           {creating ? "create check" : "save"}
         </Button>
       </PageHeader>
-      {error && <ErrorText>{error}</ErrorText>}
-      {saved && (
-        <Status tone="ok" plain>
-          saved
-        </Status>
-      )}
       {notice && (
         <Notice title="Saved" action={<IconButton small icon="close" label="dismiss" hint="Dismiss" onClick={() => setNotice(null)} />}>
           {notice}
@@ -441,8 +445,10 @@ function CheckEditor({
           {/* narrow: Write with AI and the settings stand here, right after the script it edits and its test run; then the
               numbers and the runs */}
           <AssistSlot />
-          {/* under the script, where the room is: the numbers as charts side by side, the runs as a table */}
+          {/* under the script, where the room is: the numbers as charts side by side, the rules on its runs, the runs as a
+              table */}
           {job && <Charts slug={job.slug} />}
+          {job && <CheckRules slug={job.slug} />}
           {job && <Runs slug={job.slug} />}
         </Column>
         {/* the assist column: Write with AI, and the check's settings under it (their controls stand outside the form and name
@@ -519,7 +525,7 @@ function CheckEditor({
       {asking === "delete" && job && (
         <Confirm title={`Delete the check ${job.name}?`} confirm="delete" onConfirm={remove} onClose={() => setAsking(null)}>
           <Text block>
-            Its runs are deleted too{job.summaries.length ? `, and it is taken out of ${job.summaries.map((s) => names[s] ?? s).join(", ")}` : ""}. This cannot be undone.
+            Its runs and its rules are deleted too{job.summaries.length ? `, and it is taken out of ${job.summaries.map((s) => names[s] ?? s).join(", ")}` : ""}. This cannot be undone.
           </Text>
         </Confirm>
       )}

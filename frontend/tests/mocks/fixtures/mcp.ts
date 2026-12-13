@@ -33,9 +33,17 @@ export function makeTool(over: Partial<McpTool> = {}): McpTool {
     set_by: "model",
     sort_error: null,
     seen_ts: nowSeconds() - 300,
+    input_schema: null,
     ...over,
   };
 }
+
+/** The arguments restart_service takes, as its server lists them (the other tools have none stored). */
+export const RESTART_SCHEMA = {
+  type: "object",
+  properties: { host: { type: "string", description: "The host to restart it on" }, service: { type: "string" } },
+  required: ["host", "service"],
+};
 
 /** The whole page: 3 servers, 3 domains, 6 tools.
  *  On: list_hosts, restart_service, ping. Writes: restart_service, purge_cache, new_tool.
@@ -61,7 +69,7 @@ export function mcpPage(over: Partial<McpPage> = {}): McpPage {
     ],
     tools: [
       makeTool({ tool: "list_hosts", description: "List the monitored hosts" }),
-      makeTool({ tool: "restart_service", description: "Restart one service on a host", read_only: false, kind: "write", set_by: "owner" }),
+      makeTool({ tool: "restart_service", description: "Restart one service on a host", read_only: false, kind: "write", set_by: "owner", input_schema: RESTART_SCHEMA }),
       makeTool({ tool: "read_disk", description: "Read the disk usage of a host", enabled: false, domain_id: 2, domain: "storage" }),
       makeTool({ server: "test-extra", tool: "purge_cache", description: "Delete the cached files", read_only: false, kind: "write", enabled: false, domain_id: 2, domain: "storage" }),
       makeTool({ server: "test-down", tool: "ping", description: "Ping a host", domain_id: null, domain: null, sort_error: "The model did not name a domain" }),

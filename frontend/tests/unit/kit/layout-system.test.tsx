@@ -612,7 +612,11 @@ describe("the assist column and columns inside a column", () => {
       ':is(.fd-form-cols, .fd-form) .fd-field > :is(.fd-input, .fd-select):not([type="number"]),',
     );
     expect(kit).toContain(
-      ':is(.fd-form-cols, .fd-form) .fd-field > .fd-joined > :is(.fd-input, .fd-select):not([type="number"]) { max-width: none; }',
+      ':is(.fd-form-cols, .fd-form) .fd-field > .fd-joined > :is(.fd-input, .fd-select):not([type="number"]),',
+    );
+    // an input with its button beside it in a field (a condition's value and its remove) fills what the button leaves
+    expect(kit).toContain(
+      ':is(.fd-form-cols, .fd-form) .fd-field > .fd-inline > :is(.fd-input, .fd-select):not([type="number"]) { max-width: none; }',
     );
   });
 
@@ -864,7 +868,7 @@ describe("the measures", () => {
     // bar), and its control fills it as its label and help do, so a field is one block of one width; a number keeps its
     // measure there too
     expect(kit).toContain(
-      ':is(.fd-form-cols, .fd-form) .fd-field > :is(.fd-input, .fd-select):not([type="number"]),\n:is(.fd-form-cols, .fd-form) .fd-field > .fd-joined > :is(.fd-input, .fd-select):not([type="number"]) { max-width: none; }',
+      ':is(.fd-form-cols, .fd-form) .fd-field > :is(.fd-input, .fd-select):not([type="number"]),\n:is(.fd-form-cols, .fd-form) .fd-field > .fd-joined > :is(.fd-input, .fd-select):not([type="number"]),\n:is(.fd-form-cols, .fd-form) .fd-field > .fd-inline > :is(.fd-input, .fd-select):not([type="number"]) { max-width: none; }',
     );
     expect(kit).not.toMatch(/\.fd-form\)? :is\(\.fd-input, \.fd-select\) \{ max-width: none/);
     expect(read("README.md")).toMatch(/in a form \(the field grid, `FormGrid`\) a control fills its cell as\s+its label and its help do/);
@@ -1433,7 +1437,7 @@ describe("a field", () => {
 
 describe("the page head and the notice", () => {
   it("the head's title and note run the whole line (no measure), the notice's text takes the notice's width; the head's buttons stand at the page's right edge, the notice's right after its text", () => {
-    expect(kit).toMatch(/\.fd-head h1 \{[^}]*max-width: 100%;/);
+    expect(kit).toMatch(/\.fd-head h1 \{ flex: 1 1 0; min-width: 0;/);
     expect(kit).not.toMatch(/\.fd-head h1 \{[^}]*--measure-prose/);
     expect(kit).not.toMatch(/\.fd-head-under \{[^}]*max-width/);
     expect(read("README.md")).toContain(
@@ -1450,16 +1454,19 @@ describe("the page head and the notice", () => {
     );
   });
 
-  it("a phone's title shrinks to its line and wraps between its words, never inside one, never standing past the left edge", () => {
-    // no min-width: 0 — the title's least width is its longest word, so the buttons go to a row of their own before a word
-    // is broken; the max-width of 100 % holds a word wider than the whole line to the line
-    expect(kit).not.toMatch(/\.fd-head h1 \{[^}]*min-width: 0;/);
-    expect(kit).toMatch(/\.fd-head h1 \{[^}]*max-width: 100%;/);
+  it("the title stands on one line beside its buttons at every width, cut at its end, never standing past the left edge", () => {
+    // it takes the room the way back and the buttons leave, on one line, and a longer title is cut at its end, its whole
+    // text its hint (a rule's name of 200 characters took three lines at 1280, the head 130px of 800; a rule's name and
+    // its three buttons, a check's four took 135px of 844 on a phone)
+    const wide = kit.match(/\.fd-head h1 \{[^}]*\}/)![0];
+    expect(wide).toContain("flex: 1 1 0; min-width: 0;");
+    expect(wide).toContain("white-space: nowrap; overflow: hidden; text-overflow: ellipsis;");
+    expect(wide).not.toContain("overflow-wrap: break-word;");
+    // a tablet's and a phone's blocks change only its size
     const phone = kit.slice(kit.indexOf("@media (max-width: 760px)"));
-    expect(phone).toContain(
-      ".fd-head h1 { flex-basis: 6rem; font-size: 2rem; }",
-    );
-    expect(kit).toMatch(/\.fd-head h1 \{[^}]*overflow-wrap: break-word;/);
+    expect(phone).toContain(".fd-head h1 { font-size: 1.125rem; }");
+    render(<PageHeader title="Battery below half and discharging" />);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAttribute("title", "Battery below half and discharging");
   });
 });
 
@@ -2333,6 +2340,10 @@ describe("a table in a place of 640px or more", () => {
     ),
   );
   const block = wide.slice(0, wide.indexOf("\n}\n"));
+  // two lines a row: in a place of 640px or more (and the same rules again, after them, for a table that stacks only where
+  // it must under 640px: review-rules-r3 holds the two the same)
+  const two = kit.slice(kit.indexOf("@container (width >= 640px) {\n  /* line: a table with a text"));
+  const lines = two.slice(0, two.indexOf("\n}\n"));
   const free = ".fd-table-wrap:not([data-tight]) > "; // the one-line rules hold where the cells fit on one line
 
   it("stands every cell on one line, each column as wide as what it holds; the text takes the rest of the row, so a table of records spans its column and its buttons stand right before the text", () => {
@@ -2403,6 +2414,13 @@ describe("a table in a place of 640px or more", () => {
     expect(block).toContain(
       ".fd-table-wrap[data-tight] > .fd-table tr:has(> td.fd-fill ~ td.fd-fill) > td.fd-fill { min-width: 12rem; }",
     );
+    // two texts side by side share the rest evenly in every tight table, aligned or not: left to the table's own sharing, a
+    // rule's long actions took nearly all of it and broke a condition beside them over two lines (3440); where the texts
+    // stand on lines of their own under the facts (data-crowded) they span the row
+    expect(block).toContain(
+      ".fd-table-wrap[data-tight]:not([data-crowded]) > .fd-table tr:has(> td.fd-fill ~ td.fd-fill) > td.fd-fill { width: 50%; }",
+    );
+    expect(read("README.md")).toContain("the longer text never takes the shorter one's room");
     expect(read("README.md")).toContain(
       "where the cells on one line add up to more than its",
     );
@@ -2540,6 +2558,29 @@ describe("a table in a place of 640px or more", () => {
         await waitFor(() => expect(fits(container)).toEqual([["240px", "300px"]]));
       } finally {
         OWN.name = 180;
+      }
+    });
+
+    it("measures again once the fonts have loaded: a name measured in the fallback font is held at its width in the real one", () => {
+      tableWidth = 1000;
+      boxWidth = 1172;
+      // at 3440 a rule's long name was measured in the fallback font (827px) and held there; in IBM Plex it needs 867px and
+      // wrapped, and its row, as tall as its seven conditions, changed no size the observers watch
+      const fonts = new EventTarget();
+      const removed = vi.spyOn(fonts, "removeEventListener");
+      Object.defineProperty(document, "fonts", { configurable: true, value: fonts });
+      OWN.name = 160;
+      try {
+        const { container, unmount } = render(table());
+        expect(fits(container)).toEqual([["160px", "300px"]]);
+        OWN.name = 180;
+        fonts.dispatchEvent(new Event("loadingdone"));
+        expect(fits(container)).toEqual([["180px", "300px"]]);
+        unmount();
+        expect(removed).toHaveBeenCalledWith("loadingdone", expect.any(Function));
+      } finally {
+        OWN.name = 180;
+        delete (document as { fonts?: unknown }).fonts;
       }
     });
 
@@ -2993,32 +3034,73 @@ describe("a table in a place of 640px or more", () => {
         expect(crowded()).toHaveAttribute("data-crowded", "line");
       });
 
+      // a table of records that stacks only where it must (Table stack "over": a rule the chat drafted)
+      const over = (fill: boolean) =>
+        render(
+          <Table stack="over" head={["name", "what it does"]}>
+            <tbody>
+              <Tr>
+                <Td>Disk space of the root</Td>
+                <Td fill={fill}>Disk space of the root volume.</Td>
+              </Tr>
+            </tbody>
+          </Table>,
+        ).container.querySelector(".fd-table-wrap")!;
+
+      it("stands a table that stacks only where it must two lines a row in a place under 640px, where no text fits beside the facts", () => {
+        // a column of the chat at 1280: its four columns shared 535px, and a command of two lines broke word by word
+        oneLine = "";
+        boxWidth = 535;
+        widths = { one: 535, line: 535, stack: 535 };
+        const box = over(true);
+        expect(box).toHaveAttribute("data-crowded", "line");
+        expect(box.querySelector("th[data-text]")).toHaveTextContent("what it does");
+      });
+
+      it("stacks it under 640px only where its facts are wider than its place even on two lines a row", () => {
+        oneLine = "";
+        boxWidth = 300;
+        widths = { one: 300, line: 340, stack: 300 };
+        expect(over(true)).toHaveAttribute("data-crowded", "stack");
+      });
+
+      it("keeps one with no text a table under 640px while its place holds it, and stacks it where it does not", () => {
+        oneLine = "";
+        boxWidth = 535;
+        widths = { one: 535, stack: 535 };
+        expect(over(false)).not.toHaveAttribute("data-crowded");
+        boxWidth = 300;
+        widths = { one: 340, stack: 300 };
+        expect(over(false)).toHaveAttribute("data-crowded", "stack");
+      });
+
       it("kit.css: two lines a row are a grid of the facts' columns, each row on it, the text across the row under the facts", () => {
-        // the facts as wide as what they hold, the rest of the row after them
-        expect(block).toContain(
-          '.fd-table-wrap[data-crowded="line"] > .fd-table { display: grid; grid-template-columns: repeat(var(--fd-facts, 1), auto) minmax(0, 1fr); }',
+        // the facts as wide as what they hold, the rest of the row after them; a table with a column that grows has its
+        // own columns (--fd-line-cols): that column takes the rest of the facts' line
+        expect(lines).toContain(
+          '.fd-table-wrap[data-crowded="line"] > .fd-table { display: grid; grid-template-columns: var(--fd-line-cols, repeat(var(--fd-facts, 1), auto) minmax(0, 1fr)); }',
         );
-        expect(block).toContain(
+        expect(lines).toContain(
           '.fd-table-wrap[data-crowded="line"] > .fd-table :is(thead, thead > tr, tbody) { display: contents; }',
         );
         // the head's band runs to the row's end over the rest of the row: the text's column name stands there, not shown
-        expect(block).toContain(
-          '.fd-table-wrap[data-crowded="line"] > .fd-table th { --fd-rooms: 100000vw; grid-row: 1; width: auto; white-space: normal; }',
+        expect(lines).toContain(
+          '.fd-table-wrap[data-crowded="line"] > .fd-table th { --fd-rooms: var(--fd-line-rooms, 100000vw); grid-row: 1; width: auto; white-space: normal; }',
         );
-        expect(block).toContain(
+        expect(lines).toContain(
           '.fd-table-wrap[data-crowded="line"] > .fd-table th[data-text] { grid-column: -2 / -1; padding-inline: 0; font-size: 0; }',
         );
-        expect(block).toContain(
+        expect(lines).toContain(
           '.fd-table-wrap[data-crowded="line"] > .fd-table tbody > tr { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; border-top: 1px solid var(--line); }',
         );
-        expect(block).toContain(
+        expect(lines).toContain(
           '.fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill { grid-row: 2; grid-column: 1 / -1;',
         );
         // across the row, the text has the row's gutter at both ends: it starts where the row's first cell starts
-        expect(block).toContain(
+        expect(lines).toContain(
           '.fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill { grid-row: 2; grid-column: 1 / -1; width: auto; max-width: none; padding-top: 0; padding-inline: var(--space-5); }',
         );
-        expect(block).toContain(
+        expect(lines).toContain(
           '.fd-table-wrap[data-crowded="line"] > .fd-table tr.fd-group > td:only-child { grid-column: 1 / -1; }',
         );
         expect(read("README.md")).toContain(
@@ -3030,19 +3112,19 @@ describe("a table in a place of 640px or more", () => {
       });
 
       it("kit.css: in a row with two texts under the facts, or a record's one row, each text names its column at its start; a list's row with one text has no name, a group's text none", () => {
-        expect(block).toContain(
+        expect(lines).toContain(
           '.fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill::before { margin-inline-end: var(--space-3); font: 600 0.9375rem/1.5 var(--font-mono); color: var(--text); }',
         );
         for (let n = 1; n <= 12; n++) {
-          expect(block).toContain(
+          expect(lines).toContain(
             `.fd-table-wrap[data-crowded="line"] > .fd-table tr:is(:only-child, :has(> td.fd-fill ~ td.fd-fill)) > td.fd-fill:nth-child(${n})::before { content: var(--fd-l${n}, none); }`,
           );
           // a list's row with one text: its name in bold at the start of every row was a column of the same words down the list
-          expect(block).not.toContain(
+          expect(lines).not.toContain(
             `.fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill:nth-child(${n})::before`,
           );
         }
-        expect(block).toContain('.fd-table-wrap[data-crowded="line"] > .fd-table tr.fd-group td::before { content: none; }');
+        expect(lines).toContain('.fd-table-wrap[data-crowded="line"] > .fd-table tr.fd-group td::before { content: none; }');
         expect(read("README.md")).toContain("a list's row with one text has it\n  as the line under the facts with no name");
         expect(read("README.md")).toContain(
           "or the one row of a record's facts (a run's MCP domains), each text's\n  column name stands at the start of the text instead of in the head",
@@ -3050,10 +3132,10 @@ describe("a table in a place of 640px or more", () => {
       });
 
       it("kit.css: a text of lines (a status over its message) keeps its name beside its first line, not on a line above it", () => {
-        expect(block).toContain(
+        expect(lines).toContain(
           '.fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill:has(> .fd-stack:only-child) { display: flex; align-items: baseline; }',
         );
-        expect(block).toContain(
+        expect(lines).toContain(
           '.fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill > .fd-stack:only-child { flex: 1; min-width: 0; }',
         );
         expect(read("README.md")).toContain("a text of lines keeps its name beside its first line");
@@ -3061,7 +3143,7 @@ describe("a table in a place of 640px or more", () => {
 
       it("kit.css: a stacked table's container says so, and both stacked blocks answer to it as to a place under 640px", () => {
         expect(kit).toContain(
-          ".fd-table-wrap { container-type: inline-size; --fd-stacked: 0; }",
+          ".fd-table-wrap { container-type: inline-size; --fd-stacked: 0; --fd-stack-over: 0; }",
         );
         expect(kit).toContain(
           '.fd-table-wrap[data-crowded="stack"], .fd-pane-scroll:has(.fd-table-wrap-sticky[data-crowded="stack"]) { --fd-stacked: 1; }',

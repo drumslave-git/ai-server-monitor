@@ -347,9 +347,10 @@ class JobStore:
 
     async def _rename(self, old: str, new: str) -> None:
         """Move the job and everything that names it by its slug to `new`, in one transaction:
-        its runs, a summary's chunk summaries, proposals about it, its token rates, the job
-        label of memory notes its runs wrote, its LLM and tool calls in the trace, the
-        conversations that write or explain it, and a summary's last Telegram signature."""
+        its runs, a summary's chunk summaries, a check's rules and their firings, proposals
+        about it, its token rates, the job label of memory notes its runs wrote, its LLM and
+        tool calls in the trace, the conversations that write or explain it, and a summary's
+        last Telegram signature."""
         from ..outputs.telegram import SUMMARY_KEY  # telegram imports the jobs package
 
         async with self.db.transaction() as conn:
@@ -359,6 +360,10 @@ class JobStore:
             for table in ("job_runs", "chunk_summaries"):
                 await conn.execute(
                     f"UPDATE {table} SET job_slug = ? WHERE job_slug = ?", (new, old)
+                )
+            for table in ("rules", "rule_firings"):
+                await conn.execute(
+                    f"UPDATE {table} SET check_slug = ? WHERE check_slug = ?", (new, old)
                 )
             # a new check's proposal names a check that does not exist yet, never this one
             await conn.execute(
@@ -400,11 +405,14 @@ class JobStore:
         )
 
     async def delete(self, slug: str) -> None:
-        """Delete a check or summary and its runs. A summary's checks stay."""
+        """Delete a check or summary and its runs; a check takes its rules and their firings
+        with it. A summary's checks stay."""
         await self.require(slug)
         async with self.db.transaction() as conn:
             await conn.execute("DELETE FROM job_runs WHERE job_slug = ?", (slug,))
             await conn.execute("DELETE FROM chunk_summaries WHERE job_slug = ?", (slug,))
+            await conn.execute("DELETE FROM rule_firings WHERE check_slug = ?", (slug,))
+            await conn.execute("DELETE FROM rules WHERE check_slug = ?", (slug,))
             await conn.execute("DELETE FROM jobs WHERE slug = ?", (slug,))
 
     # ------------------------------------------------------------------ gallery copies

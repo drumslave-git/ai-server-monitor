@@ -53,6 +53,7 @@ async def check_mcp_server(cfg: McpServerSettings, oauth: McpOAuth | None = None
                 "destructive": annotations.get("destructiveHint"),
                 "kind": kind_of(cfg, tool.name, annotations),
                 "selected": tool.name in cfg.tool_filter,
+                "input_schema": tool.input_schema,
             }
         )
     transport = transport_label(cfg)

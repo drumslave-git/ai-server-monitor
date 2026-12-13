@@ -235,8 +235,9 @@ def _hard_split(block: str, limit: int) -> list[str]:
             if current:
                 parts.append(current)
                 current = ""
-            parts.append(line[:limit])
-            line = line[limit:]
+            cut = _cut_before_entity(line, limit)
+            parts.append(line[:cut])
+            line = line[cut:]
         candidate = f"{current}\n{line}" if current else line
         if len(candidate) <= limit:
             current = candidate
@@ -246,6 +247,20 @@ def _hard_split(block: str, limit: int) -> list[str]:
     if current:
         parts.append(current)
     return parts
+
+
+_ENTITY = re.compile(r"&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);")
+
+
+def _cut_before_entity(line: str, limit: int) -> int:
+    """Where to cut `line` at most `limit` characters in: at `limit`, or before the HTML
+    entity (`&amp;`, `&#39;`) that would be cut in two there; Telegram refuses half a one."""
+    start = line.rfind("&", 0, limit)
+    if start > 0:
+        entity = _ENTITY.match(line, start)
+        if entity is not None and entity.end() > limit:
+            return start
+    return limit
 
 
 def _one_line(text: str, limit: int) -> str:
@@ -988,7 +1003,10 @@ class TelegramBot:
         markdown: bool = True,
         skip: int | None = None,
         reply_markup: InlineKeyboardMarkup | None = None,
-    ) -> None:
+    ) -> list[tuple[int, str]]:
+        """Send `text` to every allowed chat but `skip`; returns the chats it could not reach,
+        with why (a rule's Telegram action reports them)."""
+        failed: list[tuple[int, str]] = []
         for chat_id in sorted(self.allowed):
             if chat_id == skip:
                 continue
@@ -996,6 +1014,8 @@ class TelegramBot:
                 await self.send(chat_id, text, markdown=markdown, reply_markup=reply_markup)
             except TelegramError as exc:
                 log.warning("telegram: could not send to chat %s: %s", chat_id, exc)
+                failed.append((chat_id, str(exc)))
+        return failed
 
     # ------------------------------------------------------------------ bus events
 

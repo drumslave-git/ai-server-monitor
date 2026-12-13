@@ -31,6 +31,7 @@ import {
   Edit,
   ExpandAll,
   Filter,
+  Flash,
   FolderMoveTo,
   Hourglass,
   Idea,
@@ -41,6 +42,7 @@ import {
   Minimize,
   Misuse,
   Notebook,
+  OverflowMenuVertical,
   Password,
   Play,
   Renew,
@@ -66,6 +68,7 @@ export const GLYPHS = {
   // pages (rail and bottom bar)
   dashboard: Dashboard,
   jobs: Calendar,
+  rules: Flash,
   approvals: TaskApproved,
   chat: Chat,
   mcp: Tools,
@@ -104,6 +107,8 @@ export const GLYPHS = {
   filter: Filter,
   save: Save,
   discard: Undo,
+  // the buttons of a page head that a phone shows as a menu (PageHeader)
+  more: OverflowMenuVertical,
   chevron: ChevronDown,
   sort: FolderMoveTo,
   explain: ChatLaunch,

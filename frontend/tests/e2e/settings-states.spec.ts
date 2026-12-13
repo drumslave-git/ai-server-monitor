@@ -5,7 +5,7 @@
 import { http, HttpResponse } from "msw";
 import type { Page } from "@playwright/test";
 import { llmTestOk, makeSettingsDoc } from "../mocks/fixtures/settings";
-import { expect, test } from "./fixtures";
+import { expect, headAction, test } from "./fixtures";
 import { expectNoSidewaysScroll } from "./polish-support";
 
 /** What stands outside the window or is cut by its own box, inside the main part. Empty when the layout holds. */
@@ -110,7 +110,7 @@ test.describe("Settings states", () => {
     );
     await page.goto("/#/settings/llm");
     await page.getByLabel(/^model/).first().selectOption("test-worker");
-    await page.getByRole("button", { name: "save" }).click();
+    await (await headAction(page.getByRole("button", { name: "save" }))).click();
     await expect(page.getByText("Ollama refused: no such model")).toBeVisible();
     expect(await stray(page)).toEqual([]);
     await expectNoSidewaysScroll(page);
@@ -119,6 +119,8 @@ test.describe("Settings states", () => {
   test("the Save button of a form with nothing changed keeps a readable label (4.5 : 1 on the light page, 4 : 1 on the dark)", async ({ page }) => {
     await page.goto("/#/settings/llm");
     await expect(page.getByLabel(/^model/).first()).toBeVisible();
+    // (on a phone Save stands in the head's "more actions" menu: it is measured there, as it is drawn)
+    await headAction(page.getByRole("button", { name: "save" }));
     const { ratio, disabled, light } = await saveContrast(page);
     expect(disabled, "nothing changed yet").toBe(true);
     expect(ratio, `contrast of the disabled Save label (${light ? "light" : "dark"})`).toBeGreaterThanOrEqual(light ? 4.5 : 4);

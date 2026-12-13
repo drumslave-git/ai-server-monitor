@@ -11,6 +11,7 @@ owner asks to redo his placements. A tool whose sorting failed keeps no domain a
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import time
 from collections.abc import Iterable
@@ -54,6 +55,8 @@ class ListedTool:
     name: str
     description: str
     read_only: bool | None
+    input_schema: dict[str, Any] | None = None
+    """The tool's JSON Schema for its arguments, as the server lists it."""
 
 
 class DomainError(Exception):
@@ -70,7 +73,7 @@ def listed(tools: Iterable[Any]) -> list[ListedTool]:
     for tool in tools:
         notes = tool.annotations.model_dump(by_alias=True) if tool.annotations else {}
         hint = notes.get("readOnlyHint")
-        out.append(ListedTool(tool.name, (tool.description or "").strip(), hint))
+        out.append(ListedTool(tool.name, (tool.description or "").strip(), hint, tool.input_schema))
     return out
 
 
@@ -184,11 +187,15 @@ class DomainStore:
     async def tools(self, servers: Iterable[str] | None = None) -> list[dict[str, Any]]:
         rows = await self.db.fetchall(
             "SELECT t.server, t.tool, t.description, t.read_only, t.domain_id, t.set_by, "
-            "t.sort_error, t.seen_ts, d.name AS domain FROM mcp_tools t "
+            "t.sort_error, t.seen_ts, t.input_schema, d.name AS domain FROM mcp_tools t "
             "LEFT JOIN mcp_domains d ON d.id = t.domain_id ORDER BY t.server, t.tool"
         )
         wanted = None if servers is None else set(servers)
-        return [dict(r) for r in rows if wanted is None or r["server"] in wanted]
+        return [
+            {**dict(r), "input_schema": json.loads(r["input_schema"] or "null")}
+            for r in rows
+            if wanted is None or r["server"] in wanted
+        ]
 
     async def servers_of(self, domains: list[str]) -> set[str]:
         """The servers that have tools in the named domains (as last listed)."""
@@ -213,11 +220,21 @@ class DomainStore:
         now = time.time()
         async with self.db.transaction() as conn:
             await conn.executemany(
-                "INSERT INTO mcp_tools (server, tool, description, read_only, seen_ts) "
-                "VALUES (?, ?, ?, ?, ?) ON CONFLICT (server, tool) DO UPDATE SET "
+                "INSERT INTO mcp_tools (server, tool, description, read_only, input_schema, "
+                "seen_ts) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (server, tool) DO UPDATE SET "
                 "description = excluded.description, read_only = excluded.read_only, "
-                "seen_ts = excluded.seen_ts",
-                [(server, t.name, t.description, t.read_only, now) for t in tools],
+                "input_schema = excluded.input_schema, seen_ts = excluded.seen_ts",
+                [
+                    (
+                        server,
+                        t.name,
+                        t.description,
+                        t.read_only,
+                        None if t.input_schema is None else json.dumps(t.input_schema),
+                        now,
+                    )
+                    for t in tools
+                ],
             )
             names = [t.name for t in tools]
             gone = f" AND tool NOT IN ({','.join('?' * len(names))})" if names else ""

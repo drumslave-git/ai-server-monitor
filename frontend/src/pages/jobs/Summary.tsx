@@ -127,9 +127,13 @@ export function SummaryForm({ job, all }: { job: Job | null; all: Job[] }) {
 
   return (
     <>
+      {/* the way back names the summary (its page), the title says what this page is, as a run's page does: with the name
+          in both ("← Example daily", "Edit Example daily") a 390px window cut the title to "EDIT EXAM…", and "Edit summary"
+          was 15px too long there */}
       <PageHeader
-        title={creating ? "New summary" : `Edit ${job.name}`}
+        title={creating ? "New summary" : "Edit"}
         back={{ label: creating ? "jobs" : job.name, href: back }}
+        status={error && <ErrorText>{error}</ErrorText>}
       >
         {job && (
           <Button icon="remove" variant="danger" onClick={() => setAsking("delete")} disabled={busy}>
@@ -144,7 +148,6 @@ export function SummaryForm({ job, all }: { job: Job | null; all: Job[] }) {
           {creating ? `create ${noun}` : "save"}
         </Button>
       </PageHeader>
-      {error && <ErrorText>{error}</ErrorText>}
       {/* as a check's page: the prompt being written in the lead column, as tall as the column; the jobs it sums up and its
           settings beside it in the assist column (under it while the columns stack). The settings' controls stand outside
           the form and name it, so required and Enter work on them */}
@@ -429,6 +432,7 @@ export function SummaryPage({ slug, runId }: { slug: string; runId: number | nul
         tools={active.length > 0 ? <Toolbar><ActiveFilters items={active} /></Toolbar> : undefined}
         fold="filters"
         active={active.length}
+        status={error && <ErrorText>{error}</ErrorText>}
         meta={
           <Parts>
             {j.enabled ? <Where job={j} names={names} /> : "off"}
@@ -443,7 +447,6 @@ export function SummaryPage({ slug, runId }: { slug: string; runId: number | nul
         </LinkButton>
         <RunButton job={j} names={names} main disabled={isRunning} onRun={() => void start()} />
       </PageHeader>
-      {error && <ErrorText>{error}</ErrorText>}
       {notice && (
         <Notice
           title="Saved"

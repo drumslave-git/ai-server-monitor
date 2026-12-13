@@ -816,7 +816,8 @@ for (const { width, height } of WINDOWS) {
         `the head is ${head.height}px of ${height}`,
       ).toBeLessThanOrEqual(0.25);
       if (width < 640)
-        // on every page: the title at 2rem and the buttons other than the main one as icons stand beside each other
+        // on every page: the title at 1.125rem and the head's buttons (the menu "more actions" opens, where they are two or
+        // more) stand beside each other
         for (const hash of [
           "#/dashboard",
           "#/jobs",
@@ -846,10 +847,41 @@ for (const { width, height } of WINDOWS) {
             `${hash}: the head is ${at.height}px of ${height}`,
           ).toBeLessThanOrEqual(0.25);
         }
-      if (mainWidth(width) < 1024) {
-        // a main part narrower than L (a phone, a tablet, a window up to 1291px): the list of jobs: its title and its three buttons on one line, gallery and new summary their icons alone, named by
-        // their words, which are their hints; new check, the main action, keeps its word on a tablet (on a phone it too is
-        // its icon alone)
+      if (width <= 760) {
+        // a phone: new check, the list of jobs' main action, stands beside the title, its icon alone; its two other buttons
+        // are the menu its "more actions" button opens beside it, each with its icon and word there, under the button and
+        // inside the window; Escape shuts it
+        await load(page, "#/jobs");
+        const title = await box(page.locator(".fd-head h1"));
+        const more = page.getByRole("button", { name: "more actions" });
+        const button = await box(more);
+        expect(button.y, "the menu button beside the title").toBeLessThan(title.y + title.height);
+        expect(button.width, "the menu button is its icon").toBeLessThanOrEqual(44.5);
+        const newCheck = page.locator(".fd-head-actions").getByRole("link", { name: "new check", exact: true });
+        await expect(newCheck).toBeVisible();
+        const main = await box(newCheck);
+        expect(main.y, "new check beside the title").toBeLessThan(title.y + title.height);
+        expect(main.width, "new check is its icon").toBeLessThanOrEqual(44.5);
+        await expect(page.locator(".fd-head-actions").getByRole("link", { name: "gallery", exact: true })).toBeHidden();
+        await more.click();
+        const menu = page.locator(".fd-head-acts:popover-open");
+        await expect(menu).toBeVisible();
+        const list = await box(menu);
+        expect(list.y, "the menu under its button").toBeGreaterThanOrEqual(button.y + button.height - 1);
+        expect(list.x, "the menu inside the window").toBeGreaterThanOrEqual(0);
+        expect(list.x + list.width, "the menu inside the window").toBeLessThanOrEqual(width);
+        await expect(newCheck, "new check stays beside the title").toBeVisible();
+        for (const name of ["gallery", "new summary"]) {
+          const link = menu.getByRole("link", { name, exact: true });
+          await expect(link.locator(".fd-btn-word")).toHaveText(name);
+          await expect(link.locator(".fd-btn-word")).toBeVisible();
+          expect((await box(link)).width, `${name} says its word`).toBeGreaterThan(88);
+        }
+        await page.keyboard.press("Escape");
+        await expect(menu).toHaveCount(0);
+      } else if (mainWidth(width) < 1024) {
+        // a main part narrower than L (a tablet, a window up to 1291px): the list of jobs: its title and its three buttons on one line, gallery and new summary their icons alone, named by
+        // their words, which are their hints; new check, the main action, keeps its word
         await load(page, "#/jobs");
         const title = await box(page.locator(".fd-head h1"));
         const actions = await box(page.locator(".fd-head-actions"));
@@ -889,17 +921,10 @@ for (const { width, height } of WINDOWS) {
           .locator(".fd-head-actions")
           .getByRole("link", { name: "new check", exact: true });
         await expect(main).toHaveText(/new check/);
-        if (width <= 760)
-          // a phone: the main action too is its icon alone, so the buttons stand beside the title on every page alike
-          expect(
-            (await box(main)).width,
-            "the main action is its icon alone on a phone",
-          ).toBeLessThanOrEqual(44.5);
-        else
-          expect(
-            (await box(main)).width,
-            "the main action keeps its word on a tablet",
-          ).toBeGreaterThan(88);
+        expect(
+          (await box(main)).width,
+          "the main action keeps its word on a tablet",
+        ).toBeGreaterThan(88);
       } else {
         // wider, every button says its word and shows no hint of it
         await load(page, "#/jobs");

@@ -68,6 +68,7 @@ export function mcpTools(): McpToolsAnswer {
     kind: "read",
     read_only: true,
     seen_ts: 1_700_000_000,
+    input_schema: null,
     set_by: "model",
     sort_error: null,
     ...over,

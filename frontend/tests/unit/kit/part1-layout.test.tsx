@@ -516,6 +516,16 @@ describe("Actions, Legend, Split, Inline, Scroll, Labeled", () => {
     expect((container.firstElementChild as HTMLElement).style.flex).toContain("1");
   });
 
+  it("Inline with align stretch makes its things as tall as the tallest (two editors side by side end on one line)", () => {
+    const { container } = render(
+      <Inline gap={2} align="stretch">
+        <span>arguments</span>
+        <span>schema</span>
+      </Inline>,
+    );
+    expect(container.firstElementChild).toHaveClass("fd-inline", "fd-align-stretch");
+  });
+
   it("Scroll sets the height limit it is given", () => {
     const { container } = render(<Scroll max="12rem">long content</Scroll>);
     expect((container.firstElementChild as HTMLElement).style.maxHeight).toBe("12rem");

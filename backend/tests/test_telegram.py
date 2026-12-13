@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import sqlite3
 import time
 from collections.abc import Callable
@@ -318,6 +319,24 @@ def test_split_keeps_every_piece_within_4096_and_cuts_at_paragraphs() -> None:
     assert [len(p) for p in split_message(giant, 4096)] == [4096, 4096, 1808]
     lines = "\n".join(f"line {i}" for i in range(2000))
     assert all(len(p) <= 4096 for p in split_message(lines, 4096))
+
+
+@pytest.mark.parametrize("entity", ["&amp;", "&lt;", "&#39;", "&#x27;"])
+def test_a_cut_never_falls_inside_an_html_entity(entity: str) -> None:
+    # a rule's text, escaped for HTML: an entity across the 4096th character is not cut in two
+    # (Telegram refuses half a one, and the plain-text fallback would then send "&am")
+    whole_entities = re.compile(r"&(?:#[0-9]+|#x[0-9a-f]+|[a-z]+);")
+    for inside in range(1, len(entity)):  # how much of the entity falls within the 4096
+        text = "x" * (4096 - inside) + entity + "y" * 5000
+        pieces = split_message(text, 4096)
+        assert "".join(pieces) == text and all(len(p) <= 4096 for p in pieces)
+        assert pieces[0] == "x" * (4096 - inside) and pieces[1].startswith(entity)
+        assert all(p.count("&") == len(whole_entities.findall(p)) for p in pieces)
+    # an entity that ends at the 4096th character, or a bare & there, does not move the cut
+    ends = "x" * (4096 - len(entity)) + entity + "y" * 10
+    assert split_message(ends, 4096)[0].endswith(entity)
+    bare = "x" * 4094 + "& y" + "y" * 10
+    assert len(split_message(bare, 4096)[0]) == 4096
 
 
 def utf16(text: str) -> int:

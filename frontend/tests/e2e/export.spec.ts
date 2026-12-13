@@ -5,7 +5,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { http, HttpResponse } from "msw";
 import { makeAttemptsRunWithSpread, makeBackends, makeComparison, makeHardwareRun, makeHardwareSeries, makeLongNamesDetail, makeRun, makeRunningRun, makeSetup, toResult } from "../mocks/fixtures/benchmarks";
-import { expect, test } from "./fixtures";
+import { expect, headAction, test } from "./fixtures";
 
 const routes = () => [
   http.get("/api/benchmarks/setup", () => HttpResponse.json(makeSetup())),
@@ -75,8 +75,10 @@ test("the comparison has its save links in its head; picking other results is th
   const head = heading.locator("xpath=ancestor::div[contains(@class,'fd-panel-head')][1]");
   await checkHead(page, head);
   await expect(head.getByRole("link", { name: "pick other results" })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "compare results" })).toHaveAttribute("href", "#/benchmarks/compare");
   await expect(page.getByRole("link", { name: /all runs$/ })).toHaveAttribute("href", "#/benchmarks");
+  // on a phone compare results is in the menu the head's "more actions" opens
+  await expect(await headAction(page.getByRole("link", { name: "compare results" }))).toHaveAttribute("href", "#/benchmarks/compare");
+  if (await page.getByRole("button", { name: "more actions" }).isVisible()) await page.keyboard.press("Escape");
   await noSidewaysScroll(page);
   await shot(page, "compare", info.project.name);
   await shotOf(head, "compare-head", info.project.name);

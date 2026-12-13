@@ -73,6 +73,36 @@ describe("Rail", () => {
     expect(run([300, 340], 130, 0), "below, at the end of the list: flush").toBe(30);
   });
 
+  it("in a window where the list scrolls with the rail, scrolls the rail and keeps the current page under the brand", () => {
+    const rect = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 0, width: 0, height: bottom - top, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+    const run = (current: [number, number], from: number) => {
+      const tops = new Map<Element, number>();
+      const spies: { mockRestore: () => void }[] = [
+        vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+          if (this.tagName === "ASIDE") return rect(0, 440);
+          if (this.classList.contains("fd-brand")) return rect(0, 60);
+          return this.getAttribute("aria-current") ? rect(...current) : rect(0, 0);
+        }),
+        // the list is as tall as its pages (it does not scroll); the rail holds more than its 440 px
+        vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) { return this.tagName === "ASIDE" ? 600 : 100; }),
+        vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return this.tagName === "ASIDE" ? 440 : 100; }),
+        vi.spyOn(window, "getComputedStyle").mockReturnValue({ scrollPaddingTop: "28px" } as CSSStyleDeclaration),
+        vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(function (this: Element) { return tops.get(this) ?? (this.tagName === "ASIDE" ? from : 0); }),
+        vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation(function (this: Element, v: number) { tops.set(this, v); }),
+      ];
+      const view = render(<Rail items={items} active="dashboard" live version={["v0.9.1", "abc1234"]} />);
+      const rail = view.container.querySelector("aside")!;
+      const nav = view.container.querySelector("nav.fd-nav")!;
+      const result = { rail: tops.get(rail), nav: tops.get(nav) };
+      view.unmount();
+      spies.forEach((x) => x.mockRestore());
+      return result;
+    };
+    expect(run([470, 502], 0), "below the window: the rail moves it 28 px over the foot").toEqual({ rail: 90, nav: undefined });
+    expect(run([50, 82], 100), "under the brand: the rail moves it 28 px below the brand").toEqual({ rail: 62, nav: undefined });
+    expect(run([100, 132], 20), "in view: stays").toEqual({ rail: 20, nav: undefined });
+  });
+
   it("says it is reconnecting when live updates are off", () => {
     render(<Rail items={items} active="dashboard" live={false} version={["v0.9.1", "abc1234"]} />);
     expect(line("v0.9.1 · abc1234 · reconnecting")).toBeInTheDocument();

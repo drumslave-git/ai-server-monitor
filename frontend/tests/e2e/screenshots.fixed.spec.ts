@@ -6,7 +6,7 @@ import { http, HttpResponse } from "msw";
 import type { Page } from "@playwright/test";
 import { batch, action } from "../mocks/fixtures/approvals";
 import { memoryPage } from "../mocks/fixtures/memory";
-import { expect, test } from "./fixtures";
+import { expect, liveStream, test } from "./fixtures";
 
 const DIR = process.env.SHOT_DIR;
 test.skip(!DIR, "set SHOT_DIR to take the README pictures");
@@ -59,21 +59,6 @@ const session = (id: string, title: string, messages: Record<string, unknown>[],
   http.get(`/api/chat/sessions/${id}`, () =>
     HttpResponse.json({ id, title, channel: "web", created: NOW - 600, updated: NOW - 60, cards, messages: messages.map((m, i) => ({ id: i + 1, ts: NOW - 300 + i, ...m })) }),
   );
-
-/** The event stream of a server that is up: the rail says "live" (the page opens one EventSource, which is all it needs). */
-const liveStream = (page: Page) =>
-  page.addInitScript(() => {
-    class OpenStream {
-      onopen: (() => void) | null = null;
-      onerror: (() => void) | null = null;
-      constructor() {
-        setTimeout(() => this.onopen?.(), 0);
-      }
-      addEventListener() {}
-      close() {}
-    }
-    (window as unknown as { EventSource: unknown }).EventSource = OpenStream;
-  });
 
 const shot = async (page: Page, name: string) => {
   await page.waitForTimeout(800);

@@ -1,7 +1,8 @@
 // The kit's code editor and diff view (CodeMirror 6). The look is the kit's tokens, so dark and light follow the system
-// scheme without a second theme; the language comes from the script's shebang line.
+// scheme without a second theme; the language comes from the script's shebang line, or is named (a command, JSON).
 import { python } from "@codemirror/lang-python";
 import { HighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
+import { json } from "@codemirror/legacy-modes/mode/javascript";
 import { shell } from "@codemirror/legacy-modes/mode/shell";
 import { tags } from "@lezer/highlight";
 import ReactCodeMirror, { EditorState, EditorView, type Extension } from "@uiw/react-codemirror";
@@ -21,10 +22,15 @@ export function scriptLanguage(script: string): ScriptLanguage {
   return "plain";
 }
 
-const language = (script: string): Extension[] => {
-  const kind = scriptLanguage(script);
-  return kind === "python" ? [python()] : kind === "shell" ? [StreamLanguage.define(shell)] : [];
+/** What an editor highlights: a script's language, or JSON (an MCP call's arguments). */
+export type CodeLanguage = ScriptLanguage | "json";
+const MODES: Record<CodeLanguage, Extension[]> = {
+  python: [python()],
+  shell: [StreamLanguage.define(shell)],
+  json: [StreamLanguage.define(json)],
+  plain: [],
 };
+const language = (script: string): Extension[] => MODES[scriptLanguage(script)];
 
 const look = EditorView.theme({
   "&": { color: "var(--text)", backgroundColor: "var(--bg)", fontSize: "0.9375rem", border: "1px solid var(--line)" },
@@ -38,7 +44,11 @@ const look = EditorView.theme({
   "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, ::selection": {
     backgroundColor: "color-mix(in srgb, var(--info-text) 35%, transparent)",
   },
-  ".cm-matchingBracket, .cm-nonmatchingBracket": { backgroundColor: "var(--raised)", outline: "1px solid var(--line-strong)" },
+  // the bracket that pairs with the one at the cursor: a tint behind it, as a highlight, while the editor has the focus
+  // (CodeMirror's own rule). An outline round one glyph read as a struck-through "}", and round "{}" as a doubled box, and
+  // it stood in every editor not in use (its cursor rests at the start, beside the "{" of a JSON text)
+  "&.cm-focused .cm-matchingBracket": { backgroundColor: "color-mix(in srgb, var(--ok-text) 30%, transparent)" },
+  "&.cm-focused .cm-nonmatchingBracket": { backgroundColor: "color-mix(in srgb, var(--crit-text) 30%, transparent)" },
   // the merge view: added and removed lines in the kit's tones
   ".cm-changedLine": { backgroundColor: "color-mix(in srgb, var(--ok-text) 14%, transparent)" },
   ".cm-deletedChunk, .cm-deletedLine": { backgroundColor: "color-mix(in srgb, var(--crit-text) 14%, transparent)" },
@@ -65,10 +75,11 @@ const colours = HighlightStyle.define([
 const BASE: Extension[] = [look, syntaxHighlighting(colours)];
 const READ_ONLY: Extension[] = [EditorState.readOnly.of(true), EditorView.editable.of(false)];
 const named = (label: string): Extension => EditorView.contentAttributes.of({ "aria-label": label });
+const INVALID: Extension = EditorView.contentAttributes.of({ "aria-invalid": "true" });
 const SETUP = { foldGutter: false, autocompletion: false, highlightActiveLine: false, highlightActiveLineGutter: false } as const;
 
 /** A script editor (CodeMirror 6): line numbers, the language of the shebang line, the kit's colours. `label` is its accessible
- *  name. readOnly: shows a script that cannot be changed (the gallery, a stored run). maxHeight scrolls inside that height;
+ *  name. lang: the language of a text that has no shebang line (a one-line shell command, JSON arguments). readOnly: shows a script that cannot be changed (the gallery, a stored run). maxHeight scrolls inside that height;
  *  a script's editor has none, so the whole script is in sight and its pane scrolls (README.md, "Scripts and numbers").
  *  A line longer than the box wraps (its number marks where it starts), so no part of a script is out of sight at the side.
  *  It is as tall as its script, never a box of its own lines inside a pane.
@@ -84,6 +95,8 @@ export function CodeEditor({
   fill,
   minHeight = "12rem",
   maxHeight,
+  lang,
+  invalid,
 }: {
   value: string;
   onChange?: (value: string) => void;
@@ -93,11 +106,17 @@ export function CodeEditor({
   /** CSS lengths. */
   minHeight?: string;
   maxHeight?: string;
+  lang?: CodeLanguage;
+  /** The text is wrong (its Field shows why): the border of an invalid input, and aria-invalid on the text. */
+  invalid?: boolean;
 }) {
-  const kind = scriptLanguage(value);
-  const extensions = useMemo(() => [...BASE, ...language(value), EditorView.lineWrapping, named(label), ...(readOnly ? READ_ONLY : [])], [kind, label, readOnly]); // eslint-disable-line react-hooks/exhaustive-deps
+  const kind = lang ?? scriptLanguage(value);
+  const extensions = useMemo(
+    () => [...BASE, ...MODES[kind], EditorView.lineWrapping, named(label), ...(invalid ? [INVALID] : []), ...(readOnly ? READ_ONLY : [])],
+    [kind, label, readOnly, invalid],
+  );
   return (
-    <div className={fill ? "fd-editor fd-editor-fill" : "fd-editor"} data-language={kind}>
+    <div className={["fd-editor", fill && "fd-editor-fill", invalid && "fd-editor-invalid"].filter(Boolean).join(" ")} data-language={kind}>
       <ReactCodeMirror
         value={value}
         onChange={onChange}

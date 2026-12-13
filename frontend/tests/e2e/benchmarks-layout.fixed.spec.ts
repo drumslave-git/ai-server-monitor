@@ -5,7 +5,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { http, HttpResponse } from "msw";
 import { makeBackends, makeComparison, makeLevelsDetail, makeLevelsRun, makeRun, makeRunningRun, makeScenariosComparison, makeSetup } from "../mocks/fixtures/benchmarks";
-import { expect, test } from "./fixtures";
+import { expect, headAction, test } from "./fixtures";
 import { box, load, mainWidth, noSideScroll, panelLanes, twoLineRows } from "./layout-support";
 
 const WIDTHS = [390, 640, 800, 1280, 1440, 1920, 3440];
@@ -57,13 +57,15 @@ for (const width of WIDTHS) {
       await page.setViewportSize({ width, height: 900 });
     });
 
+    // (on a phone, 760px and less, the two are the menu the head's "more actions" opens)
     test("the head has the same two buttons on every page, and the way back to the runs on every page but the list", async ({ page }) => {
       for (const [hash, back] of [["#/benchmarks", false], ["#/benchmarks/new", true], ["#/benchmarks/compare", true], ["#/benchmarks/compare/11,71", true], ["#/benchmarks/7", true], ["#/benchmarks/6/61", true]] as const) {
         await load(page, hash);
-        await expect(head(page).getByRole("link", { name: "new run" }), hash).toBeVisible();
-        await expect(head(page).getByRole("link", { name: "compare results" }), hash).toBeVisible();
         if (back) await expect(head(page).getByRole("link", { name: /all runs/ }), hash).toBeVisible();
         else await expect(head(page).getByRole("link", { name: /all runs/ }), hash).toHaveCount(0);
+        await headAction(head(page).getByRole("link", { name: "new run" }));
+        await expect(head(page).getByRole("link", { name: "compare results" }), hash).toBeVisible();
+        if (width <= 760) await page.keyboard.press("Escape");
       }
     });
 
@@ -496,8 +498,9 @@ for (const width of WIDTHS) {
       expect(await lines(started), "the age of a run is one piece").toBe(1);
       const frame = await box(pane);
       expect(frame.width).toBeLessThanOrEqual(place.width + 1);
-      // the page is as wide as the comparison: the head's button stands over the tables, not out at the page's edge
-      const button = await box(head(page).getByRole("link", { name: "new run" }));
+      // the page is as wide as the comparison: the head's button (on a phone its buttons: new run's icon and compare results
+      // beside it, one other button standing as it is) stands over the tables, not out at the page's edge
+      const button = await box(width <= 760 ? head(page).locator(".fd-head-actions") : head(page).getByRole("link", { name: "new run" }));
       expect(button.x + button.width, "the head's button ends where the comparison ends, or before").toBeLessThanOrEqual(frame.x + frame.width + 1);
       await noSideScroll(page);
     });

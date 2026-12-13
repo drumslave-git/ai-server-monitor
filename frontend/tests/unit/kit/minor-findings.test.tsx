@@ -207,8 +207,8 @@ describe("minor findings (kit)", () => {
     );
   });
 
-  it("the page title balances its lines, so a run's number does not stand alone on the last one", () => {
-    expect(rule(".fd-head h1")).toContain("text-wrap: balance");
+  it("the page title is one line, so a run's number never stands alone on a line of its own", () => {
+    expect(rule(".fd-head h1")).toContain("white-space: nowrap");
   });
 
   it("a head keeps its buttons one group at the right end of the title's line, or of a row of their own where they do not fit beside it", () => {
@@ -223,7 +223,8 @@ describe("minor findings (kit)", () => {
     // no button is taken out of the group and set apart from the others, and no phone rule takes the head apart
     expect(kit).not.toContain("--fd-head-rest");
     expect(kit).not.toContain(".fd-head-actions > .fd-btn-primary { order");
-    expect(kit).not.toMatch(/\.fd-head[^{]*\{ display: contents; \}/);
+    // (the buttons' own box is display: contents, so they stand in this group as they are: it keeps them together)
+    expect(kit.replace(".fd-head-acts { display: contents; }", "")).not.toMatch(/\.fd-head[^{]*\{ display: contents; \}/);
     expect(kit).not.toContain(".fd-head-text");
   });
 

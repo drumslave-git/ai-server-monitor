@@ -60,6 +60,11 @@ async def test_a_listing_is_recorded_and_unsorted_tools_returned(db: Any) -> Non
     ]
     await store.record_listing("arr", listed("get_queue"))  # add_series is gone on the server
     assert [t["tool"] for t in await store.tools()] == ["get_queue"]
+    # no schema listed: none stored (a tool recorded before 0.22.0 has none until its next listing)
+    assert (await store.tools())[0]["input_schema"] is None
+    schema = {"type": "object", "properties": {"id": {"type": "integer"}}}
+    await store.record_listing("arr", [ListedTool("get_queue", "does get_queue", True, schema)])
+    assert (await store.tools())[0]["input_schema"] == schema
     await store.record_failure("arr", "connection refused")
     assert (await store.listings())["arr"]["error"] == "connection refused"
     assert [t["tool"] for t in await store.tools()] == ["get_queue"]  # kept while down
@@ -236,6 +241,10 @@ async def test_a_save_lists_and_sorts_and_the_page_shows_it(
             heating = next(t for t in page["tools"] if t["tool"] == "set_heating")
             assert heating["domain"] == "climate" and heating["enabled"]
             assert heating["kind"] == "write" and heating["name"] == "home_set_heating"
+            # its arguments' schema, as the server listed it (the rule editor shows it)
+            schema = heating["input_schema"]
+            assert schema["type"] == "object" and set(schema["properties"]) == {"room", "on"}
+            assert schema["properties"]["on"]["type"] == "boolean"
             bulk = next(t for t in page["tools"] if t["tool"] == "bulk_01")
             assert bulk["kind"] == "read" and not bulk["enabled"]
 
@@ -304,6 +313,9 @@ async def test_the_settings_test_sorts_and_a_dead_server_is_shown(
         assert await sort_tested(app, {"name": "home"}, checked.details) == (
             "All its tools have a domain."
         )
+        # the test's listing stores each tool's arguments schema too
+        stored = {t["tool"]: t for t in await app.domains.tools(["home"])}
+        assert set(stored["get_temperature"]["input_schema"]["properties"]) == {"room"}
         await fake46.stop()
         async with client(app) as http:
             r = await http.post("/api/mcp/sort", json={"server": "home"})

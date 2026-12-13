@@ -245,7 +245,7 @@ async def test_a_run_keeps_its_results_in_memory_numbered_from_r1() -> None:
 
 
 async def test_migration_0041_adds_the_table_and_its_rows_go_with_the_chat(db: Database) -> None:
-    assert await db.schema_version() == 41
+    assert await db.schema_version() == 43
     columns = [r["name"] for r in await db.fetchall("PRAGMA table_info(chat_tool_results)")]
     assert columns == ["session_id", "ref", "ts", "tool", "about", "size", "body"]
     chats = ChatStore(db)

@@ -13,6 +13,7 @@ import {
   jobHref,
   ModelRef,
   OwnerRef,
+  RuleRef,
   RunRef,
   runHref,
   ServerRef,
@@ -84,6 +85,17 @@ describe("RunRef, ApprovalRef, ServerRef", () => {
     render(<ServerRef name="test-server" />);
     expect(screen.getByRole("link", { name: "test-server" })).toHaveAttribute("href", "#/settings/mcp/test-server");
   });
+
+  it("names a rule by its name, and by its number when there is no name", () => {
+    render(
+      <>
+        <RuleRef id={3} name="Battery low" />
+        <RuleRef id={4} />
+      </>,
+    );
+    expect(screen.getByRole("link", { name: "Battery low" })).toHaveAttribute("href", "#/rules/3");
+    expect(screen.getByRole("link", { name: "rule #4" })).toHaveAttribute("href", "#/rules/4");
+  });
 });
 
 describe("SourceRef", () => {
@@ -101,6 +113,11 @@ describe("SourceRef", () => {
   it("opens the job of a job source, named by its slug", () => {
     render(<SourceRef source="job:example-job" />);
     expect(screen.getByRole("link", { name: "example-job" })).toHaveAttribute("href", "#/jobs/example-job");
+  });
+
+  it("opens the rule of a rule source, named by its number", () => {
+    render(<SourceRef source="rule:3" />);
+    expect(screen.getByRole("link", { name: "rule #3" })).toHaveAttribute("href", "#/rules/3");
   });
 
   it("shows any other source as plain text", () => {

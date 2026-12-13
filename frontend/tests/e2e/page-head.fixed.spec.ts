@@ -1,15 +1,18 @@
 // The page head on the narrowest windows (320 and 390 px): a head with a description keeps it across the head's
 // width (the buttons do not squeeze it into a narrow column), its buttons take two rows at most (they do not stack
-// one per line) and it stays compact, also with a filter set (the filters button joins the head's buttons). A
-// fixed-width spec: it sets its own window widths, so it runs in the two fixed-width projects (dark and light) only.
+// one per line; two or more are the menu "more actions" opens) and it stays compact, also with a filter set (the
+// filters button joins the head's buttons). A fixed-width spec: it sets its own window widths, so it runs in the two
+// fixed-width projects (dark and light) only.
+import { http, HttpResponse } from "msw";
+import { makeRule } from "../mocks/fixtures/rules";
 import { expect, test } from "./fixtures";
 
 const WIDTHS = [320, 390];
 const PAGES = ["#/jobs", "#/jobs?kind=check", "#/benchmarks", "#/memory", "#/approvals", "#/mcp", "#/settings", "#/chat"];
 const MIN_NOTE_SHARE = 0.8; // the description's width as a share of the head's
-// the tallest a head may be, px: Jobs at 320 px measures 254, its title, its three labelled buttons as one group on two rows
-// of their own (the buttons stay together rather than one of them standing beside the title) and its description, the
-// longest, on three lines. Scrolling, it turns compact: the description goes and the padding tightens
+// the tallest a head may be, px: Jobs at 320 px measured 254 when its three labelled buttons stood as one group on two rows
+// of their own, with its title and its description, the longest, on three lines (on a phone they are now the menu "more
+// actions" opens, beside the title). Scrolling, it turns compact: the description goes and the padding tightens
 const MAX_HEAD = 260;
 
 for (const width of WIDTHS) {
@@ -23,7 +26,7 @@ for (const width of WIDTHS) {
       const head = page.locator("header.fd-head").first();
       const box = await head.evaluate((el) => {
         const note = el.querySelector(".fd-head-note");
-        const rows = new Set([...el.querySelectorAll(".fd-head-actions > *")].map((b) => b.getBoundingClientRect()).filter((r) => r.width > 0).map((r) => Math.round(r.top)));
+        const rows = new Set([...el.querySelectorAll(".fd-head-actions > *, .fd-head-acts > *")].map((b) => b.getBoundingClientRect()).filter((r) => r.width > 0).map((r) => Math.round(r.top)));
         return { height: el.getBoundingClientRect().height, width: el.getBoundingClientRect().width, note: note ? note.getBoundingClientRect().width : null, rows: rows.size };
       });
       expect(box.rows, "rows of the head's buttons").toBeLessThanOrEqual(2);
@@ -33,33 +36,216 @@ for (const width of WIDTHS) {
   }
 }
 
-// The buttons of a head are one height, labelled or icon alone, and an icon button is square: a check's delete, run and
-// save stand alike (its run button is not the small one of a row). (A note's head on a phone has no buttons: the note's
-// own edit and delete are in its pane's head.)
+// On a phone the page's main action (a check's or a rule's save, a list's new check) stands beside the title, its icon
+// alone, one tap, and a head's two or more other buttons are a menu: one square "more actions" button stands beside it, and
+// its menu holds every other button (a check's delete, run and discard) one height with it, each with its icon and word,
+// under the button and inside the page's edge at both sides (a check's menu, as wide as the window allows, touched its
+// left edge); a long name ("Run Disk usage alone, without Example daily", a check in a summary) wraps inside its item,
+// which grows by its lines; while the menu is open the main action stays where it stood; choosing one shuts the menu, and
+// so do Escape and a tap outside. (A note's head on a phone has no buttons: the note's own edit and delete are in its
+// pane's head.)
 for (const width of WIDTHS)
-  for (const hash of ["#/jobs/script:disk", "#/jobs/daily", "#/benchmarks/7"])
-    test(`${hash} at ${width} px: the head's buttons are one height`, async ({ page }) => {
+  for (const hash of ["#/jobs/script:disk", "#/jobs/test:disk", "#/jobs", "#/jobs/daily/edit", "#/rules/99"])
+    test(`${hash} at ${width} px: the main action beside the title, the other buttons a menu of one height`, async ({ page, network }) => {
+      network.use(http.get("/api/rules/:id", () => HttpResponse.json(makeRule({ id: 99, name: "Battery below half" }))));
       await page.setViewportSize({ width, height: 800 });
       await page.goto(`/${hash}`);
       const head = page.locator("header.fd-head").first();
       await expect(head.locator("h1")).toBeVisible();
       await page.waitForLoadState("networkidle");
-      const buttons = await head.locator(".fd-head-actions .fd-btn").evaluateAll((els) =>
-        els.filter((b) => b.getClientRects().length).map((b) => ({ name: b.getAttribute("aria-label") ?? b.textContent, icon: b.classList.contains("fd-btn-icon"), ...b.getBoundingClientRect().toJSON() })),
-      );
-      expect(buttons.length, "the head has buttons").toBeGreaterThan(1);
-      const height = buttons[0].height;
+      const more = head.getByRole("button", { name: "more actions" });
+      const button = (await more.boundingBox())!;
+      const title = (await head.locator("h1").boundingBox())!;
+      const main = head.locator(".fd-head-acts > .fd-btn-head-main");
+      await expect(main).toBeVisible();
+      const mainBox = (await main.boundingBox())!;
+      const edge = await page.locator("main.fd-main, .fd-main").first().evaluate((el) => parseFloat(getComputedStyle(el).paddingLeft));
+      expect(Math.abs(button.width - button.height), "more actions is square").toBeLessThanOrEqual(0.5);
+      expect(button.y, "more actions beside the title").toBeLessThan(title.y + title.height);
+      expect(mainBox.y, "the main action beside the title").toBeLessThan(title.y + title.height);
+      expect(Math.abs(mainBox.width - button.width), "the main action is its icon, as wide as more actions").toBeLessThanOrEqual(0.5);
+      expect(mainBox.x + mainBox.width, "the main action before more actions").toBeLessThanOrEqual(button.x);
+      expect(title.x + title.width, "the title before the main action").toBeLessThanOrEqual(mainBox.x);
+      expect(
+        await head.locator(".fd-head-acts > .fd-btn:not(.fd-btn-head-main)").evaluateAll((els) => els.filter((b) => b.getClientRects().length).length),
+        "the other buttons are in the menu",
+      ).toBe(0);
+      await more.click();
+      const menu = page.locator(".fd-head-acts:popover-open");
+      await expect(menu).toBeVisible();
+      // the main action and more actions stand where they stood
+      const openMain = (await main.boundingBox())!;
+      const openMore = (await more.boundingBox())!;
+      for (const [k, v] of Object.entries({ x: openMain.x - mainBox.x, y: openMain.y - mainBox.y, w: openMain.width - mainBox.width, h: openMain.height - mainBox.height }))
+        expect(Math.abs(v), `the main action's ${k} with the menu open`).toBeLessThanOrEqual(0.5);
+      for (const [k, v] of Object.entries({ x: openMore.x - button.x, y: openMore.y - button.y }))
+        expect(Math.abs(v), `more actions' ${k} with the menu open`).toBeLessThanOrEqual(0.5);
+      const list = (await menu.boundingBox())!;
+      expect(list.y, "the menu under its button").toBeGreaterThanOrEqual(button.y + button.height - 1);
+      expect(list.x, `the menu keeps the page's edge (${edge}px) at its start`).toBeGreaterThanOrEqual(edge - 0.5);
+      expect(list.x + list.width, "the menu ends under its button").toBeLessThanOrEqual(button.x + button.width + 0.5);
+      expect(list.x + list.width, "the menu inside the window").toBeLessThanOrEqual(width - edge + 0.5);
+      const buttons = await menu.locator(":scope > .fd-btn:not(.fd-btn-head-main)").evaluateAll((els) => {
+        const boxes = els.map((b) => b.getBoundingClientRect().toJSON());
+        // each item's lines: its text's height over one line's (its least height off, then its text on one line)
+        const probe = document.createElement("style");
+        probe.textContent = ".fd-head-acts .fd-btn { min-height: 0 !important; }";
+        document.head.append(probe);
+        const tall = els.map((b) => b.getBoundingClientRect().height);
+        probe.textContent += ".fd-head-acts .fd-btn, .fd-head-acts .fd-btn * { white-space: nowrap !important; }";
+        const one = els.map((b) => b.getBoundingClientRect().height);
+        probe.remove();
+        return els.map((b, i) => {
+          const cs = getComputedStyle(b);
+          const chrome = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth);
+          return {
+            name: b.getAttribute("aria-label") ?? b.textContent ?? "",
+            text: getComputedStyle(b, "::after").content,
+            words: (b as HTMLElement).innerText,
+            lines: Math.round((tall[i] - chrome) / (one[i] - chrome)),
+            ...boxes[i],
+          };
+        });
+      });
+      expect(buttons.length, "the menu holds the head's other buttons").toBeGreaterThan(1);
       for (const b of buttons) {
-        expect(Math.abs(b.height - height), `${b.name} is ${b.height}px tall, the first ${height}px`).toBeLessThanOrEqual(0.5);
-        if (b.icon) expect(Math.abs(b.width - b.height), `${b.name} is square`).toBeLessThanOrEqual(0.5);
+        // on one line as tall as more actions; a name too long for the menu wraps inside its item, which grows by its lines
+        if (b.lines === 1) expect(Math.abs(b.height - button.height), `${b.name} is ${b.height}px tall, more actions ${button.height}px`).toBeLessThanOrEqual(0.5);
+        else expect(b.height, `${b.name} on ${b.lines} lines is taller than more actions`).toBeGreaterThan(button.height);
+        if (/alone, without/.test(b.name)) expect(b.lines, `${b.name} wraps inside the menu`).toBeGreaterThan(1);
+        expect(b.x, `${b.name} inside the page's edge`).toBeGreaterThanOrEqual(edge - 0.5);
+        expect(b.x + b.width, `${b.name} inside the window`).toBeLessThanOrEqual(width);
+        // a labelled button shows its word, an icon button its name after its icon
+        expect(b.words.trim() || b.text.replace(/"/g, ""), `${b.name} says what it does`).toBeTruthy();
+        expect(Math.abs(b.width - list.width + 2 * 9), `${b.name} spans the menu`).toBeLessThanOrEqual(1);
       }
+      // the main action is not one of the menu's items: it covers none of them
+      for (const b of buttons)
+        expect(openMain.y + openMain.height <= b.y || openMain.y >= b.y + b.height || openMain.x + openMain.width <= b.x, `the main action clear of ${b.name}`).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
+      await expect(more).toBeFocused();
+      await more.click();
+      await expect(menu).toBeVisible();
+      await head.locator("h1").click();
+      await expect(menu).toHaveCount(0);
     });
 
-// A title longer than its line (a job's or a run's name over a back link) wraps on its own line, never standing past
-// the head's left edge, where the start of it would be cut off
+// A head whose other buttons are one has no menu: the main action and that button stand beside the title as they are (a
+// summary's edit and run, a benchmark run's new run and compare results)
+for (const hash of ["#/jobs/daily", "#/benchmarks/7", "#/settings/llm"])
+  test(`${hash} at 390 px: the main action and one other button beside the title, no menu`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.goto(`/${hash}`);
+    const head = page.locator("header.fd-head").first();
+    await expect(head.locator("h1")).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await expect(head.getByRole("button", { name: "more actions" })).toBeHidden();
+    const title = (await head.locator("h1").boundingBox())!;
+    const shown = await head.locator(".fd-head-acts > .fd-btn").evaluateAll((els) =>
+      els.filter((b) => b.getClientRects().length).map((b) => ({ main: b.classList.contains("fd-btn-head-main"), ...b.getBoundingClientRect().toJSON() })),
+    );
+    expect(shown.length, "the main action and one other").toBe(2);
+    expect(shown.filter((b) => b.main).length, "one main action").toBe(1);
+    for (const b of shown) expect(b.y, "beside the title").toBeLessThan(title.y + title.height);
+  });
+
+// Save is one tap on a phone, and says it is at work where it stands: its icon blinks while it saves (aria-busy), and
+// its word "saving…" is its name (it was in the menu: two taps, and "saving…" went out of view as the menu shut)
+test("a phone's save is one tap and stays in view at work", async ({ page, network }) => {
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  network.use(
+    http.put("/api/settings", async ({ request }) => {
+      await held;
+      return HttpResponse.json({ values: await request.json() });
+    }),
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/#/settings/llm");
+  await page.getByLabel(/^model/).first().selectOption("test-worker");
+  const head = page.locator("header.fd-head").first();
+  const save = head.getByRole("button", { name: "save" });
+  await expect(save).toBeVisible();
+  await save.click();
+  const busy = head.getByRole("button", { name: "saving…" });
+  await expect(busy).toBeVisible();
+  await expect(busy).toHaveAttribute("aria-busy", "true");
+  const title = (await head.locator("h1").boundingBox())!;
+  expect((await busy.boundingBox())!.y, "at work beside the title").toBeLessThan(title.y + title.height);
+  expect(await busy.locator(":scope > .fd-icon").evaluate((el) => getComputedStyle(el).animationName), "its icon blinks").toBe("fd-blink");
+  release();
+  await expect(head.getByRole("button", { name: "save" })).toHaveAttribute("aria-busy", "false");
+});
+
+// Choosing a button of the menu shuts it, also where the page keeps its head: gallery on the list of jobs opens the
+// gallery under the same head, which stayed with its menu open over it.
+test("a button chosen in a phone's head menu shuts the menu", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/#/jobs");
+  const head = page.locator("header.fd-head").first();
+  await expect(head.locator("h1")).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await head.getByRole("button", { name: "more actions" }).click();
+  const menu = page.locator(".fd-head-acts:popover-open");
+  await menu.getByRole("link", { name: "gallery", exact: true }).click();
+  await expect(page).toHaveURL(/view=gallery/);
+  await expect(menu).toHaveCount(0);
+});
+
+// A rule's long name on a phone keeps its first words in the head: the title takes the line beside the way back, its save
+// and the menu button, and "Battery below half" reads whole before the ellipsis (beside a rule's three buttons it was
+// "BATTE…"). On touch the whole name is in the form's name field.
+test("a rule's long name at 390 px keeps its first words", async ({ page, network }) => {
+  const name = "Battery below half while discharging on the upstairs UPS during the night, with the router and the NAS on it";
+  network.use(http.get("/api/rules/:id", () => HttpResponse.json(makeRule({ id: 99, name }))));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/#/rules/99");
+  const h1 = page.locator("header.fd-head h1");
+  await expect(h1).toHaveText(name);
+  await page.waitForLoadState("networkidle");
+  await page.evaluate(() => document.fonts.ready);
+  const m = await h1.evaluate((el) => {
+    const probe = document.createElement("span");
+    probe.textContent = "Battery below half…";
+    probe.style.cssText = "position:absolute;white-space:nowrap;visibility:hidden";
+    el.append(probe);
+    const words = probe.getBoundingClientRect().width;
+    probe.remove();
+    return { words, room: el.clientWidth, cut: el.scrollWidth > el.clientWidth };
+  });
+  expect(m.cut, "the long name is cut at its end").toBe(true);
+  expect(m.room, `the title has ${m.room}px for "Battery below half…" (${Math.round(m.words)}px)`).toBeGreaterThanOrEqual(m.words);
+  expect(await page.locator("header.fd-head").getByRole("button", { name: "more actions" }).isVisible(), "the rule's other buttons are the menu").toBe(true);
+  const save = page.locator("header.fd-head").getByRole("button", { name: "save" });
+  await expect(save, "the rule's save beside its name").toBeVisible();
+  expect((await save.boundingBox())!.y, "save on the title's line").toBeLessThan((await h1.boundingBox())!.y + (await h1.boundingBox())!.height);
+});
+
+// A summary's form on a phone: the way back names the summary, the title says it is its form ("Edit") and reads whole
+// beside the way back, its save and the menu button (with the name in both, "Edit Example daily" was cut to "EDIT EXAM…";
+// "Edit summary" was 15px too long).
+test("a summary's form at 390 px reads its title whole", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/#/jobs/daily/edit");
+  const head = page.locator("header.fd-head");
+  const h1 = head.locator("h1");
+  await expect(h1).toHaveText("Edit");
+  await expect(head.getByRole("link", { name: "← Example daily" })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await page.evaluate(() => document.fonts.ready);
+  expect(await h1.evaluate((el) => el.scrollWidth - el.clientWidth), "the title is not cut").toBeLessThanOrEqual(0);
+  const save = head.getByRole("button", { name: "save" });
+  await expect(save, "the summary's save beside its title").toBeVisible();
+  expect((await save.boundingBox())!.y, "save on the title's line").toBeLessThan((await h1.boundingBox())!.y + (await h1.boundingBox())!.height);
+});
+
+// A title longer than its line (a job's or a run's name over a back link) stands inside the head, never past its left
+// edge, where the start of it would be cut off: on a phone it is one line beside the buttons, and a longer one is cut at
+// its end with an ellipsis (a rule's name and its three buttons, a check's four took two or three lines, 135px of 844)
 for (const width of WIDTHS)
   for (const hash of ["#/jobs/script:disk", "#/jobs/script:disk/edit", "#/benchmarks/new", "#/jobs/daily", ...PAGES])
-    test(`${hash} at ${width} px: the title stands inside the head, whole`, async ({ page }) => {
+    test(`${hash} at ${width} px: the title stands inside the head on one line, cut only at its end`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 });
       await page.goto(`/${hash}`);
       const head = page.locator("header.fd-head").first();
@@ -69,11 +255,13 @@ for (const width of WIDTHS)
       const t = await head.evaluate((el) => {
         const h1 = el.querySelector("h1")!;
         const [a, b] = [el.getBoundingClientRect(), h1.getBoundingClientRect()];
-        return { headLeft: a.left, headRight: a.right, left: b.left, right: b.right, cut: h1.scrollWidth - h1.clientWidth };
+        const style = getComputedStyle(h1);
+        return { headLeft: a.left, headRight: a.right, left: b.left, right: b.right, cut: h1.scrollWidth - h1.clientWidth, wrap: style.whiteSpace, end: style.textOverflow };
       });
       expect(t.left, "the title starts inside the head").toBeGreaterThanOrEqual(t.headLeft - 1);
       expect(t.right, "the title ends inside the head").toBeLessThanOrEqual(t.headRight + 1);
-      expect(t.cut, "no part of the title is cut").toBeLessThanOrEqual(0);
+      expect(t.wrap, "the title on one line").toBe("nowrap");
+      if (t.cut > 0) expect(t.end, "a longer title cut at its end").toBe("ellipsis");
     });
 
 // A check's head where main is narrower than L (a window of 1024 or 1280: main holds 756 and 1012px) is a tablet's: the
@@ -113,3 +301,61 @@ for (const { width, height, lines, most } of CHECK_HEADS)
       if (width < 1292) expect(b.width, `${b.name} is its icon alone`).toBeLessThanOrEqual(44.5);
       else expect(b.width, `${b.name} says its word`).toBeGreaterThan(60);
   });
+
+// A refused save says so in the head on the button line where there is room, at the end of the title's room, left of the
+// buttons, so the head does not grow (at 3440 "database is locked" stood under the buttons, a row of its own); where it
+// does not fit beside the title (a phone) it drops under the title, in the title's column beside the buttons. A rule's
+// editor and a check's page alike.
+for (const { width, height, beside } of [
+  { width: 3440, height: 1440, beside: true },
+  { width: 390, height: 844, beside: false },
+])
+  for (const [what, hash, field] of [
+    ["rule", "#/rules/1", "Battery low and discharging, renamed"],
+    ["check", "#/jobs/test%3Adisk", "Disk usage, renamed"],
+  ] as const)
+    test(`a ${what}'s refused save at ${width} px: its error ${beside ? "on the button line, the head as low" : "under the title"}`, async ({ page, network }) => {
+      network.use(
+        http.patch("/api/rules/:id", () => HttpResponse.json({ detail: "database is locked" }, { status: 500 })),
+        http.patch("/api/jobs/:slug", () => HttpResponse.json({ detail: "database is locked" }, { status: 500 })),
+      );
+      await page.setViewportSize({ width, height });
+      await page.goto(`/${hash}`);
+      const head = page.locator("header.fd-head").first();
+      await expect(head.locator("h1")).toBeVisible();
+      await page.waitForLoadState("networkidle");
+      await page.evaluate(() => document.fonts.ready);
+      await page.getByRole("textbox", { name: /^name/ }).first().fill(field);
+      const before = (await head.boundingBox())!.height;
+      await head.getByRole("button", { name: "save" }).click();
+      const status = head.locator(".fd-head-status");
+      await expect(status).toContainText("database is locked");
+      const m = await head.evaluate((el) => {
+        const r = (s: string) => el.querySelector(s)!.getBoundingClientRect().toJSON() as DOMRect;
+        const shown = [...el.querySelectorAll(".fd-head-acts > .fd-btn, .fd-head-more")].map((b) => b.getBoundingClientRect()).filter((b) => b.width > 0);
+        const text = document.createRange();
+        text.selectNodeContents(el.querySelector(".fd-head-status")!);
+        // its lines: the tops of its pieces' boxes, grouped (the dot of a status stands a few pixels off its line's text)
+        const tops = [...text.getClientRects()].filter((b) => b.width > 0 && b.height > 0).map((b) => b.top).sort((a, b) => a - b);
+        return {
+          head: el.getBoundingClientRect().height,
+          title: r("h1"),
+          status: r(".fd-head-status"),
+          buttons: { left: Math.min(...shown.map((b) => b.left)), top: Math.min(...shown.map((b) => b.top)), bottom: Math.max(...shown.map((b) => b.bottom)) },
+          lines: tops.filter((t, i) => i === 0 || t - tops[i - 1] > 8).length,
+        };
+      });
+      if (beside) {
+        expect(m.status.top, "the error on the button line").toBeGreaterThanOrEqual(m.buttons.top - 0.5);
+        expect(m.status.bottom, "the error on the button line").toBeLessThanOrEqual(m.buttons.bottom + 0.5);
+        expect(m.status.right, "the error left of the buttons").toBeLessThanOrEqual(m.buttons.left);
+        expect(m.status.left, "the error after the title").toBeGreaterThanOrEqual(m.title.right);
+        expect(m.lines, "the error on one line").toBe(1);
+        expect(Math.abs(m.head - before), `the head ${m.head}px with the error, ${before}px before`).toBeLessThanOrEqual(0.5);
+      } else {
+        // under the title in the title's column, which the buttons leave it: beside them, never under them
+        expect(m.status.top, "the error under the title").toBeGreaterThanOrEqual(m.title.bottom);
+        expect(Math.abs(m.status.left - m.title.left), "the error at the title's start").toBeLessThanOrEqual(0.5);
+        expect(m.status.right, "the error left of the buttons").toBeLessThanOrEqual(m.buttons.left);
+      }
+    });

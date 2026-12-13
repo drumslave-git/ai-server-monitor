@@ -1,5 +1,5 @@
-// The phone's bottom bar at the narrowest windows (320 and 390 px): all eleven pages are there, every label stands whole in
-// its own item (none cut, none touching a neighbour or the window's edge). At both widths the eleven do not stand in the window at once
+// The phone's bottom bar at the narrowest windows (320 and 390 px): all twelve pages are there, every label stands whole in
+// its own item (none cut, none touching a neighbour or the window's edge). At both widths the twelve do not stand in the window at once
 // (they did, with nine pages, at 390): the bar scrolls sideways to reach them all, with the current page already in view, and
 // a tab tapped while in view keeps its place. A fixed-width spec: it sets its own window widths, so it runs in the two
 // fixed-width projects (dark and light) only.
@@ -42,7 +42,7 @@ for (const width of WIDTHS) {
       await open(page, width, "#/dashboard");
       await scrollBar(page, "start");
       const first = await items(page);
-      expect(first.map((i) => i.name)).toHaveLength(11);
+      expect(first.map((i) => i.name)).toHaveLength(12);
       expect(first[0].left, `"${first[0].name}" clear of the left edge`).toBeGreaterThanOrEqual(EDGE);
       for (const [n, i] of first.entries()) {
         expect(i.left, `"${i.name}" inside its item`).toBeGreaterThanOrEqual(i.itemLeft);
@@ -74,7 +74,7 @@ for (const width of WIDTHS) {
       });
 
     if (width === 390) {
-      test("the eleven labels are wider than the window: the bar scrolls and no label runs past its box", async ({ page }) => {
+      test("the twelve labels are wider than the window: the bar scrolls and no label runs past its box", async ({ page }) => {
         await open(page, width, "#/benchmarks");
         const bar = await page.locator("nav.fd-bottom").evaluate((nav) => ({ scroll: nav.scrollWidth, client: nav.clientWidth }));
         expect(bar.scroll, "the bar's content is wider than the window, so it scrolls").toBeGreaterThan(bar.client);

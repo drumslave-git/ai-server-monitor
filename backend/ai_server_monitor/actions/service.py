@@ -189,17 +189,8 @@ class ActionService:
         touched: dict[int, list[Any]] = {}  # batch id -> [created by this call, items added]
         progressed: dict[int, str] = {}  # batch id -> who approved the rest of its run
         for parsed, reason in parsed_items:
-            key = definition.policy_key(parsed)
-            policy = definition.policy_of(self.settings, parsed)
-            fields: dict[str, Any] = {
-                "action": action,
-                "target": definition.target(parsed),
-                "args": parsed.model_dump(),
-                "policy": policy,
-                "policy_key": key,
-                "source": source,
-                "reason": reason,
-            }
+            fields = self._fields(action, definition, parsed, source, reason)
+            policy = fields["policy"]
             if policy == "off":
                 records.append(
                     await self._finish(
@@ -248,6 +239,56 @@ class ActionService:
             view["decided_by"] = who
             await self._notify(EVENT_PROGRESS, view)
         return records
+
+    async def run_now(
+        self,
+        action: str,
+        args: dict[str, Any],
+        source: str,
+        *,
+        decided_by: str,
+        reason: str | None = None,
+        stdin: bytes | None = None,
+    ) -> dict[str, Any]:
+        """Carry out one action at once for an automation the owner wrote (a rule): nobody is
+        asked. The policy still decides whether it may happen: "off" refuses it and "suggest"
+        only records it as suggested; "approve" and "auto" run it now (the owner approved it by
+        writing the rule). The action's own check, the hourly cap, dry run, the run lock and
+        the audit row apply as for any action. `stdin` goes to an action that reads input
+        (host_command), not into the audit row. Returns the audit record.
+
+        Raises ActionError for an unknown action or malformed arguments."""
+        definition = self.registry.get(action)
+        if definition is None:
+            raise ActionError(f"unknown action {action!r}")
+        parsed = self._parse(definition, action, args)
+        fields = self._fields(action, definition, parsed, source, reason)
+        if fields["policy"] == "off":
+            return await self._finish(
+                fields, "rejected", {"detail": "policy for this action is off"}, "policy"
+            )
+        if problem := definition.check(self.settings, parsed):
+            return await self._finish(fields, "rejected", {"detail": problem}, "policy")
+        if fields["policy"] == "suggest":
+            record = await self._insert(fields, "suggested")
+            await self._notify(EVENT_SUGGESTED, record)
+            return record
+        record = await self._insert(fields, "approved", decided_by=decided_by)
+        return await self._run(record["id"], stdin=stdin)
+
+    def _fields(
+        self, action: str, definition: ActionDef, parsed: Any, source: str, reason: str | None
+    ) -> dict[str, Any]:
+        """The audit row's fields of one parsed request, with the policy that governs it."""
+        return {
+            "action": action,
+            "target": definition.target(parsed),
+            "args": parsed.model_dump(),
+            "policy": definition.policy_of(self.settings, parsed),
+            "policy_key": definition.policy_key(parsed),
+            "source": source,
+            "reason": reason,
+        }
 
     def _covered(
         self, definition: ActionDef, parsed: Any, source: str, run_key: str | None
@@ -713,12 +754,15 @@ class ActionService:
             await self._notify(EVENT_PROGRESS, view)
         return ran
 
-    async def _run(self, action_id: int) -> dict[str, Any]:
-        """Execute an approved action: limits → dry-run → the real call."""
+    async def _run(self, action_id: int, *, stdin: bytes | None = None) -> dict[str, Any]:
+        """Execute an approved action: limits → dry-run → the real call. `stdin`: input for
+        an action that reads it (`run_now`)."""
         record = await self.get(action_id)
         definition = self.registry[record["action"]]
         args = definition.args_model.model_validate(record["args"])
         async with self._lock:
+            # host_command and mcp_call, the only actions rules run, have no hourly cap
+            # (`max_per_hour_of` 0 in registry.py), so a rule's action is never queued here.
             cap, ran = await self._cap_state(record, definition, args)
             if cap and len(ran) >= cap:
                 # Approved stays approved: the item waits and `drain_queue` runs it as soon as
@@ -738,7 +782,10 @@ class ActionService:
                     {"dry_run": True, "would": f"{record['action']} → {record['target']}"},
                 )
             try:
-                result = await definition.run(self, args)
+                if stdin is None:
+                    result = await definition.run(self, args)
+                else:
+                    result = await definition.run(self, args, stdin=stdin)  # type: ignore[call-arg]
             except ActionError as exc:
                 return await self._set(action_id, "failed", {"error": str(exc)})
             except Exception as exc:

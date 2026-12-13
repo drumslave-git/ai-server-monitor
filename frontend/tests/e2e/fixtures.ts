@@ -1,7 +1,7 @@
 // The Playwright `test` of the layout checks: every page starts with the shared MSW handlers answering
 // the API (the same ones the Vitest tests use), so no spec talks to a real server.
 import { defineNetworkFixture, type NetworkFixture } from "@msw/playwright";
-import { expect, test as base, type Locator } from "@playwright/test";
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import type { AnyHandler } from "msw";
 import { handlers } from "../mocks/handlers";
 
@@ -20,6 +20,23 @@ export const test = base.extend<{ handlers: AnyHandler[]; network: NetworkFixtur
 
 export { expect } from "@playwright/test";
 
+/** The event stream of a server that is up, for a page's pictures: the rail's lamp is on and it says "live". The shared
+ *  handlers answer the stream once and end it, as a server that went away, so the rail says "reconnecting". The page
+ *  opens one EventSource, which is all it needs. Call it before the page is loaded. */
+export const liveStream = (page: Page) =>
+  page.addInitScript(() => {
+    class OpenStream {
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor() {
+        setTimeout(() => this.onopen?.(), 0);
+      }
+      addEventListener() {}
+      close() {}
+    }
+    (window as unknown as { EventSource: unknown }).EventSource = OpenStream;
+  });
+
 /** Shows `target`, one of a page head's tools: on a phone and a tablet the tools fold behind the head's "filters" button,
  *  which is opened when `target` is hidden. It first waits for one of the two to show: pages load as chunks of their own,
  *  and a look taken before the page is there would open a fold that a wide window does not have. */
@@ -27,6 +44,16 @@ export async function showInHead(target: Locator) {
   const fold = target.page().getByRole("button", { name: /^filters/ });
   await expect(target.or(fold).filter({ visible: true }).first()).toBeVisible();
   if (!(await target.isVisible())) await fold.click();
+  await expect(target).toBeVisible();
+  return target;
+}
+
+/** Shows `target`, one of a page head's buttons: on a phone two or more of them stand in the menu the head's "more actions"
+ *  button opens, which is opened when `target` is hidden. It first waits for one of the two to show, as showInHead. */
+export async function headAction(target: Locator) {
+  const more = target.page().getByRole("button", { name: "more actions" });
+  await expect(target.or(more).filter({ visible: true }).first()).toBeVisible();
+  if (!(await target.isVisible())) await more.first().click();
   await expect(target).toBeVisible();
   return target;
 }

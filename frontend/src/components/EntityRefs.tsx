@@ -46,6 +46,15 @@ export function JobRef({ slug, name, summary }: { slug: string; name?: string; s
   );
 }
 
+/** A rule, by its name (or its number when no name is at hand). */
+export function RuleRef({ id, name }: { id: number; name?: string }) {
+  return (
+    <EntityLink kind="rule" href={`#/rules/${id}`}>
+      {name ?? `rule #${id}`}
+    </EntityLink>
+  );
+}
+
 /** One run of a job. */
 export function RunRef({ slug, id, children }: { slug: string; id: number; children: ReactNode }) {
   return (
@@ -83,12 +92,14 @@ export function ServerRef({ name }: { name: string }) {
 }
 
 /** What an approval or an action says it came from: `chat:<id>`, `user:run-button:<id>` (a chat's run
- *  button) and `job:<slug>` open the chat or the job; anything else is shown as it is. */
+ *  button), `job:<slug>` and `rule:<id>` open the chat, the job or the rule; anything else is shown as it is. */
 export function SourceRef({ source }: { source: string }) {
   const chat = /^(?:chat|user:run-button):(.+)$/.exec(source);
   if (chat) return <ChatRef id={chat[1]} />;
   const job = /^job:(.+)$/.exec(source);
   if (job) return <JobRef slug={job[1]} />;
+  const rule = /^rule:(\d+)$/.exec(source);
+  if (rule) return <RuleRef id={Number(rule[1])} />;
   return <>{source}</>;
 }
 

@@ -75,7 +75,9 @@ function place({ flex, width, span, toEnd }: Place): CSSProperties | undefined {
 /** A step of the spacing scale (tokens.css): 1 = 4px, 2 = 8px, 3 = 12px, 4 = 16px, 5 = 20px, 6 = 24px. */
 type Gap = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 const gapClass = (gap: Gap | undefined) => (gap === undefined ? undefined : `fd-gap-${gap}`);
-type Align = "start" | "center" | "end" | "baseline";
+/** stretch: the things of a line as tall as the tallest; a CodeEditor in a Field among them grows to its foot (an MCP
+ *  call's arguments beside the input schema of its tool). */
+type Align = "start" | "center" | "end" | "baseline" | "stretch";
 const alignClass = (align: Align | undefined) => (align ? `fd-align-${align}` : undefined);
 
 /** With onSubmit the block is a form (id lets a button outside it submit it). */
@@ -145,21 +147,26 @@ export function Rail({
 }) {
   const list = useRef<HTMLElement>(null);
   // the list scrolls inside the rail in a short window: the current page is kept in view inside it (as `block: "nearest"`
-  // would, but only the list moves, never the rail or the page)
+  // would, but only the list moves, never the rail or the page). In a window shorter still the list scrolls with the rail,
+  // under the brand that stays at its top: there the rail moves, and the view starts under the brand.
   useLayoutEffect(() => {
     const place = () => {
       const nav = list.current;
       const current = nav?.querySelector<HTMLElement>('[aria-current="page"]');
-      if (!nav || !current || nav.scrollHeight <= nav.clientHeight) return;
-      const n = nav.getBoundingClientRect();
+      const rail = nav?.parentElement;
+      if (!nav || !current || !rail) return;
+      const scroller = nav.scrollHeight > nav.clientHeight ? nav : rail.scrollHeight > rail.clientHeight ? rail : null;
+      if (!scroller) return;
+      const n = scroller.getBoundingClientRect();
+      const top = scroller === rail ? (rail.querySelector(".fd-brand")?.getBoundingClientRect().bottom ?? n.top) : n.top;
       const c = current.getBoundingClientRect();
-      // the margin (scroll-padding-block in the CSS) leaves the edge strip on the gap and the start of the next page, not on the current one
+      // the margin (scroll-padding-block of the list in the CSS) leaves the edge's fade on the gap and the start of the next page, not on the current one
       const margin = parseFloat(getComputedStyle(nav).scrollPaddingTop) || 0;
-      const last = nav.scrollHeight - nav.clientHeight;
-      let to = nav.scrollTop;
-      if (c.top < n.top + margin) to += c.top - (n.top + margin);
+      const last = scroller.scrollHeight - scroller.clientHeight;
+      let to = scroller.scrollTop;
+      if (c.top < top + margin) to += c.top - (top + margin);
       else if (c.bottom > n.bottom - margin) to += c.bottom - (n.bottom - margin);
-      nav.scrollTop = Math.min(last, Math.max(0, to));
+      scroller.scrollTop = Math.min(last, Math.max(0, to));
     };
     place();
     // the sizes are final once the fonts have loaded, and the list shrinks when the gauges and the automation box below it appear
@@ -279,6 +286,14 @@ function headStays(head: HTMLElement, scroller: Element): boolean {
  *  fold: on a phone the tools fold behind one icon button with this name ("filters").
  *  back: the way back, its arrow and its word before the title on its line, at every width.
  *  meta and note: a line under the title.
+ *  children: the buttons of the head. On a phone two or more of them are a menu behind one "more actions" button, each
+ *  with its icon and word, so the title keeps the line (one stands beside the title as it is, and so does what is not a
+ *  button, such as a status). Choosing one shuts the menu.
+ *  status: what came of the head's action (a save's error as ErrorText, or a Status "saved"): on the title's line, at its
+ *  end beside the buttons, where the whole title leaves it room, else under the line at its end (on a phone at its start,
+ *  under the title), in the head, so it stays in sight with the button that was pressed while the page scrolls and when
+ *  the head is compact, and the page under the head does not move. An error about one field stands under that field
+ *  instead (Field error).
  *  The head stays at the top while the page scrolls and turns compact: no note, no meta, tighter padding (the title keeps its size).
  *  A page that would scroll less than the head's shrink once the head is compact keeps it full (headStays). */
 export function PageHeader({
@@ -289,10 +304,12 @@ export function PageHeader({
   tools,
   fold,
   active,
+  status,
   children,
 }: {
   title: string;
   note?: ReactNode;
+  status?: ReactNode;
   back?: { label: string; href: string };
   meta?: ReactNode;
   tools?: ReactNode;
@@ -303,6 +320,7 @@ export function PageHeader({
 }) {
   const [open, setOpen] = useState(false);
   const toolsId = useId();
+  const actionsId = useId();
   const folds = Boolean(tools && fold);
   const ref = useRef<HTMLElement>(null);
   // Each scroll of the page's scroller (the one the head's compaction follows, --fd-page) settles, before that frame is drawn,
@@ -336,10 +354,40 @@ export function PageHeader({
             ← <span className="fd-head-back-label">{back.label}</span>
           </a>
         )}
-        <h1>{title}</h1>
+        {/* one line, a longer title cut at its end: its whole text is its hint. With a status the two share the title's
+            room, the title first: the status stands after it, at the end of the line beside the buttons, where the title
+            leaves it room, else under it (kit.css .fd-head-title) */}
+        {status ? (
+          <div className="fd-head-title">
+            <h1 title={title}>{title}</h1>
+            <div className="fd-head-status">{status}</div>
+          </div>
+        ) : (
+          <h1 title={title}>{title}</h1>
+        )}
         {(children || folds) && (
           <div className="fd-head-actions">
-            <InHead.Provider value={true}>{children}</InHead.Provider>
+            {/* the buttons stand in the head's row as they are (display: contents); on a phone two or more are the menu
+                the "more actions" button opens (a popover: a tap outside or Escape shuts it, kit.css) */}
+            {children && (
+              <div
+                id={actionsId}
+                className="fd-head-acts"
+                popover="auto"
+                // a button chosen in the phone's menu shuts it, as a menu does (the focus goes back to "more actions")
+                onClick={(e) => {
+                  const menu = e.currentTarget;
+                  if (menu.matches(":popover-open") && (e.target as Element).closest("button, a")) menu.hidePopover();
+                }}
+              >
+                <InHead.Provider value={true}>{children}</InHead.Provider>
+              </div>
+            )}
+            {children && (
+              <div className="fd-head-more">
+                <IconButton icon="more" label="more actions" popoverTarget={actionsId} />
+              </div>
+            )}
             {folds && (
               <div className="fd-head-fold">
                 <IconButton icon="filter" label={fold!} count={active || undefined} aria-expanded={open} aria-controls={toolsId} onClick={() => setOpen(!open)} />
@@ -1624,14 +1672,21 @@ export function FieldError({ children }: { children: ReactNode }) {
   return <span className="fd-field-error">{children}</span>;
 }
 
-/** A labelled control with its help line: a cell of the field grid, its label over its control and the help under it.
- *  group: the control is a set of buttons, not one input. */
+/** A labelled control with its help line: a cell of the field grid, its label over its control and the help under it
+ *  (an error directly under the control, over the help).
+ *  group: the control is a set of buttons, not one input.
+ *  required: the field must be filled: an asterisk in the error colour after its label (the control's own `required`
+ *  tells a screen reader, so the mark is hidden from it).
+ *  aside: a button of the field's own at the end of its label's line (an entry's "remove" in a list of entries), so the
+ *  control under it keeps the field's whole width. With group only: a button inside a label would join its control's name. */
 export function Field({
   label,
   help,
   error,
   group,
+  required,
   htmlFor,
+  aside,
   children,
   ...where
 }: {
@@ -1639,17 +1694,38 @@ export function Field({
   help?: ReactNode;
   error?: ReactNode;
   group?: boolean;
+  required?: boolean;
   /** Id of the control, when it is not the first input inside. */
   htmlFor?: string;
+  aside?: ReactNode;
   children: ReactNode;
 } & Place) {
   const cls = "fd-field";
+  const name = (
+    <span className="fd-field-label">
+      {label}
+      {required && (
+        <span className="fd-field-required" aria-hidden="true" title="required">
+          {" *"}
+        </span>
+      )}
+    </span>
+  );
   const body = (
     <>
-      <span className="fd-field-label">{label}</span>
+      {aside && group ? (
+        <span className="fd-field-head">
+          {name}
+          {aside}
+        </span>
+      ) : (
+        name
+      )}
       {children}
-      {help && <span className="fd-field-help">{help}</span>}
+      {/* the error directly under the control it is about, then the help: under a help of a few lines (a host command's)
+          it stood a paragraph away from its control */}
       {error && <FieldError>{error}</FieldError>}
+      {help && <span className="fd-field-help">{help}</span>}
     </>
   );
   if (group)
@@ -1662,6 +1738,20 @@ export function Field({
     <label className={cls} htmlFor={htmlFor} style={place(where)}>
       {body}
     </label>
+  );
+}
+
+/** Two fields that are read together: a text and what it must follow (an MCP call's arguments and the tool's input schema).
+ *  Side by side where each gets a control's measure (2 × --measure-control and the gap, by the pair's own width), and
+ *  then as tall as the first: their labels on one line, their controls on one, as tall as the first control (the
+ *  second's code editor scrolls inside that height, however long its text), their help and errors under them, so an
+ *  error under one does not make its box shorter than the other's. Narrower they stand one under the other, each as tall
+ *  as its text. */
+export function FieldPair({ children, ...where }: { children: ReactNode } & Place) {
+  return (
+    <div className="fd-pair" style={place(where)}>
+      <div className="fd-pair-in">{children}</div>
+    </div>
   );
 }
 
@@ -1703,7 +1793,7 @@ export function Chip({ children, onRemove, label }: { children: ReactNode; onRem
     <span className="fd-chip">
       <span>{children}</span>
       <button type="button" aria-label={label} onClick={onRemove}>
-        remove
+        <Icon name="close" />
       </button>
     </span>
   );
@@ -1874,13 +1964,14 @@ export function TitleLink({ mono, truncate, ...rest }: { mono?: boolean; truncat
 }
 
 /** What an EntityLink points at, and so which icon it carries (the page's own icon where there is one). */
-export type EntityKind = "chat" | "job" | "summary" | "run" | "approval" | "proposal" | "call" | "server" | "model" | "worker";
+export type EntityKind = "chat" | "job" | "summary" | "run" | "rule" | "approval" | "proposal" | "call" | "server" | "model" | "worker";
 
 const ENTITY_ICON: Record<EntityKind, IconName> = {
   chat: "chat",
   job: "jobs",
   summary: "jobs",
   run: "run",
+  rule: "rules",
   approval: "approvals",
   proposal: "proposals",
   call: "logs",
@@ -2697,7 +2788,10 @@ export function Approval({
  *  not hold the text's 20rem even so).
  *  grow: in a table with no text column (figures: a model's calls, tokens and speed by server and model), this column takes
  *  the rest of the row where the cells stand on one line, so the table spans its place and its figures stand at the row's
- *  end, instead of the row ending in an empty cell. The column that holds the row's words (its name) grows; never a number. */
+ *  end, instead of the row ending in an empty cell. In a table whose texts stand on lines of their own under the facts
+ *  (crowded, two lines a row: the rules at 1280) it takes the rest of the facts' line, and the other facts keep their rooms
+ *  where the line holds them, so the facts span the row and stand at the same places in every list. The column that holds
+ *  the row's words (its name) grows; never a number. */
 export type TableColumn =
   | string
   | { label: string; head?: ReactNode; width?: string; minWidth?: string; room?: string; wrap?: boolean; line?: boolean; name?: boolean; breaks?: boolean; grow?: boolean; role?: "time" | "status" | "source" | "number" };
@@ -2708,13 +2802,14 @@ const ROLE_ROOM = { time: 10.5, status: 8, source: 14, number: 10 } as const;
 const OTHER_ROOM = 8;
 const remOf = (v: string | undefined) => (v?.endsWith("rem") ? parseFloat(v) : v?.endsWith("px") ? parseFloat(v) / 16 : undefined);
 
-/** The width a table's place needs for every column to keep its room, in rem: each column's room, least width or role's
- *  room, `OTHER_ROOM` for the rest. kit.css gives the rooms where the place is at least this wide. */
+/** A column's room, in rem: its room, least width or role's room, `OTHER_ROOM` for the rest. */
+const roomOf = (c: TableColumn): number =>
+  typeof c === "string" ? OTHER_ROOM : (remOf(c.room) ?? remOf(c.minWidth) ?? (c.role ? ROLE_ROOM[c.role] : OTHER_ROOM));
+
+/** The width a table's place needs for every column to keep its room, in rem: the sum of their rooms (`roomOf`). kit.css
+ *  gives the rooms where the place is at least this wide. */
 export function roomsOf(head: TableColumn[]): number {
-  return head.reduce<number>((sum, c) => {
-    if (typeof c === "string") return sum + OTHER_ROOM;
-    return sum + (remOf(c.room) ?? remOf(c.minWidth) ?? (c.role ? ROLE_ROOM[c.role] : OTHER_ROOM));
-  }, 0);
+  return head.reduce<number>((sum, c) => sum + roomOf(c), 0);
 }
 
 /** A table Table measures: its wrap, the table, and the card a stickyHead table's wrap stands in (held to its place for a
@@ -2741,7 +2836,8 @@ const columnGroups = new Map<string, Set<Fitted>>();
  *  but the text are then at least as wide as the widest of them (--fd-th-aligned), unless that makes a table wider than
  *  its place. Under 640px the cells wrap as the table shares
  *  its width, and a group's columns are aligned the same way; a comparison wider than its place so gets "names" (kit.css
- *  stands each row's name on a line over its values).
+ *  stands each row's name on a line over its values), a table of records that stacks only where it must (Table stack
+ *  "over", which kit.css keeps a table under 640px) "stack".
  *  A stickyHead table's card grows with a wider table (kit.css: its border goes round the whole table), so its wrap is as
  *  wide as the table and never shows the overflow: for the measure the card is held to its place (min-width 0, put back at
  *  once). Each measure starts from the tables as they are without it, so it comes out the same for the same places. */
@@ -2776,7 +2872,21 @@ function fitTables(all: Fitted[]) {
   // where a row is two lines (`data-crowded="line"`) the text's column name is not shown and the facts make the columns
   heads.forEach((ths, t) => {
     ths.forEach((th, i) => th.toggleAttribute("data-text", text.has(i)));
-    (all[t].table as HTMLElement).style.setProperty("--fd-facts", String(ths.filter((_, i) => !text.has(i)).length));
+    const table = all[t].table as HTMLElement;
+    const facts = ths.flatMap((th, i) => (text.has(i) ? [] : [{ th, i }]));
+    table.style.setProperty("--fd-facts", String(facts.length));
+    // a column that grows (TableColumn grow) takes the rest of the facts' line, and the other facts keep their rooms
+    // where the line holds them all (--fd-line-rooms, the facts' rooms that `data-rooms` lists), so a column stands where
+    // it stands in every list, whatever its values (kit.css)
+    const rooms = table.dataset.rooms?.split(" ").map(Number);
+    const grows = rooms && facts.some(({ th }) => th.classList.contains("fd-th-grow"));
+    if (grows) {
+      table.style.setProperty("--fd-line-cols", `${facts.map(({ th }) => (th.classList.contains("fd-th-grow") ? "minmax(min-content, 1fr)" : "auto")).join(" ")} 0px`);
+      table.style.setProperty("--fd-line-rooms", `${facts.reduce((sum, { i }) => sum + (rooms[i] ?? OTHER_ROOM), 0)}rem`);
+    } else {
+      table.style.removeProperty("--fd-line-cols");
+      table.style.removeProperty("--fd-line-rooms");
+    }
   });
   const align = () => {
     if (all.length < 2 || !same) return;
@@ -2799,6 +2909,8 @@ function fitTables(all: Fitted[]) {
   const compares = all.every(({ table }) => table.classList.contains("fd-table-fit"));
   // a table of records (Table stack): where it is wider than its place even so, its rows stack
   const stacks = all.every(({ table }) => table.classList.contains("fd-table-stack"));
+  // one that stacks only where it is wider than its place (Table stack "over"): under 640px kit.css keeps it a table
+  const stacksOver = all.every(({ box }) => box.hasAttribute("data-stack-over"));
   if (oneLine) {
     // each column's width with its cells on one line, the table at its content's width (a comparison's least width, which
     // keeps it from squeezing where it scrolls, would stretch its columns here: it is let go for the measure)
@@ -2891,6 +3003,19 @@ function fitTables(all: Fitted[]) {
         unset("--fd-th-fit");
         for (const { box } of all) box.setAttribute("data-crowded", "names");
       }
+    } else if (stacksOver && text.size > 0) {
+      // a table of records that stacks only where it must (Table stack "over"), with a text: a place under 640px holds no
+      // text beside the facts (on one line a text keeps 20rem beside them), so it stands as a crowded row of 640px or more
+      // does, two lines a row (`data-crowded="line"`, kit.css): the facts in their columns under their names, each text
+      // across the row under them, as the Rules list shows a rule at 1280 (in a column of the chat at 1280 its four
+      // columns shared 535px, and a command of two lines broke word by word in 117px); its facts wider than its place
+      // even so, its rows stack ("stack"), as any table of records does under 640px
+      for (const { box } of all) box.setAttribute("data-crowded", "line");
+      if (over()) for (const { box } of all) box.setAttribute("data-crowded", "stack");
+    } else if (stacksOver && over()) {
+      // a table of records that stacks only where it must, with no text: a table while its place holds it, cells wrapping;
+      // wider than its place even so, its rows stack ("stack")
+      for (const { box } of all) box.setAttribute("data-crowded", "stack");
     }
     alignOrFree();
   }
@@ -3127,8 +3252,9 @@ function keepOneLine(all: Fitted[], heads: HTMLElement[][], one: number[][], set
 
 /** Measures a table (`fitTables`) when it mounts and whenever it, its wrap or a stickyHead table's card's place changes size,
  *  or what its cells hold changes (a link that loads its name: "run #41" became "run #41 of daily" in a table that keeps its
- *  width, and the column kept the old measure, the name cut to "run…"), with the other tables of its group (`group`, Table
- *  `columnsWith`). The measure runs the frame after a change, so it never
+ *  width, and the column kept the old measure, the name cut to "run…"), or the fonts finish loading (a measure taken in the
+ *  fallback font held a rule's long name 40px short of its line in the real one), with the other tables of its group
+ *  (`group`, Table `columnsWith`). The measure runs the frame after a change, so it never
  *  changes a size inside the observer's own callback (each change is measured once, and a measure that changes nothing
  *  ends it). */
 function useOneLineFit(wrap: RefObject<HTMLDivElement | null>, group?: string) {
@@ -3163,22 +3289,25 @@ function useOneLineFit(wrap: RefObject<HTMLDivElement | null>, group?: string) {
     measure();
     if (typeof ResizeObserver === "undefined") return leave;
     let frame = 0;
-    const watch = new ResizeObserver(() => {
+    const again = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(measure);
-    });
+    };
+    const watch = new ResizeObserver(again);
     watch.observe(box);
     watch.observe(table);
     if (card?.parentElement) watch.observe(card.parentElement);
     // the measure sets attributes and styles only, which this does not watch: it never wakes itself
-    const changed = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(measure);
-    });
+    const changed = typeof MutationObserver === "undefined" ? null : new MutationObserver(again);
     changed?.observe(table, { childList: true, subtree: true, characterData: true });
+    // a font that loads after the measure widens its text without changing a size the observers watch where the row stays as
+    // tall (a rule's name wrapping beside its seven conditions): the measure is taken again with the fonts loaded
+    const fonts = document.fonts as FontFaceSet | undefined;
+    fonts?.addEventListener("loadingdone", again);
     return () => {
       watch.disconnect();
       changed?.disconnect();
+      fonts?.removeEventListener("loadingdone", again);
       cancelAnimationFrame(frame);
       leave();
     };
@@ -3191,6 +3320,8 @@ function useOneLineFit(wrap: RefObject<HTMLDivElement | null>, group?: string) {
  *  the name of its column, its text on a line of its own. minWidth keeps the scrolling kind from squeezing its columns; a column's `room`
  *  (and the width of a time or status) is a minimum width it keeps only where its container holds the rooms of all the
  *  columns (`roomsOf`); narrower, every column squeezes (a wrapping column name stays short there).
+ *  stack "over": records only where the table, its cells wrapping, is wider than its place; in a place under 640px that holds
+ *  it (a rule the chat drafted, in the chat's column) it stays a table with its column names (`fitTables`, kit.css).
  *  From 640px every cell stands on one line, each column as wide as what it holds, and the rest of the row stays empty after
  *  the last column (or goes to a column with grow); where that does not fit the cells wrap and the text (Td fill) takes the rest (`fitTables`).
  *  fit: a comparison, whose columns are the things compared: a table at every width (never stacked), measured as any table,
@@ -3213,7 +3344,7 @@ export function Table({
   fit?: boolean;
   columnsWith?: string;
   head?: TableColumn[];
-  stack?: boolean;
+  stack?: boolean | "over";
   /** The column names stay at the top of the pane that scrolls while the rows go under them.
    *  The table then does not scroll sideways of its own: use it with stack, or where it is never wider than its place. */
   stickyHead?: boolean;
@@ -3243,11 +3374,14 @@ export function Table({
   const compared: Record<string, number> = fit ? { "--fd-compared": Math.max(columns.length - 1, 1) } : {};
   // the columns of whole parts (breaks), counted from 1: kit.css never breaks one of their parts inside itself
   const breaksAt = columns.flatMap((c, i) => ("breaks" in c && c.breaks ? [i + 1] : [])).join(" ");
+  // the rooms of the columns, for a table with a column that grows: on the facts' line of a crowded table (Table measures
+  // it) the other facts keep them where the line holds them
+  const rooms = columns.some((c) => c.grow) ? (head ?? []).map(roomOf).join(" ") : undefined;
   const wrap = useRef<HTMLDivElement>(null);
   useOneLineFit(wrap, columnsWith);
   return (
-    <div ref={wrap} className={cx("fd-table-wrap", stickyHead && "fd-table-wrap-sticky")} data-aligned={columnsWith ? "" : undefined}>
-      <table className={cx("fd-table", dense && "fd-table-dense", fit && "fd-table-fit", stack && "fd-table-stack", acts && "fd-table-act")} data-name={named ? nameAt + 1 : undefined} data-breaks={breaksAt || undefined} style={{ minWidth, "--fd-rooms": `${roomsOf(head ?? [])}rem`, ...labels, ...lines, ...compared } as CSSProperties}>
+    <div ref={wrap} className={cx("fd-table-wrap", stickyHead && "fd-table-wrap-sticky")} data-aligned={columnsWith ? "" : undefined} data-stack-over={stack === "over" ? "" : undefined}>
+      <table className={cx("fd-table", dense && "fd-table-dense", fit && "fd-table-fit", stack && "fd-table-stack", acts && "fd-table-act")} data-name={named ? nameAt + 1 : undefined} data-breaks={breaksAt || undefined} data-rooms={rooms} style={{ minWidth, "--fd-rooms": `${roomsOf(head ?? [])}rem`, ...labels, ...lines, ...compared } as CSSProperties}>
         {columns.length > 0 && (
           <thead>
             <tr>

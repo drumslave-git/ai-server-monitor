@@ -31,6 +31,23 @@ describe("CodeEditor", () => {
     expect(container.querySelector(".cm-lineNumbers")).not.toBeNull();
   });
 
+  it("lang names the language of a text with no shebang: a one-line command is shell, an MCP call's arguments JSON", async () => {
+    const { container, unmount } = render(<CodeEditor value="docker stop app" label="Command" lang="shell" />);
+    await screen.findByRole("textbox", { name: "Command" });
+    expect(container.querySelector(".fd-editor")).toHaveAttribute("data-language", "shell");
+    unmount();
+    // JSON is highlighted: its keys and numbers are marked
+    const json = render(<CodeEditor value={'{\n  "id": 7\n}'} label="Arguments" lang="json" />);
+    const box = await screen.findByRole("textbox", { name: "Arguments" });
+    expect(json.container.querySelector(".fd-editor")).toHaveAttribute("data-language", "json");
+    await waitFor(() => expect(box.querySelectorAll(".cm-line span").length).toBeGreaterThan(0));
+    // without lang a text with no shebang stays plain
+    json.unmount();
+    const plain = render(<CodeEditor value={'{"id": 7}'} label="Plain" />);
+    await screen.findByRole("textbox", { name: "Plain" });
+    expect(plain.container.querySelector(".fd-editor")).toHaveAttribute("data-language", "plain");
+  });
+
   it("wraps a line longer than its box, so no part of the script is out of sight at the side", async () => {
     render(<CodeEditor value="echo hi" label="Script" />);
     const box = await screen.findByRole("textbox", { name: "Script" });

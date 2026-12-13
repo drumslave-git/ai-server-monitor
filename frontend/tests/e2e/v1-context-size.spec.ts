@@ -5,7 +5,7 @@ import type { Page } from "@playwright/test";
 import { http, HttpResponse } from "msw";
 import { makeBackends, makeSetup } from "../mocks/fixtures/benchmarks";
 import { makeSettingsDoc } from "../mocks/fixtures/settings";
-import { expect, test } from "./fixtures";
+import { expect, headAction, test } from "./fixtures";
 import { expectNoSidewaysScroll } from "./polish-support";
 
 const shot = async (page: Page, name: string, project: string) => {
@@ -60,7 +60,7 @@ test("a save the server refuses for the missing context size shows at the field,
   await expectNoSidewaysScroll(page);
   await shot(page, "settings-required", info.project.name);
   await page.getByLabel(/^max output tokens/).fill("8000");
-  await page.getByRole("button", { name: "save" }).click();
+  await (await headAction(page.getByRole("button", { name: "save" }))).click();
   await expect(page.getByText(need).first()).toBeVisible();
   await expectNoSidewaysScroll(page);
   await page.getByLabel(/^model/).first().scrollIntoViewIfNeeded();

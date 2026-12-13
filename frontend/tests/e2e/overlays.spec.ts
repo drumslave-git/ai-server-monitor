@@ -2,14 +2,14 @@
 // project's width and in a short window, can be left with Esc, and gives the focus back to what opened it.
 // Hints of icon buttons and tooltips of cut text are checked per page in layout.spec.ts.
 import type { Page } from "@playwright/test";
-import { expect, test } from "./fixtures";
+import { expect, headAction, test } from "./fixtures";
 
 const OVERLAYS: { name: string; hash: string; open: (page: Page) => Promise<void> }[] = [
   {
-    // the page of a check offers "delete", which asks in a Confirm
+    // the page of a check offers "delete", which asks in a Confirm (on a phone from the head's "more actions" menu)
     name: "Confirm: delete a check",
     hash: "#/jobs/script:disk",
-    open: (page) => page.getByRole("button", { name: "delete" }).click(),
+    open: async (page) => (await headAction(page.getByRole("button", { name: "delete" }))).click(),
   },
   {
     name: "Picker: add a check to a summary",

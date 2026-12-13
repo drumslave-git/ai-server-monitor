@@ -89,8 +89,19 @@ class ChangeShell:
                 )
         return self.status
 
-    async def run(self, command: str, *, timeout_s: float) -> ShellResult:
-        """Run `command` on the host as root; all of its output is kept (`run_process`)."""
+    async def run(
+        self,
+        command: str,
+        *,
+        timeout_s: float,
+        env: dict[str, str] | None = None,
+        stdin: bytes | None = None,
+    ) -> ShellResult:
+        """Run `command` on the host as root; all of its output is kept (`run_process`).
+        `env` is added to the fixed environment (a rule's `ASM_*` values); `stdin` is fed to
+        the command (a rule's run as JSON), else it reads /dev/null."""
         if not self.status.available:
             return ShellResult(None, self.status.reason or "not available", 0.0, stopped="error")
-        return await run_process(nsenter_argv(command), dict(ENV), timeout_s)
+        return await run_process(
+            nsenter_argv(command), {**ENV, **(env or {})}, timeout_s, stdin=stdin
+        )

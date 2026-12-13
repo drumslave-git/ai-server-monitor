@@ -165,7 +165,7 @@ describe("a summary's form", () => {
         <JobsPage params={params} />
       </AutomationProvider>,
     );
-    await screen.findByRole("heading", { level: 1, name: /Edit Example daily|New summary/ });
+    await screen.findByRole("heading", { level: 1, name: /^Edit$|New summary/ });
   };
 
   it("is a check's page: the prompt in the lead column, the jobs it sums up and its settings in the assist column", async () => {
@@ -192,6 +192,13 @@ describe("a summary's form", () => {
     const owned = [...settings.querySelectorAll("input"), settings.querySelector("#job-notify") as HTMLSelectElement];
     expect(owned.map((c) => c.getAttribute("aria-label") ?? c.id)).toEqual(["Cron expression", "job-notify"]);
     for (const control of owned) expect(control.form, `${control.getAttribute("aria-label") ?? control.id} is part of the form`).toBe(form);
+  });
+
+  it("names the summary in its way back and says in its title that it is the summary's form (the name once, not twice)", async () => {
+    await openForm("daily", "edit");
+    const head = screen.getByRole("heading", { level: 1 }).closest("header") as HTMLElement;
+    expect(within(head).getByRole("heading", { level: 1 })).toHaveTextContent(/^Edit$/);
+    expect(within(head).getByRole("link", { name: "← Example daily" })).toHaveAttribute("href", "#/jobs/daily");
   });
 
   it("checks the schedule's required inputs on save though they stand outside the form", async () => {

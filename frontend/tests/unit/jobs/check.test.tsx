@@ -125,7 +125,7 @@ describe("an existing check", () => {
   it("discard, right before save, puts the form back as it was saved and is pressed only when something changed", async () => {
     const user = userEvent.setup();
     await open();
-    const names = [...document.querySelectorAll(".fd-head-actions button")].map((b) => b.getAttribute("aria-label") ?? b.textContent);
+    const names = [...document.querySelectorAll(".fd-head-acts button")].map((b) => b.getAttribute("aria-label") ?? b.textContent);
     expect(names.slice(-2)).toEqual(["discard", "save"]);
     // a head button with its word (its icon alone on a narrow window): disabled until something changed
     const discard = screen.getByRole("button", { name: "discard" });
@@ -201,6 +201,7 @@ describe("an existing check", () => {
     await user.click(screen.getByRole("button", { name: "delete" }));
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("Delete the check Disk of the root volume?");
+    expect(dialog).toHaveTextContent("Its runs and its rules are deleted too. This cannot be undone.");
     await user.click(within(dialog).getByRole("button", { name: "delete" }));
     await waitFor(() => expect(location.hash).toBe("#/jobs"));
     expect(seen).toHaveLength(1);
@@ -402,7 +403,7 @@ describe("a new check", () => {
   it("can be given up like a new summary: discard, right before create, goes back to the jobs", async () => {
     renderJobs("new");
     await screen.findByRole("heading", { level: 1, name: "New check" });
-    const names = [...document.querySelectorAll(".fd-head-actions button")].map((b) => b.getAttribute("aria-label") ?? b.textContent);
+    const names = [...document.querySelectorAll(".fd-head-acts button")].map((b) => b.getAttribute("aria-label") ?? b.textContent);
     expect(names.slice(-2)).toEqual(["discard", "create check"]);
     expect(screen.queryByRole("link", { name: "cancel" })).not.toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole("button", { name: "discard" }));

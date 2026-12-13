@@ -67,6 +67,7 @@ async def test_prune_respects_retention_and_keeps_actions(db: Database) -> None:
         "chunk_summaries": 1,
         "job_runs": 0,
         "check_runs": 0,
+        "rule_firings": 0,
     }
     assert (await db.fetchone("SELECT COUNT(*) FROM chat_messages"))[0] == 0  # cascade
     assert (await db.fetchone("SELECT COUNT(*) FROM chunk_summaries"))[0] == 1
@@ -170,7 +171,7 @@ async def test_database_at_schema_4_migrates_to_latest(tmp_path: Path) -> None:
     db = Database(path)
     await db.connect()
     try:
-        assert await db.schema_version() == 41
+        assert await db.schema_version() == 43
         info = await db.fetchall("PRAGMA table_info(telegram_batch_messages)")
         cols = {r["name"] for r in info}
         assert cols == {"batch_id", "chat_id", "message_id", "created_ts"}
@@ -193,7 +194,7 @@ async def test_database_at_schema_5_loses_the_planner_query_table(tmp_path: Path
     db = Database(path)
     await db.connect()
     try:
-        assert await db.schema_version() == 41
+        assert await db.schema_version() == 43
         assert not await db.fetchall("PRAGMA table_info(prom_queries)")
     finally:
         await db.close()

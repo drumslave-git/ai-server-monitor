@@ -55,7 +55,8 @@ class ActionDef:
     policy_of: Callable[[Settings, Any], str]
     """The policy for this request: off | suggest | approve | auto."""
     run: Callable[[Any, Any], Awaitable[dict[str, Any]]]
-    """`run(service, args)` carries out an allowed request."""
+    """`run(service, args)` carries out an allowed request; one that reads input
+    (host_command) also takes `stdin=` (a rule's run, `ActionService.run_now`)."""
     check: Callable[[Settings, Any], str | None] = lambda settings, args: None
     """Returns a reason when the request cannot be carried out (unknown target, ...)."""
     kind: str = "write"

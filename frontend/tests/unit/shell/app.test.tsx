@@ -21,7 +21,7 @@ vi.mock("../../../src/pages/Settings", () => ({ SettingsPage: () => <div>setting
 
 installFakeEventSource();
 
-const PAGE_LINKS = ["dashboard", "jobs", "approvals", "proposals", "chat", "mcp tools", "memory", "models", "benchmarks", "logs", "settings"];
+const PAGE_LINKS = ["dashboard", "jobs", "rules", "approvals", "proposals", "chat", "mcp tools", "memory", "models", "benchmarks", "logs", "settings"];
 
 function renderAt(hash: string) {
   location.hash = hash;
@@ -138,14 +138,14 @@ describe("routing", () => {
 });
 
 describe("navigation", () => {
-  it("has the same ten links, in order, in the rail and in the bottom bar", () => {
+  it("has the same twelve links, in order, in the rail and in the bottom bar", () => {
     renderAt("");
     const navs = screen.getAllByRole("navigation", { name: "Main" });
     expect(navs).toHaveLength(2);
     for (const nav of navs) {
       const links = within(nav).getAllByRole("link");
       expect(links.map((a) => a.textContent)).toEqual(PAGE_LINKS);
-      expect(links.map((a) => a.getAttribute("href"))).toEqual(["#/dashboard", "#/jobs", "#/approvals", "#/proposals", "#/chat", "#/mcp", "#/memory", "#/models", "#/benchmarks", "#/logs", "#/settings"]);
+      expect(links.map((a) => a.getAttribute("href"))).toEqual(["#/dashboard", "#/jobs", "#/rules", "#/approvals", "#/proposals", "#/chat", "#/mcp", "#/memory", "#/models", "#/benchmarks", "#/logs", "#/settings"]);
     }
   });
 

@@ -322,6 +322,9 @@ class JobRunner:
             error = INTERRUPTED if reason == STOPPING else f"cancelled ({reason})"
             fields.update(status="error", error=error)
             await asyncio.shield(self._close(slug, run_id, fields))
+            # A stopped run fires no rules: the service stopping, or whoever waited for the run
+            # going away (the owner stopping the chat turn that ran it). A check's own timeout
+            # is no cancellation: `run_check` returns it, and it is stored as an error run below.
             raise
         except Exception as exc:
             log.warning("job %s failed: %s", slug, exc, exc_info=True)
@@ -329,13 +332,18 @@ class JobRunner:
         finally:
             if tracked is not None:
                 self._running.pop(tracked, None)
-        await self._close(slug, run_id, fields)
+        stored = await self._close(slug, run_id, fields)
+        if stored and job["kind"] == "check":
+            self.app.rules.fire(slug, run_id)  # after every stored run, in the background
 
-    async def _close(self, slug: str, run_id: int, fields: dict[str, Any]) -> None:
+    async def _close(self, slug: str, run_id: int, fields: dict[str, Any]) -> bool:
+        """Store the run's result and announce it; False when it could not be stored."""
+        stored = True
         try:
             await self.store.finish_run(run_id, **fields)
         except Exception:
             log.exception("could not store the result of job run %s", run_id)
+            stored = False
         self.app.events.publish(
             "job.finished",
             {
@@ -345,6 +353,7 @@ class JobRunner:
                 "error": fields.get("error"),
             },
         )
+        return stored
 
     # ------------------------------------------------------------------ a check
 

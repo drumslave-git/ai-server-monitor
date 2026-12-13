@@ -4,7 +4,7 @@
 // parts.
 import { http, HttpResponse } from "msw";
 import { runWithQueue } from "../mocks/fixtures/jobs";
-import { expect, test } from "./fixtures";
+import { expect, headAction, test } from "./fixtures";
 import { box, linesOf, load, noSideScroll, roomsKept, twoLineRows } from "./layout-support";
 
 for (const width of [1280, 1440, 1920]) {
@@ -475,6 +475,10 @@ test.describe("at 768", () => {
 test("Check at 390: run now, delete and save are as tall as each other", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 });
   await load(page, "#/jobs/script:disk");
+  // on a phone save, the page's main action, stands beside the title as its icon, and the others are the head's menu
+  // (kit PageHeader): opened, each is a line of it
+  await headAction(page.getByRole("button", { name: /^Run .* (now|alone)/ }).first());
+  await expect(page.getByRole("button", { name: "save" })).toBeVisible();
   const heights = await Promise.all([/^Run .* (now|alone)/, "delete"].map(async (name) => (await box(page.getByRole("button", { name }).first())).height));
   const save = (await box(page.getByRole("button", { name: "save" }).first())).height;
   for (const h of heights) expect(Math.abs(h - save), "same size as save").toBeLessThanOrEqual(1);

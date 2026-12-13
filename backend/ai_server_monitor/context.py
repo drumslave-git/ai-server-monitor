@@ -40,6 +40,7 @@ from .mcp_client.oauth import McpOAuth
 from .memory.store import MemoryStore
 from .outputs.action_events import ActionEventBridge
 from .outputs.telegram import TelegramBot
+from .rules import RuleEngine
 from .schedule import Schedule
 from .settings_store import SettingsStore
 from .tracing import Tracing
@@ -112,6 +113,8 @@ class AppContext:
         self.chat = ChatEngine(self)
         self.action_notifiers.append(self.chat.on_action)
         self.jobs = JobRunner(self)
+        self.rules = RuleEngine(self)
+        """The rules on the checks' runs (`JobRunner` fires them after each stored check run)."""
         self.proposals = Proposals(self)
         """What the LLM suggests and the owner approves (checks, schedules)."""
         self.domains = DomainStore(self.db, oauth=self.oauth)
@@ -141,6 +144,8 @@ class AppContext:
         await seed_gallery(self.db, self.jobs.store)
         if interrupted := await self.jobs.store.mark_interrupted():
             log.warning("%d job run(s) were interrupted by the last stop", interrupted)
+        if interrupted := await self.rules.store.mark_interrupted():
+            log.warning("%d rule firing(s) were interrupted by the last stop", interrupted)
         await self._start_services()
         await self._rerun_interrupted()
         if closed := await self.actions.close_interrupted():
@@ -151,6 +156,9 @@ class AppContext:
         for task in self._listing:
             task.cancel()
         await asyncio.gather(*self._listing, return_exceptions=True)
+        # First the rules: their actions still have Telegram and the action service; a check
+        # run that ends from here on fires none.
+        await self.rules.close()
         await self._stop_services()
         await self.jobs.close()
         self.events.close()

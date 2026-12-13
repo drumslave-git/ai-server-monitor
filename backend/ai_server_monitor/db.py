@@ -165,8 +165,9 @@ class Database:
         now: float | None = None,
         check_retention: timedelta | None = None,
     ) -> dict[str, int]:
-        """Delete rows older than `retention`. The runs of checks go by `check_retention`
-        (default: `retention`), the runs of summaries and of jobs that are gone by `retention`."""
+        """Delete rows older than `retention`. The runs of checks and the rules' firings go by
+        `check_retention` (default: `retention`), the runs of summaries and of jobs that are gone
+        by `retention`."""
         now = now if now is not None else time.time()
         cutoff = now - retention.total_seconds()
         check_cutoff = now - (check_retention or retention).total_seconds()
@@ -178,6 +179,8 @@ class Database:
                 (check_cutoff,),
             )
             deleted["check_runs"] = cur.rowcount
+            cur = await conn.execute("DELETE FROM rule_firings WHERE ts < ?", (check_cutoff,))
+            deleted["rule_firings"] = cur.rowcount
             cur = await conn.execute(
                 "DELETE FROM job_runs WHERE started < ? AND job_slug NOT IN "
                 "(SELECT slug FROM jobs WHERE kind = 'check')",

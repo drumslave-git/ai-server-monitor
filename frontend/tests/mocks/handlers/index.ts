@@ -11,6 +11,7 @@ import { mcpHandlers } from "./mcp";
 import { memoryHandlers } from "./memory";
 import { modelsHandlers } from "./models";
 import { proposalsHandlers } from "./proposals";
+import { rulesHandlers } from "./rules";
 import { settingsHandlers } from "./settings";
 import { shellHandlers } from "./shell";
 
@@ -28,4 +29,5 @@ export const handlers = [
   ...memoryHandlers,
   ...modelsHandlers,
   ...proposalsHandlers,
+  ...rulesHandlers,
 ];

@@ -54,6 +54,7 @@ from ..llm.window import result_chars
 from ..mcp_client import turn as mcp_turn
 from ..memory.store import Writer
 from ..memory.tools import WRITER_NOTE, memory_tools, titles_section
+from ..rules.tools import rule_tools
 from ..tracing import trace_scope
 from ..tracing.parse import empty_answer_message
 from . import attachments
@@ -1298,6 +1299,7 @@ def chat_tools(
         app_bash(app, session_id, shell),
         app_delegate(app, session_id, scrub, host, shell),
         *job_tools(app, session_id),
+        *rule_tools(app, session_id),
         *memory_tools(app, Writer("chat", session_id), session=session_id),
     ]
     if change_shell_offered(app):

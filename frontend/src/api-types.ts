@@ -1488,6 +1488,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Rules
+         * @description The rules (of `check`, or all) by check and name, each with its last firing.
+         */
+        get: operations["list_rules_api_rules_get"];
+        put?: never;
+        /** Create Rule */
+        post: operations["create_rule_api_rules_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/rules/firings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Firings
+         * @description The rules' firings, newest first (of `rule` / `check` when given).
+         */
+        get: operations["list_firings_api_rules_firings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/rules/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Try Rule
+         * @description The editor's "Test": the rule as written against a stored run of its check (its last
+         *     run as the check's page shows it unless `run_id` is given). Shows what each condition read
+         *     and what each action would send; nothing runs and nothing is saved.
+         */
+        post: operations["try_rule_api_rules_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/rules/{rule_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Rule */
+        get: operations["get_rule_api_rules__rule_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Rule
+         * @description Delete the rule and its firings.
+         */
+        delete: operations["delete_rule_api_rules__rule_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Rule
+         * @description Change the fields given; a firing in flight finishes with the rule as it was.
+         */
+        patch: operations["update_rule_api_rules__rule_id__patch"];
+        trace?: never;
+    };
     "/api/settings": {
         parameters: {
             query?: never;
@@ -1611,6 +1699,32 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** ActionPreview */
+        ActionPreview: {
+            /** Error */
+            error?: string | null;
+            /** Kind */
+            kind: string;
+            /** Text */
+            text?: string | null;
+        };
+        /** ActionResult */
+        ActionResult: {
+            /** Action Id */
+            action_id?: number | null;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "ok" | "failed" | "dry_run" | "suggested" | "skipped" | "interrupted";
+        };
         /** Answer */
         Answer: {
             /** Chosen */
@@ -2155,6 +2269,13 @@ export interface components {
              */
             shared: string[];
         };
+        /** ConditionResult */
+        ConditionResult: {
+            /** Detail */
+            detail: string;
+            /** Holds */
+            holds: boolean;
+        };
         /**
          * ConnectionTestResult
          * @description Outcome of a Settings → Test button.
@@ -2345,6 +2466,35 @@ export interface components {
             /** Verified */
             verified?: boolean | null;
         };
+        /** Firing */
+        Firing: {
+            /** Check Slug */
+            check_slug: string;
+            /** Finished */
+            finished?: number | null;
+            /** Id */
+            id: number;
+            /** Results */
+            results: components["schemas"]["ActionResult"][];
+            /** Rule Id */
+            rule_id: number;
+            /** Rule Name */
+            rule_name: string;
+            /** Run Id */
+            run_id: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "ok" | "failed";
+            /** Ts */
+            ts: number;
+        };
+        /** FiringList */
+        FiringList: {
+            /** Firings */
+            firings: components["schemas"]["Firing"][];
+        };
         /** Fit */
         Fit: {
             /**
@@ -2482,6 +2632,21 @@ export interface components {
         HardwareSeries: {
             /** Levels */
             levels: components["schemas"]["HardwareLevelSeries"][];
+        };
+        /**
+         * HostCommandAction
+         * @description A command on the host (the `host_command` action). Placeholders are quoted for the
+         *     shell; it gets `ASM_RULE`, `ASM_CHECK`, `ASM_RUN`, `ASM_STATUS` and `ASM_SUMMARY` in its
+         *     environment and the whole run as one JSON document on stdin.
+         */
+        HostCommandAction: {
+            /** Command */
+            command: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "host_command";
         };
         /** Job */
         Job: {
@@ -3345,6 +3510,26 @@ export interface components {
              */
             top_p: number | "auto";
         };
+        /**
+         * McpCallAction
+         * @description A call of an MCP tool (the `mcp_call` action). Placeholders are filled in the string
+         *     values of `arguments`.
+         */
+        McpCallAction: {
+            /** Arguments */
+            arguments?: {
+                [key: string]: unknown;
+            };
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "mcp_call";
+            /** Server */
+            server: string;
+            /** Tool */
+            tool: string;
+        };
         /** McpDomain */
         McpDomain: {
             /** Description */
@@ -3530,6 +3715,13 @@ export interface components {
              * @description Chosen for the agents (the server's tool_filter).
              */
             enabled: boolean;
+            /**
+             * Input Schema
+             * @description The tool's JSON Schema for its arguments, as the server last listed it (None for a tool listed before 0.22.0, until its server is listed again).
+             */
+            input_schema: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Kind
              * @description Effective, after the owner's override.
@@ -3871,6 +4063,38 @@ export interface components {
             summaries: components["schemas"]["SummaryState"][];
         };
         /**
+         * PauseLlmAction
+         * @description Turn the "pause LLM" switch on (nothing happens when it is on).
+         */
+        PauseLlmAction: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "pause_llm";
+        };
+        /**
+         * PerfCondition
+         * @description The run's performance value `label` compared with `value`. False when the run has no
+         *     such value, or it is not a number (`U`).
+         */
+        PerfCondition: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "perf";
+            /** Label */
+            label: string;
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "<" | "<=" | "=" | "!=" | ">=" | ">";
+            /** Value */
+            value: number;
+        };
+        /**
          * PerfItem
          * @description One performance datum of a check run (Nagios `label=value[uom];warn;crit;min;max`).
          */
@@ -4169,6 +4393,17 @@ export interface components {
              */
             items: components["schemas"]["StoredResult"][];
         };
+        /**
+         * ResumeLlmAction
+         * @description Turn the "pause LLM" switch off (refused while a benchmark holds it).
+         */
+        ResumeLlmAction: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "resume_llm";
+        };
         /** Role */
         Role: {
             /**
@@ -4189,6 +4424,87 @@ export interface components {
             played_as: "chat" | "decision";
             /** Text */
             text: string;
+        };
+        /** Rule */
+        Rule: {
+            /** Actions */
+            actions: (components["schemas"]["TelegramAction"] | components["schemas"]["PauseLlmAction"] | components["schemas"]["ResumeLlmAction"] | components["schemas"]["HostCommandAction"] | components["schemas"]["McpCallAction"])[];
+            /** Check Slug */
+            check_slug: string;
+            /** Conditions */
+            conditions: (components["schemas"]["StatusCondition"] | components["schemas"]["PerfCondition"] | components["schemas"]["TextCondition"])[];
+            /** Created */
+            created: number;
+            /** Enabled */
+            enabled: boolean;
+            /** Id */
+            id: number;
+            last_firing?: components["schemas"]["Firing"] | null;
+            /** Name */
+            name: string;
+            /** Updated */
+            updated: number;
+        };
+        /** RuleCreate */
+        RuleCreate: {
+            /** Actions */
+            actions: (components["schemas"]["TelegramAction"] | components["schemas"]["PauseLlmAction"] | components["schemas"]["ResumeLlmAction"] | components["schemas"]["HostCommandAction"] | components["schemas"]["McpCallAction"])[];
+            /** Check Slug */
+            check_slug: string;
+            /** Conditions */
+            conditions?: (components["schemas"]["StatusCondition"] | components["schemas"]["PerfCondition"] | components["schemas"]["TextCondition"])[];
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Name */
+            name: string;
+        };
+        /** RuleList */
+        RuleList: {
+            /** Rules */
+            rules: components["schemas"]["Rule"][];
+        };
+        /**
+         * RuleTest
+         * @description A rule as the editor holds it, tested against one stored run (nothing runs).
+         */
+        RuleTest: {
+            /** Actions */
+            actions?: (components["schemas"]["TelegramAction"] | components["schemas"]["PauseLlmAction"] | components["schemas"]["ResumeLlmAction"] | components["schemas"]["HostCommandAction"] | components["schemas"]["McpCallAction"])[];
+            /** Check Slug */
+            check_slug: string;
+            /** Conditions */
+            conditions?: (components["schemas"]["StatusCondition"] | components["schemas"]["PerfCondition"] | components["schemas"]["TextCondition"])[];
+            /** Run Id */
+            run_id?: number | null;
+        };
+        /** RuleTestResult */
+        RuleTestResult: {
+            /** Actions */
+            actions: components["schemas"]["ActionPreview"][];
+            /** Conditions */
+            conditions: components["schemas"]["ConditionResult"][];
+            /** Matches */
+            matches: boolean;
+            run: components["schemas"]["SampleRun"] | null;
+        };
+        /**
+         * RuleUpdate
+         * @description The fields to change; the others stay.
+         */
+        RuleUpdate: {
+            /** Actions */
+            actions?: (components["schemas"]["TelegramAction"] | components["schemas"]["PauseLlmAction"] | components["schemas"]["ResumeLlmAction"] | components["schemas"]["HostCommandAction"] | components["schemas"]["McpCallAction"])[] | null;
+            /** Check Slug */
+            check_slug?: string | null;
+            /** Conditions */
+            conditions?: (components["schemas"]["StatusCondition"] | components["schemas"]["PerfCondition"] | components["schemas"]["TextCondition"])[] | null;
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Name */
+            name?: string | null;
         };
         /** Run */
         Run: {
@@ -4275,6 +4591,17 @@ export interface components {
         RunStarted: {
             /** Run Id */
             run_id: number;
+        };
+        /** SampleRun */
+        SampleRun: {
+            /** Id */
+            id: number;
+            /** Started */
+            started: number;
+            /** Status */
+            status: string;
+            /** Summary */
+            summary?: string | null;
         };
         /**
          * SamplingValue
@@ -4766,6 +5093,19 @@ export interface components {
              */
             models: components["schemas"]["Pick"][];
         };
+        /**
+         * StatusCondition
+         * @description The run's status is one of `statuses`.
+         */
+        StatusCondition: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "status";
+            /** Statuses */
+            statuses: ("ok" | "warn" | "crit" | "error")[];
+        };
         /** StatusResponse */
         StatusResponse: {
             /** Automation */
@@ -4906,6 +5246,20 @@ export interface components {
             status: ("ok" | "warn" | "crit" | "error") | null;
         };
         /**
+         * TelegramAction
+         * @description A message to every allowed Telegram chat, as plain text. The bot's send splits a
+         *     message longer than Telegram's 4096 characters into several.
+         */
+        TelegramAction: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "telegram";
+            /** Text */
+            text: string;
+        };
+        /**
          * TelegramSettings
          * @description The bot for chatting with the monitor. Which job and summary results it sends, and when,
          *     is set per summary and job on the Jobs page (notify).
@@ -4955,6 +5309,30 @@ export interface components {
              * @default
              */
             web_url: string;
+        };
+        /**
+         * TextCondition
+         * @description The run's status text, output or findings (title, detail and evidence) contain, or do
+         *     not contain, `text`; case is ignored.
+         */
+        TextCondition: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "text";
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "contains" | "not_contains";
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "summary" | "output" | "findings";
+            /** Text */
+            text: string;
         };
         /** Timeline */
         Timeline: {
@@ -7784,6 +8162,231 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_rules_api_rules_get: {
+        parameters: {
+            query?: {
+                check?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_rule_api_rules_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuleCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Rule"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_firings_api_rules_firings_get: {
+        parameters: {
+            query?: {
+                rule?: number | null;
+                check?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiringList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    try_rule_api_rules_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuleTest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleTestResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_rule_api_rules__rule_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rule_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Rule"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_rule_api_rules__rule_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rule_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_rule_api_rules__rule_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rule_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuleUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Rule"];
                 };
             };
             /** @description Validation Error */

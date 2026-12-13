@@ -50,6 +50,7 @@ from .mcp_client.oauth_api import router as mcp_oauth_router
 from .memory.api import router as memory_router
 from .outputs.sse import SSE_HEADERS, event_stream, parse_types
 from .progress import STREAMED, respond
+from .rules.api import router as rules_router
 from .settings_store import SettingsStore, merge_secrets
 from .tracing.api import router as logs_router
 from .tracing.models_api import router as models_router
@@ -245,6 +246,7 @@ def create_app(
     app.include_router(memory_router)
     app.include_router(models_router)
     app.include_router(proposals_router)
+    app.include_router(rules_router)
     app.include_router(script_mcp_router)
 
     @app.get("/healthz", include_in_schema=False)
