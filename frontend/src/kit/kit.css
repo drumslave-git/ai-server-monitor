@@ -1526,7 +1526,7 @@ dialog.fd-sheet > .fd-dialog-body > h2 { position: sticky; top: calc(-1 * var(--
   .fd-pane-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
   .fd-pane:not(.fd-pane-side) > .fd-pane-scroll { scroll-timeline: --fd-page block; }
   /* a framed pane is as tall as its content, up to the window's height (then its body scrolls on its own): a short list
-     or a one-line note is no tall empty frame beside a long one, nor alone in main. A thread (Pane endOn) runs to the
+     or a one-line note is no tall empty frame beside a long one, nor alone in main. A thread (Pane thread) runs to the
      window's foot, its composer there; a bare pane (a Settings section's groups) has no frame and keeps its save bar at
      the window's foot */
   .fd-panes > .fd-pane:not(.fd-pane-thread, .fd-pane-bare) { align-self: flex-start; max-height: 100%; }
@@ -1631,12 +1631,18 @@ dialog.fd-sheet > .fd-dialog-body > h2 { position: sticky; top: calc(-1 * var(--
 /* a pane's foot is padded as its body's Pad is, so its buttons start and end where the fields over them do */
 .fd-pane-foot { flex: none; padding: var(--space-3) var(--space-5); border-top: 1px solid var(--line); background: var(--panel); }
 .fd-pane-bare > .fd-pane-foot { padding: var(--space-4) 0 0; border-top: 0; background: none; }
-/* A thread (a Pane with endOn) comes to rest on the start of a message or of one of its blocks, a
-   little below the pane's edge, when it stops near one: no line half cut at the top. The last
-   message comes to rest on its end, so following the newest answer stays at the end. */
-.fd-pane-thread > .fd-pane-scroll { scroll-snap-type: y proximity; scroll-padding-block: var(--space-3); }
-.fd-pane-thread .fd-msg, .fd-pane-thread .fd-msg-body > *, .fd-pane-thread .fd-md > * { scroll-snap-align: start; }
-.fd-pane-thread > .fd-pane-scroll > :last-child { scroll-snap-align: end; }
+/* A thread (a Pane with thread) follows its end (useFollowEnd) and comes to rest where it is scrolled to: no scroll snap
+   pulls it to the start of a line, and the browser's scroll anchoring does not move it when a part above the view changes
+   size (that move would read as the owner scrolling up). On a phone the page scrolls: the thread's parts are no anchor. */
+.fd-pane-thread, .fd-pane-thread > .fd-pane-scroll { overflow-anchor: none; }
+/* "jump to latest" (scrolled up while an answer streams in) stands over the thread at the end of its foot, just above it */
+.fd-pane-jump { position: absolute; right: var(--space-5); bottom: calc(100% + var(--space-3)); z-index: 2; }
+/* the foot it is set from (on a phone the foot sticks to the screen's foot, which places it too); a thread with no foot sets
+   it from a place of no height at the pane's foot, so the pane has no empty bar under its thread */
+@media (min-width: 761px) {
+  .fd-pane-thread > .fd-pane-foot { position: relative; }
+}
+.fd-pane-jump-at { flex: none; position: relative; height: 0; }
 
 /* Page head that stays at the top of what scrolls; it turns compact while the content scrolls under it */
 .fd-head-sticky { position: sticky; top: 0; z-index: 3; margin: 0 calc(-1 * var(--fd-main-x)); padding: var(--fd-main-y) var(--fd-main-x) var(--space-4); border-bottom: 1px solid transparent; background: var(--bg) radial-gradient(var(--grid-dot) 1px, transparent 1px) 0 0 / 22px 22px fixed; interpolate-size: allow-keywords; }
@@ -1650,7 +1656,8 @@ dialog.fd-sheet > .fd-dialog-body > h2 { position: sticky; top: calc(-1 * var(--
     .fd-head-sticky, .fd-head-sticky > .fd-head-under { animation-timing-function: step-end; }
   }
   /* a page that would scroll less than the shrink once its head is compact keeps the head full (PageHeader sets fd-head-still
-     as it scrolls): compacting would take back the room the page scrolls in, and the page would rock at its end */
+     as it scrolls; with still from the start till the page first scrolls): compacting would take back the room the page
+     scrolls in, and the page would rock at its end */
   .fd-head-sticky.fd-head-still, .fd-head-sticky.fd-head-still > .fd-head-under { animation: none; }
   /* scrolled past the shrink (PageHeader sets fd-head-done), the head holds the compaction's end without running it: a
      compaction running at a scroller's end that ends on a fraction of a pixel had the browser set the scroll back every
@@ -1863,7 +1870,7 @@ dialog.fd-sheet > .fd-dialog-body > h2 { position: sticky; top: calc(-1 * var(--
   .fd-panes > .fd-cols:has(> .fd-pane-thread:first-child),
   .fd-cols > .fd-pane-thread:first-child,
   .fd-pane-thread > .fd-pane-scroll { flex: 1 0 auto; }
-  .fd-pane-foot, .fd-row-sticky { position: sticky; bottom: calc(var(--bottom-bar) + env(safe-area-inset-bottom)); z-index: 2; }
+  .fd-pane-foot, .fd-pane-jump-at, .fd-row-sticky { position: sticky; bottom: calc(var(--bottom-bar) + env(safe-area-inset-bottom)); z-index: 2; }
   .fd-pane-bare > .fd-pane-foot { background: var(--bg); padding-bottom: var(--space-2); }
 
   /* the head: the arrow back, the title and its buttons on one line where they fit; the buttons are one group in the

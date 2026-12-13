@@ -259,11 +259,11 @@ describe("PageHeader on a page with little to scroll", () => {
   afterEach(() => vi.restoreAllMocks());
 
   /** A page in its scroller: the head's note `note` px tall, its padding `top`/`bottom` px, the scroller `range` px to scroll. */
-  function page({ range, note, top = 24, bottom = 16, name = "--fd-page" }: { range: number; note: number; top?: number; bottom?: number; name?: string }) {
+  function page({ range, note, top = 24, bottom = 16, name = "--fd-page", still }: { range: number; note: number; top?: number; bottom?: number; name?: string; still?: boolean }) {
     render(
       <main className="fd-main">
         <div data-testid="scroller">
-          <PageHeader title="Jobs" note="Prompts that run on a schedule" />
+          <PageHeader title="Jobs" note="Prompts that run on a schedule" still={still} />
         </div>
       </main>,
     );
@@ -301,6 +301,23 @@ describe("PageHeader on a page with little to scroll", () => {
     // so the range is 102 now: 74 left all the same
     const { scroller, head } = page({ range: 102, note: 20, top: 18, bottom: 14 });
     head.classList.add("fd-head-still");
+    fireEvent.scroll(scroller);
+    expect(head).not.toHaveClass("fd-head-still");
+  });
+
+  it("starts compactable: the first scroll of its page settles it", () => {
+    const { scroller, head } = page({ range: 100, note: 40 });
+    expect(head).not.toHaveClass("fd-head-still");
+    fireEvent.scroll(scroller);
+    expect(head).toHaveClass("fd-head-still");
+  });
+
+  it("with still, holds its head full until its page first scrolls, and settles it from then on as any head", () => {
+    // the first scroll of a page (the one that takes a chat thread to its end as it opens) runs the compaction before the
+    // scroll event says whether the head may turn compact: the head started compactable, it turned compact for a frame on
+    // a page with little to scroll, and that page lost its end
+    const { scroller, head } = page({ range: 200, note: 40, still: true });
+    expect(head).toHaveClass("fd-head-still");
     fireEvent.scroll(scroller);
     expect(head).not.toHaveClass("fd-head-still");
   });

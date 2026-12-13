@@ -36,17 +36,29 @@ The design kit with live previews of every component: https://claude.ai/artifact
 - The shell fills the window and the page scrolls inside `Main`, never the window. A page with a list
   beside its content uses `Panes` > `Pane side` (the list, `--pane-side` wide; `side="wide"`, `--pane-side-wide`, for rows that carry more) + `Pane`: each scrolls on
   its own, each as tall as its content up to the window's height, so a short list or a one-line note is no tall empty
-  frame beside a long one, nor alone in main; a thread (`Pane endOn`) runs to the window's foot, its composer there, and a
+  frame beside a long one, nor alone in main; a thread (`Pane thread`) runs to the window's foot, its composer there, and a
   bare pane keeps its save bar there. The parts of a pane's body never shrink to its height: the body scrolls, never a table on its own inside it. `Pane` takes `label`, `bare` (no panel frame: the groups of a Settings section stand in it as panels of their own, under
   each other, each as wide as the pane; a panel whose body is a list of cards, `Cards`, is marked `fd-panel-cards` by
-  `Panel` itself), `foot` (stays at the pane's foot: a composer, a save bar), `resetOn` (back to the top when it changes), `endOn` (to the end when it changes: a thread; never past the owner's last
-  question, which then stands at the top, under the sticky head on a phone, and stays there while the answer streams on)
+  `Panel` itself), `foot` (stays at the pane's foot: a composer, a save bar), `resetOn` (back to the top when it changes; a thread to its end), `thread` (a conversation: it follows its end. It opens
+  there and stays there while what it holds grows (a streamed chunk, a fold opened, the head turning compact); scrolled up
+  by the owner (the wheel or the touchpad, a finger, its scrollbar held, the keys that scroll up from the thread's pane, not
+  from a dialog in it, or with nothing focused) it stays where the owner put it, and back at its end (2 px or less from it) it follows again; so it
+  does when the next answer starts (`thread.live` turns true: a question sent, a run that resumes), wherever the owner had
+  scrolled. The browser moving it on its own (up to an end that was shorter for a moment) does not count; no scroll snap,
+  no scroll anchoring in it. `thread.live`, an answer streaming in: scrolled up then, "jump to latest" (`latest`, an icon
+  button) stands over the foot at its end (a thread with no foot: at the pane's foot, with no empty bar), and takes the
+  owner to the end, following again, and the focus to the composer (the foot's text box, else its first field that takes
+  typing, never a file or a hidden input; not after a finger's or a pen's tap, told by the pointer that went down on it,
+  which would open the phone's keyboard over the end). On a phone the page follows)
   and `onSubmit` (the pane is a `<form>`). On a phone the panes stack and the window scrolls; a `foot`
   sticks above the bottom bar.
 - `PageHeader` sticks to the top of its scroller and turns compact while the page scrolls (the title keeps its
   size; the note and meta go and the padding tightens; fields keep their rows and wrap inside the head) (a scroll-driven animation; where the browser has none it simply stays full size). A page that would scroll less
   than the shrink (`--head-shrink`) once its head is compact keeps the head full: compacting would take back the room the
   page scrolls in, and the page would rock at its end. `PageHeader` settles it on each scroll of the page's scroller.
+  `still` (Chat) holds the head full till its page first scrolls: the compaction runs at a scroll before its scroll event,
+  so a head that started compactable turned compact for a frame on the first scroll of a page with little to scroll (a
+  chat thread taken to its end as it opened grew 10px for that frame, and lost its end).
   Scrolled past the shrink, the head is held compact by a class (`fd-head-done`), the compaction not running: running at a
   scroller's end that ends on a fraction of a pixel over a half (a chat thread 532.42px tall), it had the browser set the
   scroll back every frame, a scroll event each, and a tooltip on the thread closed as it opened.
@@ -373,7 +385,10 @@ more as the "more actions" menu) share one line, the meta under it.
   (the server and model, what fills the context, the speed of the replies) are its assist, `Pane assist beside`: an
   assist that stands only beside the lead, never under it, since below its class it is drawn nowhere and its
   page opens it in a `Sheet` instead (the composer's `MeterButton`). The thread fills the
-  height in every width class, its body scrolls (the page head follows it) and the composer stays at its foot. Under each
+  height in every width class, its body scrolls (the page head follows it) and the composer stays at its foot. A
+  conversation opens at its end and follows its end while the answer streams in (`Pane thread`), until the owner scrolls
+  up; "jump to latest" then stands over the composer's end while the answer still comes. A question sent follows its
+  answer from the end. Its head is `PageHeader still`. Under each
   answer stand its numbers (reply tokens, tok/s, the first token's wait, the prompt and what of it came from the cache,
   its steps and tools as a link to its calls) and its icon buttons: copy, regenerate (the last answer), branch. A chat
   on a page (Write with AI beside a check's script, Fix with AI beside a failed run) fills its assist pane's width, its

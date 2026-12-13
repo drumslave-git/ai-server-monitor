@@ -295,7 +295,8 @@ function headStays(head: HTMLElement, scroller: Element): boolean {
  *  the head is compact, and the page under the head does not move. An error about one field stands under that field
  *  instead (Field error).
  *  The head stays at the top while the page scrolls and turns compact: no note, no meta, tighter padding (the title keeps its size).
- *  A page that would scroll less than the head's shrink once the head is compact keeps it full (headStays). */
+ *  A page that would scroll less than the head's shrink once the head is compact keeps it full (headStays).
+ *  still: the head starts full and still, and turns compactable only once its page first scrolls. */
 export function PageHeader({
   title,
   note,
@@ -305,6 +306,7 @@ export function PageHeader({
   fold,
   active,
   status,
+  still,
   children,
 }: {
   title: string;
@@ -316,6 +318,11 @@ export function PageHeader({
   fold?: string;
   /** With fold: how many of the folded filters are set; shown on the button, so a list opened by a link does not look unfiltered. */
   active?: number;
+  /** The head is held full till its page first scrolls (from then on each scroll settles it, as any head's). For a page taken
+   *  to its end as it opens (Chat): the compaction runs at a scroll before its scroll event, so on the first scroll of such a
+   *  page with little to scroll a head that started compactable turned compact for a frame, and the page lost its end. Read
+   *  when the head mounts. */
+  still?: boolean;
   children?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -324,7 +331,9 @@ export function PageHeader({
   const folds = Boolean(tools && fold);
   const ref = useRef<HTMLElement>(null);
   // Each scroll of the page's scroller (the one the head's compaction follows, --fd-page) settles, before that frame is drawn,
-  // whether the head may turn compact there. The class is set on the element itself: React never changes this className.
+  // whether the head may turn compact there. The class is set on the element itself: React never changes this className,
+  // which is the one the head mounted with (with still, held full till its page first scrolls).
+  const [look] = useState(() => cx("fd-head", "fd-head-sticky", still && "fd-head-still"));
   useEffect(() => {
     const head = ref.current;
     if (!head) return;
@@ -345,7 +354,7 @@ export function PageHeader({
     return () => document.removeEventListener("scroll", onScroll, { capture: true });
   }, []);
   return (
-    <header ref={ref} className="fd-head fd-head-sticky">
+    <header ref={ref} className={look}>
       {/* one line on every page: the way back, the title and the buttons, so the title and the buttons stand at one height
           whether a page has a way back, a meta or a note or not */}
       <div className="fd-head-line">
@@ -589,10 +598,11 @@ function useFilledRows(grid: RefObject<HTMLDivElement | null>, on: boolean) {
  *  `FormGroup panel`); a line takes the whole row, and a panel that holds a table as many tracks as its tables need to
  *  stand their cells on one line (Table measures them), the whole row where they need more. foot: stays at its foot (a
  *  composer, a save bar).
- *  resetOn: when it changes, the pane scrolls back to the top (another conversation, another record). endOn: when it
- *  changes, it scrolls to its end (a conversation that grows), but never past the owner's last question standing at its
- *  top, which stays there while the answer streams on; on a phone, where the page scrolls instead, the page does, the
- *  question standing under the page's sticky head. With onSubmit it is a form. */
+ *  resetOn: when it changes, the pane scrolls back to the top (another record), or a thread to its end (another
+ *  conversation). thread: a conversation, which follows its end (see useFollowEnd): it opens there and stays there while
+ *  what it holds grows; scrolled up it stays where the owner put it, and back at the end it follows again. live: an answer
+ *  streams in; scrolled up then, "jump to latest" stands over the foot and takes the owner to the end. On a phone the page
+ *  scrolls instead of the pane, and the page follows. With onSubmit it is a form. */
 export function Pane({
   side,
   assist,
@@ -605,7 +615,7 @@ export function Pane({
   aside,
   foot,
   resetOn,
-  endOn,
+  thread,
   id,
   onSubmit,
   drop,
@@ -623,7 +633,7 @@ export function Pane({
   aside?: ReactNode;
   foot?: ReactNode;
   resetOn?: unknown;
-  endOn?: unknown;
+  thread?: { live: boolean };
   /** Files can be dropped on the pane: `root` is what the drop handling (react-dropzone's getRootProps) puts on it,
    *  `over` is true while files are dragged over it (the overlay saying `label` shows). */
   drop?: { root: HTMLAttributes<HTMLElement>; over: boolean; label: string };
@@ -632,17 +642,37 @@ export function Pane({
   const ref = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   useFilledRows(grid, Boolean(flow));
-  /** The question a thread holds at its top while its answer streams on (see toThreadEnd); another conversation (resetOn) lets go. */
-  const held = useRef<string | null>(null);
+  const foots = useRef<HTMLDivElement>(null);
+  const follows = useFollowEnd(ref, Boolean(thread), resetOn, Boolean(thread?.live));
   useLayoutEffect(() => {
-    ref.current?.scrollTo(0, 0);
-    held.current = null;
+    if (!thread) ref.current?.scrollTo(0, 0);
   }, [resetOn]);
-  useEffect(() => {
-    const el = ref.current;
-    if (endOn !== undefined && el) held.current = toThreadEnd(el, held.current);
-  }, [endOn]);
-  const className = cx("fd-pane", side && "fd-pane-side", side === "wide" && "fd-pane-side-wide", assist && "fd-col-assist", assist && beside && "fd-pane-beside", bare && "fd-pane-bare", flow && "fd-pane-flow", endOn !== undefined && "fd-pane-thread");
+  // the button goes with its click: the focus goes to the composer's text box (else the foot's first field that takes typing,
+  // not a file or a hidden input), not to the page's body. Not after a finger's (or a pen's) tap: a field focused then opens
+  // the phone's keyboard over the end it jumped to. What pressed it is the pointer that went down on it (an older Safari's
+  // click tells none), forgotten once its click comes or the browser takes it for a scroll; Enter and Space have none.
+  const pressedBy = useRef("");
+  const jumpToEnd = () => {
+    follows.jump();
+    const by = pressedBy.current;
+    pressedBy.current = "";
+    if (by === "touch" || by === "pen") return;
+    const field = foots.current?.querySelector<HTMLElement>("textarea") ?? foots.current?.querySelector<HTMLElement>("input:not([type=file]):not([type=hidden]), select");
+    field?.focus({ preventScroll: true });
+  };
+  const className = cx("fd-pane", side && "fd-pane-side", side === "wide" && "fd-pane-side-wide", assist && "fd-col-assist", assist && beside && "fd-pane-beside", bare && "fd-pane-bare", flow && "fd-pane-flow", thread && "fd-pane-thread");
+  // over the foot, so it stands just above the composer, also on a phone where the foot sticks to the screen's foot
+  const jump = thread?.live && follows.away && (
+    <div className="fd-pane-jump">
+      <IconButton
+        icon="latest"
+        label="jump to latest"
+        onPointerDown={(e) => (pressedBy.current = e.pointerType)}
+        onPointerCancel={() => (pressedBy.current = "")}
+        onClick={jumpToEnd}
+      />
+    </div>
+  );
   const body = (
     <>
       {(title || aside) && (
@@ -667,7 +697,15 @@ export function Pane({
           children
         )}
       </div>
-      {foot && <div className="fd-pane-foot">{foot}</div>}
+      {/* a thread with no foot sets the jump from a place of no height at the pane's foot: no empty bar */}
+      {foot ? (
+        <div ref={foots} className="fd-pane-foot">
+          {jump}
+          {foot}
+        </div>
+      ) : (
+        jump && <div className="fd-pane-jump-at">{jump}</div>
+      )}
       {drop?.over && <DropOverlay label={drop.label} />}
     </>
   );
@@ -684,36 +722,170 @@ export function Pane({
   );
 }
 
-/** A thread that grew (or was opened) scrolls to its end, but never past the owner's last message standing at its top: a
- *  long answer is read from its question down, and a conversation of one question opens at its top, its title in view.
- *  Once the answer has outgrown the view and the question stands held at the top, the answer streams on below it and the
- *  thread is not scrolled again (whoever scrolls down to read on is not pulled back) until a new question comes.
- *  `body` is the pane's scrolling body; on a phone the page scrolls instead, under the page's sticky head. `held` names
- *  the question held at the top by the last call (its place among the questions and its text: the messages are drawn
- *  again when the stored thread replaces the streamed one, and another conversation reuses them); it returns the one
- *  held now (null: it went to the end). */
-function toThreadEnd(body: HTMLElement, held: string | null): string | null {
-  const own = getComputedStyle(body).overflowY === "auto";
-  const scroller = own ? body : document.scrollingElement;
-  if (!scroller) return null;
-  const end = scroller.scrollHeight - scroller.clientHeight;
-  const asks = body.querySelectorAll<HTMLElement>(".fd-msg-you");
-  const last = asks[asks.length - 1];
-  if (!last) {
-    scroller.scrollTo(0, end);
-    return null;
-  }
-  const name = `${asks.length}\n${last.textContent}`;
-  if (name === held) return held;
-  // what must stay in view: the last question, or the whole pane (its title) when that question is the first message
-  const first = body.querySelector(".fd-msg") === last;
-  const mark = first ? (own ? body : (body.closest<HTMLElement>(".fd-pane") ?? body)) : last;
-  const top = own ? mark.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop : mark.getBoundingClientRect().top + scroller.scrollTop;
-  const head = own ? 0 : (document.querySelector(".fd-main > .fd-head-sticky")?.getBoundingClientRect().height ?? 0);
-  // (the gap above it: the thread's scroll padding, --space-3)
-  const at = Math.max(0, first && own ? 0 : top - head - 12);
-  scroller.scrollTo(0, Math.min(end, at));
-  return at < end ? name : null;
+/** How near its end a thread stands at its end: a scroll can stop a fraction of a pixel short of it. */
+const AT_END = 2;
+
+/** The keys that scroll up (Shift+Space too). */
+const UP_KEYS = ["ArrowUp", "PageUp", "Home"];
+
+/** Whether a scroll up that starts at `from` (under the wheel or the finger, or where the focus is) moves `scroller`: what
+ *  it holds is taller than its view, and nothing between them can scroll up (a box inside that can scroll up takes the
+ *  scroll first). Not where it stands: the browser has scrolled it before the page is told of the wheel or the finger, so
+ *  one turn that takes it to its very top finds it there. */
+function scrollsUp(from: Element, scroller: Element) {
+  if (!scroller.contains(from)) return false;
+  for (let el: Element | null = from; el && el !== scroller; el = el.parentElement)
+    if (el.scrollTop > 0 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return false;
+  return scroller.scrollHeight > scroller.clientHeight;
+}
+
+/** A thread (Pane `thread`) follows its end. It goes to its end when it opens (`on`), when another conversation comes
+ *  (`resetOn`) and when the next answer starts (`live` turns true: a question sent, a run that resumes), and again whenever
+ *  what it holds changes size while it follows: a streamed chunk, a fold that opens, the composer or the page head that
+ *  change height. When the owner scrolls up (the wheel or the touchpad, a finger, the keys, the scrollbar held) it stops
+ *  following and stays where the owner put it; back at its end (by scrolling, or `jump`) it follows again. The browser moving it on its own does not count: when what it holds is shorter for a moment
+ *  (a part that renders twice), the browser moves the view up to that end, and it grows back before the scroll is told.
+ *  `away`: it does not follow now. `body` is the pane's scrolling body; on a phone the page scrolls instead (the head and
+ *  the bottom bar stay on the screen), and the page follows. */
+function useFollowEnd(body: RefObject<HTMLDivElement | null>, on: boolean, resetOn: unknown, live: boolean) {
+  const follow = useRef(true);
+  // where it stood after the last scroll it saw; whether the last pointer down was in it, and is held there yet (its
+  // scrollbar, a selection)
+  const top = useRef(0);
+  const pressed = useRef(false);
+  const held = useRef(false);
+  const [away, setAway] = useState(false);
+  const scroller = useCallback(() => {
+    const el = body.current;
+    if (!el) return null;
+    return getComputedStyle(el).overflowY === "auto" ? el : document.scrollingElement;
+  }, [body]);
+  const toEnd = useCallback(() => {
+    const s = scroller();
+    if (!s) return;
+    s.scrollTop = s.scrollHeight;
+    top.current = s.scrollTop;
+  }, [scroller]);
+  // Scrolled down to its end, it follows again; scrolled up with a pointer held in it, it lets go.
+  const settle = useCallback(() => {
+    const s = scroller();
+    if (!s) return;
+    const up = s.scrollTop < top.current;
+    if (!up && s.scrollHeight - s.clientHeight - s.scrollTop <= AT_END) follow.current = true;
+    else if (up && held.current) follow.current = false;
+    top.current = s.scrollTop;
+    setAway(!follow.current);
+  }, [scroller]);
+  // to its end, and it follows from there
+  const jump = useCallback(() => {
+    follow.current = true;
+    setAway(false);
+    toEnd();
+  }, [toEnd]);
+  useLayoutEffect(() => {
+    if (on) jump();
+  }, [on, resetOn, jump]);
+  // the next answer starts: it follows that answer from the end, wherever the owner had scrolled to (one that ends moves
+  // nothing)
+  const wasLive = useRef(live);
+  useLayoutEffect(() => {
+    const starts = live && !wasLive.current;
+    wasLive.current = live;
+    if (on && starts) jump();
+  }, [on, live, jump]);
+  useEffect(() => {
+    const el = body.current;
+    if (!on || !el) return;
+    // the owner turns to scroll up: it lets go at once, before the scroll comes
+    const leave = (from: EventTarget | null) => {
+      const s = scroller();
+      if (!s || !(from instanceof Element) || !scrollsUp(from, s)) return;
+      follow.current = false;
+      setAway(true);
+    };
+    // the wheel or the touchpad turned up
+    const wheel = (e: WheelEvent) => {
+      if (e.deltaY < 0) leave(e.target);
+    };
+    // a finger that moves down drags what is under it down: the view moves up
+    let finger = 0;
+    const touch = (e: TouchEvent) => {
+      const y = e.touches[0]?.clientY ?? finger;
+      if (e.type === "touchmove" && y > finger) leave(e.target);
+      finger = y;
+    };
+    // a key that scrolls up from where the focus is in the thread's pane, unless it is typed into a field or Space presses a
+    // button. A key from elsewhere on the page (a menu, a tab), or from a dialog over it (a sheet opened from the composer,
+    // the kit's dialogs are <dialog>s), moves in its own list or scrolls no thread, though on a phone the page that scrolls
+    // holds it too. With nothing focused the browser scrolls what was last clicked in: the thread, if that was in it (the
+    // page on a phone).
+    const pane = el.parentElement;
+    const key = (e: KeyboardEvent) => {
+      const space = e.key === " " && e.shiftKey;
+      if (!space && !UP_KEYS.includes(e.key)) return;
+      const t = e.target;
+      if (!(t instanceof HTMLElement) || t.matches("input, textarea, select")) return;
+      if (space && t.matches("button, summary, [role=button]")) return;
+      if (t !== document.body && t !== document.documentElement) {
+        if (pane?.contains(t) && !t.closest("dialog")) leave(t);
+        return;
+      }
+      const s = scroller();
+      if (s === document.scrollingElement || pressed.current) leave(s);
+    };
+    const press = (e: PointerEvent) => {
+      pressed.current = e.target instanceof Node && Boolean(scroller()?.contains(e.target));
+      held.current = pressed.current;
+    };
+    const release = () => {
+      held.current = false;
+    };
+    // the body's own scroll, and the page's on a phone (a scroll of the page is told to the document)
+    el.addEventListener("scroll", settle, { passive: true });
+    document.addEventListener("scroll", settle, { passive: true });
+    document.addEventListener("wheel", wheel, { passive: true });
+    document.addEventListener("touchstart", touch, { passive: true });
+    document.addEventListener("touchmove", touch, { passive: true });
+    document.addEventListener("keydown", key);
+    document.addEventListener("pointerdown", press);
+    document.addEventListener("pointerup", release);
+    document.addEventListener("pointercancel", release);
+    const sizes =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(() => {
+            if (follow.current) toEnd();
+          });
+    // the body (its height: the composer, the head), the page (on a phone), and each of the body's parts (what it holds)
+    const parts =
+      sizes &&
+      new MutationObserver((changes) => {
+        for (const change of changes) {
+          for (const node of change.addedNodes) if (node instanceof Element) sizes.observe(node);
+          for (const node of change.removedNodes) if (node instanceof Element) sizes.unobserve(node);
+        }
+      });
+    if (sizes && parts) {
+      sizes.observe(el);
+      sizes.observe(document.documentElement);
+      for (const part of el.children) sizes.observe(part);
+      parts.observe(el, { childList: true });
+    }
+    return () => {
+      el.removeEventListener("scroll", settle);
+      document.removeEventListener("scroll", settle);
+      document.removeEventListener("wheel", wheel);
+      document.removeEventListener("touchstart", touch);
+      document.removeEventListener("touchmove", touch);
+      document.removeEventListener("keydown", key);
+      document.removeEventListener("pointerdown", press);
+      document.removeEventListener("pointerup", release);
+      document.removeEventListener("pointercancel", release);
+      sizes?.disconnect();
+      parts?.disconnect();
+    };
+  }, [on, body, scroller, settle, toEnd]);
+  return { away, jump };
 }
 
 /** Covers the pane while files are dragged over it. It takes no pointer, so the drag is not interrupted. */

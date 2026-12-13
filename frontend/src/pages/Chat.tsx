@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useDropzone } from "react-dropzone";
 import { api, type Schemas } from "../api";
 import { useAttachments } from "../chat/attachments";
@@ -76,8 +76,6 @@ export function ChatPage() {
     onLoad: attach.sweep, // (the stored attachments replace the local files the thread showed)
   });
   const { turns, busy, resuming } = conversation;
-  /** The thread scrolls to its end when it grows or when the answer that goes on after a decision starts to show. */
-  const threadEnd = useMemo(() => [turns, resuming], [turns, resuming]);
   useEffect(() => conversation.select(routeId), [routeId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const send = async () => {
@@ -153,7 +151,8 @@ export function ChatPage() {
           </Parts>
         )
       }
-      endOn={threadEnd}
+      thread={{ live: busy || resuming }}
+      resetOn={routeId}
       drop={{ root: dz.getRootProps(), over: dz.isDragActive, label: "Drop files to attach" }}
       foot={
         <Composer
@@ -244,6 +243,8 @@ export function ChatPage() {
     <>
       <PageHeader
         title="Chat"
+        // the thread goes to its end as it opens: its first scroll must not compact the head for a frame
+        still
         back={onePane && showThread ? { label: "all conversations", href: "#/chat" } : undefined}
       >
         <LinkButton variant="primary" icon="add" href="#/chat/new">

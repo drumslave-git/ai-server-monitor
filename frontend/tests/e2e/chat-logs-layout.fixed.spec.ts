@@ -2,7 +2,7 @@
 // purpose cell stay whole, its colour key starts its head, the tool name stands under "call #N", each timeline row is one line over its bar, the live toggle sits in the strip with no gap above it,
 // the chat messages share one x, the thread and its composer fill their pane, a command's buttons stand at its
 // frame's corner and beside its code, a command keeps its lines, and at 390 the head stands over the thread and a short
-// thread fills the screen; a conversation opens at its end but never past its last question. Fixed-size: it sets its own window.
+// thread fills the screen; a conversation opens at its end. Fixed-size: it sets its own window.
 import { http, HttpResponse } from "msw";
 import { diskSession } from "../mocks/fixtures/chat";
 import { expect, test } from "./fixtures";
@@ -243,22 +243,27 @@ for (const width of [1920, 2560])
   });
 
 // On a phone the page scrolls and the head is sticky: the thread scrolls under the head, as every page's content does. At the
-// top of the page the head stands over the thread's frame, not on it.
+// top of the page the head stands over the thread's frame, not on it. The owner scrolls up there with the wheel: a script's
+// scroll is not the owner's, so the thread would follow its end on (the head that grows back at the top takes it there).
 test("Chat at 390: at the top of the page the head stands over the thread frame, not on it", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/#/chat/s-disk");
   const pane = page.locator(".fd-pane-thread").first();
   await expect(pane).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  // (it opens at its end: the page is scrolled down)
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
   const opened = await page.evaluate(() => window.scrollY);
-  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.mouse.move(195, 422);
+  await page.mouse.wheel(0, -(opened + 1000));
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
   const head = await boxOf(page.locator("header.fd-head").first());
   const frame = await boxOf(pane);
   expect(head.y + head.height, `the head covers the top of the thread (the page opened at scroll ${opened})`).toBeLessThanOrEqual(frame.y + 1);
 });
 
-// A conversation opens at its end, but never past the owner's last question: a conversation of one question opens with its
-// title in view (on a phone, clear of the sticky head), a longer one with its last question standing at the top of the thread.
+// A conversation opens at its end, its last line in view: on a phone the page is scrolled to its end (the head compact
+// over it), on a desktop the thread's body. Following the end while an answer streams in: chat-follow.fixed.spec.ts.
 const askedTwice = {
   ...diskSession,
   messages: [
@@ -268,40 +273,26 @@ const askedTwice = {
   ],
 } as typeof diskSession;
 
-test("Chat at 390: a conversation of one question opens with its title clear of the sticky head", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/#/chat/s-disk");
-  await expect(page.locator(".fd-msg").first()).toBeVisible();
-  await page.waitForLoadState("networkidle");
-  const head = await boxOf(page.locator(".fd-main > .fd-head-sticky"));
-  const title = await boxOf(page.locator(".fd-pane-thread > .fd-panel-head"));
-  expect(title.y, `the thread's title starts at ${title.y}, under the head that ends at ${head.y + head.height}`).toBeGreaterThanOrEqual(head.y + head.height - 1);
-});
-
-test("Chat at 390: a longer conversation opens with its last question standing just under the sticky head", async ({ page, network }) => {
-  network.use(http.get("/api/chat/sessions/s-disk", () => HttpResponse.json(askedTwice)));
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/#/chat/s-disk");
-  await expect(page.getByText("Line 40 of a long answer")).toBeAttached();
-  await page.waitForLoadState("networkidle");
-  const head = await boxOf(page.locator(".fd-main > .fd-head-sticky"));
-  const ask = await boxOf(page.locator(".fd-msg-you").last());
-  const under = head.y + head.height;
-  expect(ask.y, `the question starts at ${ask.y}, the head ends at ${under}`).toBeGreaterThanOrEqual(under - 1);
-  expect(ask.y - under, "the question rests a small gap under the head, not lower down the screen").toBeLessThanOrEqual(80);
-});
-
-test("Chat at 1280: a longer conversation opens with its last question at the top of the thread", async ({ page, network }) => {
-  network.use(http.get("/api/chat/sessions/s-disk", () => HttpResponse.json(askedTwice)));
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/#/chat/s-disk");
-  await expect(page.getByText("Line 40 of a long answer")).toBeAttached();
-  await page.waitForLoadState("networkidle");
-  const body = await boxOf(page.locator(".fd-pane-thread > .fd-pane-scroll"));
-  const ask = await boxOf(page.locator(".fd-msg-you").last());
-  expect(ask.y - body.y, `the question starts ${ask.y - body.y}px down the thread`).toBeGreaterThanOrEqual(0);
-  expect(ask.y - body.y, "the question stands at the top of the thread").toBeLessThanOrEqual(24);
-});
+for (const [width, height] of [
+  [390, 844],
+  [1280, 800],
+] as const) {
+  test(`Chat at ${width}: a long conversation opens at its end, its last line in view`, async ({ page, network }) => {
+    network.use(http.get("/api/chat/sessions/s-disk", () => HttpResponse.json(askedTwice)));
+    await page.setViewportSize({ width, height });
+    await page.goto("/#/chat/s-disk");
+    await expect(page.getByText("Line 40 of a long answer")).toBeAttached();
+    await page.waitForLoadState("networkidle");
+    const gap = () =>
+      page.evaluate(() => {
+        const body = document.querySelector<HTMLElement>(".fd-pane-thread > .fd-pane-scroll")!;
+        const s = getComputedStyle(body).overflowY === "auto" ? body : document.scrollingElement!;
+        return s.scrollHeight - s.clientHeight - s.scrollTop;
+      });
+    await expect.poll(gap, { message: "the conversation stands at its end" }).toBeLessThanOrEqual(2);
+    await expect(page.getByText("Line 40 of a long answer")).toBeInViewport();
+  });
+}
 
 // On a phone a short conversation still fills the screen under the rail: the composer stands at the foot of the screen, over
 // the bottom bar, not in the middle of it.

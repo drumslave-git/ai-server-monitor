@@ -28,6 +28,7 @@ import {
   Document,
   DocumentAdd,
   Download,
+  DownToBottom,
   Edit,
   ExpandAll,
   Filter,
@@ -121,6 +122,8 @@ export const GLYPHS = {
   approve: Checkmark,
   moveUp: ArrowUp,
   moveDown: ArrowDown,
+  // a thread scrolled up while an answer streams in: to its end (Pane thread)
+  latest: DownToBottom,
   attach: Attachment,
   file: Document,
   picture: ImageGlyph,
