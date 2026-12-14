@@ -55,6 +55,8 @@ export function SummaryForm({ job, all }: { job: Job | null; all: Job[] }) {
   const [picking, setPicking] = useState(false);
   const [asking, setAsking] = useState<"delete" | null>(null);
   const [busy, setBusy] = useState(false);
+  /** The save is on its way (busy is the save or the delete): the save button says so and takes no second press. */
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // what a save sends, as one text: on a summary that exists, save is pressed only when it differs from what it was (as on
@@ -80,6 +82,7 @@ export function SummaryForm({ job, all }: { job: Job | null; all: Job[] }) {
       body.kind = "summary";
     } else if (slug !== job.slug) body.slug = slug;
     setBusy(true);
+    setSaving(true);
     setError(null);
     const req = creating ? api.post<Job>("/api/jobs", body) : api.patch<Job>(`/api/jobs/${encodeURIComponent(job.slug)}`, body);
     req.then(
@@ -89,6 +92,7 @@ export function SummaryForm({ job, all }: { job: Job | null; all: Job[] }) {
       },
       (err) => {
         setBusy(false);
+        setSaving(false);
         setError(errorText(err));
       },
     );
@@ -132,6 +136,7 @@ export function SummaryForm({ job, all }: { job: Job | null; all: Job[] }) {
           was 15px too long there */}
       <PageHeader
         title={creating ? "New summary" : "Edit"}
+        subject={creating ? undefined : job.name}
         back={{ label: creating ? "jobs" : job.name, href: back }}
         status={error && <ErrorText>{error}</ErrorText>}
       >
@@ -144,8 +149,16 @@ export function SummaryForm({ job, all }: { job: Job | null; all: Job[] }) {
         <Button icon="discard" disabled={busy} onClick={() => (location.hash = back)}>
           discard
         </Button>
-        <Button variant="primary" icon={creating ? "add" : "save"} type="submit" form={formId} disabled={busy || (!creating && !dirty)}>
-          {creating ? `create ${noun}` : "save"}
+        {/* while it saves it says so and stays where it is, read out as busy (kit Button busy), as Settings' save does */}
+        <Button
+          variant="primary"
+          icon={creating ? "add" : "save"}
+          type="submit"
+          form={formId}
+          disabled={(busy && !saving) || (!creating && !dirty)}
+          busy={saving}
+        >
+          {saving ? (creating ? "creating…" : "saving…") : creating ? `create ${noun}` : "save"}
         </Button>
       </PageHeader>
       {/* as a check's page: the prompt being written in the lead column, as tall as the column; the jobs it sums up and its

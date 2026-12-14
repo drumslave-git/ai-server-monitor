@@ -85,12 +85,16 @@ test("the picker lists the results to tick, an older one in its model's fold, an
   network.use(...routes());
   await page.goto("/#/benchmarks/compare");
   await page.getByRole("checkbox", { name: "test-large", exact: true }).check();
-  await page.getByText("1 older result").click();
-  await page.getByRole("checkbox", { name: /^run #1 · / }).check();
+  await page.getByRole("button", { name: "test-large · 1 older result" }).click();
+  await page.getByRole("checkbox", { name: /^test-large run #1 · / }).check();
   await noSidewaysScroll(page);
   await shot(page, "pick", info.project.name);
   await page.getByRole("link", { name: "compare", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Results side by side" })).toBeVisible();
+  // a score reads as its verdict words it: "weakest Tool calls 91.7" beside 91.7, not 92
+  const section = (title: string) => page.getByRole("heading", { name: title }).locator("xpath=ancestor::section[1]");
+  await expect(section("Verdicts")).toContainText("weakest Tool calls 91.7");
+  await expect(section("Scores").locator("tbody tr", { hasText: "Tool calls" }).locator("td").nth(1)).toHaveText("91.7");
   for (const table of await page.getByRole("table").all()) {
     for (const row of await table.locator("tbody tr").all()) expect((await row.boundingBox())!.height, "a row stays short").toBeLessThan(450);
   }

@@ -4,6 +4,7 @@
 // and no text is drawn in a muted colour; a proposal's change stands beside its test run, facts and decisions. v0.20.0 kept the audit log, the MCP tools, a benchmark run and the settings to
 // widths of their own and left half of such a window empty.
 import type { Locator, Page } from "@playwright/test";
+import { http, HttpResponse } from "msw";
 import { sectionTitles } from "../mocks/fixtures/settings";
 import { expect, test } from "./fixtures";
 import { box, flowGroups, load, noSideScroll, panelLanes } from "./layout-support";
@@ -538,3 +539,66 @@ for (const size of [
     });
   });
 }
+
+// The entries tables that stand in a framed panel among a form's fields (a server's models, an MCP server's tools): their
+// names stand off the panel's left border, not against it (kit.css, ".fd-form-group .fd-panel-inset .fd-table").
+test.describe("at 3440x1440, the tables in a framed panel of a form", () => {
+  test.use({ viewport: { width: 3440, height: 1440 } });
+
+  /** Where the first words of `cell` start, from the left border of the inset panel its table stands in. */
+  const gapOf = (cell: Locator) =>
+    cell.evaluate((td) => {
+      const words = document.createRange();
+      words.selectNodeContents(td);
+      return words.getBoundingClientRect().left - td.closest(".fd-panel-inset")!.getBoundingClientRect().left;
+    });
+
+  test("a server's model names stand off the left border of the models' panel", async ({ page }) => {
+    await load(page, "#/settings/servers/gpu");
+    const models = page.locator("main table").filter({ has: page.locator("th", { hasText: "context size" }) });
+    await expect(models).toBeVisible();
+    const cell = models.locator("tbody tr").first().locator("td").first();
+    expect(await gapOf(cell), "the model name stands off the panel's border").toBeGreaterThanOrEqual(16);
+  });
+
+  test("the tool names of an MCP server's picker stand off the left border of the picker's panel", async ({ page, network }) => {
+    const tools = [
+      { name: "list_things", title: null, description: "List the things.", read_only: true },
+      { name: "change_thing", title: null, description: "Change one thing.", read_only: false },
+    ];
+    network.use(http.post("/api/settings/test/mcp", () => HttpResponse.json({ ok: true, message: "Connected: 2 tools.", details: { tools } })));
+    await load(page, "#/settings/mcp/test-server");
+    await page.getByRole("button", { name: "load tools" }).click();
+    const picker = page.getByRole("region", { name: "Tools" }).locator(".fd-panel-inset table");
+    await expect(picker).toBeVisible();
+    const cell = picker.locator("tbody tr:not(.fd-group)").first().locator("td").first();
+    expect(await gapOf(cell), "the tool name stands off the panel's border").toBeGreaterThanOrEqual(16);
+  });
+});
+
+// The main, worker and decision model's form is three panels, none of them sparse: the groups with the most fields
+// hold three and four fields, and the JSON box of the request takes a whole row of its panel.
+test.describe("at 3440x1440, the model forms", () => {
+  test.use({ viewport: { width: 3440, height: 1440 } });
+
+  for (const section of ["llm", "worker", "decision"]) {
+    test(`#/settings/${section}: no Advanced panel, and no panel of a field or two`, async ({ page }) => {
+      await load(page, `#/settings/${section}`);
+      await expect(page.getByRole("region", { name: "Advanced" })).toHaveCount(0);
+      for (const [name, least] of [
+        ["Output and limits", 3],
+        ["Sampling and request", 4],
+      ] as const) {
+        const group = page.getByRole("region", { name, exact: true });
+        await expect(group).toBeVisible();
+        const fields = await group.locator("input, select, textarea, [role=radiogroup]").count();
+        expect(fields, `${name} holds ${least} fields at least`).toBeGreaterThanOrEqual(least);
+      }
+      // the JSON box takes the width of its panel's content
+      const group = await box(page.getByRole("region", { name: "Sampling and request", exact: true }).locator(".fd-panel-pad"));
+      const json = await box(page.getByLabel(/^extra body/));
+      expect(json.width, "extra body takes the row").toBeGreaterThan(group.width * 0.9);
+      await noSideScroll(page);
+    });
+  }
+});

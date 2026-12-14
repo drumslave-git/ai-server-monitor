@@ -42,7 +42,8 @@ if TYPE_CHECKING:
 DIR = "attachments"
 IMAGE_FORMATS = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp", "GIF": "image/gif"}
 NOT_CONFIGURED = (
-    "The LLM is not configured (Settings → Main model: address, model and context size)."
+    "The LLM is not configured (Settings → Main model: pick a server and a model; "
+    "Settings → LLM servers: type the model's context size)."
 )
 
 

@@ -8,6 +8,50 @@ import { makeRule } from "../mocks/fixtures/rules";
 import { expect, test } from "./fixtures";
 
 const WIDTHS = [320, 390];
+
+/** The title's text against its box: cut (wider than its box, an ellipsis, or taller than a box that hides what overflows
+ *  it: with its line-height of 0.88 the letters always stand a little taller than their lines, which a visible overflow
+ *  shows whole), and each word's lines (a word on two lines is a word broken inside itself). */
+const titleShape = (h1: Element) => {
+  const text = h1.firstChild!;
+  const words: { word: string; lines: number }[] = [];
+  for (const m of (text.textContent ?? "").matchAll(/\S+/g)) {
+    const range = document.createRange();
+    range.setStart(text, m.index!);
+    range.setEnd(text, m.index! + m[0].length);
+    words.push({ word: m[0], lines: new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top))).size });
+  }
+  const style = getComputedStyle(h1);
+  return {
+    cut:
+      h1.scrollWidth > h1.clientWidth + 1 ||
+      (style.overflowY !== "visible" && h1.scrollHeight > h1.clientHeight + 1) ||
+      style.textOverflow === "ellipsis",
+    broken: words.filter((w) => w.lines > 1).map((w) => w.word),
+    lines: Math.round(h1.getBoundingClientRect().height / (parseFloat(style.fontSize) * 0.88)),
+  };
+};
+/** Whether the head's line holds side by side what stands in it with the title at its least width (its longest word):
+ *  the way back, the title and the buttons. Where it does not (a summary's form at 320 px: "← Example daily", "EDIT" and
+ *  two buttons), the buttons take a row of their own under the title, and the title is neither cut nor broken inside a
+ *  word (lane 6 review, round 2). */
+const roomBeside = (line: Element) => {
+  const parts = [...line.children].filter((el) => el.getClientRects().length > 0) as HTMLElement[];
+  const widths = parts.map((el) => {
+    const cs = getComputedStyle(el);
+    const margins = parseFloat(cs.marginLeft) + parseFloat(cs.marginRight);
+    if (!el.querySelector("h1") && el.tagName !== "H1") return el.getBoundingClientRect().width + margins;
+    const saved = el.style.cssText;
+    el.style.flex = "none";
+    el.style.width = "min-content";
+    const least = el.getBoundingClientRect().width;
+    el.style.cssText = saved;
+    return least + margins;
+  });
+  const cs = getComputedStyle(line);
+  const room = line.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  return widths.reduce((a, b) => a + b, 0) + parseFloat(cs.columnGap) * (parts.length - 1) <= room + 0.5;
+};
 const PAGES = ["#/jobs", "#/jobs?kind=check", "#/benchmarks", "#/memory", "#/approvals", "#/mcp", "#/settings", "#/chat"];
 const MIN_NOTE_SHARE = 0.8; // the description's width as a share of the head's
 // the tallest a head may be, px: Jobs at 320 px measured 254 when its three labelled buttons stood as one group on two rows
@@ -61,11 +105,20 @@ for (const width of WIDTHS)
       const mainBox = (await main.boundingBox())!;
       const edge = await page.locator("main.fd-main, .fd-main").first().evaluate((el) => parseFloat(getComputedStyle(el).paddingLeft));
       expect(Math.abs(button.width - button.height), "more actions is square").toBeLessThanOrEqual(0.5);
-      expect(button.y, "more actions beside the title").toBeLessThan(title.y + title.height);
-      expect(mainBox.y, "the main action beside the title").toBeLessThan(title.y + title.height);
+      if (await head.locator(".fd-head-line").evaluate(roomBeside)) {
+        expect(button.y, "more actions beside the title").toBeLessThan(title.y + title.height);
+        expect(mainBox.y, "the main action beside the title").toBeLessThan(title.y + title.height);
+        expect(title.x + title.width, "the title before the main action").toBeLessThanOrEqual(mainBox.x);
+      } else {
+        // no room beside the title's longest word: the buttons on a row of their own under it, at the line's end
+        const line = (await head.locator(".fd-head-line").boundingBox())!;
+        expect(button.y, "more actions under the title").toBeGreaterThanOrEqual(title.y + title.height - 1);
+        expect(mainBox.y, "the main action under the title").toBeGreaterThanOrEqual(title.y + title.height - 1);
+        expect(Math.abs(button.x + button.width - (line.x + line.width)), "more actions at the line's end").toBeLessThanOrEqual(0.5);
+        expect(await head.locator("h1").evaluate(titleShape), "the title whole, broken only between its words").toMatchObject({ cut: false, broken: [] });
+      }
       expect(Math.abs(mainBox.width - button.width), "the main action is its icon, as wide as more actions").toBeLessThanOrEqual(0.5);
       expect(mainBox.x + mainBox.width, "the main action before more actions").toBeLessThanOrEqual(button.x);
-      expect(title.x + title.width, "the title before the main action").toBeLessThanOrEqual(mainBox.x);
       expect(
         await head.locator(".fd-head-acts > .fd-btn:not(.fd-btn-head-main)").evaluateAll((els) => els.filter((b) => b.getClientRects().length).length),
         "the other buttons are in the menu",
@@ -81,6 +134,11 @@ for (const width of WIDTHS)
       for (const [k, v] of Object.entries({ x: openMore.x - button.x, y: openMore.y - button.y }))
         expect(Math.abs(v), `more actions' ${k} with the menu open`).toBeLessThanOrEqual(0.5);
       const list = (await menu.boundingBox())!;
+      // the menu's own padding and border on each side, as the browser lays them out
+      const inset = await menu.evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return parseFloat(cs.paddingLeft) + parseFloat(cs.borderLeftWidth);
+      });
       expect(list.y, "the menu under its button").toBeGreaterThanOrEqual(button.y + button.height - 1);
       expect(list.x, `the menu keeps the page's edge (${edge}px) at its start`).toBeGreaterThanOrEqual(edge - 0.5);
       expect(list.x + list.width, "the menu ends under its button").toBeLessThanOrEqual(button.x + button.width + 0.5);
@@ -117,7 +175,7 @@ for (const width of WIDTHS)
         expect(b.x + b.width, `${b.name} inside the window`).toBeLessThanOrEqual(width);
         // a labelled button shows its word, an icon button its name after its icon
         expect(b.words.trim() || b.text.replace(/"/g, ""), `${b.name} says what it does`).toBeTruthy();
-        expect(Math.abs(b.width - list.width + 2 * 9), `${b.name} spans the menu`).toBeLessThanOrEqual(1);
+        expect(Math.abs(b.width - (list.width - 2 * inset)), `${b.name} spans the menu`).toBeLessThanOrEqual(1);
       }
       // the main action is not one of the menu's items: it covers none of them
       for (const b of buttons)
@@ -175,7 +233,10 @@ test("a phone's save is one tap and stays in view at work", async ({ page, netwo
   expect((await busy.boundingBox())!.y, "at work beside the title").toBeLessThan(title.y + title.height);
   expect(await busy.locator(":scope > .fd-icon").evaluate((el) => getComputedStyle(el).animationName), "its icon blinks").toBe("fd-blink");
   release();
-  await expect(head.getByRole("button", { name: "save" })).toHaveAttribute("aria-busy", "false");
+  // done: the button is not busy any more (kit Button busy: no aria-busy, no aria-disabled once it is not at work)
+  const done = head.getByRole("button", { name: "save" });
+  await expect(done).not.toHaveAttribute("aria-busy");
+  await expect(done).not.toHaveAttribute("aria-disabled");
 });
 
 // Choosing a button of the menu shuts it, also where the page keeps its head: gallery on the list of jobs opens the
@@ -193,10 +254,10 @@ test("a button chosen in a phone's head menu shuts the menu", async ({ page }) =
   await expect(menu).toHaveCount(0);
 });
 
-// A rule's long name on a phone keeps its first words in the head: the title takes the line beside the way back, its save
-// and the menu button, and "Battery below half" reads whole before the ellipsis (beside a rule's three buttons it was
-// "BATTE…"). On touch the whole name is in the form's name field.
-test("a rule's long name at 390 px keeps its first words", async ({ page, network }) => {
+// A rule's long name on a phone shows whole in the head: the title takes the line beside the way back, its save and the menu
+// button, and wraps there between its words (cut at its end on one line it read "BATTERY LOW AND DI…": lane 6 review, round 2).
+// Its first words "Battery below half" stand on its first line (beside a rule's three buttons it was "BATTE…").
+test("a rule's long name at 390 px shows whole, wrapped between its words, its save beside it", async ({ page, network }) => {
   const name = "Battery below half while discharging on the upstairs UPS during the night, with the router and the NAS on it";
   network.use(http.get("/api/rules/:id", () => HttpResponse.json(makeRule({ id: 99, name }))));
   await page.setViewportSize({ width: 390, height: 844 });
@@ -212,10 +273,13 @@ test("a rule's long name at 390 px keeps its first words", async ({ page, networ
     el.append(probe);
     const words = probe.getBoundingClientRect().width;
     probe.remove();
-    return { words, room: el.clientWidth, cut: el.scrollWidth > el.clientWidth };
+    return { words, room: el.clientWidth };
   });
-  expect(m.cut, "the long name is cut at its end").toBe(true);
   expect(m.room, `the title has ${m.room}px for "Battery below half…" (${Math.round(m.words)}px)`).toBeGreaterThanOrEqual(m.words);
+  const shape = await h1.evaluate(titleShape);
+  expect(shape.cut, "the long name is not cut").toBe(false);
+  expect(shape.broken, "no word broken inside itself").toEqual([]);
+  expect(shape.lines, "the long name wraps onto more lines").toBeGreaterThan(1);
   expect(await page.locator("header.fd-head").getByRole("button", { name: "more actions" }).isVisible(), "the rule's other buttons are the menu").toBe(true);
   const save = page.locator("header.fd-head").getByRole("button", { name: "save" });
   await expect(save, "the rule's save beside its name").toBeVisible();
@@ -230,7 +294,10 @@ test("a summary's form at 390 px reads its title whole", async ({ page }) => {
   await page.goto("/#/jobs/daily/edit");
   const head = page.locator("header.fd-head");
   const h1 = head.locator("h1");
-  await expect(h1).toHaveText("Edit");
+  // the line shows "Edit"; the heading is read out with the summary's name (PageHeader subject, a visually hidden part)
+  await expect(h1).toHaveAttribute("title", "Edit");
+  await expect(h1).toHaveAccessibleName("Edit Example daily");
+  await expect(h1.locator(".fd-sr")).toHaveText("Example daily");
   await expect(head.getByRole("link", { name: "← Example daily" })).toBeVisible();
   await page.waitForLoadState("networkidle");
   await page.evaluate(() => document.fonts.ready);
@@ -240,12 +307,12 @@ test("a summary's form at 390 px reads its title whole", async ({ page }) => {
   expect((await save.boundingBox())!.y, "save on the title's line").toBeLessThan((await h1.boundingBox())!.y + (await h1.boundingBox())!.height);
 });
 
-// A title longer than its line (a job's or a run's name over a back link) stands inside the head, never past its left
-// edge, where the start of it would be cut off: on a phone it is one line beside the buttons, and a longer one is cut at
-// its end with an ellipsis (a rule's name and its three buttons, a check's four took two or three lines, 135px of 844)
+// A title longer than its line (a job's, a run's or a rule's name over a back link) stands inside the head, never past its
+// left edge, where the start of it would be cut off: on a phone it stands beside the buttons, whole, wrapping between its
+// words, never inside one (cut at its end on one line, "Battery low and discharging" read "BATTERY LOW AND DI…" at 390)
 for (const width of WIDTHS)
-  for (const hash of ["#/jobs/script:disk", "#/jobs/script:disk/edit", "#/benchmarks/new", "#/jobs/daily", ...PAGES])
-    test(`${hash} at ${width} px: the title stands inside the head on one line, cut only at its end`, async ({ page }) => {
+  for (const hash of ["#/jobs/script:disk", "#/jobs/script:disk/edit", "#/benchmarks/new", "#/jobs/daily", "#/rules/1", ...PAGES])
+    test(`${hash} at ${width} px: the title stands inside the head, whole, broken only between its words`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 });
       await page.goto(`/${hash}`);
       const head = page.locator("header.fd-head").first();
@@ -256,12 +323,14 @@ for (const width of WIDTHS)
         const h1 = el.querySelector("h1")!;
         const [a, b] = [el.getBoundingClientRect(), h1.getBoundingClientRect()];
         const style = getComputedStyle(h1);
-        return { headLeft: a.left, headRight: a.right, left: b.left, right: b.right, cut: h1.scrollWidth - h1.clientWidth, wrap: style.whiteSpace, end: style.textOverflow };
+        return { headLeft: a.left, headRight: a.right, left: b.left, right: b.right, wrap: style.whiteSpace };
       });
       expect(t.left, "the title starts inside the head").toBeGreaterThanOrEqual(t.headLeft - 1);
       expect(t.right, "the title ends inside the head").toBeLessThanOrEqual(t.headRight + 1);
-      expect(t.wrap, "the title on one line").toBe("nowrap");
-      if (t.cut > 0) expect(t.end, "a longer title cut at its end").toBe("ellipsis");
+      expect(t.wrap, "the title wraps").not.toBe("nowrap");
+      const shape = await head.locator("h1").evaluate(titleShape);
+      expect(shape.cut, "the title is whole, not cut").toBe(false);
+      expect(shape.broken, "no word broken inside itself").toEqual([]);
     });
 
 // A check's head where main is narrower than L (a window of 1024 or 1280: main holds 756 and 1012px) is a tablet's: the

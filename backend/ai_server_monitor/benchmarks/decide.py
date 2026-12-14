@@ -294,14 +294,18 @@ async def play_case(case: Case, model: Model) -> Outcome:
 
 
 def decision_settings(
-    owner: Settings, base_url: str, model: str, level: ReasoningEffort | None = None
+    owner: Settings,
+    base_url: str,
+    model: str,
+    level: ReasoningEffort | None = None,
+    server: str | None = None,
 ) -> Settings:
     """Settings whose decision slot is `model` of the owner's server at `base_url`: the owner's
     decision-model settings (sampling, extra body: what the app uses for this model's calls) with
     that server's connection (a decision model needs no window).
     `level` is the thinking level (the `reasoning_effort` sent; auto = not sent); left out, the
     owner's setting for the decision model stays."""
-    cfg = pick_config(owner, decision_config(owner), base_url, model, None, level)
+    cfg = pick_config(owner, decision_config(owner), base_url, model, None, level, server)
     return Settings.for_model(cfg)
 
 
@@ -315,10 +319,11 @@ async def play_decisions(
     transport: httpx.AsyncBaseTransport | None = None,
     progress: Progress | None = None,
     level: ReasoningEffort | None = None,
+    server: str | None = None,
 ) -> tuple[list[Outcome], list[dict[str, Any]]]:
     """Every case one after another in one scratch app at thinking `level` (its tracing keeps the
     requests: each outcome gets its own, and all of them come back for the speed)."""
-    settings = decision_settings(owner, base_url, model, level)
+    settings = decision_settings(owner, base_url, model, level, server)
     outcomes: list[Outcome] = []
     with tempfile.TemporaryDirectory(prefix="asm-bench-") as folder:
         app = ScratchApp(Path(folder), settings, world or World.load(), transport=transport)

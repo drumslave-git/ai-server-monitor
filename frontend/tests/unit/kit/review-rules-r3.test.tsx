@@ -129,13 +129,15 @@ describe("PageHeader status", () => {
   it("kit.css: on the line at its end where the whole title leaves it room, else under it; at its start on a phone", () => {
     // a row of its own that wraps, the title first at its whole width: the status never cuts the title, and goes under it
     // where the two do not fit; under the buttons at every width it made the head taller at 3440 (round 4)
-    expect(kit).toContain(".fd-head-title { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-4); }");
+    expect(kit).toContain(".fd-head-title { flex: 1 1 0; max-width: 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-4); }");
     expect(kit).toContain(".fd-head-title > h1 { flex: 0 1 auto; }");
-    expect(kit).toContain(".fd-head-status { align-self: center; min-width: 0; margin-left: auto; display: flex; justify-content: flex-end; text-align: end; overflow-wrap: anywhere; }");
+    // beside the buttons it shares their top and their height, its text in their middle (v0.22.0: centred in the title's line it
+    // stood about 4px over the buttons' middle; the drawn check is e2e head-status.fixed.spec.ts)
+    expect(kit).toContain(".fd-head-status { align-self: flex-start; min-height: var(--control); align-items: center; min-width: 0; margin-left: auto; display: flex; justify-content: flex-end; text-align: end; overflow-wrap: anywhere; }");
     expect(kit).not.toMatch(/\.fd-head-status \{[^}]*margin-top/);
     const phone = kit.slice(kit.lastIndexOf("@media (max-width: 760px) {", kit.indexOf(".fd-head h1 { font-size: 1.125rem; }")));
     const block = phone.slice(0, phone.indexOf("\n}\n"));
-    expect(block).toContain(".fd-head-status { margin-left: 0; justify-content: flex-start; text-align: start; }");
+    expect(block).toContain(".fd-head-status { margin-left: 0; min-height: 0; justify-content: flex-start; text-align: start; }");
     expect(block).toContain(".fd-head-line, .fd-head-title { column-gap: var(--space-3); }");
   });
 });

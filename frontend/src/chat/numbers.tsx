@@ -2,8 +2,9 @@
 // made the last answer, what filled the model's context then, how the last reply came, the speed of the answers over time and
 // the conversation's totals. The Chat page shows them beside the thread from XL, and in a sheet from the composer's context
 // meter below it.
+import { llmCallsHref } from "../components/EntityRefs";
 import { millis, seconds } from "../fmt";
-import { Empty, KeyValue, Labeled, Overview, Pad, StackBar, Text, type StackPart } from "../kit";
+import { Empty, KeyValue, Labeled, Link, Overview, Pad, StackBar, Text, type StackPart } from "../kit";
 import { MetricChart } from "../kit/metrics";
 import type { AnswerStats, Turn } from "./thread";
 
@@ -19,6 +20,9 @@ export function contextUse(turns: Turn[]): { used: number; size: number } | null
   if (!last || last.prompt_tokens === null || !last.context_size) return null;
   return { used: last.prompt_tokens + (last.last_reply_tokens ?? 0), size: last.context_size };
 }
+
+/** The meter's widest words, whose room it keeps: a full context (a fuller one reads as many characters). */
+export const CONTEXT_WIDEST = "ctx 100 %";
 
 /** The composer's meter: the context's use as a whole percent ("ctx —" where it is not known). */
 export function contextText(turns: Turn[]): { value: number; max: number; text: string } {
@@ -39,8 +43,9 @@ export function ChatNumbers({ turns }: { turns: Turn[] }) {
       <Pad gap={4}>
         <KeyValue
           items={[
-            ["server", s.server ?? "—"],
-            ["model", s.model ?? "—"],
+            // each opens the calls of it in the call log (the model: those of this server)
+            ["server", s.server ? <Link href={llmCallsHref({ server: s.server })}>{s.server}</Link> : "—"],
+            ["model", s.model ? <Link href={llmCallsHref({ server: s.server, model: s.model })}>{s.model}</Link> : "—"],
           ]}
         />
         <Labeled label="Context after the last answer">
@@ -51,6 +56,7 @@ export function ChatNumbers({ turns }: { turns: Turn[] }) {
             items={[
               ["speed", s.tokens_per_s === null ? "—" : `${s.tokens_per_s} tok/s`],
               ["first token", millis(s.ttft_ms)],
+              ...(s.reasoning_tokens === null ? [] : [["thinking", `${n(s.reasoning_tokens)} tokens`] as [string, string]]),
               ["ended", s.finish_reason ?? s.status ?? "—"],
             ]}
           />

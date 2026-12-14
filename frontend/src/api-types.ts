@@ -185,10 +185,10 @@ export interface paths {
         /**
          * Compare
          * @description Stored results side by side, a column to each at each thinking level it played (two or
-         *     more columns; 400 for fewer, for chat and decision models mixed, or for results with no
-         *     scenario in common). Results that played different scenarios are compared over the ones every
-         *     column played: the others are listed as not in all results, and each level says how many it
-         *     left out.
+         *     more columns; 400 for fewer or for chat and decision models mixed, 400 with the code
+         *     NOTHING_SHARED for results with no scenario in common, those that played nothing included).
+         *     Results that played different scenarios are compared over the ones every column played: the
+         *     others are listed as not in all results, and each level says how many it left out.
          */
         get: operations["compare_api_benchmarks_compare_get"];
         put?: never;
@@ -1642,8 +1642,8 @@ export interface paths {
          * Test Connection
          * @description Try one connection with the given (possibly unsaved) form values: Telegram, an
          *     MCP server or an LLM server (its models are listed in `details.models`). Masked
-         *     secrets are replaced by the stored ones. `mode=send` (Telegram) sends a test message to
-         *     every allowed chat; `index` is the position of a list item in the form. With
+         *     secrets are replaced by the stored ones (of the list item with the same name).
+         *     `mode=send` (Telegram) sends a test message to every allowed chat. With
          *     `Accept: text/event-stream` the steps come as they happen (each request to the server,
          *     the sorting of new MCP tools), then the result.
          */
@@ -2335,7 +2335,8 @@ export interface components {
             max_output_tokens: number;
             /**
              * Model
-             * @description The model, one of the server's models with a context size.
+             * @description The decision model, one of that server's models (it needs no context size). Empty = the
+             *     worker model makes these calls (the main model when the worker model is off).
              * @default
              */
             model: string;
@@ -2360,7 +2361,8 @@ export interface components {
             reasoning_effort: "auto" | "none" | "low" | "medium" | "high";
             /**
              * Server
-             * @description The server the model runs on, from Settings → LLM servers.
+             * @description The server the decision model runs on, from Settings → LLM servers. Empty = the worker
+             *     model's server when the worker model is on, else the main model's server.
              * @default
              */
             server: string;
@@ -2635,9 +2637,11 @@ export interface components {
         };
         /**
          * HostCommandAction
-         * @description A command on the host (the `host_command` action). Placeholders are quoted for the
-         *     shell; it gets `ASM_RULE`, `ASM_CHECK`, `ASM_RUN`, `ASM_STATUS` and `ASM_SUMMARY` in its
-         *     environment and the whole run as one JSON document on stdin.
+         * @description A command on the host (the `host_command` action). A placeholder is not written into the
+         *     command: it becomes a reference to an environment variable that holds the value
+         *     (`"${ASM_SUMMARY}"`; `ASM_CHECK`, `ASM_STATUS`, `ASM_SUMMARY`, `ASM_FINDINGS`, `ASM_OUTPUT`,
+         *     `ASM_PERF_<n>`), so a value is never shell code. The command also gets `ASM_RULE`,
+         *     `ASM_RUN` in its environment and the whole run as one JSON document on stdin.
          */
         HostCommandAction: {
             /** Command */
@@ -4975,13 +4979,16 @@ export interface components {
              * @description How many times each scenario is played, unless set.
              */
             default_attempts: number;
-            /** Judge Base Url */
-            judge_base_url: string;
             /**
              * Judge Model
              * @description Empty: no judge picked; only a run of decision models only can start.
              */
             judge_model: string;
+            /**
+             * Judge Ready
+             * @description The judge is a model of a listed server (chat models can be rated).
+             */
+            judge_ready: boolean;
             /**
              * Judge Server
              * @description The judge's server in Settings → LLM servers.
@@ -5003,6 +5010,11 @@ export interface components {
             roles: components["schemas"]["Role"][];
             /** Running Run Id */
             running_run_id: number | null;
+            /**
+             * Servers
+             * @description The names of the servers of Settings → LLM servers, as they are now.
+             */
+            servers: string[];
         };
         /** SortRequest */
         SortRequest: {
@@ -5044,8 +5056,6 @@ export interface components {
         };
         /** SpeedPoint */
         SpeedPoint: {
-            /** Calls */
-            calls: number;
             /** Hour */
             hour: number;
             /** Model */
@@ -5054,8 +5064,6 @@ export interface components {
             server: string;
             /** Tokens Per S */
             tokens_per_s?: number | null;
-            /** Ttft Ms */
-            ttft_ms?: number | null;
         };
         /**
          * Spread
@@ -5565,7 +5573,8 @@ export interface components {
             max_output_tokens: number;
             /**
              * Model
-             * @description The model, one of the server's models with a context size.
+             * @description The worker model, one of that server's models; it needs a context size when the worker is
+             *     on. Empty = the main model does the sub-tasks.
              * @default
              */
             model: string;
@@ -5590,7 +5599,8 @@ export interface components {
             reasoning_effort: "auto" | "none" | "low" | "medium" | "high";
             /**
              * Server
-             * @description The server the model runs on, from Settings → LLM servers.
+             * @description The server the worker model runs on, from Settings → LLM servers. Empty = the main model's
+             *     server.
              * @default
              */
             server: string;
@@ -8499,7 +8509,6 @@ export interface operations {
         parameters: {
             query?: {
                 mode?: string | null;
-                index?: number | null;
             };
             header?: never;
             path: {

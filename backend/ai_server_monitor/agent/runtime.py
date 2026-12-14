@@ -270,9 +270,9 @@ class AgentConfig:
     approval_tool: Callable[[str], AgentTool | None] | None = None
     """For approval-required calls of a toolset's tool (no AgentTool of that name): the tool
     whose handler files the approval request."""
-    notes: Callable[[], str] | None = None
+    notes: Callable[[], str | Awaitable[str]] | None = None
     """Extra instructions decided when the run is under way (e.g. MCP servers that could not
-    be reached)."""
+    be reached, the chat's kept results), asked for again for every model request."""
     zone: tzinfo | None = None
     """The owner's time zone: the instructions get the current moment in it (`now_line`),
     computed for every model request. None: no date line."""
@@ -479,8 +479,11 @@ class _Run:
         limit = self.cfg.max_steps
         return STEP_LIMIT_NOTE if limit is not None and ctx.run_step > limit else ""
 
-    def notes(self, ctx: RunContext[Any]) -> str:
-        return self.cfg.notes() if self.cfg.notes is not None else ""
+    async def notes(self, ctx: RunContext[Any]) -> str:
+        if self.cfg.notes is None:
+            return ""
+        got = self.cfg.notes()
+        return got if isinstance(got, str) else await got
 
     def now(self, ctx: RunContext[Any]) -> str:
         return now_line(self.cfg.zone) if self.cfg.zone is not None else ""

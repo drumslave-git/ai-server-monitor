@@ -1,9 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { decodeSegment } from "../ui";
 import { api, ApiError, type FieldError, type Json, type JsonObject, type JsonSchema, type LlmTestResult, type SettingsDoc } from "../api";
-import { ObjectFields, resolve, useConnectionTest, type FieldGroup, type FormContext } from "../components/SchemaForm";
+import { ObjectFields, resolve, SECRET_MASK, useConnectionTest, type FieldGroup, type FormContext } from "../components/SchemaForm";
 import { TestLog, TestRunning, useTestSteps } from "../components/TestSteps";
-import { Button, Cols, Count, ErrorText, FormGroup, type IconName, List, ListItem, ListPicker, PageHeader, Pane, Panes, setRootFontSize, Status, TestLine, Text } from "../kit";
+import { Button, Cols, Count, EntityLink, ErrorText, FormGroup, type IconName, List, ListItem, ListPicker, PageHeader, Pane, Panes, setRootFontSize, Status, TestLine, Text } from "../kit";
 
 /** What each settings section is, as an icon (the sections that are also pages use those pages' icons). */
 const SECTION_ICONS: Record<string, IconName> = {
@@ -59,10 +59,10 @@ const CONTEXT_REQUIRED = "Type this model's context size (as configured on its s
 function modelGroups(profile: ModelProfile, notes: string[]): FieldGroup[] {
   return [
     { title: "Connection", fields: [...(profile === "main" ? [] : ["enabled"]), "server", "model"], notes, assist: true },
-    { title: "Output", fields: ["max_output_tokens", "reasoning_effort"] },
-    { title: "Sampling", fields: ["temperature", "top_p", "top_k"] },
-    // what is left to tune by hand: the limit of a silent run and the provider-specific switches
-    { title: "Advanced", fields: ["no_progress_minutes", "extra_body"], wide: ["extra_body"] },
+    // what a run may take: its answer's size, its thinking and how long it may stay silent
+    { title: "Output and limits", fields: ["max_output_tokens", "reasoning_effort", "no_progress_minutes"] },
+    // what the request carries: the sampling and the provider-specific fields (a wide row)
+    { title: "Sampling and request", fields: ["temperature", "top_p", "top_k", "extra_body"], wide: ["extra_body"] },
   ];
 }
 
@@ -81,11 +81,13 @@ const serversOf = (values: JsonObject): ServerEntry[] =>
   }));
 const serverChoices = (servers: ServerEntry[]) => servers.filter((s) => s.name).map((s) => ({ value: s.name, label: `${s.name} — ${s.base_url}` }));
 /** The models of a server a role can pick: with `sized`, only those with a context size (the main and the worker model). */
-const modelChoices = (server: ServerEntry | undefined, sized: boolean) =>
-  (server?.models ?? []).filter((m) => m.name && (!sized || m.context_size !== null)).map((m) => ({
-    value: m.name,
-    label: m.context_size !== null ? `${m.name} — ${m.context_size} tokens` : m.name,
-  }));
+const modelChoices = (server: ServerEntry | undefined, sized: boolean, picked = "") =>
+  (server?.models ?? [])
+    .filter((m) => m.name && (!sized || m.context_size !== null || m.name === picked))
+    .map((m) => ({
+      value: m.name,
+      label: m.context_size !== null ? `${m.name} — ${m.context_size} tokens` : sized ? `${m.name} — no context size` : m.name,
+    }));
 /** What the picked model is, as its server's list says: one line of the Connection note. */
 function modelFacts(server: ServerEntry | undefined, model: string): string | null {
   const m = server?.models.find((x) => x.name === model);
@@ -105,6 +107,53 @@ function effectiveServer(profile: ModelProfile, values: JsonObject): string {
   if (profile === "worker") return worker;
   const workerUsed = workerSection.enabled === true && String(workerSection.model ?? "").trim() !== "";
   return own("decision") || (workerUsed ? worker : main);
+}
+
+/** Where a role or the judge names a server: its section and field. */
+const SERVER_PICKS: [string, string][] = [["llm", "server"], ["worker", "server"], ["decision", "server"], ["benchmark", "judge_server"]];
+/** `values` with the picks that name a server the edit renamed now naming it by its new name. A rename is an entry
+    that kept its place in the list and whose old name is gone (a name another entry has, or a list that grew or
+    shrank, is not one). An entry whose name was cleared on the way to a new one keeps the name it had in `emptied`
+    (by its place), so the new name still takes over its picks. Deleting a server changes no pick: the pick then says
+    "not in the list" and a save refuses it. */
+function followRenames(values: JsonObject, next: Json, emptied: Map<number, string>): JsonObject {
+  const before = serversOf(values).map((s) => s.name);
+  const after = serversOf({ servers: next } as JsonObject).map((s) => s.name);
+  if (before.length !== after.length) {
+    emptied.clear();
+    return values;
+  }
+  const renamed = new Map<string, string>();
+  before.forEach((old, i) => {
+    if (old === after[i]) return;
+    if (!after[i]) {
+      if (old) emptied.set(i, old);
+      return;
+    }
+    const from = old || emptied.get(i);
+    if (from && !after.includes(from) && !before.includes(after[i])) renamed.set(from, after[i]);
+    emptied.delete(i);
+  });
+  if (renamed.size === 0) return values;
+  const out = { ...values };
+  for (const [section, field] of SERVER_PICKS) {
+    const node = out[section] as JsonObject | undefined;
+    const pick = node?.[field];
+    if (node && typeof pick === "string" && renamed.has(pick)) out[section] = { ...node, [field]: renamed.get(pick)! };
+  }
+  return out;
+}
+
+/** What the key of a server renamed in the form says: the backend keeps a saved key by the server's name, so the saved key
+    (the form holds only its mask) does not go with a new name. */
+const RENAMED_KEY = "Renamed: the saved key stays with the old name. Type the key again, or the server is saved without one.";
+/** The notes of the server rows that hold the saved key (its mask) under a name the saved list does not have. */
+function renamedKeyNotes(saved: JsonObject, values: JsonObject): Record<string, string> {
+  const names = new Set(serversOf(saved).map((s) => s.name));
+  const rows = ((values.servers as JsonObject | undefined)?.servers as JsonObject[] | undefined) ?? [];
+  return Object.fromEntries(
+    rows.flatMap((row, i) => (row.api_key === SECRET_MASK && !names.has(String(row.name ?? "")) ? [[`servers.servers.${i}.api_key`, RENAMED_KEY]] : [])),
+  );
 }
 
 /** The groups of the other sections that have more than a handful of fields. */
@@ -190,10 +239,12 @@ function ModelForm({ profile, schema, value, values, onChange, ctx, frame }: {
     groups: { ...ctx.groups, [section]: modelGroups(profile, notes) },
     choices: {
       [`${section}.server`]: { options: serverChoices(servers), empty: EMPTY_SERVER[profile] },
-      [`${section}.model`]: { options: modelChoices(server, sized), empty: EMPTY_MODEL[profile] },
+      [`${section}.model`]: { options: modelChoices(server, sized, model), empty: EMPTY_MODEL[profile] },
     },
     labels: { [`${section}.no_progress_minutes`]: "no progress for (minutes)" },
     notes: sized && model && picked?.context_size == null ? { [`${section}.model`]: CONTEXT_REQUIRED } : {},
+    // the server's row, where its models and their sizes are set
+    after: server ? { [`${section}.server`]: <EntityLink kind="server" href={`#/settings/servers/${encodeURIComponent(server.name)}`}>{server.name}</EntityLink> } : {},
   };
   return frame(<ObjectFields schema={schema} value={value} onChange={onChange} path={section} ctx={form} slots={{ assist: <TestPart note={TEST_NOTE[profile]} test={test} /> }} />);
 }
@@ -331,6 +382,7 @@ export function SettingsPage() {
     return () => clearTimeout(timer);
   }, [status]);
 
+  const emptiedNames = useRef(new Map<number, string>());
   const dirty = useMemo(() => !!doc && JSON.stringify(values) !== JSON.stringify(doc.values), [doc, values]);
 
   useEffect(() => {
@@ -365,9 +417,10 @@ export function SettingsPage() {
   const ctx: FormContext = {
     defs,
     errors,
-    suggestions: {},
+    saved: doc.values,
     groups: GROUPS,
     placeholders: URL_PLACEHOLDERS,
+    notes: renamedKeyNotes(doc.values, values),
     focusEntry,
     // the servers are a table: its facts in columns, the address taking the rest of the row, the buttons last; a server's form opens under it
     tables: {
@@ -384,7 +437,7 @@ export function SettingsPage() {
   };
 
   const update = (key: string, v: Json) => {
-    setValues({ ...values, [key]: v });
+    setValues({ ...(key === "servers" ? followRenames(values, v, emptiedNames.current) : values), [key]: v });
     if (status) setStatus(null);
   };
 
@@ -422,7 +475,7 @@ export function SettingsPage() {
       <Button icon="discard" disabled={!dirty || saving} onClick={() => { setValues(doc.values); setErrors({}); setStatus(null); }}>
         discard
       </Button>
-      <Button type="submit" form={formId} variant="primary" icon="save" disabled={!dirty || saving} aria-busy={saving}>
+      <Button type="submit" form={formId} variant="primary" icon="save" disabled={!dirty} busy={saving}>
         {saving ? "saving…" : "save"}
       </Button>
     </>

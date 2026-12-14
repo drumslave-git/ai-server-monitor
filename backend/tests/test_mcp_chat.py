@@ -349,7 +349,7 @@ async def test_settings_test_endpoint_unmasks_the_stored_token() -> None:
         )
         body = stored.public_dict()["mcp"]["servers"][0]  # the token is masked, as in the form
         assert "tok-stored" not in json.dumps(body)
-        result = await run_test("mcp", body, stored, index=0)
+        result = await run_test("mcp", body, stored)
         assert result.ok, result.message
         assert result.details["server"]["name"] == "fake-home"
         assert {t["name"] for t in result.details["tools"]} >= {"get_temperature", "set_heating"}

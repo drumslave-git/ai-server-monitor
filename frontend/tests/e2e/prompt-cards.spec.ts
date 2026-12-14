@@ -93,8 +93,12 @@ test.describe("Chat, prompt cards", () => {
     await expect(send).toBeDisabled();
     await page.getByRole("textbox", { name: "3. Anything else?" }).fill("no");
     await expect(send).toBeEnabled();
+    // (the page reads the conversation again once the answers are sent: the test ends after that read, not while it
+    // is on its way, when it would reach the network past the mocks)
+    const reread = page.waitForResponse((r) => r.url().endsWith("/api/chat/sessions/s-cards") && r.request().method() === "GET");
     await send.click();
     await expect.poll(() => bodies.length).toBe(1);
+    await reread;
     expect(bodies[0]).toEqual({
       answers: [
         { chosen: ["sda"], text: "" },

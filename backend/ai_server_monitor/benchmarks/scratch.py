@@ -44,6 +44,7 @@ def scratch_settings(
     model: str,
     context_size: int | None,
     level: ReasoningEffort | None = None,
+    server: str | None = None,
 ) -> Settings:
     """The settings of a scratch app: defaults everywhere, except the main model, which is
     `model` of the owner's server at `base_url` (its key, timeout and retries) with the owner's
@@ -51,7 +52,9 @@ def scratch_settings(
     No worker model: the main model does the sub-tasks. `context_size` is the one typed for this
     pick. `level` is the thinking level of the run (the `reasoning_effort` sent; auto = not
     sent); left out, the owner's own setting stays."""
-    return Settings.for_model(pick_config(owner, owner.llm, base_url, model, context_size, level))
+    return Settings.for_model(
+        pick_config(owner, owner.llm, base_url, model, context_size, level, server)
+    )
 
 
 def pick_config(
@@ -61,15 +64,19 @@ def pick_config(
     model: str,
     context_size: int | None,
     level: ReasoningEffort | None = None,
+    server: str | None = None,
 ) -> LLMSettings:
     """`model` of the owner's server at `base_url` as `role` would call it (a role section or a
     resolved model, e.g. `decision_config`): the role's sampling and output settings, the
     server's connection, the model's flags; `context_size` for the window and `level` (when
-    given) for the thinking level."""
-    server = owner.server_by_url(base_url)
-    cfg = owner.resolve(role, server.name if server else "", model)
+    given) for the thinking level. The server is the one named `server` (the pick's own: two
+    servers may share an address); only a result played before the servers had names (`server`
+    None) finds it by `base_url`. A server that is no longer in the list plays at the stored
+    address, with no key."""
+    found = owner.servers.server(server) if server else owner.server_by_url(base_url)
+    cfg = owner.resolve(role, found.name if found else "", model)
     update: dict[str, Any] = {"context_size": context_size}
-    if server is None:
+    if found is None:
         update["base_url"] = base_url
     if level is not None:
         update["reasoning_effort"] = level

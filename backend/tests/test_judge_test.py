@@ -91,7 +91,7 @@ def test_the_judge_test_lists_the_endpoints_models_and_says_when_the_judge_is_no
             json={"judge_server": SERVER, "judge_model": "gone"},
         ).json()
     assert result["ok"] is False and "no model named 'gone'" in result["error"]
-    assert result["models"] == ["a", "b"] and result["model_listed"] is False
+    assert "models" not in result and result["model_listed"] is False
 
 
 def test_the_judge_test_without_a_judge_model_says_so(bootstrap: Bootstrap) -> None:

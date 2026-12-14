@@ -165,7 +165,7 @@ describe("a summary's form", () => {
         <JobsPage params={params} />
       </AutomationProvider>,
     );
-    await screen.findByRole("heading", { level: 1, name: /^Edit$|New summary/ });
+    await screen.findByRole("heading", { level: 1, name: /^Edit Example daily$|New summary/ });
   };
 
   it("is a check's page: the prompt in the lead column, the jobs it sums up and its settings in the assist column", async () => {
@@ -197,7 +197,10 @@ describe("a summary's form", () => {
   it("names the summary in its way back and says in its title that it is the summary's form (the name once, not twice)", async () => {
     await openForm("daily", "edit");
     const head = screen.getByRole("heading", { level: 1 }).closest("header") as HTMLElement;
-    expect(within(head).getByRole("heading", { level: 1 })).toHaveTextContent(/^Edit$/);
+    // shown: "Edit" (the name is the way back's); read out: "Edit Example daily" (kit PageHeader subject, visually hidden)
+    const h1 = within(head).getByRole("heading", { level: 1, name: "Edit Example daily" });
+    expect(h1.childNodes[0].textContent).toBe("Edit");
+    expect(h1.querySelector(".fd-sr")).toHaveTextContent("Example daily");
     expect(within(head).getByRole("link", { name: "← Example daily" })).toHaveAttribute("href", "#/jobs/daily");
   });
 

@@ -125,7 +125,7 @@ def test_the_settings_document_has_the_section_and_old_rows_save_back(
         del values["decision"]  # a client that predates the section
         assert client.put("/api/settings", json=values).status_code == 200
         assert client.get("/api/settings").json()["values"]["decision"]["model"] == ""
-        values["decision"] = {"model": "tiny"}
+        values["decision"] = {"enabled": True, "model": "tiny"}
         # a pick names one of its server's models (here the main model's server, inherited)
         refused = client.put("/api/settings", json=values)
         assert refused.status_code == 422

@@ -13,10 +13,16 @@ Where they are kept (`KeptResults`, carried to the tools of a run like the windo
   "full result: rN" still reads);
 - every other run (a check, a summary, a job, a model check): in memory, gone with the run. A
   `delegate` sub-run shares the store of the run that started it.
+
+The limits that are left, each a choice (not measured, not asked for): `ABOUT_CHARS` (200) of a
+call shown per line of the chat's list; the sample item of a JSON preview is the first item of
+the list (or of the object's first non-empty list), shown whole or not at all, and at most half
+of the preview.
 """
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import json
 import re
@@ -26,7 +32,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from ..tracing.codec import pack, unpack
-from .safety import shrink
 
 if TYPE_CHECKING:
     from ..db import Database
@@ -124,8 +129,9 @@ class RunResults(KeptResults):
 
 
 class ChatResults(KeptResults):
-    """In the database, for one chat. The next id is one more than the chat's highest, so an id
-    is never given twice in a chat (rows only go with the whole chat)."""
+    """In the database, for one chat. The next id is one more than the chat's highest. Rows go
+    with the whole chat, with retention (`db.prune`) and with a regenerated turn
+    (`ChatStore.delete_messages`); the id of a deleted turn can be given again."""
 
     where = "chat"
 
@@ -135,6 +141,7 @@ class ChatResults(KeptResults):
 
     async def keep(self, tool: str, about: str, text: str) -> Kept:
         about, ts = one_line(about), time.time()
+        blob = await asyncio.to_thread(_packed, text)  # (not on the loop, not under the lock)
         # One statement takes the next id and inserts it: parallel calls of one turn get
         # different ids.
         async with self.db.transaction() as conn:
@@ -142,7 +149,7 @@ class ChatResults(KeptResults):
                 "INSERT INTO chat_tool_results (session_id, ref, ts, tool, about, size, body) "
                 "SELECT ?, COALESCE(MAX(ref), 0) + 1, ?, ?, ?, ?, ? FROM chat_tool_results "
                 "WHERE session_id = ? RETURNING ref",
-                (self.session_id, ts, tool, about, len(text), pack(text), self.session_id),
+                (self.session_id, ts, tool, about, len(text), blob, self.session_id),
             )
             rows = await cur.fetchall()
         return Kept(f"r{rows[0][0]}", tool, about, len(text), ts)
@@ -164,6 +171,17 @@ class ChatResults(KeptResults):
             (self.session_id,),
         )
         return [Kept(f"r{r['ref']}", r["tool"], r["about"], r["size"], r["ts"]) for r in rows]
+
+
+def _utf8(text: str) -> str:
+    """`text` with each lone surrogate (JSON from a tool can carry one) as "?": it can be
+    encoded as UTF-8 (the table, the request to the model), and is as long as before."""
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
+def _packed(text: str) -> bytes:
+    """`text` packed for the table (`_utf8`: a lone surrogate does not fail the encoding)."""
+    return pack(_utf8(text))
 
 
 def ref_number(ref: str) -> int | None:
@@ -216,7 +234,25 @@ async def fit(
     """`value` (a tool's text, `ToolText` or JSON-able data), scrubbed, as the model gets it:
     whole when it is within `limit` characters (compact JSON for data), else kept in `store`
     and the model gets the preview. Kept is the text itself, the output part of a `ToolText`
-    (its footer stays in the preview), or data as indented JSON (line tools can read it)."""
+    (its footer stays in the preview), or data as indented JSON (line tools can read it).
+    The work on a big text (scrubbing, JSON, the preview) runs in a thread, so the loop stays
+    free for the other requests."""
+    whole, body, data, footer = await asyncio.to_thread(_prepared, value, scrub)
+    if len(whole) <= limit:
+        return Fitted(whole, whole)
+    about = scrub.text(about) if scrub else about
+    if data is None:
+        data = await asyncio.to_thread(parsed_json, body)
+    else:
+        body = await asyncio.to_thread(json.dumps, data, ensure_ascii=False, default=str, indent=2)
+    kept = await store.keep(tool, about, body)
+    text = await asyncio.to_thread(preview, body, kept.ref, limit, value=data, footer=footer)
+    return Fitted(_utf8(text), whole, kept)
+
+
+def _prepared(value: Any, scrub: Scrubber | None) -> tuple[str, str, Any, str]:
+    """`value` scrubbed: the whole text the model would get, the body to keep (empty for data,
+    which is kept as indented JSON), the data (None for text) and the footer."""
     footer = ""
     data: Any = None
     if isinstance(value, ToolText):
@@ -229,15 +265,7 @@ async def fit(
         data = scrub.clean(value) if scrub else value
         whole = json.dumps(data, ensure_ascii=False, default=str, separators=(",", ":"))
         body = ""
-    if len(whole) <= limit:
-        return Fitted(whole, whole)
-    about = scrub.text(about) if scrub else about
-    if data is None:
-        data = parsed_json(body)
-    else:
-        body = json.dumps(data, ensure_ascii=False, default=str, indent=2)
-    kept = await store.keep(tool, about, body)
-    return Fitted(preview(body, kept.ref, limit, value=data, footer=footer), whole, kept)
+    return _utf8(whole), body, data, footer
 
 
 def parsed_json(text: str) -> Any:
@@ -252,7 +280,8 @@ def parsed_json(text: str) -> Any:
 
 def preview(text: str, ref: str, limit: int, *, value: Any = None, footer: str = "") -> str:
     """What the model gets of a kept result, within `limit` characters: a header (its size and
-    id), for JSON its shape and one sample item (at most half of `limit`), then the first part
+    id), for JSON its shape and one sample item (whole, at most half of `limit`; none when it is
+    bigger), then the first part
     of `text` in what is left, and the `footer`. The header and the footer always go whole; when
     even they do not fit, the header is only "[full result: rN]" (and a window too small for that
     gets it all the same: without the id the result could not be read)."""
@@ -276,15 +305,32 @@ def preview(text: str, ref: str, limit: int, *, value: Any = None, footer: str =
             path, item = sample
             label = f"\nsample item ({path}):\n"
             budget = min(limit // 2, room - len(label))
-            if budget > 0:
-                text_item, _ = shrink(item, budget)
-                if len(text_item) <= budget:
-                    out += label + text_item
-                    room -= len(label) + len(text_item)
+            text_item = _within(item, budget)
+            if text_item is not None:
+                out += label + text_item
+                room -= len(label) + len(text_item)
     label = "\nfirst part:\n"
     if room > len(label):
         out += label + text[: room - len(label)]
     return out + tail
+
+
+_COMPACT = json.JSONEncoder(ensure_ascii=False, default=str, separators=(",", ":"))
+
+
+def _within(item: Any, budget: int) -> str | None:
+    """`item` as compact JSON when it is at most `budget` characters, else None; encoding stops
+    as soon as it is longer, so a huge item is not written out only to be left out."""
+    if isinstance(item, str) and len(item) + 2 > budget:  # its quotes at least
+        return None
+    parts: list[str] = []
+    size = 0
+    for part in _COMPACT.iterencode(item):
+        size += len(part)
+        if size > budget:
+            return None
+        parts.append(part)
+    return "".join(parts)
 
 
 def _kind(value: Any) -> str:
@@ -365,5 +411,8 @@ def kept_section(items: list[Kept]) -> str:
         "Tool results of this chat kept whole (too big for the context); read one with bash and "
         'stdin: "rN", or hand it to the worker with delegate and results: ["rN"]:'
     ]
-    lines += [f"- {k.ref}: {k.tool} `{k.about}`, {k.size:,} chars" for k in items]
+    # (a backtick in the model-written command would close the span: it becomes a quote)
+    for k in items:
+        about = k.about.replace("`", "'")
+        lines.append(f"- {k.ref}: {k.tool} `{about}`, {k.size:,} chars")
     return "\n".join(lines)

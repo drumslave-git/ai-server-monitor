@@ -74,7 +74,7 @@ def bash_tool(
         except (TypeError, ValueError):
             raise ToolError("timeout_s must be a number of seconds") from None
         ref = args.get("stdin")
-        stdin = None if ref in (None, "") else (await kept_text(ref)).encode()
+        stdin = None if ref in (None, "") else (await kept_text(ref)).encode("utf-8", "replace")
         result = await shell.run(command, timeout_s=timeout, stdin=stdin)
         if audit is not None:
             await audit(

@@ -53,6 +53,10 @@ class McpOAuthError(Exception):
     """A failure in words the owner can act on (it is shown next to the Connect button)."""
 
 
+class McpNotSignedIn(McpOAuthError):
+    """No login is saved for the server's URL: the connection stopped before anything was sent."""
+
+
 def _no_metadata(name: str, url: str) -> str:
     return (
         f"{urlparse(url).netloc} (the server {name}) did not publish usable OAuth sign-in "
@@ -193,7 +197,10 @@ class _Provider(OAuthClientProvider):
         if self.flow is not None:
             return
         if self.context.current_tokens is None:
-            raise McpOAuthError(
+            # (the SDK took it as loaded: without this the next connection would go on without a
+            # login, ask the server for one and call it expired)
+            self._initialized = False
+            raise McpNotSignedIn(
                 f"Not connected to {self.name} yet: open Settings → MCP and press Connect."
             )
         # what the SDK keeps only in memory: the token endpoint and when the token runs out
@@ -233,22 +240,26 @@ class McpOAuth:
     def _store(self, cfg: McpServerSettings) -> _Store:
         return _Store(self.db, cfg.name, str(cfg.url))
 
-    def auth_for(self, cfg: McpServerSettings) -> _Provider | None:
+    def auth_for(self, cfg: McpServerSettings, *, shared: bool = True) -> _Provider | None:
         """The provider a connection to this server uses: None for a token server. One provider
-        per server is shared, so two runs that find the token expired refresh it once."""
+        per server is shared, so two runs that find the token expired refresh it once. With
+        `shared=False` (a test of settings that are not the saved ones) a provider of its own,
+        and the shared one stays as it is."""
         if cfg.auth != "oauth":
             return None
         url = str(cfg.url)
         have = self._providers.get(cfg.name)
-        if have is None or have[0] != url:
-            provider = _Provider(
-                cfg,
-                self._store(cfg),
-                f"http://localhost{CALLBACK_PATH}",  # (a saved login never authorizes again)
-                on_lost=lambda text: self._errors.__setitem__(cfg.name, text),
-            )
-            have = self._providers[cfg.name] = (url, provider)
-        return have[1]
+        if shared and have is not None and have[0] == url:
+            return have[1]
+        provider = _Provider(
+            cfg,
+            self._store(cfg),
+            f"http://localhost{CALLBACK_PATH}",  # (a saved login never authorizes again)
+            on_lost=lambda text: self._errors.__setitem__(cfg.name, text),
+        )
+        if shared:
+            self._providers[cfg.name] = (url, provider)
+        return provider
 
     # ------------------------------------------------------------------ state
 
@@ -262,6 +273,29 @@ class McpOAuth:
             for cfg in servers
             if cfg.auth == "oauth"
         }
+
+    async def other_url(
+        self, exc: BaseException, cfg: McpServerSettings, saved: McpServerSettings | None
+    ) -> str | None:
+        """Why the test of unsaved settings `cfg` found no login when its URL is not the one
+        saved (`saved`: the saved server of that name): the login and Connect belong to the
+        saved URL. None for any other failure."""
+        if (
+            not isinstance(_ours(exc), McpNotSignedIn)
+            or saved is None
+            or saved.auth != "oauth"
+            or str(saved.url) == str(cfg.url)
+        ):
+            return None
+        if (await self._store(saved).record()).get("tokens"):
+            return (
+                f"The saved login of {cfg.name} is for {saved.url}, not {cfg.url}: "
+                "save, then press Connect."
+            )
+        return (
+            f"Connect signs in to {cfg.name} at its saved url {saved.url}, not {cfg.url}: "
+            "save, then press Connect."
+        )
 
     # ------------------------------------------------------------------ connect / disconnect
 

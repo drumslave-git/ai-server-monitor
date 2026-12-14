@@ -19,7 +19,6 @@ router = APIRouter(prefix="/api/models", tags=["models"])
 
 Period = Literal["24h", "7d", "30d", "all"]
 PERIOD_S: dict[str, int | None] = {"24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, "all": None}
-HOUR = 3600
 
 
 class UsageTotals(BaseModel):
@@ -62,9 +61,7 @@ class SpeedPoint(BaseModel):
     """Start of the hour (unix seconds)."""
     server: str
     model: str
-    calls: int
     tokens_per_s: float | None = None
-    ttft_ms: int | None = None
 
 
 class ModelStats(BaseModel):
@@ -112,13 +109,11 @@ async def model_stats(request: Request, period: Period = "24h") -> ModelStats:
     ]
     speed = [
         SpeedPoint(
-            hour=p["bucket"],
+            hour=p["hour"],
             server=p["server"],
             model=p["model"],
-            calls=p["calls"],
             tokens_per_s=round(p["gen_tokens"] / (p["gen_ms"] / 1000), 1) if p["gen_ms"] else None,
-            ttft_ms=round(p["ttft_ms"] / p["gen_calls"]) if p["gen_calls"] else None,
         )
-        for p in await hourly.series(since, HOUR)
+        for p in await hourly.series(since)
     ]
     return ModelStats(period=period, since=since, models=models, speed=speed)

@@ -110,12 +110,13 @@ async def play_scenarios(
     transport: httpx.AsyncBaseTransport | None = None,
     progress: Progress | None = None,
     level: ReasoningEffort | None = None,
+    server: str | None = None,
 ) -> list[Outcome]:
     """Pass 1: every scenario in its own scratch app, one after another, hard checks only, at
     thinking `level` (left out: the owner's own setting). `context_size` is the model's window,
     typed for the pick."""
     world = world or World.load()
-    settings = scratch_settings(owner, base_url, model, context_size, level)
+    settings = scratch_settings(owner, base_url, model, context_size, level, server)
     side: dict[str, Outcome] = {n.id: Outcome(n, level=level) for n in scenarios}
 
     async def task(scenario: Scenario) -> Trace:

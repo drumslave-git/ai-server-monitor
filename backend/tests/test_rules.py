@@ -8,10 +8,13 @@ import json
 import logging
 import os
 import shlex
+import shutil
 import sqlite3
+import subprocess
 import sys
 import time
 from collections.abc import AsyncIterator, Callable
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -34,6 +37,7 @@ from ai_server_monitor.rules.engine import (
     fill_args,
     findings_text,
     holds,
+    host_command,
     matches,
     number_text,
     preview,
@@ -155,12 +159,10 @@ def test_placeholders_are_filled_and_other_braces_stay() -> None:
     )
     assert fill("{output}", RUN, ECOFLOW) == RUN["output"]
     shell = "echo ${HOME} | awk '{print $1}' {nope} {perf.} {STATUS} jq '{a: .b}'"
-    assert fill(shell, RUN, ECOFLOW, quote=True) == shell
+    assert fill(shell, RUN, ECOFLOW) == shell
     # after a `$` a placeholder's name is the shell's own variable
     shell = 'echo "${output}" ${status} ${perf.battery} {status}'
-    assert (
-        fill(shell, RUN, ECOFLOW, quote=True) == 'echo "${output}" ${status} ${perf.battery} warn'
-    )
+    assert fill(shell, RUN, ECOFLOW) == 'echo "${output}" ${status} ${perf.battery} warn'
     assert fill("costs ${check}", RUN, ECOFLOW) == "costs ${check}"
 
 
@@ -176,12 +178,127 @@ def test_a_perf_condition_needs_a_real_number() -> None:
     assert RuleCreate.model_validate({**base, "conditions": [condition]}).conditions
 
 
-def test_placeholders_in_a_command_are_quoted_for_the_shell() -> None:
-    assert fill("echo {summary} {perf.battery} {check}", RUN, ECOFLOW, quote=True) == (
-        "echo 'WARN - battery 45%, discharging' 45 power:ecoflow"
-    )
+def test_a_host_command_refers_to_its_values_instead_of_holding_them() -> None:
+    command, env = host_command("echo {summary} {perf.battery} {check}", RUN, ECOFLOW)
+    assert command == 'echo "${ASM_SUMMARY}" "${ASM_PERF_1}" "${ASM_CHECK}"'
+    assert env == {
+        "ASM_SUMMARY": "WARN - battery 45%, discharging",
+        "ASM_PERF_1": "45",
+        "ASM_CHECK": ECOFLOW,
+    }
     run = {**RUN, "summary": "it's $(rm -rf /)"}
-    assert fill("echo {summary}", run, ECOFLOW, quote=True) == "echo 'it'\"'\"'s $(rm -rf /)'"
+    assert host_command("echo {summary}", run, ECOFLOW) == (
+        'echo "${ASM_SUMMARY}"',
+        {"ASM_SUMMARY": "it's $(rm -rf /)"},
+    )
+
+
+def test_every_placeholder_has_its_variable_and_the_same_label_shares_one() -> None:
+    template = (
+        "{check} {status} {summary} {findings} {output} {perf.battery} {perf.watts} {perf.battery}"
+    )
+    run = {**RUN, "perf": [*RUN["perf"][:1], {"label": "watts", "value": 3.5, "uom": "W"}]}
+    command, env = host_command(template, run, ECOFLOW)
+    names = ["CHECK", "STATUS", "SUMMARY", "FINDINGS", "OUTPUT", "PERF_1", "PERF_2", "PERF_1"]
+    assert command == " ".join(f'"${{ASM_{name}}}"' for name in names)
+    assert env == {
+        "ASM_CHECK": ECOFLOW,
+        "ASM_STATUS": "warn",
+        "ASM_SUMMARY": RUN["summary"],
+        "ASM_FINDINGS": findings_text(RUN["findings"]),
+        "ASM_OUTPUT": RUN["output"],
+        "ASM_PERF_1": "45",
+        "ASM_PERF_2": "3.5",
+    }
+
+
+def test_the_variables_the_rule_already_sets_hold_what_the_placeholders_give() -> None:
+    rule = {"name": "r"}
+    fixed = run_env(rule, RUN, ECOFLOW)
+    _, env = host_command("{check} {status} {summary}", RUN, ECOFLOW)
+    assert {k: fixed[k] for k in env} == env
+
+
+@pytest.mark.parametrize(
+    ("template", "command"),
+    [
+        ("echo {summary}", 'echo "${ASM_SUMMARY}"'),
+        ('echo "{summary}"', 'echo "${ASM_SUMMARY}"'),
+        ("echo '{summary}'", "echo ''\"${ASM_SUMMARY}\"''"),
+        ("echo 'it''s {summary}'", "echo 'it''s '\"${ASM_SUMMARY}\"''"),
+        ('echo "a" {summary} "b"', 'echo "a" "${ASM_SUMMARY}" "b"'),
+        ('echo \\"{summary}\\"', 'echo \\""${ASM_SUMMARY}"\\"'),
+        ('echo "say \\"hi\\" {summary}"', 'echo "say \\"hi\\" ${ASM_SUMMARY}"'),
+        ("echo '\\' {summary}", "echo '\\' \"${ASM_SUMMARY}\""),
+        (
+            "cat <<EOF\nis {summary}\nEOF\necho {status}",
+            'cat <<EOF\nis ${ASM_SUMMARY}\nEOF\necho "${ASM_STATUS}"',
+        ),
+        ("cat <<-EOF\n\t'{summary}'\n\tEOF", "cat <<-EOF\n\t'${ASM_SUMMARY}'\n\tEOF"),
+        ('cat <<"EOF"\n{summary}\nEOF', 'cat <<"EOF"\n${ASM_SUMMARY}\nEOF'),
+        (
+            "echo \"$(printf %s '{summary}') {summary}\" {summary}",
+            'echo "$(printf %s \'\'"${ASM_SUMMARY}"\'\') ${ASM_SUMMARY}" "${ASM_SUMMARY}"',
+        ),
+        (
+            "echo `echo '{summary}'` '{summary}'",
+            "echo `echo ''\"${ASM_SUMMARY}\"''` ''\"${ASM_SUMMARY}\"''",
+        ),
+        (
+            '(echo "{summary}"; echo {status}) # {summary}\necho {summary}',
+            '(echo "${ASM_SUMMARY}"; echo "${ASM_STATUS}") # "${ASM_SUMMARY}"\n'
+            'echo "${ASM_SUMMARY}"',
+        ),
+        ("echo ${output} {summary}", 'echo ${output} "${ASM_SUMMARY}"'),
+        ("echo {not a placeholder} {summary}", 'echo {not a placeholder} "${ASM_SUMMARY}"'),
+    ],
+)
+def test_the_scan_of_the_quotes_picks_the_form_of_each_reference(
+    template: str, command: str
+) -> None:
+    assert host_command(template, RUN, ECOFLOW)[0] == command
+
+
+NASTY = "$(touch MARK) `touch MARK` \"a b\" 'c' \\ ${HOME} $HOME\n  two  lines \n"
+
+
+def _bash() -> str | None:
+    if os.name == "posix":
+        return shutil.which("bash")
+    git = Path("C:/Program Files/Git/bin/bash.exe")  # not Windows' own WSL launcher
+    return str(git) if git.exists() else None
+
+
+@pytest.mark.skipif(_bash() is None, reason="needs a bash to run the command with")
+@pytest.mark.parametrize(
+    ("template", "written"),
+    [
+        ('printf %s "{summary}" > OUT', NASTY),
+        ("printf %s '{summary}' > OUT", NASTY),
+        ("printf %s {summary} > OUT", NASTY),
+        ('echo "{summary}" > OUT', NASTY + "\n"),
+        ("echo '{summary}' > OUT", NASTY + "\n"),
+        ("cat > OUT <<EOF\n{summary}\nEOF", NASTY + "\n"),
+        ('echo "a {summary} b" "{status}" > OUT', f"a {NASTY} b warn\n"),
+        # a command substitution drops the newlines at the end of what it prints
+        ("echo \"$(printf %s '{summary}')\" > OUT", NASTY.rstrip("\n") + "\n"),
+    ],
+)
+def test_a_value_is_written_exactly_and_never_runs_as_code(
+    template: str, written: str, tmp_path: Path
+) -> None:
+    run = {**RUN, "summary": NASTY}
+    command, env = host_command(template, run, ECOFLOW)
+    done = subprocess.run(
+        [_bash(), "-c", command],
+        cwd=tmp_path,
+        env={**os.environ, **run_env({"name": "r"}, run, ECOFLOW), **env},
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+    assert not (tmp_path / "MARK").exists(), done.stderr
+    assert (tmp_path / "OUT").read_bytes().decode() == written, done.stderr
 
 
 def test_a_missing_perf_value_cannot_be_filled() -> None:
@@ -231,12 +348,18 @@ def test_the_editor_preview_fills_each_action() -> None:
     }
     assert show({"kind": "host_command", "command": "echo {status}"}) == {
         "kind": "host_command",
-        "text": "echo warn",
+        "text": 'echo "${ASM_STATUS}"\n\nASM_STATUS=warn',
     }
+    # the command is counted as it runs, with the references: a long value is no matter
     long_run = {**RUN, "output": "x" * COMMAND_LIMIT}
-    too_long = show({"kind": "host_command", "command": "echo {output}"}, long_run)
+    long_value = show({"kind": "host_command", "command": "echo {output}"}, long_run)
+    assert long_value == {
+        "kind": "host_command",
+        "text": 'echo "${ASM_OUTPUT}"\n\nASM_OUTPUT=' + "x" * COMMAND_LIMIT,
+    }
+    too_long = show({"kind": "host_command", "command": "echo " + "{status} " * 300})
     assert too_long["error"] == (
-        "with this run's values the command is longer than 4000 characters"
+        "with the references to the values the command is longer than 4000 characters"
     )
     assert show({"kind": "host_command", "command": "echo {perf.input}"}) == {
         "kind": "host_command",
@@ -676,8 +799,7 @@ def test_acceptance_2_a_container_restarting_too_often_is_stopped(
         [call] = root.calls
         assert call["command"] == (
             "jq -r '.summary' | awk '{print $3}' | xargs docker stop && "
-            'echo "$ASM_RULE: docker:restarts restarted 12 times, '
-            "'CRIT - container web restarts'\""
+            'echo "$ASM_RULE: ${ASM_CHECK} restarted ${ASM_PERF_1} times, ${ASM_SUMMARY}"'
         )
         assert call["env"] == {
             "ASM_RULE": "stop the restarting container",
@@ -685,6 +807,7 @@ def test_acceptance_2_a_container_restarting_too_often_is_stopped(
             "ASM_RUN": str(ran["id"]),
             "ASM_STATUS": "crit",
             "ASM_SUMMARY": "CRIT - container web restarts",
+            "ASM_PERF_1": "12",
         }
         document = json.loads(call["stdin"])
         assert document["output"] == ran["output"] and document["perf"] == ran["perf"]
@@ -727,6 +850,7 @@ def test_a_host_command_that_cannot_run_fails_the_firing(
             conditions=[],
             actions=[
                 {"kind": "host_command", "command": "echo {perf.input}"},
+                {"kind": "host_command", "command": "echo " + "{output} " * 300},
                 {"kind": "host_command", "command": "echo {output}"},
                 {"kind": "host_command", "command": "uptime"},
             ],
@@ -736,7 +860,7 @@ def test_a_host_command_that_cannot_run_fails_the_firing(
         run(client, ECOFLOW)
         settle(client)
         [firing] = firings(client)
-        missing, too_long, e2big = firing["results"]
+        missing, too_long, long_value, e2big = firing["results"]
         assert firing["status"] == "failed"
         assert missing == {
             "kind": "host_command",
@@ -745,13 +869,18 @@ def test_a_host_command_that_cannot_run_fails_the_firing(
             "action_id": None,
         }
         assert too_long["status"] == "failed"
-        assert too_long["detail"].startswith("invalid arguments for host_command: command: ")
+        assert too_long["detail"] == (
+            "with the references to the values the command is longer than 4000 characters"
+        )
+        # a value longer than the command's limit is no matter: it is in the environment
+        assert long_value["status"] == "failed"  # the fake root shell refuses every command
+        assert len(root.calls[0]["env"]["ASM_OUTPUT"]) > COMMAND_LIMIT
         assert e2big["status"] == "failed"  # the next action still ran
         assert (
             e2big["detail"]
             == "failed: the command could not start: [Errno 7] Argument list too long"
         )
-        assert [c["command"] for c in root.calls] == ["uptime"]
+        assert [c["command"] for c in root.calls] == ['echo "${ASM_OUTPUT}"', "uptime"]
 
 
 def test_a_host_command_is_refused_when_its_policy_is_off(
@@ -923,6 +1052,24 @@ def test_acceptance_4_the_llm_is_paused_on_battery_and_resumed_on_mains(
 
         monkeypatch.setattr(ctx, "pause_llm", cancelled)
         assert step("OK - on battery | battery=70%\n") == "already paused; cancelled summary:daily"
+
+
+def test_a_rules_pause_during_a_benchmark_stays_after_it(
+    bootstrap: Bootstrap, script_shell: ScriptShell
+) -> None:
+    with TestClient(make_app(bootstrap)) as client:
+        ctx = ctx_of(client)
+        make_check(client, ECOFLOW)
+        add_rule(client, name="on battery", conditions=[], actions=[{"kind": "pause_llm"}])
+        client.portal.call(ctx.benchmark_lock.acquire, 5)
+        assert ctx.automation.by == "benchmark"
+        run(client, ECOFLOW)
+        settle(client)
+        detail = firings(client)[0]["results"][0]["detail"]
+        assert detail == "already paused; stays paused after the benchmark"
+        client.portal.call(ctx.benchmark_lock.release)
+        assert ctx.automation.paused is True and ctx.automation.by == "rule: on battery"
+        assert client.get("/api/automation").json()["paused"] is True
 
 
 # ---------------------------------------------------------------- when rules fire
@@ -1406,3 +1553,20 @@ def test_a_run_with_a_big_output_reaches_the_command_whole_on_stdin(
             f"{len(output)} {ran['id']}\nbig|{ECOFLOW}|{ran['id']}|ok|OK - many lines\n"
         )
         assert row["result"]["stdin_bytes"] > 200 * 1024
+
+
+def test_the_host_command_docs_say_where_a_value_becomes_code() -> None:
+    """A placeholder's value never becomes code to the shell that reads the command, but a
+    command that hands it on to another shell, or reads it in arithmetic, runs it there: the
+    docs say so instead of "a value is never shell code"."""
+    import ai_server_monitor.rules.engine as engine
+    from ai_server_monitor.rules.schemas import HostCommandAction
+    from ai_server_monitor.rules.tools import _ACTION
+
+    readme = (Path(__file__).resolve().parents[2] / "README.md").read_text(encoding="utf-8")
+    tool_text = str(_ACTION["description"])
+    for text in (engine.host_command.__doc__, HostCommandAction.__doc__, readme, tool_text):
+        assert text is not None
+        flat = " ".join(text.split())
+        assert "never shell code" not in flat
+        assert "bash -c" in flat and "eval" in flat and "$(( ))" in flat

@@ -278,7 +278,7 @@ function LogRow({ rec }: { rec: AppLogRecord }) {
               </Button>
             </Inline>
             {open && (
-              <Code wrap maxHeight={320}>
+              <Code wrap lines={13}>
                 {rec.exc}
               </Code>
             )}

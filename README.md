@@ -63,16 +63,18 @@ docker compose up -d
 
 1. Open `http://<server>:8080` → **Settings**. Changes apply on **Save**, without a restart;
    there are no config files.
-2. **Main model** (`llm`): base URL ending in `/v1` (`http://ollama:11434/v1`,
-   `https://openrouter.ai/api/v1`...), model name, API key if needed. Press **Test connection**.
-3. Optional: **Worker model** (`worker`): a smaller model for `delegate` sub-tasks. It is off
-   until you switch it on (**enabled**, first in Connection); off, the main model does everything. An empty
-   base URL means the main model's endpoint and key.
-4. Optional: **Decision model** (`decision`): a small, fast model for the short yes/no and pick-one
+2. **LLM servers** (`servers`): add each server once, with its URL ending in `/v1`
+   (`http://ollama:11434/v1`, `https://openrouter.ai/api/v1`...) and its API key if it needs one. Press
+   **List models** and type the context size of each model you use (see Models).
+3. **Main model** (`llm`): pick the server and one of its models. Press **Test connection**.
+4. Optional: **Worker model** (`worker`): a smaller model for `delegate` sub-tasks, on any of the
+   servers. It is off until you switch it on (**enabled**, first in Connection); off, the main model does
+   everything.
+5. Optional: **Decision model** (`decision`): a small, fast model for the short yes/no and pick-one
    calls (which MCP domains a request needs, whether a command is read-only or write, sorting MCP
    tools into domains). It is off until you switch it on; off, the worker model makes them (the
    main model while the worker is off).
-5. Optional: **Outputs** → Telegram (bot token, allowed chat ids);
+6. Optional: **Outputs** → Telegram (bot token, allowed chat ids);
    **MCP servers**; **Approvals** (whether changing commands are allowed).
 
 The checks and summaries start on their schedules; **Jobs** → *Run now* runs one at once. **Jobs → Gallery**
@@ -300,12 +302,52 @@ parameters, latest runs and the whole latest output), `job_results` (the latest 
 enabled summary), `job_run` (run a check or a summary now and wait for it), `check_test` (run a draft script in
 the sandbox) and `propose`. It cannot create or change a check except through a proposal.
 
+### Rules
+
+A rule acts on a check's results by itself, with no model call. It belongs to one check and is tested on each of
+its runs once the run is stored. Its **conditions** all have to hold (none: every run): the status is one of
+those ticked; a performance value compares (`<`, `<=`, `=`, `!=`, `>=`, `>`) with a number; the summary, the
+output or the findings contain or do not contain a text. Its **actions** then run in order, and one that fails
+does not stop the next:
+
+- **Telegram**: a message to the allowed chats.
+- **Pause LLM** / **Resume LLM**: the switch under Limits and switches. A pause asked for during a benchmark
+  stays on after the benchmark ends.
+- **Host command**: a command run as root on the host, recorded in the action log. Nobody is asked (you approved
+  it by writing the rule), but `approvals.shell_changes` still decides: `off` refuses it, `approve` and `auto`
+  run it.
+- **MCP tool call**: one tool of an MCP server with its arguments, under that tool's policy: `suggest` only
+  records it, `approve` and `auto` run it, and `mcp.dry_run` records it without sending it.
+
+The texts of the Telegram, host command and MCP actions may name parts of the run: `{check}`, `{status}`,
+`{summary}`, `{findings}` (one line each), `{output}` (the whole output) and `{perf.<label>}`. In a host command
+they are never written into the command: each becomes a reference to an environment variable that holds the value
+(`ASM_CHECK`, `ASM_STATUS`, `ASM_SUMMARY`, `ASM_FINDINGS`, `ASM_OUTPUT`, `ASM_PERF_1`...), written as
+`"${ASM_OUTPUT}"` outside quotes, `${ASM_OUTPUT}` inside double quotes and here-documents and `'"${ASM_OUTPUT}"'`
+inside single quotes, so the shell that reads the command never runs a value as code. What the command does with
+it then is its own: handed to another shell (`ssh`, `bash -c`, `eval`, `xargs sh -c`) or read in arithmetic
+(`$(( ))`, `[[ -eq ]]`, `let`), a value is code there. The command also gets `ASM_RULE` and `ASM_RUN`, and the whole
+run (rule, check, run, status, summary, output, findings, perf) as one JSON document on stdin. Other text in braces
+(`${VAR}`, awk's `{print $1}`) stays as written. A host command may be 4000 characters long, counted as it runs,
+with the references; a value over about 128 KB is too long for the environment and the command fails to start.
+
+**Rules** (`#/rules`, filtered by `?check=` and `?rule=`) lists the rules and their firings, each with the result
+of every action. The editor's **Test** tries the rule on the check's latest run (or a run you pick) without running
+anything: it shows which conditions hold and what each action would do, a host command with its variables. A
+check's page lists its rules. In the chat, `rule_draft` writes a rule for you to save. Firings are pruned with the
+check runs.
+
+`GET /api/rules[?check=]`, `POST /api/rules`, `GET|PATCH|DELETE /api/rules/{id}`,
+`GET /api/rules/firings[?rule=&check=&limit=]` (limit 1–200), `POST /api/rules/test` (`check_slug`,
+`conditions`, `actions`, optional `run_id`). The stream sends `rule.fired` (`firing_id`, `rule_id`,
+`check_slug`, `status`: running, ok or failed).
+
 ### Limits and switches
 
 Settings → Jobs: `max_concurrent_runs` (how many **summary** runs may use the models at once; 1 = runs that come
 due together wait for each other, right for one GPU) and `max_steps` (Advanced: the step guard of a summary
 run). Check runs are scripts and are not limited by them. A summary run has no time limit: it ends when the
-model makes no progress for its `no_progress_minutes` (Settings → Main model → Requests), or on Stop. Settings →
+model makes no progress for its `no_progress_minutes` (Settings → Main model → Output and limits), or on Stop. Settings →
 Scripts holds the secrets and the retention of check runs.
 
 **Pause LLM** (the switch in the foot of the rail, or the phone bar; `/pause` and `/resume` in
@@ -316,8 +358,9 @@ running on their schedule, and so do pruning, approval sweeps and approved comma
 queue. What you start keeps working: the chat, Explain, *Run now*, asking the model to write a
 script and the Telegram bot. After **resume** a summary whose time passed meanwhile is not caught
 up: it runs at its next scheduled time, and its period covers the gap. The switch survives a
-restart. A benchmark run turns it on and keeps it on until the run ends (see Benchmarks).
-`GET /api/automation`, `POST /api/automation/pause|resume` (resume answers 409 during a benchmark);
+restart. A benchmark run on a server with *Pause during benchmarks* on turns it on and keeps it on
+until the run ends (see Benchmarks).
+`GET /api/automation`, `POST /api/automation/pause|resume` (resume answers 409 during such a benchmark);
 the switch is also in `/api/status`, and the stream sends `automation.changed`.
 
 ## MCP servers
@@ -338,7 +381,9 @@ policy in the list that Load tools opens.
   the MCP authorization spec): set **Auth** to `oauth` on the server, save, then press
   **Connect**. The browser goes to the server's login page; after you agree it comes back to
   Settings → MCP with the server shown as *Connected*. The app keeps the login in its database
-  and refreshes it by itself; **Disconnect** forgets it. The address the server sends the
+  and refreshes it by itself; **Disconnect** forgets it. A login belongs to the saved URL: while
+  the URL in the form is another one, the server says *url not saved* (and Load tools says
+  whose the saved login is) until you save and press **Connect** for the new URL. The address the server sends the
   browser back to is the one your browser uses for this app (behind a TLS proxy the proxy must
   send `X-Forwarded-Proto` and `X-Forwarded-Host`). Over `https` the app identifies itself with
   a small client document it serves at `/oauth/mcp/client.json` (Home Assistant needs this);
@@ -409,7 +454,7 @@ policy in the list that Load tools opens.
   cleared first (no model call); if that is not enough, the older messages are replaced by a
   summary the worker model writes (the first message and the most recent ones stay as they are).
   This applies to every agent run: the chat, the worker's sub-tasks and the summaries. The window is
-  the *Context size* you type for the model in Settings (the window as it is set on your server,
+  the *Context size* you type on the model's row in Settings → LLM servers (the window as it is set on your server,
   e.g. Ollama's `OLLAMA_CONTEXT_LENGTH` or the model's `num_ctx`, llama-server's `-c`). The app never
   reads it from the server. It is required once a model is set: without it the model counts as not
   configured, and Settings shows *Required* next to the field and refuses the save. The decision
@@ -456,10 +501,13 @@ policy in the list that Load tools opens.
   Notes are kept in the database; the tool calls are in the chat audit.
 - **Benchmarks** — tries models on the same scenarios against a fake server with invented data
   (never your server's) and tells which role each one fits. **New run**: tick models of the
-  backends the main and worker model use (the order you tick them is the run order) and start;
-  the judge model is picked in Settings → Benchmarks, and each chat model gets its **context size**
-  typed beside it (the scratch app is sized from it; a decision model needs none, and the page and
-  the export show it). Models run one after another; the app unloads nothing between them. Per model the
+  servers in Settings → LLM servers, each listed with what in the app uses it (the order you tick them
+  is the run order), and start. The judge is a server and one of its models, picked in Settings →
+  Benchmarks; a run with a chat model is refused (409) while the judge's server or model is not in
+  Settings. Each chat model gets its **context size** beside it: the size its server gives the model in
+  Settings → LLM servers, which you can override for the run (the scratch app is sized from it; a
+  decision model needs none, and the page and the export show it). Models run one after another; the
+  app unloads nothing between them. Per model the
   page shows a score per category (hard checks on commands, tool calls, cards and change requests, plus
   the judge's rating of the answers in the dialogs), speed (tokens/s, time to first token, wall
   time, requests) and a verdict **worker / main / change filing** with its reason: a role fits when
@@ -476,16 +524,27 @@ policy in the list that Load tools opens.
   level show the median over the attempts with the lowest and highest in brackets (counts of
   empty, cut off and failed answers add up over all attempts), the verdict comes from the median,
   and a scenario opens into its attempts. A run from before attempts counts as played once
-  (migration `0032`). **Compare runs**: tick two or more runs (*Compare runs* in the list) to see
-  their setup, verdicts, scores per category, speed, levels and every scenario side by side; a
-  model is matched across runs by its name, its role and its level (`GET /api/benchmarks/compare?ids=1&ids=2`).
-  A model opens to every scenario (under its level) with its checks, the judge's reason and the transcript. While a run goes, the LLM is paused (**Pause LLM** is on, scheduled summaries
-  wait) and resume is off; when the run ends the switch goes back to what it was, also after a
-  crash or restart. Nothing else is held back. **Stop** ends a run at once, **Delete** removes it.
-  The scenarios are YAML files in the repo (`backend/ai_server_monitor/benchmarks/`), not
-  editable in the app. `GET /api/benchmarks/setup`, `/backends`, `/runs`, `/runs/{id}`,
-  `/models/{id}`, `POST /api/benchmarks/runs` (answers 202; 409 while a run, a chat answer or a
-  summary run is in flight), `POST /runs/{id}/stop`, `DELETE /runs/{id}` (migration `0027`).
+  (migration `0032`). Every result is kept per model and server, so a model run again is a new result
+  beside the old one (migration `0040`). **Compare results**: the list shows the results per server and
+  model, a result's run, status, start, levels, attempts and scenarios in a column each; ticking a model's
+  row takes its newest result, and its older results are rows under it that its chevron opens, each with the model's
+  name and server as its own row shows them.
+  Two or more results show their setup, verdicts, scores per category, speed, levels and every scenario
+  side by side, a column to each result at each level. Results are compared over the scenarios they all
+  played, and the rest are listed apart; results with no scenario in common are refused (400 with
+  `{"code": "NOTHING_SHARED", "message": ...}`). `GET /api/benchmarks/results`,
+  `GET /api/benchmarks/compare?ids=1&ids=2` (result ids) and `GET /api/benchmarks/compare/export?ids=...`.
+  A model opens to every scenario (under its level) with its checks, the judge's reason and the transcript.
+  A run pauses the app only when one of its servers has *Pause during benchmarks* on (your own GPU
+  servers, not cloud APIs): then the LLM is paused (**Pause LLM** is on, scheduled summaries wait),
+  resume is off and the host's hardware is sampled while each level plays; when the run ends the switch
+  goes back to what it was, also after a crash or restart. Nothing else is held back. `/api/automation`
+  says whether the running benchmark pauses the app (`pauses` in its `benchmark` field). **Stop** ends a
+  run at once, **Delete** removes it. The scenarios are YAML files in the repo
+  (`backend/ai_server_monitor/benchmarks/`), not editable in the app. `GET /api/benchmarks/setup`,
+  `/backends`, `/runs`, `/runs/{id}`, `/models/{id}`, `POST /api/benchmarks/runs` (answers 202; 409
+  while a run is in flight, when the judge is not in Settings, or, for a run that pauses the app, while a
+  chat answer or a summary run is in flight), `POST /runs/{id}/stop`, `DELETE /runs/{id}` (migration `0027`).
 - **Approvals** — what waits for your decision, and the permanent audit log of every action
   (`GET /api/approvals`, `GET /api/actions`, one action at `GET /api/actions/{id}`).
 - **Logs** — every request to a model exactly as sent and received (messages, tool definitions,
@@ -527,8 +586,8 @@ Anything else is refused with the reason, before the model is asked. PDFs are no
 - **What the model gets:** text that fits (one tool result's share of the context window) goes
   into the message whole, in a code fence. Longer text is never cut: the model is told the path
   and reads what it needs with the shell (`tail`, `grep`, `wc`, `sed -n`). Images go to the main
-  model as images; if it cannot read them, the chat says so before sending. Tick **Reads images** in
-  Settings, Main model, when it does (the app does not ask the server). Some servers take only PNG,
+  model as images; if it cannot read them, the chat says so before sending. Tick **Reads images** on the
+  model's row in Settings → LLM servers when it does (the app does not ask the server). Some servers take only PNG,
   JPEG and WebP, so a GIF may be answered with the server's own error.
 - **Long text needs a data folder the shell can see.** The shell works in the host root
   (`/:/host:ro` in the compose file), so the data folder must be on a disk that shows there: the
@@ -686,8 +745,8 @@ values a fresh install starts with.
 | `worker.top_k` | integer or auto | `auto` | Only the this-many most likely words are considered at each step (0 = no limit). auto = not sent, the model's own default applies. Sent as `top_k` in the request body; a `top_k` written by hand in Extra body wins over this field. Not every endpoint honours it. |
 | `worker.no_progress_minutes` | integer | `10` | How long a run may stay silent - no text, no thinking, no tool call and no tool result - before it is stopped, however far it has come (there is no step or time limit besides it, and the Stop button). A model still reading a long prompt counts as silent, and so does a tool that runs this long without a result. |
 | `worker.extra_body` | map | empty | Extra provider-specific request fields (JSON), passed through verbatim. |
-| `worker.server` | string | empty | The server the model runs on, from Settings → LLM servers. |
-| `worker.model` | string | empty | The model, one of the server's models with a context size. |
+| `worker.server` | string | empty | The server the worker model runs on, from Settings → LLM servers. Empty = the main model's server. |
+| `worker.model` | string | empty | The worker model, one of that server's models; it needs a context size when the worker is on. Empty = the main model does the sub-tasks. |
 | `worker.enabled` | boolean | off | Use the worker model. Off = the main model does the sub-tasks; the other fields here are kept and used once you switch it on. |
 
 ### Decision model (`decision`)
@@ -701,8 +760,8 @@ values a fresh install starts with.
 | `decision.top_k` | integer or auto | `auto` | Only the this-many most likely words are considered at each step (0 = no limit). auto = not sent, the model's own default applies. Sent as `top_k` in the request body; a `top_k` written by hand in Extra body wins over this field. Not every endpoint honours it. |
 | `decision.no_progress_minutes` | integer | `10` | How long a run may stay silent - no text, no thinking, no tool call and no tool result - before it is stopped, however far it has come (there is no step or time limit besides it, and the Stop button). A model still reading a long prompt counts as silent, and so does a tool that runs this long without a result. |
 | `decision.extra_body` | map | empty | Extra provider-specific request fields (JSON), passed through verbatim. |
-| `decision.server` | string | empty | The server the model runs on, from Settings → LLM servers. |
-| `decision.model` | string | empty | The model, one of the server's models with a context size. |
+| `decision.server` | string | empty | The server the decision model runs on, from Settings → LLM servers. Empty = the worker model's server when the worker model is on, else the main model's server. |
+| `decision.model` | string | empty | The decision model, one of that server's models (it needs no context size). Empty = the worker model makes these calls (the main model when the worker model is off). |
 | `decision.enabled` | boolean | off | Use the decision model. Off = the worker model makes these calls (the main model when the worker model is off); the other fields here are kept and used once you switch it on. |
 
 ### Chat (`chat`)
@@ -1201,7 +1260,8 @@ Models and limits: you no longer tune step counts, time limits or history sizes 
   backend has loaded, else an assumed 200,000 tokens, and Settings says plainly when it is the assumed one.
   Long conversations are compacted at 85 % of it instead of cut (old tool results are cleared first, then the
   older messages are summarised by the worker model), the chat sends its whole stored history, and one tool
-  result is capped at 10 % of the window. **Removed:** the chat's *history messages* and *max tool result
+  result is capped at 10 % of the window (since 0.22.0 a longer one is not cut but kept whole, and the model reads
+  it in parts: see *Context size* under Models). **Removed:** the chat's *history messages* and *max tool result
   characters* (an old settings file that has them still loads).
 - **No step counts and no total time limits: a run ends when it makes no progress, or when you press Stop.**
   Every model has **Advanced → No progress for (minutes)** (default 10). When a model or a tool stays silent that

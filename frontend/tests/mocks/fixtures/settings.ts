@@ -443,25 +443,65 @@ export const connectionTestOk: ApiResponse<"/api/settings/test/{kind}", "post"> 
 
 // ---- a test followed as it runs: the steps it reports, then its result (Accept: text/event-stream)
 
-/** The steps of a model test, as the backend words them. */
-export const llmTestSteps: TestStep[] = [
-  { t: 0, text: "Asking http://llm.example:8080/v1 for its models" },
-  { t: 0.2, text: "Asking test-model to run `echo check-ab12cd` with the bash tool, as a real chat run asks" },
-  { t: 1.4, text: "The model called bash" },
-  { t: 1.5, text: "bash printed: check-ab12cd" },
-  { t: 2.1, text: "The model finished after 2.1 s" },
+/** The steps of a model test of `llm` (what the page posts: a role's server and model, or the judge's, with the form's
+ *  LLM servers), worded as the backend's llm/check.py words them: the address it asks is the named server's. So the log
+ *  names the server and the model the form shows (lane 6 review: the log named another host and model than the form). */
+export function llmTestStepsOf(llm: JsonObject, profile = "main"): TestStep[] {
+  const name = llm.server ?? llm.judge_server ?? "";
+  const servers = (((llm.servers ?? {}) as JsonObject).servers ?? []) as JsonObject[];
+  const base = String(servers.find((s) => s.name === name)?.base_url ?? name);
+  const model = String(llm.model ?? llm.judge_model ?? "");
+  return [
+    { t: 0, text: `Asking ${hostOf(base)} for its models` },
+    { t: 0.2, text: `Asking ${model} to run \`echo check-ab12cd\` with the bash tool, as a real ${profile === "main" ? "chat" : "worker"} run asks` },
+    { t: 1.4, text: "The model called bash" },
+    { t: 1.5, text: "bash printed: check-ab12cd" },
+    { t: 2.1, text: "The model finished after 2.1 s" },
+  ];
+}
+
+/** The steps of the main model's test in the default document (gpu, test-main). */
+export const llmTestSteps: TestStep[] = llmTestStepsOf({
+  server: "gpu",
+  model: "test-main",
+  servers: { servers: [{ name: "gpu", base_url: "http://llm.test:11434/v1" }] },
+});
+
+/** The step of an LLM server's test (its row's `base_url`), worded as conntest.py's check_llm_server words it. */
+export const llmServerTestSteps = (entry: JsonObject): TestStep[] => [
+  { t: 0, text: `GET ${String(entry.base_url ?? "").replace(/\/+$/, "")}/models` },
 ];
 
-/** The steps of loading the tools of an MCP server. */
-export const mcpTestSteps: TestStep[] = [
-  { t: 0, text: "Connecting to mcp.example:8080 over Streamable HTTP" },
-  { t: 0, text: "POST /mcp (initialize): sent, waiting for the answer" },
-  { t: 0.3, text: "POST /mcp (initialize): HTTP 200 OK in 300 ms" },
-  { t: 0.3, text: "Connected: asking for its tools" },
-  { t: 0.3, text: "POST /mcp (tools/list): sent, waiting for the answer" },
-  { t: 0.6, text: "POST /mcp (tools/list): HTTP 200 OK in 280 ms" },
-  { t: 0.6, text: "It listed 2 tools" },
-];
+/** The steps of loading the tools of an MCP server (its row's url and transport), worded as mcp_client/discovery.py
+ *  and the HTTP lines of toolsets.py word them. */
+export function mcpTestStepsOf(entry: JsonObject): TestStep[] {
+  const url = new URL(String(entry.url || "http://mcp.example:8080/mcp"));
+  // pydantic-ai's infer_transport_type_from_url: a path ending in /sse is HTTP+SSE
+  const sse = entry.transport === "sse" || ((entry.transport ?? "auto") === "auto" && url.pathname.endsWith("/sse"));
+  const where = url.port ? `${url.hostname}:${url.port}` : url.hostname;
+  const post = `POST ${url.pathname}`;
+  return [
+    { t: 0, text: `Connecting to ${where} over ${sse ? "HTTP+SSE" : "Streamable HTTP"}` },
+    { t: 0, text: `${post} (initialize): sent, waiting for the answer` },
+    { t: 0.3, text: `${post} (initialize): HTTP 200 OK in 300 ms` },
+    { t: 0.3, text: "Connected: asking for its tools" },
+    { t: 0.3, text: `${post} (tools/list): sent, waiting for the answer` },
+    { t: 0.6, text: `${post} (tools/list): HTTP 200 OK in 280 ms` },
+    { t: 0.6, text: "It listed 2 tools" },
+  ];
+}
+
+/** The steps of loading the tools of an MCP server at mcp.example:8080. */
+export const mcpTestSteps: TestStep[] = mcpTestStepsOf({ url: "http://mcp.example:8080/mcp", transport: "auto" });
+
+/** A URL's host and port as urlsplit's netloc has them, or the text itself when it is no URL. */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
 
 /** A test's stream: a `log` event per step, then `done` with the result, or `failed` with what the error answer says. */
 export function testStream(steps: TestStep[], end: { done: unknown } | { failed: { status: number; detail: unknown } }): Response {

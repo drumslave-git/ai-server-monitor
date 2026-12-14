@@ -3,7 +3,6 @@
 -- the app fills it at start from the server whose address it was played at (none: it stays NULL
 -- and the page shows the address).
 ALTER TABLE benchmark_models ADD COLUMN server TEXT;
-CREATE INDEX idx_benchmark_models_server_model ON benchmark_models(server, model);
 
 -- The first run (ten Ollama models, played before thinking levels and repeats existed) goes, with
 -- its models, levels, scenarios and readings: only that run, and only as it was stored then. The

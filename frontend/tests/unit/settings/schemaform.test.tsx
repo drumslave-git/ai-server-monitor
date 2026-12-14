@@ -34,7 +34,7 @@ function Harness({ schema, initial, ctx, rig, slots }: { schema: JsonSchema; ini
 function setup(properties: Record<string, JsonSchema>, initial: JsonObject = {}, ctx: Partial<FormContext> = {}, slots?: Slots) {
   const rig: Rig = { value: initial, emitted: [] };
   const schema: JsonSchema = { type: "object", properties };
-  const full: FormContext = { defs: {}, errors: {}, suggestions: {}, ...ctx };
+  const full: FormContext = { defs: {}, errors: {}, ...ctx };
   const view = render(<Harness schema={schema} initial={initial} ctx={full} rig={rig} slots={slots} />);
   return { rig, user: userEvent.setup(), ...view };
 }
@@ -157,21 +157,14 @@ describe("text field", () => {
     setup({ name: str() }, {}, { placeholders: { name: "main model's endpoint" } });
     expect(byLabel("name")).toHaveAttribute("placeholder", "main model's endpoint");
   });
+});
 
-  it("offers the suggestions of its path as a list the input points at", () => {
-    setup({ model: str() }, {}, { suggestions: { model: ["alpha-1", "beta-2"] } });
-    const input = byLabel("model");
-    const listId = input.getAttribute("list");
-    expect(listId).toBeTruthy();
-    const options = screen.getAllByRole("option", { hidden: true });
-    expect(options.map((o) => o.getAttribute("value"))).toEqual(["alpha-1", "beta-2"]);
-    expect(options[0].parentElement).toHaveAttribute("id", listId!);
-  });
-
-  it("has no list when there is no suggestion", () => {
-    setup({ model: str() }, {}, { suggestions: { model: [] } });
-    expect(byLabel("model")).not.toHaveAttribute("list");
-    expect(screen.queryAllByRole("option", { hidden: true })).toHaveLength(0);
+describe("what stands under a control", () => {
+  it("shows the node its path has in the context under that control only", () => {
+    setup({ server: str(), other: str() }, {}, { after: { server: <a href="#/settings/servers/gpu">gpu</a> } });
+    const link = screen.getByRole("link", { name: "gpu" });
+    expect(link.closest("label, .fd-field")).toContainElement(byLabel("server"));
+    expect(screen.getAllByRole("link")).toHaveLength(1);
   });
 });
 
@@ -512,7 +505,7 @@ describe("list of texts and numbers", () => {
 
   it("shows a new list when the value changes from outside, and keeps a half-typed one when it does not", async () => {
     const schema: JsonSchema = { type: "object", properties: { tags: { type: "array", items: { type: "string" } } } };
-    const ctx: FormContext = { defs: {}, errors: {}, suggestions: {} };
+    const ctx: FormContext = { defs: {}, errors: {} };
     const user = userEvent.setup();
     const { rerender } = render(<ObjectFields schema={schema} value={{ tags: ["a"] }} onChange={() => undefined} path="" ctx={ctx} />);
     const input = byLabel("tags");
@@ -1232,14 +1225,14 @@ describe("loading the tools of a list entry (MCP servers)", () => {
     return seen;
   }
 
-  it("tests the entry it belongs to, by its place in the list", async () => {
+  it("tests the entry it belongs to with its own values, and sends no place in the list (the server finds stored secrets by name)", async () => {
     const seen = answerTests({ ok: true, message: "Connected: 2 tools.", details: { tools } });
     const { user } = setup({ servers: list }, { servers: [server1, server2] }, { groups: SERVER_GROUPS });
     await openCard(user, "alpha");
     await openCard(user, "bravo");
     await user.click(screen.getAllByRole("button", { name: "load tools" })[1]);
     expect(await screen.findByText("Connected: 2 tools.")).toBeInTheDocument();
-    expect(seen).toEqual([{ path: "/api/settings/test/mcp?index=1", body: server2 }]);
+    expect(seen).toEqual([{ path: "/api/settings/test/mcp", body: server2 }]);
     // the result stands under that card only
     expect(screen.getAllByText("ok")).toHaveLength(1);
   });

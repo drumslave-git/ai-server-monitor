@@ -175,7 +175,8 @@ def test_a_model_missing_from_the_list_is_reported_before_any_chat(
     with TestClient(_app(bootstrap, handler)) as client:
         result = run_test(client, model="gone")
     assert result["ok"] is False and "no model named 'gone'" in result["error"]
-    assert result["model_listed"] is False and result["models"] == ["a", "b"]
+    assert result["model_listed"] is False and "models" not in result
+    assert "Settings → LLM servers" in result["error"]
     assert chats == []
 
 

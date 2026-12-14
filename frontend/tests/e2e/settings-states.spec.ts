@@ -98,6 +98,17 @@ test.describe("Settings states", () => {
     await expectNoSidewaysScroll(page);
   });
 
+  test("a renamed server: the note under its key is shown whole and nothing scrolls sideways", async ({ page }) => {
+    await page.goto("/#/settings/servers/gpu");
+    const name = page.getByLabel(/^name/).last();
+    await name.fill("a-renamed-gpu-server");
+    const note = page.getByText("Renamed: the saved key stays with the old name. Type the key again, or the server is saved without one.");
+    await expect(note).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    expect(await stray(page)).toEqual([]);
+    await expectNoSidewaysScroll(page);
+  });
+
   test("the main model after a refused save: both messages are shown whole and nothing scrolls sideways", async ({ page, network }) => {
     network.use(
       http.get("/api/settings", () => HttpResponse.json(makeSettingsDoc())),

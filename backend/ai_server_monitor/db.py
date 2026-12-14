@@ -30,6 +30,8 @@ _PRUNABLE: dict[str, str] = {
     # chat lives in one session for a long time); a session is dropped when it is idle for the
     # whole retention period or ends up with no messages at all (see `prune`).
     "chat_messages": "ts",
+    # The tool results a chat kept whole go by their own age too, like the messages that read them.
+    "chat_tool_results": "ts",
     "chat_sessions": "updated",
     "telegram_batch_messages": "created_ts",
     # A chunk summary goes when the newest run it covers is that old.

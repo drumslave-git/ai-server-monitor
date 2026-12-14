@@ -62,6 +62,7 @@ async def test_prune_respects_retention_and_keeps_actions(db: Database) -> None:
 
     assert deleted == {
         "chat_messages": 1,
+        "chat_tool_results": 0,
         "chat_sessions": 1,
         "telegram_batch_messages": 1,
         "chunk_summaries": 1,
@@ -273,7 +274,35 @@ async def test_schema_39_keeps_results_per_server_and_loses_the_first_run(tmp_pa
         assert [r["model_id"] for r in levels] == [3]
         scenarios = await db.fetchall("SELECT model_id FROM benchmark_scenarios")
         assert [r["model_id"] for r in scenarios] == [3]
-        index = await db.fetchall("PRAGMA index_info(idx_benchmark_models_server_model)")
-        assert [r["name"] for r in index] == ["server", "model"]
+        # no index on (server, model): no query filters or sorts by it, the page groups the
+        # results (v0.22.0 review B7)
+        index = await db.fetchall("PRAGMA index_list(benchmark_models)")
+        assert sorted(r["name"] for r in index) == ["idx_benchmark_models_run"]
     finally:
         await db.close()
+
+
+async def test_prune_takes_the_kept_tool_results_with_the_old_messages(db: Database) -> None:
+    now = time.time()
+    day = 86400
+    await db.execute(
+        "INSERT INTO chat_sessions (id, created, updated, channel) "
+        "VALUES ('live', ?, ?, 'telegram')",
+        (now - 90 * day, now - 60),
+    )
+    await db.execute(
+        "INSERT INTO chat_messages (session_id, ts, role, content) VALUES ('live', ?, 'user', 'x')",
+        (now - 60,),
+    )
+    for ref, ts in ((1, now - 90 * day), (2, now - 60)):
+        await db.execute(
+            "INSERT INTO chat_tool_results (session_id, ref, ts, tool, about, size, body) "
+            "VALUES ('live', ?, ?, 'bash', 'ls', 1, x'00')",
+            (ref, ts),
+        )
+
+    deleted = await db.prune(timedelta(days=30), now=now)
+
+    assert deleted["chat_tool_results"] == 1
+    refs = [r[0] for r in await db.fetchall("SELECT ref FROM chat_tool_results")]
+    assert refs == [2]

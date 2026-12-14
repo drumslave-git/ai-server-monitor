@@ -9,9 +9,9 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import Base64Bytes, BaseModel, Field, field_validator, model_validator
 
+from .compare import NothingShared
 from .compare import compare as compare_results
 from .export import Charts, compare_json, compare_pdf, png_size, run_json, run_pdf
-from .runner import judge_config
 from .scenarios import CATEGORIES, DECIDE_CATEGORIES, JUDGED
 from .score import (
     DECISION_MODEL,
@@ -23,7 +23,7 @@ from .score import (
     ROLE_TEXT,
     ROLES,
 )
-from .service import BenchmarkService, CannotStart
+from .service import BenchmarkService, CannotStart, judge_ready
 from .store import BenchmarkStore
 
 router = APIRouter()
@@ -81,7 +81,12 @@ class Setup(BaseModel):
         description="Empty: no judge picked; only a run of decision models only can start."
     )
     judge_server: str = Field(description="The judge's server in Settings → LLM servers.")
-    judge_base_url: str
+    judge_ready: bool = Field(
+        description="The judge is a model of a listed server (chat models can be rated)."
+    )
+    servers: list[str] = Field(
+        description="The names of the servers of Settings → LLM servers, as they are now."
+    )
     pass_score: int
     levels: list[Level] = Field(description="The thinking levels a run can play.")
     default_attempts: int = Field(description="How many times each scenario is played, unless set.")
@@ -435,7 +440,8 @@ async def setup(request: Request) -> Setup:
     return Setup(
         judge_model=settings.benchmark.judge_model.strip(),
         judge_server=settings.benchmark.judge_server,
-        judge_base_url=judge_config(settings).base_url,
+        judge_ready=judge_ready(settings),
+        servers=[s.name for s in settings.servers.servers],
         pass_score=settings.benchmark.pass_score,
         levels=list(LEVELS),  # type: ignore[arg-type]
         default_attempts=DEFAULT_ATTEMPTS,
@@ -490,16 +496,17 @@ ResultIds = Annotated[
     list[int], Query(min_length=1, description="Stored results (models of runs) to compare.")
 ]
 
+NOTHING_SHARED = "NOTHING_SHARED"
 TOO_FEW = "Pick two or more results, or one played at two or more thinking levels."
 
 
 @router.get("/api/benchmarks/compare")
 async def compare(request: Request, ids: ResultIds) -> Comparison:
     """Stored results side by side, a column to each at each thinking level it played (two or
-    more columns; 400 for fewer, for chat and decision models mixed, or for results with no
-    scenario in common). Results that played different scenarios are compared over the ones every
-    column played: the others are listed as not in all results, and each level says how many it
-    left out."""
+    more columns; 400 for fewer or for chat and decision models mixed, 400 with the code
+    NOTHING_SHARED for results with no scenario in common, those that played nothing included).
+    Results that played different scenarios are compared over the ones every column played: the
+    others are listed as not in all results, and each level says how many it left out."""
     store = _service(request).store
     wanted = list(dict.fromkeys(ids))
     results = await store.results_by_ids(wanted)
@@ -511,6 +518,10 @@ async def compare(request: Request, ids: ResultIds) -> Comparison:
     rows = await store.result_scenarios(wanted)
     try:
         comparison = compare_results(results, rows)
+    except NothingShared as exc:
+        # a code of its own: the page tells this refusal from any other 400
+        detail = {"code": NOTHING_SHARED, "message": str(exc)}
+        raise HTTPException(status_code=400, detail=detail) from None
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     return Comparison.model_validate(comparison)

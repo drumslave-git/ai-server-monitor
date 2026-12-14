@@ -178,8 +178,20 @@ export const statsSession: SessionDoc = {
   ],
 };
 
+/** A conversation whose last answer filled the context: the meter's widest words, "ctx 100 %" (s-full, not in the list). */
+export const fullSession: SessionDoc = {
+  ...statsSession,
+  id: "s-full",
+  title: "Example full context",
+  messages: [
+    { id: 111, ts: now - 1000, role: "user", content: "What filled the context?" },
+    { id: 112, ts: now - 990, role: "assistant", content: "A long log.", meta: { trace_turn: "t-f1", stats: answerStats({ prompt_tokens: 32568 }) } },
+  ],
+};
+
 export const sessionDocs: Record<string, SessionDoc> = {
   "s-stats": statsSession,
+  "s-full": fullSession,
   "s-disk": diskSession,
   "s-telegram": telegramSession,
   "s-long": longSession,

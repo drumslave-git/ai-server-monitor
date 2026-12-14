@@ -29,15 +29,25 @@ from .score import (
 MIXED_ROLES = "Compare results of one kind: chat models, or decision models."
 
 
-def nothing_shared(results: Sequence[Mapping[str, Any]]) -> str:
+class NothingShared(ValueError):
+    """The results have no scenario in common (or played none): the API's `NOTHING_SHARED`."""
+
+
+def nothing_shared(results: Sequence[Mapping[str, Any]], *, played: bool = True) -> str:
     """The refusal of results with no scenario in common, naming each picked result: its model,
-    its server (the address where it has none) and its run."""
+    its server (the address where it has none) and its run. `played` False: none of them played
+    a scenario at all (each failed or was stopped before the first), which it says instead."""
     names = []
     for r in results:
         where = r.get("server") or r.get("base_url")
         run = (r.get("run") or {}).get("id")
         names.append(f"{r['model']}{f' on {where}' if where else ''} (run #{run})")
     listed = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    if not played:
+        if len(names) == 1:
+            return f"There is nothing to compare: {listed} played no scenario."
+        none = f"neither {names[0]} nor {names[1]}" if len(names) == 2 else f"none of {listed}"
+        return f"There is nothing to compare: {none} played a scenario."
     return f"There is nothing to compare: no scenario was played by all of {listed}."
 
 
@@ -90,14 +100,16 @@ def compare(results: Sequence[dict[str, Any]], rows: Sequence[Mapping[str, Any]]
     {results, scenarios, shared}: the results with each level rated over the shared scenarios
     (`left_out`: how many it played that not every column did), the stats of every scenario
     played (`score.scenario_stats`) and the ids of the shared ones. ValueError when chat models
-    and decision models are mixed (they play different scenarios), or when the columns that
-    played have no scenario in common."""
+    and decision models are mixed (they play different scenarios); NothingShared when the
+    columns that played have no scenario in common, or none played any."""
     if len({r["role"] for r in results}) > 1:
         raise ValueError(MIXED_ROLES)
     columns = [_key(r["id"], lv["level"]) for r in results for lv in r["levels"]]
     shared = shared_scenarios(rows, columns)
-    if not shared and any(_key(r["model_id"], r.get("level")) in columns for r in rows):
-        raise ValueError(nothing_shared(results))
+    if not shared:
+        picked = set(columns)
+        played = any(_key(row["model_id"], row.get("level")) in picked for row in rows)
+        raise NothingShared(nothing_shared(results, played=played))
     common = set(shared)
     by: dict[tuple[int, str | None], list[Mapping[str, Any]]] = {}
     for row in rows:

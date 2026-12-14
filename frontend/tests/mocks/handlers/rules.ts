@@ -2,11 +2,12 @@
 // the filters the server reads (check, rule); a save answers with the rule as the API would store it.
 import { http, HttpResponse, type RequestHandler } from "msw";
 import { nowSeconds } from "../fixtures/dashboard";
-import { firingsList, makeRule, ruleTestAnswer, rulesList, type RuleItem } from "../fixtures/rules";
+import { firingsList, makeRule, ruleTestAnswerFor, rulesList, type RuleItem } from "../fixtures/rules";
 import type { ApiRequest } from "../types";
 
 type RuleCreateBody = ApiRequest<"/api/rules", "post">;
 type RuleUpdateBody = ApiRequest<"/api/rules/{rule_id}", "patch">;
+type RuleTestBody = ApiRequest<"/api/rules/test", "post">;
 
 const notFound = () => HttpResponse.json({ detail: "Rule not found" }, { status: 404 });
 
@@ -22,7 +23,8 @@ export const rulesHandlers: RequestHandler[] = [
         .slice(0, limit),
     });
   }),
-  http.post("/api/rules/test", () => HttpResponse.json(ruleTestAnswer())),
+  // the test answers the form it was sent: its own conditions and actions (a host command added in the form is in it)
+  http.post("/api/rules/test", async ({ request }) => HttpResponse.json(ruleTestAnswerFor((await request.json()) as RuleTestBody))),
   http.get("/api/rules", ({ request }) => {
     const check = new URL(request.url).searchParams.get("check");
     return HttpResponse.json({ rules: rulesList().filter((r) => !check || r.check_slug === check) });

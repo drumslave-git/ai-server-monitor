@@ -14,6 +14,7 @@ import pytest
 from fastapi import FastAPI
 
 from ai_server_monitor.config import Settings
+from ai_server_monitor.conntest import run_test
 from ai_server_monitor.context import AppContext
 from ai_server_monitor.mcp_client import McpServerSettings, check_mcp_server
 from ai_server_monitor.mcp_client import oauth as oauth_module
@@ -261,6 +262,123 @@ async def test_a_login_is_not_offered_to_another_address(
             await sign_in(http)
         other = cfg_of(app).model_copy(update={"url": "http://127.0.0.1:1/other"})
         assert (await app.oauth.states([other]))["home"]["connected"] is False
+
+
+OTHER = "http://127.0.0.1:1/other"
+"""A URL typed into the card's form and not saved (nothing listens there)."""
+
+
+def form(url: str, **server: Any) -> dict[str, Any]:
+    """The card's form as the Test button ("load tools") sends it."""
+    return {
+        "name": "home",
+        "url": url,
+        "transport": "streamable_http",
+        "timeout": "5s",
+        "auth": "oauth",
+        "tool_filter": ["get_temperature"],
+        **server,
+    }
+
+
+async def test_a_test_of_an_unsaved_url_says_the_saved_login_is_for_the_saved_one(
+    tmp_path: Path, fake: FakeOAuthMcp
+) -> None:
+    """K23: the login and Connect belong to the saved URL, so "press Connect" alone would
+    point at a Connect that signs in somewhere else."""
+    async for app in run_app(tmp_path, fake):
+        async with client(app) as http:
+            await sign_in(http)
+        sent = len(fake.mcp_bearers)
+        result = await run_test("mcp", form(OTHER), app.settings, oauth=app.oauth)
+        assert not result.ok
+        # the sentence says why on its own (it is the card's own sentence: shown once)
+        assert result.message == (
+            f"The saved login of home is for {fake.url}, not {OTHER}: save, then press Connect."
+        )
+        assert len(fake.mcp_bearers) == sent  # the login was not sent anywhere
+
+
+async def test_a_test_of_an_unsaved_url_without_a_login_says_connect_uses_the_saved_one(
+    tmp_path: Path, fake: FakeOAuthMcp
+) -> None:
+    async for app in run_app(tmp_path, fake):
+        result = await run_test("mcp", form(OTHER), app.settings, oauth=app.oauth)
+        assert not result.ok
+        assert result.message == (
+            f"Connect signs in to home at its saved url {fake.url}, not {OTHER}: "
+            "save, then press Connect."
+        )
+
+
+def not_connected(name: str) -> str:
+    """The words as they were before K23 (the middle part is fastmcp's)."""
+    return (
+        "The server could not be used: Client failed to connect: "
+        f"Not connected to {name} yet: open Settings → MCP and press Connect."
+    )
+
+
+async def test_the_saved_url_or_a_server_not_saved_yet_still_says_press_connect(
+    tmp_path: Path, fake: FakeOAuthMcp
+) -> None:
+    """The card shows Connect in these cases: the saved URL with no login, and a server that
+    is not saved yet (its Connect then answers "save it first")."""
+    async for app in run_app(tmp_path, fake):
+        for body in (form(fake.url), form(OTHER, name="new")):
+            result = await run_test("mcp", body, app.settings, oauth=app.oauth)
+            assert result.message == not_connected(body["name"])
+
+
+async def test_a_server_saved_with_a_token_still_says_press_connect(
+    tmp_path: Path, fake: FakeOAuthMcp
+) -> None:
+    """The card shows Connect (it then answers "set Auth to oauth and save first")."""
+    async for app in run_app(tmp_path, fake, auth="token"):
+        result = await run_test("mcp", form(OTHER), app.settings, oauth=app.oauth)
+        assert result.message == not_connected("home")
+
+
+async def test_a_test_of_an_unsaved_url_leaves_the_provider_the_runs_share(
+    tmp_path: Path, fake: FakeOAuthMcp
+) -> None:
+    """One provider per server is shared, so two runs that find the token expired refresh it
+    once: a test of another URL gets one of its own and does not replace it; a test of the
+    saved URL uses it. Disconnect drops it."""
+    async for app in run_app(tmp_path, fake):
+        async with client(app) as http:
+            await sign_in(http)
+        shared = app.oauth.auth_for(cfg_of(app))
+        assert shared is not None
+        stored = await app.db.kv_get("mcp_oauth:home")
+        assert stored is not None
+        assert not (await run_test("mcp", form(OTHER), app.settings, oauth=app.oauth)).ok
+        assert app.oauth.auth_for(cfg_of(app)) is shared
+        # the login record of the saved URL is as it was: the test of another URL wrote nothing
+        assert await app.db.kv_get("mcp_oauth:home") == stored
+
+        assert (await run_test("mcp", form(fake.url), app.settings, oauth=app.oauth)).ok
+        assert shared.context.current_tokens is not None  # the test of the saved URL used it
+        assert app.oauth.auth_for(cfg_of(app)) is shared
+        answer = await app.mcp.call("home", "get_temperature", {"room": "hall"}, "test")
+        assert "21.5 C in hall" in str(answer)
+
+        await app.oauth.forget("home")
+        assert app.oauth.auth_for(cfg_of(app)) is not shared
+
+
+async def test_a_server_never_connected_says_press_connect_every_time(
+    tmp_path: Path, fake: FakeOAuthMcp
+) -> None:
+    """The provider that found no login looks for one again the next time. It used to go on
+    without one: it registered at the server and said the login had expired."""
+    async for app in run_app(tmp_path, fake):
+        for _ in range(2):
+            result = await run_test("mcp", form(fake.url), app.settings, oauth=app.oauth)
+            assert result.message == not_connected("home")
+        assert fake.registered == []
+        async with client(app) as http:
+            assert await states(http) == {"name": "home", "connected": False, "error": None}
 
 
 async def test_a_save_forgets_the_login_of_a_server_that_is_gone_or_uses_a_token(

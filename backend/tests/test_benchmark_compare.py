@@ -169,9 +169,17 @@ def test_columns_with_no_scenario_in_common_are_not_compared() -> None:
     with pytest.raises(ValueError) as refused:
         cmp.compare(results, rows)
     assert str(refused.value) == cmp.nothing_shared(results)
-    # nothing played by any column: nothing to narrow, and nothing refused
-    out = cmp.compare(results, [])
-    assert out["shared"] == [] and out["scenarios"] == []
+    assert isinstance(refused.value, cmp.NothingShared)
+    # nothing played by any column is refused the same way (a failed result beside a failed one),
+    # in words that do not speak of scenarios that were never played
+    with pytest.raises(cmp.NothingShared) as none:
+        cmp.compare(results, [])
+    assert str(none.value) == cmp.nothing_shared(results, played=False)
+    assert "no scenario was played by all" not in str(none.value)
+    # rows of results that were not picked count as nothing played by these
+    with pytest.raises(cmp.NothingShared) as others:
+        cmp.compare(results, [_row(9, "none", "a", 50)])
+    assert str(others.value) == cmp.nothing_shared(results, played=False)
 
 
 def test_the_refusal_names_each_picked_result_by_model_server_and_run() -> None:
@@ -186,4 +194,21 @@ def test_the_refusal_names_each_picked_result_by_model_server_and_run() -> None:
     assert cmp.nothing_shared([on_server, at_address, nowhere]) == (
         "There is nothing to compare: no scenario was played by all of demo-1 on gpu (run #10), "
         "demo-2 on http://llm.test:8080/v1 (run #20) and demo-3 (run #30)."
+    )
+
+
+def test_the_refusal_of_results_that_played_nothing_says_so() -> None:
+    first = {**_result(1, _level("none", 50)), "server": "gpu"}
+    second = _result(2, _level("none", 50))
+    third = _result(3, _level("none", 50))
+    assert cmp.nothing_shared([first, second], played=False) == (
+        "There is nothing to compare: neither demo-1 on gpu (run #10) nor demo-2 (run #20) "
+        "played a scenario."
+    )
+    assert cmp.nothing_shared([first, second, third], played=False) == (
+        "There is nothing to compare: none of demo-1 on gpu (run #10), demo-2 (run #20) and "
+        "demo-3 (run #30) played a scenario."
+    )
+    assert cmp.nothing_shared([first], played=False) == (
+        "There is nothing to compare: demo-1 on gpu (run #10) played no scenario."
     )

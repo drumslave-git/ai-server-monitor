@@ -19,7 +19,7 @@ import html
 import json
 import logging
 import operator
-import shlex
+import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -37,8 +37,22 @@ EVENT = "rule.fired"
 """Published when a firing starts and when it ends: {firing_id, rule_id, check_slug, status}."""
 
 COMMAND_LIMIT = 4000
-"""The host command's own limit (`HostCommandArgs.command`), counted after the placeholders
-are filled."""
+"""The host command's own limit (`HostCommandArgs.command`), counted on the command as it runs:
+with the references its placeholders become (the values are in its environment, not in it)."""
+TOO_LONG = (
+    f"with the references to the values the command is longer than {COMMAND_LIMIT} characters"
+)
+
+ENV_OF = {
+    "check": "ASM_CHECK",
+    "status": "ASM_STATUS",
+    "summary": "ASM_SUMMARY",
+    "findings": "ASM_FINDINGS",
+    "output": "ASM_OUTPUT",
+}
+"""The environment variable of each placeholder a host command can have. `{perf.<label>}` has
+`ASM_PERF_<n>`, n counting the distinct labels in the command from 1. ASM_CHECK, ASM_STATUS
+and ASM_SUMMARY are also set by `run_env` (the same values)."""
 
 _OPS: dict[str, Callable[[float, float], bool]] = {
     "<": operator.lt,
@@ -133,12 +147,127 @@ def _value(name: str, run: dict[str, Any], slug: str) -> str:
     return number_text(item["value"])
 
 
-def fill(text: str, run: dict[str, Any], slug: str, *, quote: bool = False) -> str:
-    """`text` with its placeholders replaced by the run's values (`quote`: quoted for the
-    shell). Raises MissingValue."""
-    return PLACEHOLDER.sub(
-        lambda m: (shlex.quote if quote else str)(_value(m.group(1), run, slug)), text
-    )
+def fill(text: str, run: dict[str, Any], slug: str) -> str:
+    """`text` with its placeholders replaced by the run's values. Raises MissingValue."""
+    return PLACEHOLDER.sub(lambda m: _value(m.group(1), run, slug), text)
+
+
+_HEREDOC = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([^\s;&|<>()'\"]+))")
+_COMMENT_AFTER = " \t\n;&|()"
+
+
+def _quote_states(template: str, wanted: set[int]) -> dict[int, str]:
+    """How the shell reads the template at each position in `wanted`: "none" (outside quotes),
+    "double", "single" or "heredoc" (the body of a heredoc: `${VAR}` expands in it). A small
+    scan of quotes, backslashes, comments, heredocs, `$(...)`, parentheses and backticks (each
+    starts its own quoting); it knows nothing of `$'...'`, a quoted heredoc delimiter, backticks
+    nested in backticks (an escaped \\` inside `...`) or the `)` that ends a `case` pattern
+    inside `$(...)` or `(...)` (it takes it for the end of those), where its reading can be
+    off. Being off only makes a reference come out as a different, still harmless, text (see
+    `host_command`)."""
+    states: dict[int, str] = {}
+    state = "none"
+    pending: list[tuple[str, bool]] = []  # heredocs whose body starts at the next line
+    body: tuple[str, bool] | None = None
+    outer: list[tuple[str, str]] = []  # (state around, what opened the inner part: "(" or "`")
+    i, n = 0, len(template)
+
+    def move(to: int, as_state: str) -> None:
+        for k in range(i, to):
+            if k in wanted:
+                states[k] = as_state
+
+    while i < n:
+        if body is not None:
+            end = template.find("\n", i)
+            end = n if end < 0 else end
+            move(end, "heredoc")
+            line = template[i:end]
+            if (line.lstrip("\t") if body[1] else line) == body[0]:
+                body = pending.pop(0) if pending else None
+            i = end + 1
+            continue
+        c = template[i]
+        step = 1
+        if state == "single":
+            if c == "'":
+                move(i + 1, state)
+                state = "none"
+        elif c == "\\":
+            step = 2
+        elif c == "$" and template.startswith("$(", i):
+            outer.append((state, "("))
+            state, step = "none", 2
+        elif c == "`":
+            if state == "none" and outer and outer[-1][1] == "`":
+                state = outer.pop()[0]
+            else:
+                outer.append((state, "`"))
+                state = "none"
+        elif c == '"':
+            move(i + 1, state)
+            state = "none" if state == "double" else "double"
+        elif state == "double":
+            pass
+        elif c == "(":
+            outer.append((state, "("))
+        elif c == ")":
+            if outer and outer[-1][1] == "(":
+                state = outer.pop()[0]
+        elif c == "'":
+            move(i + 1, state)
+            state = "single"
+        elif c == "#" and (i == 0 or template[i - 1] in _COMMENT_AFTER):
+            end = template.find("\n", i)
+            step = (n if end < 0 else end) - i
+        elif c == "\n" and pending:
+            body = pending.pop(0)
+        elif c == "<" and template.startswith("<<", i) and not template.startswith("<<<", i):
+            if m := _HEREDOC.match(template, i):
+                strip, single, double, bare = m.groups()
+                pending.append(
+                    (next(d for d in (single, double, bare) if d is not None), bool(strip))
+                )
+                step = m.end() - i
+            else:
+                step = 2
+        move(i + step, state)
+        i += step
+    return states
+
+
+def host_command(command: str, run: dict[str, Any], slug: str) -> tuple[str, dict[str, str]]:
+    """A rule's host command as it runs, and the environment variables its references name.
+    A value is never written into the command: each placeholder becomes a reference to a
+    variable (`ENV_OF`; `ASM_PERF_<n>` for a performance value) that holds it, so the shell
+    that reads this command reaches it only by parameter expansion and never runs it as code,
+    whatever it contains and wherever the placeholder stands. What the command does with it
+    then is the command's own: handed to another shell (`ssh`, `bash -c`, `eval`, `xargs sh
+    -c`) or read in arithmetic (`$(( ))`, `[[ -eq ]]`, `let`), a value is code there. The
+    reference is `"${VAR}"` outside quotes,
+    `${VAR}` inside double quotes and in a heredoc, and `'"${VAR}"'` inside single quotes (close
+    the quote, refer, open it again); `_quote_states` reads the quotes. A reading that is off
+    (inside `$(...)`, a quoted heredoc delimiter, backticks nested in backticks, a `case`
+    pattern) can leave the value unquoted (the shell splits it into words) or printed as
+    `${VAR}`, never run. Raises MissingValue."""
+    found = list(PLACEHOLDER.finditer(command))
+    states = _quote_states(command, {m.start() for m in found})
+    env: dict[str, str] = {}
+    labels: dict[str, str] = {}
+
+    def refer(m: re.Match[str]) -> str:
+        name = m.group(1)
+        if name.startswith("perf."):
+            var = labels.setdefault(name, f"ASM_PERF_{len(labels) + 1}")
+        else:
+            var = ENV_OF[name]
+        env[var] = _value(name, run, slug)
+        ref = "${" + var + "}"
+        return {"double": ref, "heredoc": ref, "single": "'\"" + ref + "\"'"}.get(
+            states[m.start()], '"' + ref + '"'
+        )
+
+    return PLACEHOLDER.sub(refer, command), env
 
 
 def fill_args(value: Any, run: dict[str, Any], slug: str) -> Any:
@@ -153,7 +282,10 @@ def fill_args(value: Any, run: dict[str, Any], slug: str) -> Any:
 
 
 def run_env(rule: dict[str, Any], run: dict[str, Any], slug: str) -> dict[str, str]:
-    """The short values a rule's host command gets as environment variables."""
+    """The run's values every rule's host command gets as environment variables: the rule,
+    check, run, status and summary. The placeholders of the command add the variables they
+    refer to (`host_command`), so ASM_OUTPUT and ASM_FINDINGS can be megabytes; the audit row
+    keeps the whole environment."""
     return {
         "ASM_RULE": rule["name"],
         "ASM_CHECK": slug,
@@ -187,14 +319,10 @@ def preview(action: dict[str, Any], run: dict[str, Any], slug: str) -> dict[str,
         if kind == "telegram":
             text = fill(action["text"], run, slug)
         elif kind == "host_command":
-            text = fill(action["command"], run, slug, quote=True)
-            if len(text) > COMMAND_LIMIT:
-                return {
-                    "kind": kind,
-                    "text": text,
-                    "error": f"with this run's values the command is longer than "
-                    f"{COMMAND_LIMIT} characters",
-                }
+            command, env = host_command(action["command"], run, slug)
+            text = command + "".join(f"\n\n{var}={value}" for var, value in env.items())
+            if len(command) > COMMAND_LIMIT:
+                return {"kind": kind, "text": text, "error": TOO_LONG}
         elif kind == "mcp_call":
             text = json.dumps(fill_args(action["arguments"], run, slug), ensure_ascii=False)
         else:
@@ -387,6 +515,8 @@ class RuleEngine:
                 was = self.app.automation.paused
                 cancelled = await self.app.pause_llm(by)
                 out["detail"] = "already paused" if was else "paused"
+                if await self.app.benchmark_lock.keep_paused(by):
+                    out["detail"] += "; stays paused after the benchmark"
                 if cancelled:
                     out["detail"] += f"; cancelled {', '.join(cancelled)}"
             elif kind == "resume_llm":
@@ -394,10 +524,13 @@ class RuleEngine:
                 await self.app.resume_llm(by)
                 out["detail"] = "resumed" if was else "was not paused"
             elif kind == "host_command":
+                command, values = host_command(action["command"], run, slug)
+                if len(command) > COMMAND_LIMIT:
+                    raise ActionError(TOO_LONG)
                 args = {
                     "title": rule["name"],
-                    "command": fill(action["command"], run, slug, quote=True),
-                    "env": run_env(rule, run, slug),
+                    "command": command,
+                    "env": {**run_env(rule, run, slug), **values},
                 }
                 record = await self.app.actions.run_now(
                     "host_command",

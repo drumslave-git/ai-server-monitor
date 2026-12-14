@@ -8,7 +8,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from ai_server_monitor.agent.safety import REDACTED, Scrubber, shrink, wrap_untrusted
+from ai_server_monitor.agent.safety import REDACTED, Scrubber, wrap_untrusted
 from ai_server_monitor.chat.store import make_title
 from ai_server_monitor.config import Bootstrap, LLMServer, Settings
 from ai_server_monitor.main import create_app
@@ -475,17 +475,6 @@ def test_scrubber_removes_configured_secrets_secret_keys_and_credential_shapes()
     assert SECRET not in dumped and "hunter2" not in dumped and "abcdefghijklmnop" not in dumped
     assert cleaned["tokens_in"] == 5 and cleaned["nested"][0]["ok"] == "fine"
     assert cleaned["api_key"] == REDACTED and cleaned["nested"][0]["X-Api-Key"] == REDACTED
-
-
-def test_shrink_caps_size_and_says_what_was_left_out() -> None:
-    data = {"items": [{"name": f"n{i}", "text": "x" * 400} for i in range(200)]}
-    text, truncated = shrink(data, 3000)
-    assert truncated and len(text) <= 3000
-    assert "more not shown" in text
-    small, cut = shrink({"a": 1}, 3000)
-    assert small == '{"a":1}' and not cut
-    huge, _ = shrink({"k": "y" * 100000}, 500)
-    assert len(huge) <= 500
 
 
 def test_untrusted_wrapper_cannot_be_closed_from_the_inside() -> None:

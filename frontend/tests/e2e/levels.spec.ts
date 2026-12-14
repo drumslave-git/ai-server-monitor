@@ -85,6 +85,6 @@ test("the page of a model names the level of each scenario and stays inside the 
   await expect(high.getByText("The answer was cut off by the output limit.")).toBeVisible();
   await noSidewaysScroll(page);
   await shot(page, "model", info.project.name);
-  await shotOf(page.getByRole("table"), "model-levels", info.project.name);
+  await shotOf(page.getByRole("heading", { name: "Levels" }).locator("xpath=ancestor::section[1]").getByRole("table"), "model-levels", info.project.name);
   await shotOf(high, "model-high", info.project.name);
 });

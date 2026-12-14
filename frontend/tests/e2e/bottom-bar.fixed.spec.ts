@@ -109,5 +109,25 @@ for (const width of WIDTHS) {
         expect(current.right).toBeLessThanOrEqual(width - EDGE);
       });
     }
+
+    // the soft edge at an end of the bar (a stripe at its right end on the rules pages in the lane 6 review) is the strip's
+    // sign of more pages that way: it stands where the strip has pages past the window and nowhere else; the bar has no
+    // scrollbar and the page does not scroll sideways
+    test("the bar's soft edge stands only at an end with more pages past it: no scrollbar, no sideways page", async ({ page }) => {
+      for (const [hash, more] of [["#/rules", { left: false, right: true }], ["#/settings", { left: true, right: false }]] as const) {
+        await open(page, width, hash);
+        const bar = await page.locator("nav.fd-bottom").evaluate((nav: HTMLElement) => ({
+          left: nav.scrollLeft > 0,
+          right: nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 1,
+          scrollbar: nav.offsetHeight - nav.clientHeight - parseFloat(getComputedStyle(nav).borderTopWidth),
+          edges: (getComputedStyle(nav).backgroundImage.match(/linear-gradient/g) ?? []).length,
+          sideways: document.documentElement.scrollWidth - window.innerWidth,
+        }));
+        expect({ left: bar.left, right: bar.right }, `${hash}: more pages past the window`).toEqual(more);
+        expect(bar.edges, "a cover and a shadow at each end").toBe(4);
+        expect(bar.scrollbar, "no scrollbar under the strip").toBe(0);
+        expect(bar.sideways, "the page does not scroll sideways").toBeLessThanOrEqual(0);
+      }
+    });
   });
 }

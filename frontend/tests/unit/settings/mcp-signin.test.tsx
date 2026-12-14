@@ -1,6 +1,6 @@
 // src/components/McpSignIn.tsx inside the Settings → MCP servers cards: a server with Auth = oauth shows whether a
 // login is saved, the last error, and the Connect / Disconnect buttons.
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,9 +20,14 @@ function mockOauth(states: State[], change?: (servers: JsonObject[]) => void) {
     servers[1].auth = "oauth";
     change?.(servers);
   });
-  const answer = { states, connect: undefined as undefined | (() => Response) };
+  const answer = { states, connect: undefined as undefined | (() => Response), saved: undefined as undefined | (() => void) };
   server.use(
     http.get("/api/settings", () => HttpResponse.json(doc)),
+    http.put("/api/settings", async ({ request }) => {
+      const values = (await request.json()) as JsonObject;
+      answer.saved?.();
+      return HttpResponse.json({ values });
+    }),
     http.get("/api/mcp/oauth", () => HttpResponse.json(answer.states)),
     http.post("/api/mcp/oauth/:server/connect", ({ params }) => {
       calls.push(`connect ${String(params.server)}`);
@@ -53,6 +58,8 @@ const where = vi.fn();
 const card = () => screen.getByRole("heading", { level: 2, name: "second-server" }).closest("section")!;
 /** The bearer-token input of that form (a server that signs in with OAuth has none). */
 const tokenField = () => within(card()).queryByLabelText(/^token/, { selector: "input" });
+/** The URL input of that form: it holds the saved http://mcp-b.test/sse until it is edited. */
+const urlField = () => within(card()).getByLabelText(/^url/, { selector: "input" });
 
 beforeEach(() => {
   vi.stubGlobal("scrollTo", vi.fn());
@@ -125,19 +132,318 @@ describe("the sign-in line of an OAuth server", () => {
     expect(screen.queryByRole("button", { name: "connect" })).not.toBeInTheDocument();
   });
 
-  it("says when the state could not be read", async () => {
+  it("says when the state could not be read, and shows no state or button it did not read", async () => {
     mockOauth([]);
     server.use(http.get("/api/mcp/oauth", () => HttpResponse.json({ detail: "Database is locked" }, { status: 500 })));
     await open();
     expect(await screen.findByText("Could not read the sign-in state: Database is locked")).toBeInTheDocument();
+    expect(screen.queryByText("not connected")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /connect/ })).not.toBeInTheDocument();
+  });
+
+  /** GET /api/mcp/oauth fails until `fail.now` is false; `fail.asked` counts the reads. */
+  const failingRead = () => {
+    const fail = { now: true, asked: 0 };
+    server.use(
+      http.get("/api/mcp/oauth", () => {
+        fail.asked += 1;
+        return fail.now
+          ? HttpResponse.json({ detail: "Database is locked" }, { status: 500 })
+          : HttpResponse.json([{ name: "second-server", connected: false, error: null }]);
+      }),
+      http.post("/api/settings/test/mcp", () => HttpResponse.json({ ok: true, message: "Connected: 0 tools.", details: { tools: [] } })),
+    );
+    return fail;
+  };
+
+  it("reads the state again on the next Load tools after a read failed", async () => {
+    mockOauth([]);
+    const fail = failingRead();
+    const user = await open();
+    expect(await screen.findByText("Could not read the sign-in state: Database is locked")).toBeInTheDocument();
+    fail.now = false;
+    await user.click(within(card()).getByRole("button", { name: "load tools" }));
+    expect(await within(card()).findByText("not connected")).toBeInTheDocument();
+    expect(within(card()).getByRole("button", { name: "connect" })).toBeInTheDocument();
+    expect(screen.queryByText(/Could not read the sign-in state/)).not.toBeInTheDocument();
+    expect(fail.asked).toBe(2);
+  });
+
+  it("reads the state again on the next save after a read failed, though the saved URL stays the same", async () => {
+    mockOauth([]);
+    const fail = failingRead();
+    const user = await open();
+    expect(await screen.findByText("Could not read the sign-in state: Database is locked")).toBeInTheDocument();
+    fail.now = false;
+    const timeout = within(card()).getByLabelText(/^timeout/, { selector: "input" });
+    await user.clear(timeout);
+    await user.type(timeout, "45s");
+    await user.click(screen.getByRole("button", { name: "save" }));
+    expect(await screen.findByText("Saved and applied.")).toBeInTheDocument();
+    expect(await within(card()).findByText("not connected")).toBeInTheDocument();
+    expect(within(card()).getByRole("button", { name: "connect" })).toBeInTheDocument();
+    expect(fail.asked).toBe(2);
+  });
+
+  it("shows no state and no button before the first read lands", async () => {
+    mockOauth([{ name: "second-server", connected: false, error: null }]);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let asked = 0;
+    server.use(
+      http.get("/api/mcp/oauth", async () => {
+        asked += 1;
+        await gate;
+        return HttpResponse.json([{ name: "second-server", connected: false, error: null }]);
+      }),
+    );
+    await open();
+    await waitFor(() => expect(asked).toBe(1));
+    expect(screen.queryByText("not connected")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /connect/ })).not.toBeInTheDocument();
+    release();
+    expect(await screen.findByText("not connected")).toBeInTheDocument();
   });
 
   it("asks to save first when the server is not saved yet (the server's answer is shown)", async () => {
     const { answer } = mockOauth([]);
-    answer.connect = () => HttpResponse.json({ detail: "No MCP server named second-server is saved yet: save it first." }, { status: 404 });
+    // the backend's own words (oauth_api.connect)
+    answer.connect = () => HttpResponse.json({ detail: "There is no saved MCP server named 'second-server': save it first." }, { status: 404 });
     const user = await open();
     await user.click(await screen.findByRole("button", { name: "connect" }));
-    expect(await screen.findByText(/save it first/)).toBeInTheDocument();
+    expect(await screen.findByText("There is no saved MCP server named 'second-server': save it first.")).toBeInTheDocument();
+  });
+
+  describe("a URL edited in the form and not saved (the login and Connect belong to the saved one)", () => {
+    const retype = async (user: Awaited<ReturnType<typeof open>>, url: string) => {
+      await user.clear(urlField());
+      await user.type(urlField(), url);
+    };
+
+    it("does not say connected: it says url not saved and whose the saved login is, with no button, until the URL is put back", async () => {
+      mockOauth([{ name: "second-server", connected: true, error: null }]);
+      const user = await open();
+      expect(await screen.findByText("connected")).toBeInTheDocument();
+      await retype(user, "http://mcp-c.test/sse");
+      expect(within(card()).getByText("url not saved")).toBeInTheDocument();
+      expect(
+        within(card()).getByText("The saved login of second-server is for http://mcp-b.test/sse, not http://mcp-c.test/sse: save, then press Connect."),
+      ).toBeInTheDocument();
+      // nothing has failed: the row's "url not saved" is the state, the words say why (no "failed" mark beside them)
+      expect(within(card()).queryByText("failed")).not.toBeInTheDocument();
+      expect(screen.queryByText("connected")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "disconnect" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "connect" })).not.toBeInTheDocument();
+      expect(within(card()).getByRole("button", { name: "load tools" })).toBeInTheDocument();
+      await retype(user, "http://mcp-b.test/sse");
+      expect(await screen.findByText("connected")).toBeInTheDocument();
+      expect(screen.queryByText("url not saved")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "disconnect" })).toBeInTheDocument();
+    });
+
+    it("without a login, says that Connect signs in at the saved URL, and offers no Connect", async () => {
+      mockOauth([{ name: "second-server", connected: false, error: null }]);
+      const user = await open();
+      expect(await screen.findByText("not connected")).toBeInTheDocument();
+      await retype(user, "http://mcp-c.test/sse");
+      expect(
+        within(card()).getByText("Connect signs in to second-server at its saved url http://mcp-b.test/sse, not http://mcp-c.test/sse: save, then press Connect."),
+      ).toBeInTheDocument();
+      expect(within(card()).queryByText("failed")).not.toBeInTheDocument();
+      expect(screen.queryByText("not connected")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "connect" })).not.toBeInTheDocument();
+    });
+
+    it("takes a half-typed URL the browser cannot read, or none, as another one: url not saved, no words of its own, and the card goes on working", async () => {
+      mockOauth([{ name: "second-server", connected: true, error: null }]);
+      const user = await open();
+      expect(await screen.findByText("connected")).toBeInTheDocument();
+      for (const typed of ["http://", "mcp-b.test/sse"]) {
+        await retype(user, typed);
+        expect(within(card()).getByText("url not saved")).toBeInTheDocument();
+        // the backend answers such a URL with its validation error (Load tools shows it), not with a sentence of the row
+        expect(within(card()).queryByText(/^(The saved login|Connect signs in)/)).not.toBeInTheDocument();
+        expect(screen.queryByText("connected")).not.toBeInTheDocument();
+      }
+      await user.clear(urlField());
+      expect(within(card()).getByText("url not saved")).toBeInTheDocument();
+      expect(within(card()).queryByText(/^(The saved login|Connect signs in)|an empty url/)).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "connect" })).not.toBeInTheDocument();
+      await user.type(urlField(), "http://mcp-b.test/sse");
+      expect(await screen.findByText("connected")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "disconnect" })).toBeInTheDocument();
+    });
+
+    it("says no sentence before the state is read (which one it is depends on the state), then the one the state gives", async () => {
+      mockOauth([]);
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      server.use(
+        http.get("/api/mcp/oauth", async () => {
+          await gate;
+          return HttpResponse.json([{ name: "second-server", connected: true, error: null }]);
+        }),
+      );
+      const user = await open();
+      await retype(user, "http://mcp-c.test/sse");
+      expect(within(card()).getByText("url not saved")).toBeInTheDocument();
+      expect(within(card()).queryByText(/^(The saved login|Connect signs in)/)).not.toBeInTheDocument();
+      release();
+      expect(
+        await within(card()).findByText("The saved login of second-server is for http://mcp-b.test/sse, not http://mcp-c.test/sse: save, then press Connect."),
+      ).toBeInTheDocument();
+      expect(within(card()).queryByText(/^Connect signs in/)).not.toBeInTheDocument();
+    });
+
+    it("takes the saved address written another way (a host in capitals) as the same one", async () => {
+      mockOauth([{ name: "second-server", connected: true, error: null }]);
+      const user = await open();
+      await retype(user, "http://MCP-B.test/sse");
+      expect(await screen.findByText("connected")).toBeInTheDocument();
+      expect(screen.queryByText("url not saved")).not.toBeInTheDocument();
+    });
+
+    it("reads the state again after a save: the login stayed with the old URL, so the new one is not connected", async () => {
+      const { answer } = mockOauth([{ name: "second-server", connected: true, error: null }]);
+      answer.saved = () => {
+        answer.states = [{ name: "second-server", connected: false, error: null }];
+      };
+      const user = await open();
+      expect(await screen.findByText("connected")).toBeInTheDocument();
+      await retype(user, "http://mcp-c.test/sse");
+      await user.click(screen.getByRole("button", { name: "save" }));
+      expect(await screen.findByText("Saved and applied.")).toBeInTheDocument();
+      expect(await screen.findByText("not connected")).toBeInTheDocument();
+      expect(screen.queryByText("url not saved")).not.toBeInTheDocument();
+      expect(screen.queryByText("connected")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "connect" })).toBeInTheDocument();
+    });
+
+    it("does not show an answer to an ask made before the save that comes after it (nor after the newer one)", async () => {
+      const { answer } = mockOauth([]);
+      const after = { name: "second-server", connected: false, error: "The login at the server was denied." };
+      let saved = false;
+      let held = 0;
+      let late = 0;
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      answer.saved = () => {
+        saved = true;
+      };
+      server.use(
+        http.get("/api/mcp/oauth", async () => {
+          if (saved) return HttpResponse.json([after]);
+          held += 1;
+          await gate;
+          late += 1;
+          return HttpResponse.json([{ name: "second-server", connected: true, error: null }]);
+        }),
+      );
+      const user = await open();
+      await waitFor(() => expect(held).toBeGreaterThan(0));
+      await retype(user, "http://mcp-c.test/sse");
+      await user.click(screen.getByRole("button", { name: "save" }));
+      expect(await screen.findByText("The login at the server was denied.")).toBeInTheDocument();
+      release();
+      await waitFor(() => expect(late).toBe(held));
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 80)));
+      expect(screen.queryByText("connected")).not.toBeInTheDocument();
+      expect(screen.getByText("not connected")).toBeInTheDocument();
+      expect(screen.getByText("The login at the server was denied.")).toBeInTheDocument();
+    });
+
+    it("clears an error of an older read once a save changes the URL and the new one is read", async () => {
+      const { answer } = mockOauth([{ name: "second-server", connected: false, error: null }]);
+      let saved = false;
+      answer.saved = () => {
+        saved = true;
+      };
+      server.use(
+        http.get("/api/mcp/oauth", () => (saved ? HttpResponse.json(answer.states) : HttpResponse.json({ detail: "Database is locked" }, { status: 500 }))),
+      );
+      const user = await open();
+      expect(await screen.findByText("Could not read the sign-in state: Database is locked")).toBeInTheDocument();
+      await retype(user, "http://mcp-c.test/sse");
+      await user.click(screen.getByRole("button", { name: "save" }));
+      expect(await screen.findByText("not connected")).toBeInTheDocument();
+      expect(screen.queryByText(/Could not read the sign-in state/)).not.toBeInTheDocument();
+    });
+
+    it("does not show an error of Connect again once the URL was edited and put back", async () => {
+      const { answer } = mockOauth([{ name: "second-server", connected: false, error: null }]);
+      answer.connect = () => HttpResponse.json({ detail: "second-server did not publish usable OAuth sign-in information. Set Auth to token." }, { status: 400 });
+      const user = await open();
+      await user.click(await screen.findByRole("button", { name: "connect" }));
+      expect(await screen.findByText(/did not publish usable OAuth sign-in information/)).toBeInTheDocument();
+      await retype(user, "http://mcp-c.test/sse");
+      expect(within(card()).getByText("url not saved")).toBeInTheDocument();
+      await retype(user, "http://mcp-b.test/sse");
+      expect(await screen.findByText("not connected")).toBeInTheDocument();
+      expect(screen.queryByText(/did not publish usable OAuth sign-in information/)).not.toBeInTheDocument();
+    });
+
+    it("keeps the error of Disconnect after the state it reads again lands", async () => {
+      mockOauth([{ name: "second-server", connected: true, error: null }]);
+      let reads = 0;
+      server.use(
+        http.get("/api/mcp/oauth", () => {
+          reads += 1;
+          return HttpResponse.json([{ name: "second-server", connected: true, error: null }]);
+        }),
+        http.delete("/api/mcp/oauth/:server", () => HttpResponse.json({ detail: "Database is locked" }, { status: 500 })),
+      );
+      const user = await open();
+      await user.click(await screen.findByRole("button", { name: "disconnect" }));
+      await waitFor(() => expect(reads).toBe(2));
+      await waitFor(() => expect(screen.getByRole("button", { name: "disconnect" })).toBeEnabled());
+      expect(screen.getByText("Database is locked")).toBeInTheDocument();
+      expect(screen.getByText("connected")).toBeInTheDocument();
+    });
+
+    it("shows no state and no button for a saved URL whose state is not read yet, and the state once it is", async () => {
+      const { answer } = mockOauth([{ name: "second-server", connected: true, error: null }]);
+      let saved = false;
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      answer.saved = () => {
+        saved = true;
+      };
+      server.use(
+        http.get("/api/mcp/oauth", async () => {
+          if (!saved) return HttpResponse.json(answer.states);
+          await gate;
+          return HttpResponse.json([{ name: "second-server", connected: false, error: null }]);
+        }),
+      );
+      const user = await open();
+      expect(await screen.findByText("connected")).toBeInTheDocument();
+      await retype(user, "http://mcp-c.test/sse");
+      await user.click(screen.getByRole("button", { name: "save" }));
+      expect(await screen.findByText("Saved and applied.")).toBeInTheDocument();
+      // the login of the new URL is being read: the row has Load tools alone, no "not connected" nobody read
+      expect(screen.queryByText("not connected")).not.toBeInTheDocument();
+      expect(screen.queryByText("connected")).not.toBeInTheDocument();
+      expect(screen.queryByText("url not saved")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /connect/ })).not.toBeInTheDocument();
+      expect(within(card()).getByRole("button", { name: "load tools" })).toBeInTheDocument();
+      release();
+      expect(await screen.findByText("not connected")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "connect" })).toBeInTheDocument();
+    });
+
+    it("leaves a server saved with a token as it was: not connected, and Connect asks to save first", async () => {
+      const { answer } = mockOauth([], (servers) => {
+        servers[1].auth = "token";
+      });
+      answer.connect = () => HttpResponse.json({ detail: "second-server uses a token: set Auth to oauth and save first." }, { status: 400 });
+      const user = await open();
+      await user.click(within(screen.getByRole("group", { name: /auth/i })).getByRole("radio", { name: "oauth" }));
+      await retype(user, "http://mcp-c.test/sse");
+      expect(await screen.findByText("not connected")).toBeInTheDocument();
+      expect(screen.queryByText("url not saved")).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "connect" }));
+      expect(await screen.findByText(/set Auth to oauth and save first/)).toBeInTheDocument();
+    });
   });
 
   it("follows the Auth choice of the form: switching to oauth shows the line, switching back hides it", async () => {
@@ -226,7 +532,44 @@ describe("the setup row of an MCP server card", () => {
     expect(within(toolsGroup()).getByRole("switch", { name: "Use list_things" })).toBeInTheDocument();
     expect(within(connection()).getByRole("button", { name: "reload tools" })).toBeInTheDocument();
     expect(within(connection()).queryByRole("button", { name: "load tools" })).not.toBeInTheDocument();
-    expect(seen).toEqual(["?index=1"]);
+    expect(seen).toEqual([""]);
+  });
+
+  it("shows the sentence of an unsaved URL once after Load tools answers with it, with the one failed mark", async () => {
+    mockOauth([{ name: "second-server", connected: true, error: null }]);
+    // the backend's answer (discovery.check_mcp_server): the sentence alone, no "could not be used" in front of it
+    const words = "The saved login of second-server is for http://mcp-b.test/sse, not http://mcp-c.test/sse: save, then press Connect.";
+    answerLoad({ ok: false, message: words, details: {} });
+    const user = await open();
+    expect(await within(connection()).findByText("connected")).toBeInTheDocument();
+    await user.clear(urlField());
+    await user.type(urlField(), "http://mcp-c.test/sse");
+    expect(within(connection()).getAllByText(words)).toHaveLength(1);
+    await user.click(within(connection()).getByRole("button", { name: "load tools" }));
+    expect(await within(connection()).findByText("failed")).toBeInTheDocument();
+    expect(within(connection()).getAllByText(words)).toHaveLength(1);
+    expect(within(connection()).getAllByText("failed")).toHaveLength(1);
+    expect(within(connection()).getByText("url not saved")).toBeInTheDocument();
+    // an edit drops the answer, and the row's own words come back
+    await user.type(urlField(), "x");
+    expect(within(connection()).queryByText("failed")).not.toBeInTheDocument();
+    expect(
+      within(connection()).getByText("The saved login of second-server is for http://mcp-b.test/sse, not http://mcp-c.test/ssex: save, then press Connect."),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the row's sentence beside a Load tools answer that says something else", async () => {
+    mockOauth([{ name: "second-server", connected: true, error: null }]);
+    answerLoad({ ok: false, message: "The server could not be used: Connection refused.", details: {} });
+    const user = await open();
+    expect(await within(connection()).findByText("connected")).toBeInTheDocument();
+    await user.clear(urlField());
+    await user.type(urlField(), "http://mcp-c.test/sse");
+    await user.click(within(connection()).getByRole("button", { name: "load tools" }));
+    expect(await within(connection()).findByText("The server could not be used: Connection refused.")).toBeInTheDocument();
+    expect(
+      within(connection()).getByText("The saved login of second-server is for http://mcp-b.test/sse, not http://mcp-c.test/sse: save, then press Connect."),
+    ).toBeInTheDocument();
   });
 
   it("says loading… while the tools load, and a failed load lists none and keeps the sign-in state", async () => {

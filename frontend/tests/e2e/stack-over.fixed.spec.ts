@@ -136,6 +136,17 @@ test.describe("Table stack \"over\"", () => {
     expect(await differences(page, some.map(name))).toEqual([]);
   });
 
+  test("a table with a least width of its own (Table minWidth) keeps it under 640px, as the same table that does not stack", async ({ page }) => {
+    // Table writes minWidth twice: as the table's min-width and as --fd-table-min, which the undo reads (the stacked rule's
+    // min-width: 0 !important is undone only by an !important)
+    const least = (t: string) => t.replace("style='", "style='min-width: 30rem; --fd-table-min: 30rem; ");
+    const some = VARIANTS.filter((v) => v.dense === v.act);
+    await build(page, 390, some.map((v) => [least(table(v, true)), least(table(v, false))]));
+    expect(await differences(page, some.map(name))).toEqual([]);
+    const widths = await page.evaluate(() => [...document.querySelectorAll("#stack-over table")].map((t) => getComputedStyle(t).minWidth));
+    expect(new Set(widths)).toEqual(new Set(["480px"]));
+  });
+
   test("measured wider than its place (data-crowded stack) it stacks, and so does a table of records under 640px", async ({ page }) => {
     const v = VARIANTS[0];
     await build(page, 390, [[table(v, true, "stack"), table(v, true, undefined).replace(' data-stack-over=""', "")]]);

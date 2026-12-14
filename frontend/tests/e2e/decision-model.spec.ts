@@ -15,7 +15,7 @@ const filled = () =>
   });
 
 async function expectWholeInGroups(page: import("@playwright/test").Page) {
-  for (const name of ["Connection", "Output", "Sampling", "Advanced"]) {
+  for (const name of ["Connection", "Output and limits", "Sampling and request"]) {
     const group = page.getByRole("region", { name, exact: true });
     await expect(group).toBeVisible();
     const box = await group.boundingBox();

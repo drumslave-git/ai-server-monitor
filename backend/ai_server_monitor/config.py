@@ -364,6 +364,12 @@ class WorkerLLMSettings(ModelRole):
     enabled: bool = False
     """Use the worker model. Off = the main model does the sub-tasks; the other fields here are
     kept and used once you switch it on."""
+    server: str = ""
+    """The server the worker model runs on, from Settings → LLM servers. Empty = the main model's
+    server."""
+    model: str = ""
+    """The worker model, one of that server's models; it needs a context size when the worker is
+    on. Empty = the main model does the sub-tasks."""
 
 
 class DecisionLLMSettings(ModelRole):
@@ -374,6 +380,12 @@ class DecisionLLMSettings(ModelRole):
     enabled: bool = False
     """Use the decision model. Off = the worker model makes these calls (the main model when the
     worker model is off); the other fields here are kept and used once you switch it on."""
+    server: str = ""
+    """The server the decision model runs on, from Settings → LLM servers. Empty = the worker
+    model's server when the worker model is on, else the main model's server."""
+    model: str = ""
+    """The decision model, one of that server's models (it needs no context size). Empty = the
+    worker model makes these calls (the main model when the worker model is off)."""
 
 
 class JobsSettings(_Model):

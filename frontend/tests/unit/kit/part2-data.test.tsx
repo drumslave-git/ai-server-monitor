@@ -554,6 +554,17 @@ describe("Table", () => {
     expect(table.style.getPropertyValue("--fd-l1")).toBe('"name"');
     expect(table.style.getPropertyValue("--fd-l2")).toBe('"state"');
     expect(table.style.minWidth).toBe("40rem");
+    // the least width again as --fd-table-min: kit.css brings it back where a table stack "over" stands as a table under 640px
+    expect(table.style.getPropertyValue("--fd-table-min")).toBe("40rem");
+  });
+
+  it("with no minWidth there is no --fd-table-min either", () => {
+    const { container } = render(
+      <Table head={["name", "state"]} stack="over">
+        <tbody />
+      </Table>,
+    );
+    expect((container.querySelector("table") as HTMLElement).style.getPropertyValue("--fd-table-min")).toBe("");
   });
 
   it("a column with line takes a line of its own in the stacked rows; the others stand side by side", () => {

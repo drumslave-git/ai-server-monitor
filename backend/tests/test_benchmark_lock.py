@@ -311,3 +311,42 @@ def test_a_lock_stored_before_servers_had_the_switch_paused_the_app(
     with TestClient(app) as client:
         assert app.state.ctx.interrupted_benchmark == 3
         assert client.get("/api/automation").json()["paused"] is False
+
+
+def test_a_pause_asked_for_during_a_benchmark_stays_after_it(bootstrap: Bootstrap) -> None:
+    app = create_app(bootstrap, seed_settings=_settings())
+    with TestClient(app) as client:
+        ctx = app.state.ctx
+        _call(client, ctx.benchmark_lock.acquire, 3)
+        assert _call(client, ctx.benchmark_lock.keep_paused, "rule: on battery") is True
+        assert _call(client, ctx.benchmark_lock.keep_paused, "rule: on battery") is False  # once
+        _call(client, ctx.benchmark_lock.release)
+        after = client.get("/api/automation").json()
+        assert after["paused"] is True and after["by"] == "rule: on battery"
+        assert _call(client, ctx.db.kv_get, KV_KEY) is None
+        assert client.post("/api/automation/resume").status_code == 200
+
+
+def test_a_pause_kept_during_a_benchmark_survives_a_crash_of_the_run(
+    bootstrap: Bootstrap,
+) -> None:
+    app = create_app(bootstrap, seed_settings=_settings())
+    with TestClient(app) as client:
+        ctx = app.state.ctx
+        _call(client, ctx.benchmark_lock.acquire, 3)
+        _call(client, ctx.benchmark_lock.keep_paused, "rule: on battery")
+        ctx.benchmark_lock.state = None  # the process died: only the stored lock is left
+        assert _call(client, ctx.benchmark_lock.recover) == 3
+        assert ctx.automation.paused is True and ctx.automation.by == "rule: on battery"
+
+
+def test_a_pause_is_not_kept_when_no_benchmark_pauses_the_app(bootstrap: Bootstrap) -> None:
+    app = create_app(bootstrap, seed_settings=_settings())
+    with TestClient(app) as client:
+        lock = app.state.ctx.benchmark_lock
+        assert _call(client, lock.keep_paused, "rule: x") is False  # no benchmark
+        _call(client, lock.acquire, 3)
+        _call(client, lock.release)
+        _call(client, functools.partial(lock.acquire, 4, pause=False))
+        assert _call(client, lock.keep_paused, "rule: x") is False  # it holds no switch
+        _call(client, lock.release)

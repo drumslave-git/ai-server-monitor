@@ -150,6 +150,33 @@ describe("an existing check", () => {
     expect(screen.queryByText("saved")).not.toBeInTheDocument();
   });
 
+  it("while it saves the save button says so and is read out as busy; a second press sends nothing", async () => {
+    const user = userEvent.setup();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let sent = 0;
+    server.use(
+      http.patch("/api/jobs/:slug", async () => {
+        sent += 1;
+        await held;
+        return HttpResponse.json({ detail: "Name taken" }, { status: 409 });
+      }),
+    );
+    await open();
+    await user.type(screen.getByLabelText(/^name/), " 2");
+    await user.click(screen.getByRole("button", { name: "save" }));
+    const saving = await screen.findByRole("button", { name: "saving…" });
+    expect(saving).toHaveAttribute("aria-busy", "true");
+    expect(saving).toHaveAttribute("aria-disabled", "true");
+    // busy, not disabled: it keeps the focus and a phone shows it at work (kit Button busy), as Settings' save
+    expect(saving).not.toHaveAttribute("disabled");
+    await user.click(saving);
+    expect(sent).toBe(1);
+    release();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Name taken");
+    expect(screen.getByRole("button", { name: "save" })).not.toHaveAttribute("aria-busy");
+  });
+
   it("a new slug renames the check: the page goes to it, and its Write with AI conversation goes along", async () => {
     const user = userEvent.setup();
     const job = jobsList().jobs.find((j) => j.slug === "script:disk")!;

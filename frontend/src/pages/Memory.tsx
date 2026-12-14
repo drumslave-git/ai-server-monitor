@@ -257,8 +257,9 @@ function NoteForm({ note, domains, onSaved }: { note: Note; domains: string[]; o
           <Button icon="discard" onClick={() => (location.hash = noteHref(note.id))} disabled={busy}>
             discard
           </Button>
-          <Button variant="primary" icon="save" type="submit" disabled={busy || !changed || !title.trim() || !body.trim()}>
-            save
+          {/* busy is the save: while it runs the button says so and is read out as busy (kit Button busy), as Settings' */}
+          <Button variant="primary" icon="save" type="submit" disabled={!changed || !title.trim() || !body.trim()} busy={busy}>
+            {busy ? "saving…" : "save"}
           </Button>
         </Actions>
       }

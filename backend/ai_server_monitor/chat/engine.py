@@ -541,6 +541,7 @@ class ChatEngine:
                 prompt,
                 history_messages(await self._replay(history, session_id)),
                 turn=turn,
+                effort=effort,
             ):
                 yield event
 
@@ -729,11 +730,17 @@ class ChatEngine:
         if titles := titles_section(await app.memory.notes()):
             notes.append(titles)
         kept = ChatResults(app.db, session_id)
-        if listing := kept_section(await kept.listing()):
-            notes.append(listing)
         instructions = chat_prompt(
             host, settings.general.language, notes, owner=settings.general.instructions
         )
+
+        async def run_notes() -> str:
+            # The kept results are listed afresh for every model request: one kept during this
+            # answer is listed at once, so its id stays known after a compaction clears its
+            # preview (v0.22.0 review R4; the list was built once, when the answer began).
+            listing = kept_section(await kept.listing())
+            return "\n".join([*mcp.unavailable(), *turn.notes(), *([listing] if listing else [])])
+
         cfg = AgentConfig(
             model=app.models.model("main"),
             instructions=instructions,
@@ -752,7 +759,7 @@ class ChatEngine:
             on_approval=file_for_approval,
             capabilities=turn.capabilities,
             approval_tool=mcp_approval_tool(app, who, run_key),
-            notes=lambda: "\n".join([*mcp.unavailable(), *turn.notes()]),
+            notes=run_notes,
             zone=zone,
             live=True,
             kept=kept,
@@ -780,10 +787,15 @@ class ChatEngine:
         deferred: Any = None,
         meta_extra: dict[str, Any] | None = None,
         turn: mcp_turn.McpTurn | None = None,
+        effort: Effort | None = None,
     ) -> AsyncIterator[Event]:
         """One agent run of the conversation: stores the tool traffic and the answer, yields
         the stream events and finally `done`. A run that stops at calls waiting for approval
-        is stored to be resumed (`on_action`); its answer says what waits."""
+        is stored to be resumed (`on_action`); its answer says what waits. `effort`: the thinking
+        level of this answer, stored with a stopped run so its rest asks with it. The stored
+        message's numbers are those of this run alone, the calls its trace link lists: a stopped
+        run's message counts the calls before the stop and the answer after the decision the
+        rest, so a turn's calls are counted once."""
         streamed = ""
         """Text of the current model turn already sent (reset by tool calls)."""
         thinking = ""
@@ -864,7 +876,12 @@ class ChatEngine:
         if isinstance(output, Suspended):
             if domains is not None:  # the resumed run gets the same domains
                 output.domains = sorted({*domains["offered"], *domains["loaded"]})
-            opened = await self._suspend(session_id, source, output)
+            opened = await self._suspend(
+                session_id,
+                source,
+                output,
+                carry={"effort": effort},
+            )
             waiting = [i for p in output.pending.values() for i in p.action_ids]
             # (calls of one tool wait under the same approval with the same words: said once)
             notes = list(dict.fromkeys(p.message for p in output.pending.values()))
@@ -921,15 +938,17 @@ class ChatEngine:
     # ------------------------------------------------------------------ approvals
 
     async def _suspend(
-        self, session_id: str, source: str | None, run: Suspended
+        self, session_id: str, source: str | None, run: Suspended, carry: dict[str, Any]
     ) -> list[dict[str, Any]]:
-        """Stores the stopped run (and the cards it asks); returns the cards, now open."""
+        """Stores the stopped run (and the cards it asks); returns the cards, now open. `carry`
+        (under the key `chat` of its state) is what the rest of the turn needs of the part
+        before the stop: its thinking level."""
         now = time.time()
         async with self.app.db.transaction() as conn:
             cur = await conn.execute(
                 "INSERT INTO chat_pending_runs (session_id, created, source, state) "
                 "VALUES (?, ?, ?, ?)",
-                (session_id, time.time(), source, json.dumps(run.to_json())),
+                (session_id, time.time(), source, json.dumps({**run.to_json(), "chat": carry})),
             )
             run_id = cur.lastrowid
             await conn.executemany(
@@ -1098,7 +1117,9 @@ class ChatEngine:
     ) -> tuple[int, str]:
         """Continues the run; returns the id and text of what it ended with."""
         session_id, source = run["session_id"], run["source"]
-        suspended = Suspended.from_json(json.loads(run["state"]))
+        state = json.loads(run["state"])
+        suspended = Suspended.from_json(state)
+        carried = state.get("chat") or {}
         records = [await self.app.actions.get(int(item["action_id"])) for item in items]
         unanswered = bool(records) and all(r.get("status") == "expired" for r in records)
         settled = {
@@ -1124,6 +1145,7 @@ class ChatEngine:
                         request=None,
                         keep=sorted({*keep, *suspended.domains}),
                         run_key=await self._run_key(records),
+                        effort=carried.get("effort"),
                     )
                     cfg.resolved = resolved
                     async for event in self._drive(
@@ -1137,6 +1159,7 @@ class ChatEngine:
                         deferred=results,
                         meta_extra={"continued": True},
                         turn=turn,
+                        effort=carried.get("effort"),
                     ):
                         if event["type"] == "done":
                             final, message_id = event["text"], event["message_id"]

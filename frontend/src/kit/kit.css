@@ -51,12 +51,14 @@
    whole line (no measure). */
 .fd-head { display: flex; flex-direction: column; }
 .fd-head-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3) var(--space-4); }
-/* the title is one line at every width: it takes the room the way back and the buttons leave, so the buttons always stand
-   beside it and the head stays low, and a longer title is cut at its end (its whole text is the title's hint, stays in the
-   page, a form's name field, and is read out whole). A long title took two or three lines (a rule's name of 200 characters
-   at 1280: the head 130px of 800, at 390 135px of 844). The title and the note under it run the whole line: on a wide window
-   a long title stays one line instead of wrapping at a measure beside an empty row */
-.fd-head h1 { flex: 1 1 0; min-width: 0; margin: 0; font: 800 3.5rem/0.88 var(--font-display); letter-spacing: 0.01em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the title shows whole at every width: it takes the room the way back and the buttons leave and wraps there between its
+   words, its lines balanced (a run's number never stands alone on the last one), so the buttons stand beside it; it is never
+   narrower than its longest word (a flex item's automatic least width), so the buttons go to a row of their own before a
+   word is broken, and only a word wider than the whole line breaks (that least width is held to the max-width, 100 % of the
+   line). Cut at its end on one line, a rule's name read "BATTERY LOW AND DI…" in a 390px window (lane 6 review: the whole
+   title must show). The title and the note under it run the whole line: on a wide window a long title stays one line
+   instead of wrapping at a measure beside an empty row */
+.fd-head h1 { flex: 1 1 0; max-width: 100%; margin: 0; font: 800 3.5rem/0.88 var(--font-display); letter-spacing: 0.01em; text-transform: uppercase; overflow-wrap: break-word; text-wrap: balance; }
 .fd-head-actions { align-self: flex-start; margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; }
 /* the head's buttons stand in that row as they are; on a phone two or more are a menu behind "more actions" (below) */
 .fd-head-acts { display: contents; }
@@ -90,9 +92,11 @@
    room; else under the line at its end (on a phone at its start, under the title). The title and the status are a row of
    their own that wraps, the title first at its whole width, so the status never cuts the title. Under the buttons at
    every width it made the head taller where the line had room ("database is locked" on a rule at 3440) */
-.fd-head-title { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-4); }
+.fd-head-title { flex: 1 1 0; max-width: 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-4); }
 .fd-head-title > h1 { flex: 0 1 auto; }
-.fd-head-status { align-self: center; min-width: 0; margin-left: auto; display: flex; justify-content: flex-end; text-align: end; overflow-wrap: anywhere; }
+/* beside the buttons the status shares their top and their height (a control's), its text in their middle: centred in the
+   title's line it stood level with the title, about 4px over the buttons' middle at 1280 (a 35px title beside 44px buttons) */
+.fd-head-status { align-self: flex-start; min-height: var(--control); align-items: center; min-width: 0; margin-left: auto; display: flex; justify-content: flex-end; text-align: end; overflow-wrap: anywhere; }
 .fd-head-note { color: var(--text); }
 /* in a main part narrower than L (a phone, a tablet, a window up to 1291px beside the rail) the head is a tablet's: the
    title is smaller and asks for less of its line, and a head's button that is not the page's main action shows its icon alone
@@ -117,7 +121,9 @@
 /* (h3: a form group that is a panel of its own stands under the section's title, h2) */
 .fd-panel-head :is(h2, h3) { margin: 0; padding-block: var(--space-2); font: 600 1.25rem/1.4 var(--font-sans); }
 .fd-panel-head > .fd-panel-aside { align-self: flex-start; min-height: calc(var(--band-height) - 4px); }
-.fd-panel-title > .fd-meta { padding-block: var(--space-1); }
+/* the line under a pane's title (the chat's channel, messages and age) is mono 500: at 400 under the 600 title on the band
+   it read dimmer than the text in the pane */
+.fd-panel-title > .fd-meta { padding-block: var(--space-1); font-weight: 500; }
 /* a control in a band head is the small size (32px): it keeps 8px over and under it, as the title does, clear of the band's
    rules (a 44px button touched them) */
 .fd-panel-head :is(.fd-btn, .fd-input, .fd-select) { min-height: 32px; }
@@ -284,6 +290,9 @@ a.fd-link.fd-counter { padding-block: 6px; padding-left: 6px; margin-block: -6px
 /* a block of code (a command, an output, a traceback) is as wide as its longest line, so its buttons stand right after it,
    never across an empty box; a line longer than its place scrolls sideways */
 .fd-code:not(.fd-code-inline), .fd-md pre { width: fit-content; max-width: 100%; }
+/* fill (Code): a box with no buttons beside it, in a row of its own (a tool call's arguments and result), is as wide as its
+   place: as wide as its longest line it was a strip of short JSON at the left of a 1400px pane at 3440 */
+.fd-code-fill:not(.fd-code-inline) { width: 100%; }
 
 /* Measures (README.md, "Measures"): text fills its place, as every part does. A one-line control keeps the control measure
    and a number the number measure, alone (a filter over a list) or in a form's field grid: a field's cell takes its share of
@@ -510,6 +519,8 @@ a.fd-seg-item { display: inline-flex; align-items: center; justify-content: cent
 /* Lamp as a legend swatch */
 .fd-lamp-text { background: var(--text); }
 .fd-lamp-next { background: transparent; box-shadow: inset 0 0 0 2px var(--text); }
+/* the empty ground of a bar (a StackBar's rest), edged as that bar is */
+.fd-lamp-ground { background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }
 
 /* Counter variants */
 .fd-counter-xl .fd-counter-value { font-size: 8rem; }
@@ -597,6 +608,10 @@ a.fd-seg-item { display: inline-flex; align-items: center; justify-content: cent
 .fd-group-head { margin: 0; font: 600 1rem/1.4 var(--font-sans); }
 .fd-group-toggle[aria-expanded="true"] .fd-icon { rotate: 0deg; }
 .fd-group-name { display: inline-flex; align-items: center; min-height: var(--control); }
+/* GroupHead linked: the chevron's button, then the name with its links, on one line that wraps the name (its own gap is
+   the button's end padding, so the name starts where a toggle's name does) */
+.fd-group-linked { display: flex; align-items: center; min-width: 0; }
+.fd-group-linked > .fd-group-name { display: block; min-height: 0; min-width: 0; overflow-wrap: anywhere; }
 .fd-counters-flush { padding-left: 6px; margin-left: -6px; }
 .fd-section-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-2) var(--space-5); }
 .fd-section-head h2 { margin: 0; font: 600 1.25rem/1.3 var(--font-sans); }
@@ -627,6 +642,13 @@ a.fd-seg-item { display: inline-flex; align-items: center; justify-content: cent
 /* Checkbox */
 .fd-field > .fd-check { min-height: 32px; }
 .fd-check { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--control); cursor: pointer; }
+/* a checkbox that is a part of a line (a model's name with the count of its older results after it): the parts stand on
+   the line's baseline, not on its top, and the checkbox's baseline is its label's, so the words after it stand on the
+   label's line (top to top they stood 11px higher, the label being centred in the 44px); its height is padding round the
+   label's line, the same 44px */
+.fd-parts:has(> .fd-whole > .fd-check) > .fd-whole { vertical-align: baseline; }
+.fd-parts > .fd-whole > .fd-check { align-items: baseline; min-height: 0; padding-block: calc((var(--control) - 1lh) / 2); }
+.fd-parts > .fd-whole > .fd-check input { align-self: center; }
 .fd-check input { appearance: none; flex: none; width: 18px; height: 18px; margin: 0; border: 1px solid var(--line-strong); border-radius: var(--radius-0); background: var(--bg); cursor: pointer; }
 .fd-check input:checked { border-color: var(--ok); background: var(--ok) linear-gradient(var(--on-fill), var(--on-fill)) center / 8px 8px no-repeat; }
 .fd-check input:disabled { border-style: dashed; cursor: not-allowed; }
@@ -1042,6 +1064,12 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
   .fd-table-wrap[data-tight]:not([data-crowded]) > .fd-table tr:has(> td.fd-fill ~ td.fd-fill) > td.fd-fill { width: 50%; }
   .fd-table-wrap[data-tight][data-aligned] > .fd-table td.fd-fill { width: 100%; }
   .fd-table-wrap[data-tight][data-aligned] > .fd-table tr:has(> td.fd-fill ~ td.fd-fill) > td.fd-fill { width: 50%; }
+  /* tight, in a table whose rows' names grow (TableColumn grow, data-rooms: the Models page): a number column gives up the
+     number measure and is not held at it, so the names keep their line first (Table keeps that column's line before the
+     others') and the figures share what they leave, a long column name breaking between its words (TableColumn wrap). At
+     the number measure the seven figures of the Models table took 850px of the 1010px a 1280px window leaves it, and a
+     model's name broke after "test-" in the 160px left */
+  .fd-table-wrap[data-tight]:not([data-crowded]) > .fd-table[data-rooms] th.fd-th-number { width: auto; min-width: 0; }
   /* crowded: the columns' rooms and the text's 20rem are wider than the place even so (Table measures it). The text's
      20rem goes first ("text"): the columns keep their rooms, so a name or a time still reads on its line, and the text
      takes what they leave; then the rooms go too ("rooms"), and the table stays in its place instead of growing past it */
@@ -1257,7 +1285,9 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
    asks about style, the stacking does not: a browser without style queries never applies the undo, and stands such a table
    as every other under 640px (see the wrap above) */
 @container (width < 640px) and style(--fd-stack-over: 1) and (not style(--fd-stacked: 1)) {
-  .fd-table-stack { display: table; min-width: auto !important; }
+  /* the table's own least width (Table minWidth, which Table also gives as --fd-table-min) stands again: the stacked rule
+     above takes it away with !important, so only an !important brings it back */
+  .fd-table-stack { display: table; min-width: var(--fd-table-min, auto) !important; }
   .fd-table-stack tbody { display: table-row-group; }
   .fd-table-stack thead { display: table-header-group; }
   .fd-table-stack .fd-stamp { display: flex; flex-direction: column; flex-wrap: nowrap; column-gap: var(--space-1); }
@@ -1452,7 +1482,8 @@ dialog.fd-sheet > .fd-dialog-body > h2 { position: sticky; top: calc(-1 * var(--
 
 /* StackBar: parts of a whole end to end on one bar, the rest its empty ground, a mark outlined over its start, the key under it */
 .fd-stackbar { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; margin: 0; }
-.fd-stackbar-bar { flex: none; --cell: 14px; }
+/* its ground is edged: the rest of the whole is a part of the key, and raised on a dark panel it would hardly show */
+.fd-stackbar-bar { flex: none; --cell: 14px; box-shadow: inset 0 0 0 1px var(--line); }
 .fd-stackbar-mark { z-index: 1; background: transparent; box-shadow: inset 0 0 0 2px var(--text); }
 
 /* MeterButton: an amount out of a whole as cells and text, a button that opens what it measures */
@@ -1460,6 +1491,10 @@ dialog.fd-sheet > .fd-dialog-body > h2 { position: sticky; top: calc(-1 * var(--
 .fd-meter-btn { gap: var(--space-2); --cell-empty: var(--line); }
 .fd-meter-btn .fd-cells { flex: none; }
 .fd-meter-btn-text { font-variant-numeric: tabular-nums; }
+/* the room of its widest words (`widest`), drawn by nothing: the words stand at its start, so the button is one width before
+   and after a number comes, and the row it stands in stays the same */
+.fd-meter-btn-text[data-widest] { display: inline-flex; flex-direction: column; align-items: flex-start; }
+.fd-meter-btn-text[data-widest]::after { content: attr(data-widest); display: block; height: 0; overflow: hidden; visibility: hidden; }
 /* on a phone it is its words alone, so it stands on one line with what is beside it (the composer's attach, Thinking and
    send); the detail it opens draws the whole */
 @media (max-width: 760px) { .fd-meter-btn .fd-cells { display: none; } }
@@ -1635,14 +1670,13 @@ dialog.fd-sheet > .fd-dialog-body > h2 { position: sticky; top: calc(-1 * var(--
    pulls it to the start of a line, and the browser's scroll anchoring does not move it when a part above the view changes
    size (that move would read as the owner scrolling up). On a phone the page scrolls: the thread's parts are no anchor. */
 .fd-pane-thread, .fd-pane-thread > .fd-pane-scroll { overflow-anchor: none; }
-/* "jump to latest" (scrolled up while an answer streams in) stands over the thread at the end of its foot, just above it */
-.fd-pane-jump { position: absolute; right: var(--space-5); bottom: calc(100% + var(--space-3)); z-index: 2; }
-/* the foot it is set from (on a phone the foot sticks to the screen's foot, which places it too); a thread with no foot sets
-   it from a place of no height at the pane's foot, so the pane has no empty bar under its thread */
-@media (min-width: 761px) {
-  .fd-pane-thread > .fd-pane-foot { position: relative; }
-}
-.fd-pane-jump-at { flex: none; position: relative; height: 0; }
+/* "jump to latest" (scrolled up while an answer streams in) stands at the end of a row of its own at the top of the foot:
+   while it shows, the thread's view ends above it (the foot is that much taller), so it covers no line of the thread; on a
+   phone the foot sticks to the screen's foot with it. A thread with no foot has the row alone at the pane's foot, drawn as
+   a foot, and only while the jump shows: no empty bar under the thread */
+.fd-pane-jump { display: flex; justify-content: flex-end; }
+.fd-pane-foot > .fd-pane-jump { margin-bottom: var(--space-3); }
+.fd-pane-jump-at { flex: none; padding: var(--space-3) var(--space-5); border-top: 1px solid var(--line); background: var(--panel); }
 
 /* Page head that stays at the top of what scrolls; it turns compact while the content scrolls under it */
 .fd-head-sticky { position: sticky; top: 0; z-index: 3; margin: 0 calc(-1 * var(--fd-main-x)); padding: var(--fd-main-y) var(--fd-main-x) var(--space-4); border-bottom: 1px solid transparent; background: var(--bg) radial-gradient(var(--grid-dot) 1px, transparent 1px) 0 0 / 22px 22px fixed; interpolate-size: allow-keywords; }
@@ -1801,14 +1835,18 @@ dialog.fd-sheet > .fd-dialog-body > h2 { position: sticky; top: calc(-1 * var(--
 .fd-composer-scrolls .fd-composer-text, .fd-composer-expanded .fd-composer-text { padding-right: calc(var(--control) + var(--space-1)); }
 .fd-composer-more .fd-composer-text { mask-image: linear-gradient(to bottom, #000 calc(100% - 1.5lh), transparent); }
 .fd-composer-expand { position: absolute; top: var(--space-1); right: var(--space-1); }
-/* (where the lead's controls and the actions do not share one line, the actions go under them, still at the right; the
-   lead's own controls wrap where even they do not fit) */
-.fd-composer-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-2); padding: 0 var(--space-1) var(--space-1); }
+/* one row: the actions keep their place at its right end, whatever the lead holds (a narrow window); where the lead's
+   controls do not all fit beside them, the lead's own controls wrap, and the actions stand on its last line, beside the
+   controls that wrapped (the send button never alone on a line). The meter keeps the room of its widest words, so the row is
+   the same before and after a number comes */
+.fd-composer-bar { flex: none; display: flex; align-items: flex-end; gap: var(--space-2); padding: 0 var(--space-1) var(--space-1); }
 .fd-composer-lead, .fd-composer-actions { display: flex; align-items: center; gap: var(--space-1); }
-.fd-composer-lead { flex-wrap: wrap; min-width: 0; }
-.fd-composer-actions { margin-left: auto; }
+.fd-composer-lead { flex: 1 1 auto; flex-wrap: wrap; min-width: 0; }
+.fd-composer-actions { flex: none; margin-left: auto; }
 /* a choice for the next message (how hard the model thinks): as tall as the small buttons beside it, as wide as its words */
 .fd-composer-lead > .fd-select { width: auto; min-height: 32px; padding: 0 var(--space-2); }
+/* react-dropzone's file input (no width, never seen) stands out of the row: in it, it took a gap of the row's room */
+.fd-composer-lead > input[type="file"] { position: absolute; }
 /* expanded: the pane's foot takes the pane's height, the text fills the box and scrolls inside it */
 .fd-composer-expanded .fd-composer-text { flex: 1 1 auto; max-height: none; field-sizing: fixed; height: 0; }
 .fd-composer-expanded .fd-composer-box { height: 100%; }
@@ -1877,11 +1915,12 @@ dialog.fd-sheet > .fd-dialog-body > h2 { position: sticky; top: calc(-1 * var(--
      order the page gives them, as at every width: beside the title where all of them fit, else together on a row of their
      own at the right (never one beside the title and the rest staggered under it) */
   .fd-head-line, .fd-head-title { column-gap: var(--space-3); }
-  /* the title is 1.125rem here, on one line as at every width: beside the way back, its save and the "more actions"
-     button a rule's name such as "Battery below half" stands whole in a 390px window (at 2rem it was cut to "BATTE…"
-     beside three buttons; at 1.5rem it had 165px for its 215px once save stood beside it) */
+  /* the title is 1.125rem here, wrapping between its words as at every width: beside the way back, its save and the "more
+     actions" button a rule's name such as "Battery below half" stands on one line in a 390px window (at 2rem it was cut to
+     "BATTE…" beside three buttons; at 1.5rem it had 165px for its 215px once save stood beside it) */
   .fd-head h1 { font-size: 1.125rem; }
-  .fd-head-status { margin-left: 0; justify-content: flex-start; text-align: start; }
+  /* under the title on a phone, a line of its own: as tall as its text, the head no taller than it must be */
+  .fd-head-status { margin-left: 0; min-height: 0; justify-content: flex-start; text-align: start; }
   /* the page's main action (save, new run) stands beside the title, its icon alone (below), with what it says while it
      works (saving: its icon blinks); two or more of the other buttons of the head are the menu behind "more actions", so the
      title keeps the line; one stands beside the title as it is (as wide as "more actions" would be), and so does what is
@@ -2270,6 +2309,15 @@ a.fd-attach-main:hover .fd-attach-name { text-decoration: underline; }
 @media (min-width: 761px) {
   .fd-main > .fd-cols-led, .fd-panes > .fd-cols-led { flex: 1 1 0; min-height: 0; }
   .fd-cols-led > .fd-cols { flex: 1 1 0; min-height: 0; }
+  /* a ListPicker's select over its form (main under L, a 1280px window): the select, the line over the columns and the form
+     scroll as one, as on a phone, and the page head turns compact on that scroll. Only the head stays: the form scrolling
+     alone under them kept the select and the section's note in view as well, 185px of an 800px window */
+  @container fd-main (width < 1024px) {
+    .fd-panes:has(> .fd-pane-side .fd-picker-select) { overflow-y: auto; scroll-timeline: --fd-page block; }
+    .fd-panes:has(> .fd-pane-side .fd-picker-select) > .fd-cols-led { flex: none; }
+    .fd-panes:has(> .fd-pane-side .fd-picker-select) > .fd-cols-led > .fd-cols { flex: none; overflow: visible; scroll-timeline: none; }
+    .fd-panes:has(> .fd-pane-side .fd-picker-select) .fd-pane > .fd-pane-scroll { overflow: visible; scroll-timeline: none; }
+  }
 }
 /* stacked, the lent parts keep their heights (in the queries above); a lead whose columns stand side by side (the Workbench's
    script and its settings at XXL) keeps their flex */

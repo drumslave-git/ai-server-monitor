@@ -101,11 +101,14 @@ def _pick_problems(
     model: str,
     sized: bool,
     fields: tuple[str, str] = ("server", "model"),
+    *,
+    on: bool = True,
 ) -> list[dict[str, Any]]:
     """What is wrong with one pick of a server and a model (`sized`: it needs a context size),
-    at the section's `fields` that hold the server and the model."""
+    at the section's `fields` that hold the server and the model. A model that is switched off
+    (`on` False) is not checked: nothing uses its pick."""
     server_at, model_at = [section, fields[0]], [section, fields[1]]
-    if not model.strip():
+    if not on or not model.strip():
         return []
     if not server_name:
         return [{"loc": server_at, "msg": "Pick the server of this model."}]
@@ -124,14 +127,20 @@ def _pick_problems(
 def _role_problems(settings: Settings) -> list[dict[str, Any]]:
     """422 details for the model picks that do not fit the server list: a server that is not
     there, a model not in its server's models, and a missing context size where the model
-    needs a window: the main model and a worker model that is on. (A worker or decision model
+    needs a window: the main model and a worker model that is on. (A worker or decision model that
+    is switched off is not checked: nothing uses its pick. A worker or decision model
     without a server of its own is on the main or worker model's server; the decision model and
     the judge need no window.)"""
     main = settings.llm
     worker, decision = settings.worker, settings.decision
     out = _pick_problems(settings, "llm", main.server, main.model, True)
     out += _pick_problems(
-        settings, "worker", worker.server or main.server, worker.model, worker.enabled
+        settings,
+        "worker",
+        worker.server or main.server,
+        worker.model,
+        worker.enabled,
+        on=worker.enabled,
     )
     out += _pick_problems(
         settings,
@@ -141,6 +150,7 @@ def _role_problems(settings: Settings) -> list[dict[str, Any]]:
         or main.server,
         decision.model,
         False,
+        on=decision.enabled,
     )
     bench = settings.benchmark
     return out + _pick_problems(
@@ -419,12 +429,11 @@ def create_app(
         request: Request,
         body: JsonBody,
         mode: Annotated[str | None, Query(max_length=20)] = None,
-        index: Annotated[int | None, Query(ge=0)] = None,
     ) -> Any:
         """Try one connection with the given (possibly unsaved) form values: Telegram, an
         MCP server or an LLM server (its models are listed in `details.models`). Masked
-        secrets are replaced by the stored ones. `mode=send` (Telegram) sends a test message to
-        every allowed chat; `index` is the position of a list item in the form. With
+        secrets are replaced by the stored ones (of the list item with the same name).
+        `mode=send` (Telegram) sends a test message to every allowed chat. With
         `Accept: text/event-stream` the steps come as they happen (each request to the server,
         the sorting of new MCP tools), then the result."""
         if kind not in TEST_KINDS:
@@ -437,7 +446,6 @@ def create_app(
                 body,
                 ctx.settings,
                 mode=mode,
-                index=index,
                 oauth=ctx.oauth,
                 transport=llm_transport,
             )

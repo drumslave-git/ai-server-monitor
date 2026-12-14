@@ -1,6 +1,7 @@
-"""The model profiles as Pydantic AI models: `main` (Settings → Main model, the stored
-`llm` section), `worker` (Settings → Worker model; falls back to the main model) and `decision`
-(Settings → Decision model, for the short yes/no and pick-one calls; falls back to the worker).
+"""The model profiles as Pydantic AI models: `main` (Settings → Main model: a server
+and one of its models, picked from Settings → LLM servers), `worker` (Settings → Worker model;
+falls back to the main model) and `decision` (Settings → Decision model, for the short yes/no and
+pick-one calls; falls back to the worker).
 
 Every request goes through our own httpx client whose transport is the tracing transport, so
 each call lands in `llm_calls` (bodies, tokens, timing) whatever agent made it.

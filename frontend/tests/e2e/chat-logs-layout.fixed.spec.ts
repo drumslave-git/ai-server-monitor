@@ -123,12 +123,13 @@ for (const width of [390, 768, 1024]) {
   });
 }
 
-// Beside the list the thread has the rest of the row; from XL the conversation's numbers stand right of it and reach
-// main's right edge, below XL the thread does (the numbers open in a sheet). No reading column in the thread's middle.
+// Beside the list the thread has the rest of the row; from XL the conversation's numbers (a conversation with numbers:
+// s-stats) stand right of it and reach main's right edge, below XL the thread does (the numbers open in a sheet). No reading
+// column in the thread's middle. A conversation with no numbers yet has no numbers column (chat-numbers-room).
 for (const width of [1280, 1740, 1920, 3440]) {
   test(`Chat at ${width}: the thread fills the row beside the list, up to the numbers where they stand beside it`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto("/#/chat/s-disk");
+    await page.goto("/#/chat/s-stats");
     await expect(page.locator(".fd-msg").first()).toBeVisible();
     const numbers = page.getByRole("region", { name: "Conversation numbers" });
     const list = await boxOf(page.getByRole("region", { name: "Conversations" }));

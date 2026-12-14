@@ -13,9 +13,10 @@ const nowSeconds = () => Math.floor(Date.now() / 1000);
 
 export function makeSetup(over: Partial<Setup> = {}): Setup {
   return {
-    judge_base_url: "http://llm.test:11434/v1",
     judge_server: "gpu",
     judge_model: "test-judge",
+    judge_ready: true,
+    servers: ["gpu"],
     pass_score: 80,
     running_run_id: null,
     levels: ["auto", "none", "low", "medium", "high"],
@@ -55,6 +56,22 @@ export function makeBackends(): BackendList {
   };
 }
 
+/** A role's verdict as the backend words it (`score.fit`): the categories under the pass score, lowest first, or the weakest
+ *  of them all; each score as Python's `:g` writes it (84.0 → 84, 91.7 → 91.7). */
+export function fitOf(needs: string[], scores: Record<string, number>, pass = 80): { fits: boolean; reason: string } {
+  const label = (id: string) => makeSetup().categories.find((c) => c.id === id)!.label;
+  const short = needs.filter((c) => scores[c] < pass).sort((a, b) => scores[a] - scores[b]);
+  if (short.length) return { fits: false, reason: `below ${pass}: ${short.map((c) => `${label(c)} ${scores[c]}`).join(", ")}` };
+  const low = needs.reduce((a, c) => (scores[c] < scores[a] ? c : a));
+  return { fits: true, reason: `every category reaches ${pass}; weakest ${label(low)} ${scores[low]}` };
+}
+
+/** Every role's verdict for these scores, as the backend gives them (the roles of the kind of model the scores are of). */
+export function verdictOf(scores: Record<string, number>, pass = 80): Record<string, { fits: boolean; reason: string }> {
+  const roles = makeSetup().roles.filter((r) => r.categories.every((c) => c in scores));
+  return Object.fromEntries(roles.map((r) => [r.id, fitOf(r.categories, scores, pass)]));
+}
+
 export type LevelRun = Schemas["LevelRun"];
 export type LevelName = NonNullable<LevelRun["level"]>;
 
@@ -69,11 +86,7 @@ export function makeLevel(over: Partial<LevelRun> = {}): LevelRun {
     level: "auto",
     scores: { tools: 91.7, dialog_short: 84.0, decisions: 100 },
     speed: { tokens_per_s: 42.5, ttft_ms: 380, wall_s: 312.4, requests: 28, completion_tokens: 6100 },
-    verdict: {
-      worker: { fits: true, reason: "every category reaches 80; weakest Tool calls 92" },
-      main: { fits: true, reason: "every category reaches 80; weakest Short dialogs 88" },
-      decision: { fits: true, reason: "every category reaches 80; weakest Change requests 100" },
-    },
+    verdict: verdictOf({ tools: 91.7, dialog_short: 84.0, decisions: 100 }),
     invalid: null,
     left_out: 0,
     summary: { score: 91.9, pass_rate: 75, median_s: 12.4, tokens_out: 6100, reasoning_chars: 0, empty: 0, limit: 0, failed: 0, attempts: 1 },
@@ -134,11 +147,7 @@ export function makeRun(over: Partial<Run> = {}): Run {
         model: "test-small",
         scores: { tools: 50, dialog_short: 62.5, decisions: 80 },
         speed: { tokens_per_s: 118, ttft_ms: 90, wall_s: 64, requests: 30, completion_tokens: 5200 },
-        verdict: {
-          worker: { fits: false, reason: "below 80: Tool calls 50" },
-          main: { fits: false, reason: "below 80: Tool calls 50" },
-          decision: { fits: true, reason: "every category reaches 80; weakest Change requests 80" },
-        },
+        verdict: verdictOf({ tools: 50, dialog_short: 62.5, decisions: 80 }),
       }),
     ],
     ...over,
@@ -174,7 +183,7 @@ export function makeMixedRun(): Run {
         invalid: 1,
         scores: { decide_domain: 92.9, decide_marks: 64.7 },
         speed: { tokens_per_s: 160, ttft_ms: 60, wall_s: 21, requests: 31, completion_tokens: 900 },
-        verdict: { decision_model: { fits: false, reason: "below 80: Command labels 65" } },
+        verdict: verdictOf({ decide_domain: 92.9, decide_marks: 64.7 }),
       }),
     ],
   });
@@ -293,7 +302,6 @@ export function makeDecisionDetail(): ModelDetail {
  *  not think, played once. */
 export function makeLevelsRun(): Run {
   const score = (s: number) => ({ tools: s, dialog_short: s, decisions: s });
-  const fits = (ok: boolean, reason: string) => ({ worker: { fits: ok, reason }, main: { fits: ok, reason }, decision: { fits: ok, reason } });
   const speed = (tps: number, wall: number) => ({ tokens_per_s: tps, ttft_ms: 300, wall_s: wall, requests: 30, completion_tokens: 4000 });
   return makeRun({
     id: 6,
@@ -303,9 +311,9 @@ export function makeLevelsRun(): Run {
         id: 61,
         run_id: 6,
         levels: [
-          makeLevel({ id: 611, position: 1, level: "none", scores: score(70), speed: speed(60, 100), verdict: fits(false, "below 80: Tool calls 70"), summary: { score: 70, pass_rate: 50, median_s: 8.5, tokens_out: 3000, reasoning_chars: 0, empty: 0, limit: 0, failed: 0, attempts: 1 } }),
-          makeLevel({ id: 612, position: 2, level: "medium", scores: score(90), speed: speed(45, 240), verdict: fits(true, "every category reaches 80; weakest Tool calls 90"), summary: { score: 90, pass_rate: 100, median_s: 21.3, tokens_out: 9800, reasoning_chars: 15200, empty: 0, limit: 0, failed: 0, attempts: 1 } }),
-          makeLevel({ id: 613, position: 3, level: "high", scores: score(60), speed: speed(30, 900), verdict: fits(false, "below 80: Tool calls 60"), summary: { score: 60, pass_rate: 25, median_s: 88.1, tokens_out: 41000, reasoning_chars: 120500, empty: 2, limit: 3, failed: 1, attempts: 1 } }),
+          makeLevel({ id: 611, position: 1, level: "none", scores: score(70), speed: speed(60, 100), verdict: verdictOf(score(70)), summary: { score: 70, pass_rate: 50, median_s: 8.5, tokens_out: 3000, reasoning_chars: 0, empty: 0, limit: 0, failed: 0, attempts: 1 } }),
+          makeLevel({ id: 612, position: 2, level: "medium", scores: score(90), speed: speed(45, 240), verdict: verdictOf(score(90)), summary: { score: 90, pass_rate: 100, median_s: 21.3, tokens_out: 9800, reasoning_chars: 15200, empty: 0, limit: 0, failed: 0, attempts: 1 } }),
+          makeLevel({ id: 613, position: 3, level: "high", scores: score(60), speed: speed(30, 900), verdict: verdictOf(score(60)), summary: { score: 60, pass_rate: 25, median_s: 88.1, tokens_out: 41000, reasoning_chars: 120500, empty: 2, limit: 3, failed: 1, attempts: 1 } }),
         ],
       }),
       makeModel({
@@ -314,7 +322,7 @@ export function makeLevelsRun(): Run {
         position: 2,
         model: "test-small",
         levels_note: "Does not think: played once, at none.",
-        levels: [makeLevel({ id: 621, level: "none", scores: score(50), speed: speed(118, 64), verdict: fits(false, "below 80: Tool calls 50"), summary: { score: 50, pass_rate: 0, median_s: 3.2, tokens_out: 1900, reasoning_chars: 0, empty: 0, limit: 0, failed: 0, attempts: 1 } })],
+        levels: [makeLevel({ id: 621, level: "none", scores: score(50), speed: speed(118, 64), verdict: verdictOf(score(50)), summary: { score: 50, pass_rate: 0, median_s: 3.2, tokens_out: 1900, reasoning_chars: 0, empty: 0, limit: 0, failed: 0, attempts: 1 } })],
       }),
     ],
   });
@@ -363,11 +371,7 @@ export function makeAttemptsRun(): Run {
         level: "auto",
         scores: score(75),
         speed: { tokens_per_s: 42.5, ttft_ms: 380, wall_s: 900, requests: 84, completion_tokens: 18000 },
-        verdict: {
-          worker: { fits: false, reason: "below 80: Tool calls 75" },
-          main: { fits: false, reason: "below 80: Tool calls 75" },
-          decision: { fits: false, reason: "below 80: Change requests 75" },
-        },
+        verdict: verdictOf(score(75)),
         summary: { score: 75, score_range: [55, 95], pass_rate: 50, median_s: 12.4, time_range: [9.1, 20], tokens_out: 18000, reasoning_chars: 0, empty: 1, limit: 0, failed: 0, attempts: 3 },
       }),
     ],

@@ -228,6 +228,32 @@ describe("editing", () => {
     expect(screen.getByRole("button", { name: "save" })).toBeEnabled();
   });
 
+  it("while it saves the save button says so and is read out as busy; a second press sends nothing", async () => {
+    const api = mockApi();
+    api.fail = "A note with this title already exists";
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    server.use(
+      http.put("/api/memory/:id", async ({ request }) => {
+        api.seen.push({ method: "PUT", path: new URL(request.url).pathname, body: await request.json() });
+        await held;
+        return HttpResponse.json({ detail: api.fail }, { status: 409 });
+      }),
+    );
+    await renderPage(["1", "edit"]);
+    const user = userEvent.setup();
+    await user.type(screen.getByRole("textbox", { name: "title" }), "!");
+    await user.click(screen.getByRole("button", { name: "save" }));
+    const saving = await screen.findByRole("button", { name: "saving…" });
+    expect(saving).toHaveAttribute("aria-busy", "true");
+    expect(saving).not.toHaveAttribute("disabled");
+    await user.click(saving);
+    expect(api.seen).toHaveLength(1);
+    release();
+    expect(await screen.findByText(/already exists/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "save" })).not.toHaveAttribute("aria-busy");
+  });
+
   it("discard, right before save at the right of the form's head (where edit and delete stand on the note), goes back to the note", async () => {
     mockApi();
     await renderPage(["1", "edit"]);

@@ -137,7 +137,7 @@ def test_test_llm_endpoint(bootstrap: Bootstrap, shell: list[str]) -> None:
         ).json()
         unconfigured = client.post("/api/settings/test-llm", json={}).json()
     assert result["ok"] is True and shell == ["echo check-1"], result
-    assert result["model_listed"] is True and result["models"] == ["test-model", "other"]
+    assert result["model_listed"] is True and "models" not in result
     assert result["tool_call"] is True
     assert json.loads(route.calls.last.request.content)["model"] == "test-model"
     assert unconfigured == {"ok": False, "error": "Pick a server and a model first."}

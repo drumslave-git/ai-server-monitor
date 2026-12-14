@@ -4,8 +4,8 @@ import { Code, Column, Command, ErrorText, Fold, Meta, Parts, Status, Text } fro
 /** Output longer than this opens on demand. */
 const LONG_LINES = 12;
 const LONG_CHARS = 1200;
-/** The output scrolls inside this height (px). */
-const OUTPUT_HEIGHT = 360;
+/** The output scrolls inside this many lines (whole lines: 360px cut the 16th in half). */
+const OUTPUT_LINES = 15;
 
 /** A `host_command` action (a changing shell command the model asked to run as root): the
  *  command, why, and once it ran its exit code and output. */
@@ -17,7 +17,7 @@ export function HostCommand({ item }: { item: Pick<ActionRecord, "args" | "reaso
   const output = typeof result.output === "string" ? result.output : "";
   const lineCount = output.split("\n").length;
   const long = lineCount > LONG_LINES ||output.length > LONG_CHARS;
-  const shown = <Code maxHeight={OUTPUT_HEIGHT}>{output}</Code>;
+  const shown = <Code lines={OUTPUT_LINES}>{output}</Code>;
   return (
     <Column gap={2}>
       <Command wrap>{args.command ?? "(no command)"}</Command>

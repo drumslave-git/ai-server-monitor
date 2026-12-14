@@ -185,6 +185,8 @@ function CheckEditor({
   const [request, setRequest] = useState("");
   const [asking, setAsking] = useState<"delete" | null>(null);
   const [busy, setBusy] = useState(false);
+  /** The save is on its way (busy is the save or the delete): the save button says so and takes no second press. */
+  const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState(() => (job && getSavedNotice()?.slug === job.slug ? getSavedNotice()!.text : null));
@@ -301,12 +303,14 @@ function CheckEditor({
       body.kind = "check";
     } else if (slug !== job.slug) body.slug = slug;
     setBusy(true);
+    setSaving(true);
     setError(null);
     const sent = form;
     const req = creating ? api.post<Job>("/api/jobs", body) : api.patch<Job>(`/api/jobs/${encodeURIComponent(job.slug)}`, body);
     req.then(
       (done) => {
         setBusy(false);
+        setSaving(false);
         setSavedForm(sent);
         if (creating || done.slug !== job.slug) {
           // the Write with AI conversation goes on with the check on its page, under its new slug
@@ -324,6 +328,7 @@ function CheckEditor({
       },
       (err) => {
         setBusy(false);
+        setSaving(false);
         setError(errorText(err));
       },
     );
@@ -390,8 +395,17 @@ function CheckEditor({
         <Button icon="discard" disabled={busy || (!creating && !dirty)} onClick={creating ? () => (location.hash = "#/jobs") : onDiscard}>
           discard
         </Button>
-        <Button variant="primary" icon={creating ? "add" : "save"} type="submit" form={formId} disabled={busy || (!creating && !dirty)}>
-          {creating ? "create check" : "save"}
+        {/* while it saves it says so and stays where it is, read out as busy (kit Button busy), as Settings' save does: only
+            disabled, a phone showed nothing at work; while the check is deleted, or with nothing changed, it is off */}
+        <Button
+          variant="primary"
+          icon={creating ? "add" : "save"}
+          type="submit"
+          form={formId}
+          disabled={(busy && !saving) || (!creating && !dirty)}
+          busy={saving}
+        >
+          {saving ? (creating ? "creating…" : "saving…") : creating ? "create check" : "save"}
         </Button>
       </PageHeader>
       {notice && (

@@ -2,7 +2,7 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { keptOf } from "../../../src/chat/thread";
 import { liveStream } from "../../mocks/fixtures/chat";
 import type { ApiResponse } from "../../mocks/types";
@@ -63,6 +63,23 @@ describe("a kept result in a stored conversation", () => {
     expect(within(fold).getAllByText(/kept whole as/)).toHaveLength(1);
     expect(within(fold).getByText(/full result: r3\]/)).toBeInTheDocument();
     expect(within(fold).getByText("up 3 days")).toBeInTheDocument();
+  });
+
+  it("its size is written as the preview writes it (123,456) in a browser of any language", async () => {
+    // a browser in German writes a number as 123.456 (toLocaleString with no language); the preview the model got, which
+    // the row shows under the line, has the server's 123,456
+    const own = Number.prototype.toLocaleString;
+    const german = vi.spyOn(Number.prototype, "toLocaleString").mockImplementation(function (this: number, locales?: Intl.LocalesArgument, options?: Intl.NumberFormatOptions) {
+      return own.call(this, locales ?? "de-DE", options);
+    });
+    try {
+      store();
+      renderChat("#/chat/s-k");
+      const fold = (await screen.findByText("used 2 tools: bash")).closest("details")!;
+      expect(within(fold).getByText("kept whole as r3 · 123,456 chars")).toBeInTheDocument();
+    } finally {
+      german.mockRestore();
+    }
   });
 });
 

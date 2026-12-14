@@ -9,6 +9,7 @@ import {
   AssistSlot,
   Button,
   Cells,
+  Code,
   Cols,
   Column,
   Counter,
@@ -886,6 +887,22 @@ describe("the measures", () => {
     expect(read("README.md")).toContain("as wide as its longest line");
   });
 
+  it("Code fill is as wide as its place: a box in a row of its own (a tool call's arguments and result in a chat)", () => {
+    const { container } = render(
+      <>
+        <Code fill wrap lines={5} comment="arguments">
+          {'{"id": 7}'}
+        </Code>
+        <Code>echo hi</Code>
+      </>,
+    );
+    const [filled, plain] = Array.from(container.querySelectorAll("pre"));
+    expect(filled).toHaveClass("fd-code", "fd-code-fill", "fd-code-wrap", "fd-code-lines");
+    expect(plain).not.toHaveClass("fd-code-fill");
+    expect(kit).toContain(".fd-code-fill:not(.fd-code-inline) { width: 100%; }");
+    expect(read("README.md")).toMatch(/`fill`: as wide as its place/);
+  });
+
   it('Column measure="prose" keeps a column to a line of prose', () => {
     const { container } = render(
       <Column measure="prose">
@@ -1437,7 +1454,7 @@ describe("a field", () => {
 
 describe("the page head and the notice", () => {
   it("the head's title and note run the whole line (no measure), the notice's text takes the notice's width; the head's buttons stand at the page's right edge, the notice's right after its text", () => {
-    expect(kit).toMatch(/\.fd-head h1 \{ flex: 1 1 0; min-width: 0;/);
+    expect(kit).toMatch(/\.fd-head h1 \{ flex: 1 1 0; max-width: 100%;/);
     expect(kit).not.toMatch(/\.fd-head h1 \{[^}]*--measure-prose/);
     expect(kit).not.toMatch(/\.fd-head-under \{[^}]*max-width/);
     expect(read("README.md")).toContain(
@@ -1454,14 +1471,15 @@ describe("the page head and the notice", () => {
     );
   });
 
-  it("the title stands on one line beside its buttons at every width, cut at its end, never standing past the left edge", () => {
-    // it takes the room the way back and the buttons leave, on one line, and a longer title is cut at its end, its whole
-    // text its hint (a rule's name of 200 characters took three lines at 1280, the head 130px of 800; a rule's name and
-    // its three buttons, a check's four took 135px of 844 on a phone)
+  it("the title shows whole beside its buttons at every width, wrapping between its words, never standing past the left edge", () => {
+    // it takes the room the way back and the buttons leave and wraps there, never narrower than its longest word (no
+    // min-width: 0), held to the line (max-width: 100 %), its lines balanced. Cut at its end on one line, a rule's name read
+    // "BATTERY LOW AND DI…" at 390 (lane 6 review, round 2: the whole title must show)
     const wide = kit.match(/\.fd-head h1 \{[^}]*\}/)![0];
-    expect(wide).toContain("flex: 1 1 0; min-width: 0;");
-    expect(wide).toContain("white-space: nowrap; overflow: hidden; text-overflow: ellipsis;");
-    expect(wide).not.toContain("overflow-wrap: break-word;");
+    expect(wide).toContain("flex: 1 1 0; max-width: 100%;");
+    expect(wide).toContain("overflow-wrap: break-word; text-wrap: balance;");
+    for (const cut of ["min-width: 0", "white-space: nowrap", "overflow: hidden", "text-overflow: ellipsis"]) expect(wide).not.toContain(cut);
+    expect(kit).toContain(".fd-head-title { flex: 1 1 0; max-width: 100%; display: flex;");
     // a tablet's and a phone's blocks change only its size
     const phone = kit.slice(kit.indexOf("@media (max-width: 760px)"));
     expect(phone).toContain(".fd-head h1 { font-size: 1.125rem; }");
@@ -3391,6 +3409,39 @@ describe("a table in a place of 640px or more", () => {
         expect(fits(container)).toEqual([
           ["88px", "296px", "210px", "235px", "400px"],
         ]);
+      });
+
+      it("keeps the line of the column that grows (the rows' names) first, then the one that needs least (lane 6 shots)", () => {
+        // 84px to give, as above: the last result grows (TableColumn grow) and needs 80px, so it keeps its line before the
+        // schedule (18px) and the name (40px), which do not fit in the 4px it leaves. Least first, the Models table at 1280
+        // kept its figures' names whole and broke a model's name after "test-"
+        tableWidth = 1274;
+        boxWidth = 1100;
+        const { container } = render(
+          <Table
+            head={[
+              "on",
+              "check",
+              "schedule",
+              "notify",
+              { label: "last result", role: "source", grow: true },
+            ]}
+          >
+            <tbody>
+              <Tr>
+                <Td>on</Td>
+                <Td>check one</Td>
+                <Td>with Example daily</Td>
+                <Td>on warning, critical or error</Td>
+                <Td>Disk space of the root volume.</Td>
+              </Tr>
+            </tbody>
+          </Table>,
+        );
+        expect(container.querySelector(".fd-table-wrap")).toHaveAttribute(
+          "data-tight",
+        );
+        expect(fits(container)).toEqual([["", "", "", "", "400px"]]);
       });
 
       it("gives a group's tables the same columns, each at its widest in them, while every table has the room", () => {

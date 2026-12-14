@@ -44,6 +44,42 @@ describe("Button", () => {
     expect(onClick).not.toHaveBeenCalled();
   });
 
+  it("busy: read out as busy and not to be pressed, keeps the focus, and sends its form neither by a click nor by Enter", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn((e: React.FormEvent) => e.preventDefault());
+    const { rerender } = render(
+      <form onSubmit={onSubmit}>
+        <input aria-label="Name" />
+        <Button type="submit" icon="save" variant="primary" busy>
+          saving…
+        </Button>
+      </form>,
+    );
+    const save = screen.getByRole("button", { name: "saving…" });
+    expect(save).toHaveAttribute("aria-busy", "true");
+    expect(save).toHaveAttribute("aria-disabled", "true");
+    expect(save).not.toBeDisabled();
+    save.focus();
+    expect(save).toHaveFocus();
+    await user.click(save);
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "x{Enter}");
+    expect(onSubmit).not.toHaveBeenCalled();
+    // done: pressed again it sends the form
+    rerender(
+      <form onSubmit={onSubmit}>
+        <input aria-label="Name" />
+        <Button type="submit" icon="save" variant="primary">
+          save
+        </Button>
+      </form>,
+    );
+    const done = screen.getByRole("button", { name: "save" });
+    expect(done).not.toHaveAttribute("aria-busy");
+    expect(done).not.toHaveAttribute("aria-disabled");
+    await user.click(done);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
   it("puts the variant and block in its class", () => {
     render(
       <>

@@ -378,6 +378,8 @@ function RuleEditor({
   const [actions, setActions] = useState<ActionRow[]>(() => initial.actions.map(actionRow));
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
+  // a delete on its way: its own state, so the save button does not read "saving…" while the rule is being deleted
+  const [removing, setRemoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // a save or a test the server refused for one field: the check it was sent with no longer exists (its name as this page
   // last listed it), or another rule has the name it was sent with; the error stands under that field while it holds
@@ -461,13 +463,13 @@ function RuleEditor({
 
   const remove = () => {
     if (!rule) return;
-    setBusy(true);
+    setRemoving(true);
     api.del(`/api/rules/${rule.id}`).then(
       () => {
         location.hash = rulesHref();
       },
       (err) => {
-        setBusy(false);
+        setRemoving(false);
         setAsking(false);
         setError(errorText(err));
       },
@@ -542,17 +544,17 @@ function RuleEditor({
         }
       >
         {rule && (
-          <Button icon="remove" variant="danger" onClick={() => setAsking(true)} disabled={busy}>
-            delete
+          <Button icon="remove" variant="danger" onClick={() => setAsking(true)} disabled={busy} busy={removing}>
+            {removing ? "deleting…" : "delete"}
           </Button>
         )}
         {/* discard, then save, as on every form: a new rule is given up (back to the rules, nothing made), a rule that
             exists gets its form back as it was saved (pressed only when something changed) */}
-        <Button icon="discard" disabled={busy || (!creating && !dirty)} onClick={creating ? () => (location.hash = rulesHref()) : onDiscard}>
+        <Button icon="discard" disabled={busy || removing || (!creating && !dirty)} onClick={creating ? () => (location.hash = rulesHref()) : onDiscard}>
           discard
         </Button>
-        <Button variant="primary" icon={creating ? "add" : "save"} type="submit" form={formId} disabled={busy || (!creating && !dirty)}>
-          {creating ? "create rule" : "save"}
+        <Button variant="primary" icon={creating ? "add" : "save"} type="submit" form={formId} disabled={removing || (!creating && !dirty)} busy={busy}>
+          {busy ? "saving…" : creating ? "create rule" : "save"}
         </Button>
       </PageHeader>
       {/* the Test is a table (each condition and action with its result): it stands beside the form only where the
@@ -858,7 +860,7 @@ function ActionFields({
         required
         aside={removeButton}
         error={problem}
-        help="Run by bash. Each {name} placeholder is replaced, quoted for the shell; ${name} stays the shell's. It gets ASM_RULE, ASM_CHECK, ASM_RUN, ASM_STATUS and ASM_SUMMARY in its environment and the whole run as one JSON document on stdin: read those ($ASM_STATUS, jq) where a jq object would look like a placeholder, such as {output}. The shell-changes setting still applies: off refuses it."
+        help="Run by bash. A {name} placeholder is never written into the command: it becomes a reference to an environment variable that holds the value, and the command runs with the references (the test shows them with the values). {check} is $ASM_CHECK, {status} $ASM_STATUS, {summary} $ASM_SUMMARY, {findings} $ASM_FINDINGS, {output} $ASM_OUTPUT, and {perf.label} $ASM_PERF_1, $ASM_PERF_2 and so on, one for each different label in the order they stand. So the shell that reads the command never runs a value as code, in quotes or out; a command that hands it on to another shell (ssh, bash -c, eval, xargs sh -c) or reads it in arithmetic ($(( )), [[ -eq ]], let) runs it as code there, so check it first in such a command. Leave the placeholder where it is (a word, in double quotes, in single quotes, in a heredoc) and it reads as one word with the value as it is. In a heredoc with its delimiter in quotes it stays the text ${ASM_…}: write $ASM_… there yourself. A ${name} of yours stays as it is. It also gets ASM_RULE and ASM_RUN in its environment and the whole run as one JSON document on stdin (jq), where a jq object would look like a placeholder, such as {output}. The shell-changes setting still applies: off refuses it."
         span="all"
       >
         <CodeEditor value={a.command} onChange={(v) => set({ command: v })} label={ACTION_WORD.host_command} lang="shell" minHeight="4rem" invalid={problem !== null} />

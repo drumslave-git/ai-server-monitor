@@ -15,6 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from ai_server_monitor.agent.models import NO_KEY
 from ai_server_monitor.config import (
     Bootstrap,
     LLMServer,
@@ -243,7 +244,7 @@ def test_a_save_that_picks_what_is_not_there_is_refused_at_the_pick(bootstrap: B
         values = client.get("/api/settings").json()["values"]
         assert [s["name"] for s in values["servers"]["servers"]] == ["strata", "ollama"]
         assert values["servers"]["servers"][0]["api_key"] == "********"
-        values["worker"]["server"] = "gone"
+        values["worker"].update(enabled=True, server="gone")
         values["decision"].update(enabled=True, server="strata", model="nope")
         values["benchmark"]["judge_server"] = ""
         refused = client.put("/api/settings", json=values)
@@ -296,3 +297,172 @@ async def test_the_server_test_fails_when_nothing_is_listed() -> None:
         server, httpx.MockTransport(lambda r: httpx.Response(200, json={"data": []}))
     )
     assert not result.ok and result.details == {"models": []}
+
+
+# --------------------------------------------------------------------------- 0.22.0 review fixes
+
+TWO = {
+    "servers": {
+        "servers": [
+            {"name": "a", "base_url": STRATA, "api_key": "key-a"},
+            {"name": "b", "base_url": OLLAMA, "api_key": "key-b"},
+        ]
+    }
+}
+
+
+def test_a_renamed_server_never_takes_the_key_of_the_one_at_its_place() -> None:
+    current = Settings.model_validate(TWO)
+    # a is deleted and b renamed to c: the form sends one entry, c, with the mask
+    incoming = {"servers": {"servers": [{"name": "c", "base_url": OLLAMA, "api_key": "********"}]}}
+    renamed = SettingsStore.apply_update(current, incoming)
+    assert renamed.servers.server("c").api_key.get_secret_value() == ""  # type: ignore[union-attr]
+    # a new name keeps only what the form sent
+    sent = {"servers": {"servers": [{"name": "c", "base_url": OLLAMA, "api_key": "typed"}]}}
+    kept = SettingsStore.apply_update(current, sent)
+    assert kept.servers.server("c").api_key.get_secret_value() == "typed"  # type: ignore[union-attr]
+
+
+def test_a_put_with_a_renamed_server_does_not_give_it_another_servers_key(
+    bootstrap: Bootstrap,
+) -> None:
+    with TestClient(app_with(bootstrap, Settings.model_validate(TWO))) as client:
+        values = client.get("/api/settings").json()["values"]
+        values["servers"]["servers"] = [{**values["servers"]["servers"][1], "name": "c"}]
+        assert client.put("/api/settings", json=values).status_code == 200
+        ctx = client.app.state.ctx  # type: ignore[union-attr]
+        assert ctx.settings.servers.server("c").api_key.get_secret_value() == ""
+
+
+def llm_server_test(
+    bootstrap: Bootstrap, settings: Settings, body: dict[str, Any], query: str = ""
+) -> tuple[Any, list[httpx.Request]]:
+    seen: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"data": [{"id": "m1"}, {"id": "m2"}]})
+
+    app = create_app(bootstrap, llm_transport=httpx.MockTransport(answer), seed_settings=settings)
+    with TestClient(app) as client:
+        return client.post(f"/api/settings/test/llm_server{query}", json=body), seen
+
+
+def test_the_server_test_route_uses_the_stored_key_for_a_masked_one_by_name(
+    bootstrap: Bootstrap,
+) -> None:
+    body = {"name": "b", "base_url": OLLAMA, "api_key": "********"}
+    response, seen = llm_server_test(bootstrap, Settings.model_validate(TWO), body)
+    assert response.status_code == 200
+    assert response.json()["ok"] and response.json()["details"] == {"models": ["m1", "m2"]}
+    assert seen[0].headers["authorization"] == "Bearer key-b"
+
+
+def test_the_server_test_route_does_not_borrow_a_key_by_index_for_a_new_name(
+    bootstrap: Bootstrap,
+) -> None:
+    body = {"name": "renamed", "base_url": OLLAMA, "api_key": "********"}
+    # `index` is what the form sent before 0.22.0 (the place of the row): a client that still
+    # sends it gets no key of the server at that place
+    response, seen = llm_server_test(bootstrap, Settings.model_validate(TWO), body, "?index=0")
+    assert response.status_code == 200 and response.json()["ok"]
+    assert seen[0].headers["authorization"] == f"Bearer {NO_KEY}"
+
+
+def test_the_server_test_route_sends_no_key_for_an_unsaved_server(bootstrap: Bootstrap) -> None:
+    body = {"name": "new", "base_url": OLLAMA, "api_key": "********"}
+    response, seen = llm_server_test(bootstrap, Settings(), body)
+    assert response.status_code == 200 and response.json()["ok"]
+    assert seen[0].headers["authorization"] == f"Bearer {NO_KEY}"
+
+
+def test_the_server_test_route_says_what_is_wrong_with_the_form(bootstrap: Bootstrap) -> None:
+    response, seen = llm_server_test(bootstrap, Settings(), {"name": "x", "base_url": "nope"})
+    assert response.status_code == 200 and not response.json()["ok"]
+    assert response.json()["message"].startswith("Fix this first:") and not seen
+
+
+def test_a_switched_off_worker_or_decision_model_does_not_block_a_save(
+    bootstrap: Bootstrap,
+) -> None:
+    with TestClient(app_with(bootstrap, Settings.model_validate(OLD))) as client:
+        values = client.get("/api/settings").json()["values"]
+        values["worker"].update(enabled=False, server="gone", model="x")
+        values["decision"].update(enabled=False, server="strata", model="nope")
+        assert client.put("/api/settings", json=values).status_code == 200
+        values["worker"]["enabled"] = True
+        refused = client.put("/api/settings", json=values)
+        assert refused.status_code == 422
+        assert [d["loc"] for d in refused.json()["detail"]] == [["worker", "server"]]
+
+
+def test_a_database_from_before_0038_keeps_its_calls_without_a_server(
+    bootstrap: Bootstrap,
+) -> None:
+    import sqlite3
+
+    from ai_server_monitor.db import load_migrations
+
+    bootstrap.data_dir.mkdir(parents=True)
+    conn = sqlite3.connect(bootstrap.db_path)
+    for version, _name, sql in load_migrations():
+        if version < 38:  # the database as 0037 left it
+            conn.executescript(sql)
+    conn.execute("PRAGMA user_version = 37")
+    conn.execute(
+        "INSERT INTO llm_calls (ts, purpose, status, model) VALUES (1.0, 'chat', 'ok', 'old-m')"
+    )
+    conn.commit()
+    conn.close()
+
+    with TestClient(app_with(bootstrap, Settings())) as client:
+        everything = client.get("/api/logs/llm").json()
+        assert [(c["model"], c["server"]) for c in everything["items"]] == [("old-m", None)]
+        assert client.get("/api/logs/llm", params={"server": "x"}).json()["items"] == []
+
+
+# the migration's edge cases: what each does is the rule, and `moved` says what happened
+
+
+def test_two_servers_on_one_url_with_different_keys_become_one_with_the_first_key() -> None:
+    data = {
+        "llm": {"base_url": STRATA, "api_key": "key-1", "model": "big", "context_size": 100},
+        "worker": {
+            "enabled": True,
+            "base_url": STRATA,
+            "api_key": "key-2",
+            "model": "small",
+            "context_size": 50,
+        },
+    }
+    moved = llm_roles_to_servers(data)
+    (server,) = data["servers"]["servers"]
+    assert server["api_key"] == "key-1"  # the first model's key; the second is not kept
+    assert [m["name"] for m in server["models"]] == ["big", "small"]
+    assert moved == ["llm: strata / big", "worker: strata / small"]
+
+
+def test_a_role_with_a_model_but_no_url_to_fall_back_to_keeps_its_model_without_a_server() -> None:
+    data = {"llm": {"model": "x"}, "worker": {"enabled": True, "model": "small"}}
+    moved = llm_roles_to_servers(data)
+    assert data["servers"]["servers"] == []
+    assert moved == []  # no server to name
+    # the model stays where it was typed; the empty server is what a save then asks for
+    assert "server" not in data["worker"] and data["worker"]["model"] == "small"
+    assert Settings.model_validate(data).worker.model == "small"
+
+
+def test_a_judge_on_the_url_of_a_server_with_another_key_uses_that_server() -> None:
+    data = {
+        "worker": {"enabled": True, "base_url": OLLAMA, "api_key": "key-w", "model": "w"},
+        "benchmark": {
+            "judge_base_url": OLLAMA,
+            "judge_api_key": "key-j",
+            "judge_model": "j",
+        },
+    }
+    moved = llm_roles_to_servers(data)
+    (server,) = data["servers"]["servers"]
+    assert server["api_key"] == "key-w"  # the judge's own key is dropped
+    assert data["benchmark"]["judge_server"] == server["name"]
+    assert moved == ["worker: ollama / w", "benchmark judge: ollama / j"]

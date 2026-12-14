@@ -560,13 +560,13 @@ for (const { width, height } of WINDOWS) {
       ).toBeLessThanOrEqual(1);
       expect(Math.abs(listBox.x - area.x)).toBeLessThanOrEqual(1);
       // the table rule: from 64rem of the form every column stands on one line; the address is the row's text (Td fill): it
-      // takes the rest of the row, so the table spans its panel as every table of records does; remove stands right before
-      // it, by the server's words, never a wide window's width away at the row's far end (README.md, "Tables"); narrower
-      // than 640px rows stack
+      // takes the rest of the row, so the table spans its panel as every table of records does; remove ends the row, so the
+      // row's content spans the pane (lane 6 review: at 3440 it stood in the pane's left third); narrower than 640px rows
+      // stack
       const table = list.locator("table.fd-table");
       const cells = table.locator("tbody tr").first().locator("td");
       const count = await cells.count();
-      expect(count, "switch, name, transport, auth, buttons, address").toBe(6);
+      expect(count, "switch, name, transport, auth, address, buttons").toBe(6);
       if (area.width >= 64 * 16) {
         const tds = await cells.evaluateAll((all) =>
           all.map((td) => ({
@@ -580,14 +580,13 @@ for (const { width, height } of WINDOWS) {
         const line = tds[0].height;
         for (const [i, td] of tds.entries())
           expect(td.height, `column ${i} stays on one line`).toBeLessThanOrEqual(line + 2);
-        expect(tds.map((td) => td.fill)).toEqual([false, false, false, false, false, true]);
+        expect(tds.map((td) => td.fill)).toEqual([false, false, false, false, true, false]);
         const tableBox = await box(table);
         expect(tableBox.width, "the table spans its panel").toBeGreaterThanOrEqual(listBox.width - 4);
-        expect(Math.abs(tds[5].right - (tableBox.x + tableBox.width)), "the address runs to the row's end").toBeLessThanOrEqual(1);
-        expect(tds[4].button, "remove stands in the column before the address").not.toBeNull();
-        expect(tds[5].left - (tds[4].button ?? 0), "remove stands right before the address").toBeLessThanOrEqual(40);
-        if (tableBox.width >= 1400)
-          expect(tds[4].right - tableBox.x, "remove stands in the row's first half").toBeLessThan(tableBox.width / 2);
+        expect(Math.abs(tds[5].right - (tableBox.x + tableBox.width)), "the buttons' column ends the row").toBeLessThanOrEqual(1);
+        expect(Math.abs(tds[4].right - tds[5].left), "the address runs to the buttons' column").toBeLessThanOrEqual(1);
+        expect(tds[5].button, "remove stands in the last column").not.toBeNull();
+        expect(tableBox.x + tableBox.width - (tds[5].button ?? 0), "remove stands at the row's end").toBeLessThanOrEqual(24);
       }
       await expect(
         page.getByRole("button", { name: "remove test-server" }),
@@ -723,7 +722,7 @@ for (const { width, height } of WINDOWS) {
       const test = await box(
         page.getByRole("region", { name: "Test connection" }),
       );
-      const output = await box(panel(page, "Output"));
+      const output = await box(panel(page, "Output and limits"));
       const llmArea = await box(llm);
       expect(test.x, "the test inside the form").toBeGreaterThanOrEqual(
         llmArea.x - 1,

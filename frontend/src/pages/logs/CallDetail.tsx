@@ -102,7 +102,7 @@ function Loaded({ call }: { call: LlmCall }) {
 
       {call.error && (
         <Notice tone="crit" title={<Status tone="crit">{call.http_status ? `HTTP ${call.http_status}` : "Request failed"}</Status>}>
-          <Code wrap maxHeight={200}>
+          <Code wrap lines={8}>
             {call.error}
           </Code>
         </Notice>
@@ -242,7 +242,7 @@ function Body({ text, json = false, wrap = !json }: { text: string; json?: boole
   const long = content.length > SHOW_CHARS && !all;
   return (
     <>
-      <Code wrap={wrap} maxHeight={480}>
+      <Code wrap={wrap} lines={20}>
         {long ? content.slice(0, SHOW_CHARS) : content}
       </Code>
       {long && (

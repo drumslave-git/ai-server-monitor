@@ -3,7 +3,7 @@ import { useDropzone } from "react-dropzone";
 import { api, type Schemas } from "../api";
 import { useAttachments } from "../chat/attachments";
 import { useConversation } from "../chat/conversation";
-import { ChatNumbers, contextText } from "../chat/numbers";
+import { answersWithNumbers, CONTEXT_WIDEST, ChatNumbers, contextText } from "../chat/numbers";
 import { submitOnEnter, ThreadTurns } from "../chat/thread";
 import { ago, bytes } from "../fmt";
 import { takeExplain, type ExplainRequest } from "../components/Explain";
@@ -171,7 +171,7 @@ export function ChatPage() {
                 <option value="medium">medium</option>
                 <option value="high">high</option>
               </Select>
-              <MeterButton label="context used" value={meter.value} max={meter.max} text={meter.text} onClick={openNumbers} />
+              <MeterButton label="context used" value={meter.value} max={meter.max} text={meter.text} widest={CONTEXT_WIDEST} onClick={openNumbers} />
             </>
           }
           above={
@@ -286,9 +286,13 @@ export function ChatPage() {
         {(!onePane || showThread) && (
           <Cols from="xl">
             {thread}
-            <Pane assist beside id={NUMBERS} label="Conversation numbers" title="Numbers">
-              <ChatNumbers turns={turns} />
-            </Pane>
+            {/* only once an answer has its numbers: before that the column held one line ("the numbers come with the first
+                answer") beside the thread, which then has the whole row (the meter opens that line in a sheet) */}
+            {answersWithNumbers(turns).length > 0 && (
+              <Pane assist beside id={NUMBERS} label="Conversation numbers" title="Numbers">
+                <ChatNumbers turns={turns} />
+              </Pane>
+            )}
           </Cols>
         )}
       </Panes>

@@ -4,7 +4,7 @@
 // edge, and the label "Attempts per scenario" stands on one line. A fixed-width spec: it sets its own window widths.
 import type { Locator, Page } from "@playwright/test";
 import { http, HttpResponse } from "msw";
-import { makeBackends, makeComparison, makeLevelsDetail, makeLevelsRun, makeRun, makeRunningRun, makeScenariosComparison, makeSetup } from "../mocks/fixtures/benchmarks";
+import { makeAttemptsRunWithSpread, makeBackends, makeComparison, makeLevelsDetail, makeLevelsRun, makeRun, makeRunningRun, makeScenariosComparison, makeSetup } from "../mocks/fixtures/benchmarks";
 import { expect, headAction, test } from "./fixtures";
 import { box, load, mainWidth, noSideScroll, panelLanes, twoLineRows } from "./layout-support";
 
@@ -57,7 +57,7 @@ for (const width of WIDTHS) {
       await page.setViewportSize({ width, height: 900 });
     });
 
-    // (on a phone, 760px and less, the two are the menu the head's "more actions" opens)
+    // (one button besides the main action is no menu, at any width)
     test("the head has the same two buttons on every page, and the way back to the runs on every page but the list", async ({ page }) => {
       for (const [hash, back] of [["#/benchmarks", false], ["#/benchmarks/new", true], ["#/benchmarks/compare", true], ["#/benchmarks/compare/11,71", true], ["#/benchmarks/7", true], ["#/benchmarks/6/61", true]] as const) {
         await load(page, hash);
@@ -65,7 +65,29 @@ for (const width of WIDTHS) {
         else await expect(head(page).getByRole("link", { name: /all runs/ }), hash).toHaveCount(0);
         await headAction(head(page).getByRole("link", { name: "new run" }));
         await expect(head(page).getByRole("link", { name: "compare results" }), hash).toBeVisible();
-        if (width <= 760) await page.keyboard.press("Escape");
+      }
+    });
+
+    // a result's cell breaks its text anywhere where a piece is wider than the cell: a line breaks before a number or after
+    // it (between the word and the number is fine), never inside it
+    test("no number breaks inside itself, on a run, a run of levels, a model's page and a comparison", async ({ page }) => {
+      for (const hash of ["#/benchmarks/7", "#/benchmarks/6", "#/benchmarks/6/61", "#/benchmarks/compare/11,71"]) {
+        await load(page, hash);
+        const broken = await page.locator("main").evaluate((main) => {
+          const found: string[] = [];
+          const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+          for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+            for (const m of (t.textContent ?? "").matchAll(/\d+(?:[.,]\d+)*/g)) {
+              const range = document.createRange();
+              range.setStart(t, m.index);
+              range.setEnd(t, m.index + m[0].length);
+              const tops = new Set([...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0).map((r) => Math.round(r.top)));
+              if (tops.size > 1) found.push(`${m[0]} in "${t.textContent}"`);
+            }
+          }
+          return found;
+        });
+        expect(broken, `${hash}: numbers broken inside themselves`).toEqual([]);
       }
     });
 
@@ -511,15 +533,57 @@ for (const width of WIDTHS) {
       // the picker is a padded block of result checkboxes and its button, no longer a form of groups
       const form = await box(page.getByRole("region", { name: "Compare results" }).locator(".fd-panel-pad").first());
       expect(pane.height, "no tall empty frame").toBeLessThan(form.height + 200);
-      // the results are a table, a model a row with its checkbox (model | server | result), the result the text that takes the rest
+      // the results are a table, a model a row with its checkbox, its server and the result's facts in a column each (the
+      // older results folded under it, out of reach)
       const table = page.getByRole("region", { name: "Compare results" }).locator("table");
-      await expect(table.locator("thead th")).toHaveText(["model", "server", "result"]);
+      await expect(table.locator("thead th")).toHaveText(["model", "server", "run", "status", "started", "levels", "attempts", "scenarios"]);
       await expect(table.getByRole("checkbox")).toHaveCount(3);
       if (mainWidth(width) >= 1024) {
+        // the table spans the pane: the model's column grows, the facts stand at the row's end (at 3440 the model, server
+        // and result stood in the left third and the rest of the pane was empty)
         const frame = await box(table);
-        const names = await box(table.locator("tbody tr").first().locator("td").last());
-        expect(names.x + names.width, "the names are in the table").toBeLessThanOrEqual(frame.x + frame.width + 2);
+        // the padded block's content box: its width less its padding
+        const inner = await page
+          .getByRole("region", { name: "Compare results" })
+          .locator(".fd-panel-pad")
+          .first()
+          .evaluate((el) => el.clientWidth - parseFloat(getComputedStyle(el).paddingLeft) - parseFloat(getComputedStyle(el).paddingRight));
+        expect(frame.width, "the table is as wide as the pane's content").toBeGreaterThanOrEqual(inner - 2);
+        const last = await box(table.locator("tbody tr").first().locator("td").last());
+        expect(last.x + last.width, "the last fact ends at the table's end").toBeGreaterThanOrEqual(frame.x + frame.width - 2);
+        expect(last.x + last.width, "and in the table").toBeLessThanOrEqual(frame.x + frame.width + 2);
+        const facts = await box(table.locator("tbody tr").first().locator("td").nth(2));
+        expect(facts.x - frame.x, "the facts start in the right part of the table").toBeGreaterThan(frame.width / 3);
       }
+      // a model's name and the count of its older results stand apart ("test-large1 older result" ran together)
+      const group = table.locator("tbody", { has: page.getByRole("button", { name: /older result/ }) }).first();
+      const name = await box(group.locator(".fd-check").first());
+      const count = await box(group.locator(".fd-meta").first());
+      expect(count.x - (name.x + name.width), "a gap between the name and the count").toBeGreaterThanOrEqual(4);
+      // and they stand on one line: the count's words on the name's baseline (the box gave the line its baseline and the
+      // count stood 11px higher), the box keeping its 44px
+      const baseline = (el: Locator) =>
+        el.evaluate((node) => {
+          const probe = document.createElement("span");
+          probe.style.cssText = "display: inline-block; width: 0; height: 0; vertical-align: baseline";
+          node.appendChild(probe);
+          const y = probe.getBoundingClientRect().top;
+          probe.remove();
+          return y;
+        });
+      const label = group.locator(".fd-check > span:not(.fd-sr)").first();
+      expect(Math.abs((await baseline(group.locator(".fd-meta").first())) - (await baseline(label))), "the count on the name's baseline").toBeLessThanOrEqual(1);
+      expect(name.height, "the box keeps its 44px").toBeGreaterThanOrEqual(43.5);
+      // an older result is a row as the model's is: its name and its server shown, not two blank cells
+      await group.getByRole("button", { name: /older result/ }).click();
+      const [newest, older] = [group.locator("tr").first(), group.locator("tr").nth(1)];
+      // the label the box shows (what it is about is read out, not shown)
+      const shown = (row: Locator) => row.locator(".fd-check > span:not(.fd-sr)").first();
+      expect((await shown(older).innerText()).trim(), "an older row shows the model's name").toBe((await shown(newest).innerText()).trim());
+      expect((await box(shown(older))).width, "in view").toBeGreaterThan(0);
+      const server = (row: Locator) => row.locator("td").nth(1).innerText();
+      expect((await server(older)).trim(), "an older row shows its server").not.toBe("");
+      expect((await server(older)).trim(), "the server as the model's row shows it").toBe((await server(newest)).trim());
       await noSideScroll(page);
     });
   });
@@ -695,6 +759,91 @@ for (const hash of ["#/benchmarks/compare/11,71", "#/benchmarks/7"]) {
       }),
     );
     expect(off, "no text in the panel's inset").toEqual([]);
+    await noSideScroll(page);
+  });
+}
+
+// A reading's range is read whole: "(38.0–47.1) tok/s" never breaks at its dash.
+for (const width of [390, 1280, 3440]) {
+  test(`at ${width} a speed range stays on one line`, async ({ page, network }) => {
+    network.use(http.get("/api/benchmarks/runs", () => HttpResponse.json({ items: [makeAttemptsRunWithSpread()] })), ...routes());
+    await page.setViewportSize({ width, height: 900 });
+    await load(page, "#/benchmarks/7");
+    const range = page.locator(".fd-whole", { hasText: "(38.0–47.1)" }).first();
+    await expect(range).toBeVisible();
+    expect(await lines(range), "the range on one line").toBe(1);
+    await noSideScroll(page);
+  });
+}
+
+// A long reading's range ("1234.5 (1034.5–2345.6) tok/s", a first token in the tens of seconds) in a phone's narrow column,
+// on the run's page and in a comparison (v0.22.0 review): every range stays inside its cell. Where the cell holds the range it
+// is on one line; a range wider than its cell (a comparison's columns at 390) breaks after its dash, the one place it may
+// (on one line it stood past its cell into the next one).
+const longSpread = { scores: { tools: [55, 95] }, tokens_per_s: [1034.5, 2345.6], ttft_ms: [12345, 23456] };
+const longSpeed = { tokens_per_s: 1234.5, ttft_ms: 18765, wall_s: 312.4, requests: 28, completion_tokens: 6100 };
+for (const [where, hash] of [
+  ["the run's page", "#/benchmarks/7"],
+  ["a comparison", "#/benchmarks/compare/1,2"],
+] as const) {
+  test(`at 390 a long speed range stays inside its cell on ${where}`, async ({ page, network }) => {
+    const run = makeAttemptsRunWithSpread();
+    run.models[0].levels[0].spread = longSpread;
+    run.models[0].levels[0].speed = longSpeed;
+    const compared = makeComparison();
+    for (const r of compared.results) for (const lv of r.levels) Object.assign(lv, { spread: longSpread, speed: longSpeed });
+    // (the first handler that matches answers: these before the page's usual ones)
+    network.use(
+      http.get("/api/benchmarks/runs", () => HttpResponse.json({ items: [run] })),
+      http.get("/api/benchmarks/compare", () => HttpResponse.json(compared)),
+      ...routes(),
+    );
+    await page.setViewportSize({ width: 390, height: 900 });
+    await load(page, hash);
+    await expect(page.locator(".fd-whole", { hasText: "(1034.5–2345.6)" }).first()).toBeVisible();
+    const ranges = await page.locator(".fd-whole").evaluateAll((all) =>
+      all
+        .filter((n) => /^\(\d/.test(n.textContent ?? ""))
+        .map((n) => {
+          const cell = n.closest("td, th, dd") ?? n.parentElement!;
+          const style = getComputedStyle(cell);
+          const room = cell.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+          // the range on one line: a copy of it that does not wrap, in its font
+          const copy = n.cloneNode(true) as HTMLElement;
+          copy.style.cssText = "position: absolute; visibility: hidden; max-width: none; white-space: nowrap;";
+          n.parentElement!.appendChild(copy);
+          const need = copy.getBoundingClientRect().width;
+          copy.remove();
+          // where each character stands: a new line starts where one stands lower than the one before it
+          const text = n.firstChild!;
+          const tops = [...(text.textContent ?? "")].map((_, i) => {
+            const r = document.createRange();
+            r.setStart(text, i);
+            r.setEnd(text, i + 1);
+            return Math.round(r.getBoundingClientRect().top);
+          });
+          const breaks = tops.flatMap((top, i) => (i > 0 && top > tops[i - 1] + 2 ? [i] : []));
+          const c = cell.getBoundingClientRect();
+          const box = n.getBoundingClientRect();
+          return {
+            text: n.textContent ?? "",
+            fits: need <= room + 1,
+            breaks,
+            over: Math.round(box.right - c.right),
+            cell: cell.scrollWidth - cell.clientWidth,
+          };
+        }),
+    );
+    expect(ranges.length, "the ranges are found").toBeGreaterThan(0);
+    const wrong = ranges.flatMap((r) => {
+      const dash = r.text.indexOf("–") + 1;
+      const faults: string[] = [];
+      if (r.over > 1 || r.cell > 1) faults.push(`${r.text} stands ${r.over}px past its cell`);
+      if (r.fits && r.breaks.length > 0) faults.push(`${r.text} breaks in a cell that holds it`);
+      if (!r.fits && (r.breaks.length !== 1 || r.breaks[0] !== dash)) faults.push(`${r.text} breaks at ${r.breaks.join(", ")}, not after its dash`);
+      return faults;
+    });
+    expect(wrong, "every range inside its cell, broken only after its dash and only where it must").toEqual([]);
     await noSideScroll(page);
   });
 }

@@ -186,11 +186,14 @@ def test_the_sample_item_names_its_jq_path() -> None:
     assert sample_item({"a": 1}) is None and sample_item([]) is None
 
 
-def test_the_sample_item_takes_at_most_half_the_share() -> None:
-    value = [{"log": "x" * 5000, "n": n} for n in range(3)]
+def test_the_sample_item_takes_at_most_half_the_share_and_is_left_out_when_bigger() -> None:
+    value = [{"log": "x" * 400, "n": n} for n in range(3)]
     out = preview(json.dumps(value, indent=2), "r1", 1000, value=value)
     sample = out.split("sample item (.[0]):\n", 1)[1].split("\nfirst part:", 1)[0]
-    assert 0 < len(sample) <= 500 and len(out) == 1000
+    assert json.loads(sample) == value[0] and len(sample) <= 500 and len(out) == 1000
+    big = [{"log": "x" * 5000, "n": n} for n in range(3)]
+    out = preview(json.dumps(big, indent=2), "r1", 1000, value=big)
+    assert "sample item" not in out and "\nfirst part:\n" in out and len(out) == 1000
 
 
 def test_over_a_tiny_share_the_header_is_the_id_alone_and_the_footer_still_goes() -> None:
@@ -491,7 +494,8 @@ def test_proof_the_chat_model_filters_a_kept_result_with_python3_on_stdin(
         return say("svc2345 is down.")
 
     def next_turn(body: dict[str, Any]) -> dict[str, Any]:
-        system = body["messages"][0]["content"]
+        # (each instruction part is a system message of its own: the listing is in a later one)
+        system = "\n".join(str(m["content"]) for m in body["messages"] if m["role"] == "system")
         assert "- r1: bash `python3 -c 'import json; print(json.dumps(" in system
         return say("It is kept as r1.")
 

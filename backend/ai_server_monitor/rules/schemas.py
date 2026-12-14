@@ -9,7 +9,8 @@ stdin or `$ASM_*` instead.
 
 Lengths: a rule's name is the action log's `title` of its host command and MCP call, so it has
 their limit (200, `actions/host_command.py` `HostCommandArgs.title`); a host command has that
-action's limit (4000, `HostCommandArgs.command`). Nothing else has a length limit of its own.
+action's limit (4000, `HostCommandArgs.command`), counted on the command as it runs (with the
+references its placeholders become). Nothing else has a length limit of its own.
 """
 
 from __future__ import annotations
@@ -87,9 +88,13 @@ class ResumeLlmAction(_Part):
 
 
 class HostCommandAction(_Part):
-    """A command on the host (the `host_command` action). Placeholders are quoted for the
-    shell; it gets `ASM_RULE`, `ASM_CHECK`, `ASM_RUN`, `ASM_STATUS` and `ASM_SUMMARY` in its
-    environment and the whole run as one JSON document on stdin."""
+    """A command on the host (the `host_command` action). A placeholder is not written into the
+    command: it becomes a reference to an environment variable that holds the value
+    (`"${ASM_SUMMARY}"`; `ASM_CHECK`, `ASM_STATUS`, `ASM_SUMMARY`, `ASM_FINDINGS`, `ASM_OUTPUT`,
+    `ASM_PERF_<n>`), so the shell that reads the command never runs a value as code (a command
+    that hands it to another shell, `ssh`, `bash -c`, `eval`, or reads it in arithmetic,
+    `$(( ))`, `[[ -eq ]]`, does). The command also gets `ASM_RULE`,
+    `ASM_RUN` in its environment and the whole run as one JSON document on stdin."""
 
     kind: Literal["host_command"]
     command: str = Field(min_length=1, max_length=4000)

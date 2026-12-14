@@ -329,6 +329,9 @@ describe("a new rule", () => {
     await user.click(screen.getByRole("button", { name: "create rule" }));
     expect(await screen.findByText("a command")).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "host command" }).closest(".fd-editor")).toHaveAttribute("data-language", "shell");
+    // its help says where a value is safe and where it is not: a command that hands it on to another shell runs it
+    expect(screen.getByText(/hands it on to another shell \(ssh, bash -c, eval, xargs sh -c\) or reads it in arithmetic/)).toBeInTheDocument();
+    expect(screen.queryByText(/a value is never shell code/)).not.toBeInTheDocument();
     setEditor("host command", "x".repeat(4001));
     expect(screen.getByText("at most 4000 characters")).toBeInTheDocument();
     setEditor("host command", "docker stop app");
@@ -694,6 +697,27 @@ describe("the test", () => {
       ["condition", "holds", "the run had"],
       ["action", "filled from the run"],
     ]);
+  });
+
+  it("lists every action the rule has with what it would send or run: a host command beside the message (lane 6 review)", async () => {
+    // the rule's test answers the form it was sent (the mock as the server: rules/engine.py `try_rule`); a fixed answer
+    // listed only the message of a rule that also runs a host command
+    const battery = rulesList()[0];
+    const rule = { ...battery, actions: [...battery.actions, { kind: "host_command" as const, command: "wall {summary} at {perf.battery}" }] };
+    server.use(http.get("/api/rules/1", () => HttpResponse.json(rule)));
+    const user = userEvent.setup();
+    open("#/rules/1");
+    await screen.findByRole("heading", { level: 1, name: "Battery low and discharging" });
+    await user.click(screen.getByRole("button", { name: "test" }));
+    const pane = screen.getByRole("region", { name: "Test" });
+    expect(await within(pane).findByText("the rule would fire on this run")).toBeInTheDocument();
+    const actions = within(pane).getAllByRole("table")[1];
+    const rows = within(actions).getAllByRole("row").slice(1);
+    expect(rows.map((r) => r.querySelector("td")?.textContent)).toEqual(["Telegram message", "host command"]);
+    expect(rows[0]).toHaveTextContent("test:disk: battery at 42 %, discharging");
+    // the command runs with references to its values, which stand after it
+    expect(rows[1]).toHaveTextContent('wall "${ASM_SUMMARY}" at "${ASM_PERF_1}"');
+    expect(rows[1]).toHaveTextContent("ASM_PERF_1=42");
   });
 
   it("says when the rule would not fire, when the check has no run, and what an action could not fill", async () => {

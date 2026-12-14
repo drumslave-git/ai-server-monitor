@@ -114,6 +114,97 @@ export function firingsList(now = nowSeconds()): FiringItem[] {
   return [...last, older].sort((a, b) => b.ts - a.ts);
 }
 
+/** The run the mocked rule test reads (the disk check's newest run): a warning, its battery at 42 %, discharging. */
+export function sampleRun(now = nowSeconds()) {
+  return {
+    id: 31,
+    status: "warn",
+    started: now - 700,
+    summary: "DISK WARNING - 91% used, the UPS on battery and discharging",
+    perf: [{ label: "battery", value: 42, uom: "%" }],
+    output: "DISK WARNING - 91% used\nups: on battery, 42 %, discharging",
+    findings: [{ severity: "warn", title: "Disk almost full", detail: "/data at 91 %" }],
+  };
+}
+
+type RuleTestBody = { check_slug: string; conditions?: RuleItem["conditions"]; actions?: RuleItem["actions"] };
+type Sample = ReturnType<typeof sampleRun>;
+const OPS: Record<string, (a: number, b: number) => boolean> = { "<": (a, b) => a < b, "<=": (a, b) => a <= b, "=": (a, b) => a === b, "!=": (a, b) => a !== b, ">=": (a, b) => a >= b, ">": (a, b) => a > b };
+const PLACEHOLDER = /(?<!\$)\{(check|status|summary|findings|output|perf\.[^{}]+)\}/g;
+const ENV_OF: Record<string, string> = { check: "ASM_CHECK", status: "ASM_STATUS", summary: "ASM_SUMMARY", findings: "ASM_FINDINGS", output: "ASM_OUTPUT" };
+
+/** A condition against the sample run, with what the run had, as the server's `holds` words it (rules/engine.py). */
+function holds(c: RuleItem["conditions"][number], run: Sample): { holds: boolean; detail: string } {
+  if (c.kind === "status") return { holds: c.statuses.includes(run.status as never), detail: `status is ${run.status}` };
+  if (c.kind === "perf") {
+    const item = run.perf.find((p) => p.label === c.label);
+    if (!item) return { holds: false, detail: `no performance value '${c.label}'` };
+    return { holds: OPS[c.op](item.value, c.value), detail: `${c.label} = ${item.value}${item.uom}` };
+  }
+  const text = c.source === "summary" ? run.summary : c.source === "output" ? run.output : run.findings.map((f) => `${f.title}\n${f.detail}`).join("\n");
+  const found = text.toLowerCase().includes(c.text.toLowerCase());
+  return { holds: c.op === "contains" ? found : !found, detail: `${c.source} ${found ? "contains" : "does not contain"} '${c.text}'` };
+}
+
+/** A placeholder's value in the sample run, or why it has none (the server's MissingValue). */
+function valueOf(name: string, run: Sample, slug: string): string {
+  if (name === "check") return slug;
+  if (name === "status") return run.status;
+  if (name === "summary") return run.summary;
+  if (name === "output") return run.output;
+  if (name === "findings") return run.findings.map((f) => `${f.severity.toUpperCase()}: ${f.title} — ${f.detail}`).join("\n");
+  const label = name.slice("perf.".length);
+  const item = run.perf.find((p) => p.label === label);
+  if (!item) throw new Error(`the run has no performance value '${label}'`);
+  return String(item.value);
+}
+
+/** An MCP call's arguments with the placeholders filled in their strings (the server's `fill_args`). */
+function fillArgs(value: unknown, fill: (text: string) => string): unknown {
+  if (typeof value === "string") return fill(value);
+  if (Array.isArray(value)) return value.map((v) => fillArgs(v, fill));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fillArgs(v, fill)]));
+  return value;
+}
+
+/** What an action would send or run with the sample run, as the server's `preview` gives it: a message filled, a host
+ *  command with each placeholder a reference to its variable (ASM_PERF_<n> counting the labels from 1) and the variables
+ *  after it, an MCP call's arguments as JSON. The mock writes every reference as `"${VAR}"`: it does not read the quotes. */
+function previewOf(action: RuleItem["actions"][number], run: Sample, slug: string): RuleTestAnswer["actions"][number] {
+  const fill = (text: string) => text.replace(PLACEHOLDER, (_, name: string) => valueOf(name, run, slug));
+  try {
+    if (action.kind === "telegram") return { kind: action.kind, text: fill(action.text), error: null };
+    if (action.kind === "host_command") {
+      const env = new Map<string, string>();
+      const labels = new Map<string, string>();
+      const command = action.command.replace(PLACEHOLDER, (_, name: string) => {
+        if (name.startsWith("perf.") && !labels.has(name)) labels.set(name, `ASM_PERF_${labels.size + 1}`);
+        const variable = labels.get(name) ?? ENV_OF[name];
+        env.set(variable, valueOf(name, run, slug));
+        return `"\${${variable}}"`;
+      });
+      return { kind: action.kind, text: command + [...env].map(([k, v]) => `\n\n${k}=${v}`).join(""), error: null };
+    }
+    if (action.kind === "mcp_call") return { kind: action.kind, text: JSON.stringify(fillArgs(action.arguments, fill)), error: null };
+    return { kind: action.kind, text: null, error: null };
+  } catch (e) {
+    return { kind: action.kind, text: null, error: (e as Error).message };
+  }
+}
+
+/** The answer of the rule test to the form it was sent (rules/engine.py `try_rule`): its own conditions tested and its own
+ *  actions filled from the sample run, so a rule with a host command shows that command too. */
+export function ruleTestAnswerFor(body: RuleTestBody, now = nowSeconds()): RuleTestAnswer {
+  const run = sampleRun(now);
+  const conditions = (body.conditions ?? []).map((c) => holds(c, run));
+  return {
+    run: { id: run.id, status: run.status, started: run.started, summary: run.summary },
+    matches: conditions.every((c) => c.holds),
+    conditions,
+    actions: (body.actions ?? []).map((a) => previewOf(a, run, body.check_slug)),
+  };
+}
+
 /** What the test of the battery rule finds on the disk check's newest run: both conditions hold, the message is filled. */
 export function ruleTestAnswer(over: Partial<RuleTestAnswer> = {}, now = nowSeconds()): RuleTestAnswer {
   return {

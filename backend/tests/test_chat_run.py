@@ -167,3 +167,18 @@ def test_with_changing_commands_off_the_card_says_why_it_did_not_run(
         run = press(client, session_id, "touch /tmp/asm-run")[0]
         assert root_shell == [] and run["exit_code"] is None and run["stopped"] == "error"
         assert run["output"] == "policy for this action is off"
+
+
+@pytest.mark.usefixtures("chatty")
+def test_a_result_kept_during_an_answer_is_listed_to_the_answer_s_next_model_request(
+    bootstrap: Bootstrap, models: ScriptedModels
+) -> None:
+    """v0.22.0 review R4: the list of kept results was built once, when the answer began, so a
+    result kept during the answer was not in it, and a compaction that cleared its preview
+    left the model without its id."""
+    models.script = [("bash", {"command": "seq 0 1999"}), "It is kept as r1."]
+    with TestClient(make_app(bootstrap)) as client:
+        ask(client, "count to 1999")
+        first, after = models.requests[-2]["instructions"], models.requests[-1]["instructions"]
+        assert "- r1: bash" not in first
+        assert "- r1: bash `seq 0 1999`, " in after

@@ -3,8 +3,11 @@
 reason (reason) and the exit code with the whole output (result); the model gets the output
 through the runtime (whole, or kept and previewed when it is too big for its context).
 
-A rule's command also gets `env` (its short `ASM_*` values, kept in the audit row) and the
-whole run as JSON on stdin (not kept: it can be megabytes; the result says how many bytes)."""
+A rule's command also gets `env`, its `ASM_*` values, kept whole in the audit row: the run's
+short ones (rule, check, run, status, summary) and the value of each placeholder the command
+has, so ASM_OUTPUT and ASM_FINDINGS can be megabytes (one past what the system lets a command
+start with fails it: "could not start"). It also gets the whole run as JSON on stdin (not kept:
+it can be megabytes too; the result says how many bytes)."""
 
 from __future__ import annotations
 

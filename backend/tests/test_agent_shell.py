@@ -317,3 +317,18 @@ async def test_isolated_run_script_chain_keeps_secrets_out_of_every_cmdline(
     assert run.output.splitlines()[0] == "value=tok-654321"
     assert "tok-654321" not in "\n".join(run.output.splitlines()[1:])
     assert "/proc/self/fd/" in run.output
+
+
+@linux_only
+async def test_a_run_that_keeps_everything_stops_at_the_output_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`max_chars=None` (the chat's `bash`: the output is kept whole) is stopped at
+    MAX_STREAM_BYTES, not read for ever."""
+    shell = HostShell(tmp_path)
+    if shell.isolated:
+        pytest.skip("as root the shell chroots into the host root")
+    monkeypatch.setattr(shell_module, "MAX_STREAM_BYTES", 1 << 20)
+    result = await shell.run("yes", timeout_s=10, max_chars=None)
+    assert result.stopped == "output limit" and result.output_bytes > 1 << 20
+    assert len(result.output) >= 1 << 20  # (kept whole up to there)

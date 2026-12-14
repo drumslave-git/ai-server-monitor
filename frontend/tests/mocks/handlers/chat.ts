@@ -41,4 +41,11 @@ export const chatHandlers: RequestHandler[] = [
     const body = (await request.json()) as { command: string };
     return sseResponse(runEvents(body.command));
   }),
+  // The rest of the conversation's own calls, so no page reaches the network with them: a question card answered,
+  // an answer asked again (a stream like any answer), and a conversation branched off at an answer (into s-disk).
+  http.post("/api/chat/cards/:id/answer", ({ params }) =>
+    HttpResponse.json({ id: Number(params.id), call_id: "call-card", session_id: "s-disk", status: "answered", created: 0, questions: [] }),
+  ),
+  http.post("/api/chat/sessions/:id/messages/:mid/regenerate", () => sseResponse(answerEvents())),
+  http.post("/api/chat/sessions/:id/messages/:mid/branch", () => HttpResponse.json({ session_id: "s-disk" })),
 ];

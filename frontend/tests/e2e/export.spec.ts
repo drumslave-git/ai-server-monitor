@@ -62,9 +62,13 @@ test("the run has its save controls beside 'save as' and they download the file"
   await noSidewaysScroll(page);
   await shot(page, "run", info.project.name);
   await shotOf(head, "run-saves", info.project.name);
-  // the file name comes from the server's Content-Disposition (checked in the backend tests); the mocked answer only has to download
-  const [download] = await Promise.all([page.waitForEvent("download"), head.getByRole("link", { name: "JSON" }).click()]);
-  expect(download.url()).toContain("/api/benchmarks/runs/7/export?format=json");
+  // the file name comes from the server's Content-Disposition (checked in the backend tests). The link downloads (its download
+  // attribute) the run's JSON; it is not clicked: a link's download is asked for by the browser itself, outside the page's
+  // network, so neither the network fixture nor page.route answers it and it reached the preview's proxy, which has no server
+  // behind it (a proxy error in every project)
+  const json = head.getByRole("link", { name: "JSON" });
+  await expect(json).toHaveAttribute("href", "/api/benchmarks/runs/7/export?format=json");
+  await expect(json).toHaveAttribute("download", "");
 });
 
 test("the comparison has its save links in its head; picking other results is the page head's compare results", async ({ page, network }, info) => {

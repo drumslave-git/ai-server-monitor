@@ -35,7 +35,10 @@ from ai_server_monitor.tracing.images import hashes_in, redact_images
 from .conftest import CTX, LLM_URL
 from .test_chat import FakeLLM, say
 
-UNCONFIGURED = "The LLM is not configured (Settings → Main model: address, model and context size)."
+UNCONFIGURED = (
+    "The LLM is not configured (Settings → Main model: pick a server and a model; "
+    "Settings → LLM servers: type the model's context size)."
+)
 
 
 def png(color: str = "red", size: int = 4) -> bytes:

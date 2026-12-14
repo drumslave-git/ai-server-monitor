@@ -93,6 +93,24 @@ describe("group rows", () => {
     );
   });
 
+  it("linked: a name that holds links stands after the button, which is the chevron alone and named by the name", () => {
+    let opened: boolean | undefined;
+    render(
+      <GroupHead open onToggle={(o) => (opened = o)} linked>
+        <a href="#/logs/llm?server=rig">rig</a> · <a href="#/logs/llm?server=rig&model=m">m</a>
+      </GroupHead>,
+    );
+    const toggle = screen.getByRole("button", { name: "rig · m" });
+    // a link in a button is not valid HTML and a reader cannot reach it: none stands in the button
+    expect(toggle.querySelector("a")).toBeNull();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("link", { name: "rig" }).closest("button")).toBeNull();
+    expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent("rig · m");
+    fireEvent.click(toggle);
+    expect(opened).toBe(false);
+    expect(kit).toContain(".fd-group-linked { display: flex; align-items: center; min-width: 0; }");
+  });
+
   it("without onToggle a group that has nothing to open is its name alone, no button", () => {
     render(<Groups />);
     const heading = screen.getByRole("heading", { level: 3, name: "idle" });

@@ -33,12 +33,17 @@ RATING = {"reason": "short and right", "pass": True, "score": 0.5}
 
 
 def _settings(**bench: Any) -> Settings:
-    return Settings.model_validate(
+    settings = Settings.model_validate(
         {
             "llm": {"base_url": BASE, "model": "main-m", "context_size": CTX, "max_retries": 0},
             "benchmark": {"judge_server": "ollama", "judge_model": "judge", **bench},
         }
     )
+    if judge := settings.benchmark.judge_model:  # the judge is one of its server's models
+        server = settings.servers.server(settings.benchmark.judge_server)
+        if server is not None and server.model(judge) is None:
+            server.models.append(ServerModel(name=judge))
+    return settings
 
 
 def _answers(*, tool: bool = True) -> FakeLLM:
@@ -391,7 +396,9 @@ def test_the_page_asks_what_it_can_pick_and_how_models_are_judged(bootstrap: Boo
     with _client(bootstrap, backends, pass_score=70) as client:
         setup = client.get("/api/benchmarks/setup").json()
         assert setup["judge_model"] == "judge" and setup["pass_score"] == 70
-        assert setup["judge_base_url"] == BASE and setup["judge_server"] == "ollama"
+        assert setup["judge_server"] == "ollama" and setup["judge_ready"] is True
+        assert "judge_base_url" not in setup
+        assert setup["servers"] == ["ollama"]  # the names there are now
         assert setup["running_run_id"] is None
         roles = {r["id"]: r["categories"] for r in setup["roles"]}
         assert roles["decision"] == ["decision", "cards"]
@@ -512,3 +519,153 @@ def test_a_run_waits_for_a_chat_answer_or_a_summary_but_not_for_a_check(
         busy = client.post("/api/benchmarks/runs", json=_pick("bench-a"))
         assert busy.status_code == 409 and busy.json()["detail"] == BUSY
         assert client.get("/api/automation").json()["benchmark"]["active"] is False
+
+
+class Keyed(Backends):
+    """Backends that note the key each model's request came with."""
+
+    def __init__(self, **models: FakeLLM):
+        super().__init__(**models)
+        self.auth: dict[str, set[str]] = {}
+
+    async def handler(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/chat/completions":
+            model = json.loads(request.content)["model"]
+            self.auth.setdefault(model, set()).add(request.headers.get("authorization", ""))
+        return await super().handler(request)
+
+
+def _two_servers(
+    bootstrap: Bootstrap,
+    backends: Backends,
+    *,
+    pause: tuple[bool, bool] = (False, False),
+    judge_server: str = "a",
+    judge_model: str = "judge",
+) -> TestClient:
+    """Two servers at ONE address (two keys of one cloud, say): a (key-a) and b (key-b)."""
+
+    def server(name: str, key: str, models: list[str], pauses: bool) -> dict[str, Any]:
+        return {
+            "name": name,
+            "base_url": BASE,
+            "api_key": key,
+            "max_retries": 0,
+            "pause_during_benchmarks": pauses,
+            "models": [{"name": m, "context_size": CTX} for m in models],
+        }
+
+    settings = Settings.model_validate(
+        {
+            "servers": {
+                "servers": [
+                    server("a", "key-a", ["bench-a", "judge"], pause[0]),
+                    server("b", "key-b", ["bench-b"], pause[1]),
+                ]
+            },
+            "llm": {"server": "a", "model": "bench-a"},
+            "benchmark": {"judge_server": judge_server, "judge_model": judge_model},
+        }
+    )
+    app = create_app(
+        bootstrap, llm_transport=httpx.MockTransport(backends.handler), seed_settings=settings
+    )
+    return TestClient(app)
+
+
+def _pick_on(*picks: tuple[str, str]) -> dict[str, Any]:
+    return {
+        "models": [{"server": s, "model": m, "context_size": CTX} for s, m in picks],
+        "levels": ["auto"],
+        "attempts": 1,
+    }
+
+
+def test_a_pick_plays_with_the_key_of_its_own_server_when_two_servers_share_an_address(
+    bootstrap: Bootstrap,
+) -> None:
+    backends = Keyed(**{"bench-b": _answers(), "judge": FakeLLM(call("final_result", RATING))})
+    with _two_servers(bootstrap, backends) as client:
+        _app(client).benchmarks._scenarios = _scenarios()
+        run = client.post("/api/benchmarks/runs", json=_pick_on(("b", "bench-b")))
+        assert run.status_code == 202, run.text
+        _finished(client, run.json()["id"])
+        assert backends.auth["bench-b"] == {"Bearer key-b"}
+
+
+@pytest.mark.parametrize("judge_server", ["", "gone"])
+def test_a_run_whose_judge_server_is_not_in_the_list_is_refused_and_leaves_no_run(
+    bootstrap: Bootstrap, judge_server: str
+) -> None:
+    backends = Backends(**{"bench-a": _answers()})
+    with _two_servers(bootstrap, backends, judge_server=judge_server) as client:
+        assert client.get("/api/benchmarks/setup").json()["judge_ready"] is False
+        refused = client.post("/api/benchmarks/runs", json=_pick_on(("a", "bench-a")))
+        assert refused.status_code == 409
+        assert "Settings" in refused.json()["detail"] and "judge" in refused.json()["detail"]
+        assert client.get("/api/benchmarks/runs").json() == {"items": []}
+        assert client.get("/api/automation").json()["benchmark"]["active"] is False
+
+
+def test_a_run_whose_judge_model_is_not_a_model_of_its_server_is_refused(
+    bootstrap: Bootstrap,
+) -> None:
+    backends = Backends(**{"bench-a": _answers()})
+    with _two_servers(bootstrap, backends, judge_model="nobody") as client:
+        refused = client.post("/api/benchmarks/runs", json=_pick_on(("a", "bench-a")))
+        assert refused.status_code == 409
+        assert client.get("/api/benchmarks/runs").json() == {"items": []}
+
+
+@pytest.mark.parametrize(
+    ("pause", "picks", "pauses"),
+    [
+        ((False, True), (("a", "bench-a"), ("b", "bench-b")), True),
+        ((True, False), (("a", "bench-a"), ("b", "bench-b")), True),
+        ((False, False), (("a", "bench-a"), ("b", "bench-b")), False),
+        ((False, True), (("a", "bench-a"),), False),
+    ],
+)
+def test_a_run_pauses_the_app_when_any_picked_server_has_the_switch_on(
+    bootstrap: Bootstrap,
+    pause: tuple[bool, bool],
+    picks: tuple[tuple[str, str], ...],
+    pauses: bool,
+) -> None:
+    release = asyncio.Event()
+    backends = Backends(
+        **{
+            "bench-a": _answers(),
+            "bench-b": _answers(),
+            "judge": FakeLLM(call("final_result", RATING), call("final_result", RATING)),
+        }
+    )
+
+    async def hold(model: str) -> None:
+        await release.wait()
+
+    backends.hold = hold
+    with _two_servers(bootstrap, backends, pause=pause) as client:
+        _app(client).benchmarks._scenarios = _scenarios()
+        run = client.post("/api/benchmarks/runs", json=_pick_on(*picks))
+        assert run.status_code == 202, run.text
+        status = client.get("/api/automation").json()
+        assert status["benchmark"]["pauses"] is pauses and status["paused"] is pauses
+        client.portal.call(release.set)  # type: ignore[union-attr]
+        _finished(client, run.json()["id"])
+
+
+def test_a_busy_chat_refuses_a_run_only_when_the_mix_of_servers_pauses(
+    bootstrap: Bootstrap,
+) -> None:
+    backends = Backends(**{"bench-a": _answers(), "bench-b": _answers(), "judge": FakeLLM()})
+    both = (("a", "bench-a"), ("b", "bench-b"))
+    with _two_servers(bootstrap, backends, pause=(False, True)) as client:
+        _app(client).benchmarks._scenarios = _scenarios()
+        _app(client).ctx.chat.busy = lambda: True
+        busy = client.post("/api/benchmarks/runs", json=_pick_on(*both))
+        assert busy.status_code == 409 and busy.json()["detail"] == BUSY
+        free = client.post("/api/benchmarks/runs", json=_pick_on(("a", "bench-a")))
+        assert free.status_code == 202, free.text
+        client.post(f"/api/benchmarks/runs/{free.json()['id']}/stop")
+        _finished(client, free.json()["id"])

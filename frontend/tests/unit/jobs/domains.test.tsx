@@ -161,7 +161,7 @@ describe("the domain select", () => {
 describe("the domains of a job that is edited", () => {
   it("shows the stored domains as chips and counts their tools", async () => {
     server.use(http.get("/api/jobs/:slug", () => HttpResponse.json(makeJob({ slug: "docked", name: "Docked", kind: "summary", domains: ["docker"] }))));
-    await openForm(["docked", "edit"], "Edit");
+    await openForm(["docked", "edit"], "Edit Docked");
     await waitFor(() => expect(chips()).toEqual(["docker"]));
     expect(within(domainsGroup()).getByText("This job can use 2 tools: 1 read, 1 write.")).toBeInTheDocument();
     expect(options()).not.toContain("docker (2 of 3 on)");
@@ -169,7 +169,7 @@ describe("the domains of a job that is edited", () => {
 
   it("keeps a domain that has no tools while it is chosen, and does not offer it afterwards", async () => {
     server.use(http.get("/api/jobs/:slug", () => HttpResponse.json(makeJob({ slug: "docked", name: "Docked", kind: "summary", domains: ["unused"] }))));
-    await openForm(["docked", "edit"], "Edit");
+    await openForm(["docked", "edit"], "Edit Docked");
     await waitFor(() => expect(chips()).toEqual(["unused"]));
     expect(options()).not.toContain("unused (0 of 0 on)");
     await userEvent.setup().click(screen.getByRole("button", { name: "Remove unused" }));
@@ -178,7 +178,7 @@ describe("the domains of a job that is edited", () => {
 
   it("keeps a domain that no longer exists as a chip, and counts no tool for it", async () => {
     server.use(http.get("/api/jobs/:slug", () => HttpResponse.json(makeJob({ slug: "docked", name: "Docked", kind: "summary", domains: ["legacy"] }))));
-    await openForm(["docked", "edit"], "Edit");
+    await openForm(["docked", "edit"], "Edit Docked");
     await waitFor(() => expect(chips()).toEqual(["legacy"]));
     expect(screen.getByText("This job can use 0 tools: 0 read, 0 write.")).toBeInTheDocument();
   });

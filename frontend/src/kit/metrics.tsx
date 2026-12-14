@@ -7,6 +7,9 @@ export type MetricPoint = [number, number];
 
 /** The hour and minute of a Unix time, in the viewer's time zone. */
 const hhmm = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+/** The day and the time of a Unix time, in the viewer's time zone and language: the labels of a span of several days. */
+const dayAndTime = (t: number) => new Date(t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const DAY = 86_400;
 const when = (t: number) => new Date(t * 1000).toLocaleString([], { hourCycle: "h23" });
 
 type Limits = { warn?: number | null; crit?: number | null; min?: number | null; max?: number | null };
@@ -46,9 +49,24 @@ const timeTick = (props: XAxisTickContentProps) => <TimeTick {...props} {...tick
 /** One metric of a check over time: the readings as a line on a time axis, the warn and crit limits as dashed lines (when they are
  *  plain numbers), the scale from `min` to `max` when the check gave them (a limit outside it stretches the scale). The unit
  *  is part of the title. The key under it is plain HTML. */
+/** Seconds from the first reading to the last (0 for fewer than two). A loop, not `Math.max(...times)`: spread into one call,
+ *  a long series overflows the stack. */
+export function timeSpan(points: MetricPoint[]): number {
+  if (points.length < 2) return 0;
+  let first = Infinity;
+  let last = -Infinity;
+  for (const [t] of points) {
+    if (t < first) first = t;
+    if (t > last) last = t;
+  }
+  return last - first;
+}
+
 export function MetricChart({ label, unit = "", points, warn, crit, min, max }: { label: string; unit?: string } & Limits & { points: MetricPoint[] }) {
   const data = points.map(([t, v]) => ({ t, v }));
   const title = unit ? `${label} (${unit})` : label;
+  // readings over more than a day: the time alone repeats ("14:00, 02:00, 14:00"), so the labels name the day too
+  const format = timeSpan(points) > DAY ? dayAndTime : hhmm;
   return (
     <figure className="fd-chart fd-metric" role="img" aria-label={`${title}: ${points.length} readings`}>
       <figcaption className="fd-chart-title">{title}</figcaption>
@@ -56,7 +74,7 @@ export function MetricChart({ label, unit = "", points, warn, crit, min, max }: 
         <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 320, height: 176 }}>
           <LineChart data={data} margin={{ top: 4, right: 20, bottom: 0, left: 0 }}>
             <CartesianGrid className="fd-chart-grid" vertical={false} />
-            <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={hhmm} tickLine={false} minTickGap={32} tick={timeTick} />
+            <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={format} tickLine={false} minTickGap={32} tick={timeTick} />
             <YAxis domain={[min ?? "auto", max ?? "auto"]} tickFormatter={(v: number) => metricText(v, unit)} tickLine={false} tick={tick} width="auto" />
             <Tooltip content={(p) => <MetricTip {...p} unit={unit} name={label} />} cursor={{ className: "fd-chart-cursor" }} isAnimationActive={false} />
             {warn != null && <ReferenceLine y={warn} className="fd-metric-warn" ifOverflow="extendDomain" />}

@@ -64,6 +64,12 @@ def hour_of(ts: float) -> int:
     return int(ts // 3600) * 3600
 
 
+def first_hour(since: float) -> int:
+    """The first whole hour from `since` on: the totals are sums per hour, so the hour `since`
+    falls in is not split; it is left out, and "24 h" never covers 25."""
+    return -int(-since // 3600) * 3600
+
+
 class HourlyTotals:
     def __init__(self, db: Database):
         self.db = db
@@ -87,9 +93,9 @@ class HourlyTotals:
         )
 
     async def rows(self, since: float | None) -> list[dict[str, Any]]:
-        """Totals per server, model and purpose from the hour holding `since` on (all with
-        None)."""
-        where, params = ("WHERE hour >= ?", [hour_of(since)]) if since is not None else ("", [])
+        """Totals per server, model and purpose from the first whole hour after `since` on (all
+        with None)."""
+        where, params = ("WHERE hour >= ?", [first_hour(since)]) if since is not None else ("", [])
         sums = ", ".join(f"SUM({c}) AS {c}" for c in _SUMS)
         rows = await self.db.fetchall(
             f"SELECT server, model, purpose, {sums} FROM llm_hourly {where}"
@@ -98,14 +104,12 @@ class HourlyTotals:
         )
         return [dict(r) for r in rows]
 
-    async def series(self, since: float | None, bucket_s: int) -> list[dict[str, Any]]:
-        """Speed per server and model in buckets of `bucket_s` seconds (a multiple of an hour)."""
-        where, params = ("WHERE hour >= ?", [hour_of(since)]) if since is not None else ("", [])
+    async def series(self, since: float | None) -> list[dict[str, Any]]:
+        """Speed per hour, server and model, from the first whole hour after `since` on."""
+        where, params = ("WHERE hour >= ?", [first_hour(since)]) if since is not None else ("", [])
         rows = await self.db.fetchall(
-            f"SELECT (hour / ?) * ? AS bucket, server, model, SUM(gen_tokens) AS gen_tokens,"
-            f" SUM(gen_ms) AS gen_ms, SUM(gen_calls) AS gen_calls, SUM(ttft_ms) AS ttft_ms,"
-            f" SUM(calls) AS calls FROM llm_hourly {where}"
-            " GROUP BY bucket, server, model ORDER BY bucket, server, model",
-            [bucket_s, bucket_s, *params],
+            f"SELECT hour, server, model, SUM(gen_tokens) AS gen_tokens, SUM(gen_ms) AS gen_ms"
+            f" FROM llm_hourly {where} GROUP BY hour, server, model ORDER BY hour, server, model",
+            params,
         )
         return [dict(r) for r in rows]

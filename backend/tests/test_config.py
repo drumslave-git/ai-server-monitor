@@ -336,3 +336,20 @@ async def test_the_old_docker_hub_login_moves_into_script_secrets_once(db: Datab
     assert {s["name"]: s["value"] for s in data["scripts"]["secrets"]}["DOCKER_HUB_USER"] == "mine"
     await db.kv_set(KV_KEY, Settings().storage_dict())
     assert (await SettingsStore(db).load()).scripts.secret_map() == {}
+
+
+def test_the_worker_and_decision_picks_say_what_empty_means() -> None:
+    defs = settings_json_schema()["$defs"]
+    for role, parent in (("WorkerLLMSettings", "main"), ("DecisionLLMSettings", "worker")):
+        for field in ("server", "model"):
+            text = defs[role]["properties"][field]["description"]
+            assert "Empty =" in text and parent in text, (role, field, text)
+    assert "Empty" not in defs["MainLLMSettings"]["properties"]["model"]["description"]
+
+
+def test_a_renamed_list_item_keeps_nothing_of_the_entry_at_its_place() -> None:
+    current = {"servers": [{"name": "a", "api_key": "KA"}, {"name": "b", "api_key": "KB"}]}
+    incoming = {"servers": [{"name": "c", "api_key": SECRET_MASK}]}
+    assert merge_secrets(incoming, current) == {"servers": [{"name": "c", "api_key": ""}]}
+    # an item without a name is still matched by its place
+    assert merge_secrets([{"k": SECRET_MASK}], [{"k": "x"}]) == [{"k": "x"}]

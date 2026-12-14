@@ -58,9 +58,12 @@ function fieldLabel(key: string): string {
 export type FormContext = {
   defs: Record<string, JsonSchema>;
   errors: Record<string, string>;
-  suggestions: Record<string, string[]>;
+  /** The settings as saved (the form may be edited since): the sign-in of an MCP server belongs to its saved URL. */
+  saved?: JsonObject;
   /** A line shown above the row at this path (e.g. what the model says about itself). */
   notes?: Record<string, string>;
+  /** What stands right under the control at this path (e.g. a link to the server the field picks). */
+  after?: Record<string, ReactNode>;
   /** What an empty text field shows, by its path (e.g. whose value an empty field takes). */
   placeholders?: Record<string, string>;
   /** The label of a field, by its path, where the name the schema gives it is not the one to show (e.g. one with the backend's own parameter in brackets). */
@@ -388,19 +391,9 @@ export function Field({ name, schema, value, onChange, path, ctx, inset }: Field
           </Cell>
         );
       }
-      const suggestions = ctx.suggestions[path];
       return (
         <Cell {...cell}>
-          {(id, invalid) => (
-            <>
-              <Input id={id} invalid={invalid} value={String(value ?? "")} placeholder={ctx.placeholders?.[path]} list={suggestions?.length ? `${id}-list` : undefined} onChange={(e) => onChange(e.target.value)} />
-              {suggestions?.length ? (
-                <datalist id={`${id}-list`}>
-                  {suggestions.map((o) => <option key={o} value={o} />)}
-                </datalist>
-              ) : null}
-            </>
-          )}
+          {(id, invalid) => <Input id={id} invalid={invalid} value={String(value ?? "")} placeholder={ctx.placeholders?.[path]} onChange={(e) => onChange(e.target.value)} />}
         </Cell>
       );
     }
@@ -461,6 +454,7 @@ function Cell({
   return (
     <KitField label={ctx.labels?.[path] ?? fieldLabel(name)} help={description} error={error} group={group} htmlFor={group ? undefined : id} span={wide ? "all" : undefined}>
       {children(id, Boolean(error))}
+      {ctx.after?.[path]}
     </KitField>
   );
 }
@@ -566,7 +560,7 @@ function ListOfObjects({ title, spec, item, value, onChange, path, ctx, inset }:
         const at = `${path}.${i}`;
         const failed = Object.keys(ctx.errors).some((p) => p === at || p.startsWith(`${at}.`));
         return (
-          <Tested key={keys.current[i]} spec={spec} value={entry} index={i} onEdit={(v) => update(i, v)}>
+          <Tested key={keys.current[i]} spec={spec} value={entry} onEdit={(v) => update(i, v)} saved={ctx.saved}>
             {(slots) => (
               <Card
                 title={fields.name ? String(fields.name) : `#${i + 1}`}
@@ -640,9 +634,10 @@ function ListOfObjects({ title, spec, item, value, onChange, path, ctx, inset }:
   );
 }
 
-/** A list of objects as a table (see FormContext `tables`): a row for each entry with its facts in columns and its buttons
- *  right after them, before its text column where it has one. The entry's name opens its form, a panel under the table with the title of the entry; the entry just
- *  added, one with an error and the one a link points at open at once. */
+/** A list of objects as a table (see FormContext `tables`): a row for each entry with its facts in columns, its text column
+ *  (an address) taking the rest of the row, and its remove button at the row's end. The entry's name opens its form, a panel
+ *  under the table with the title of the entry; the entry just added, one with an error and the one a link points at open
+ *  at once. */
 function EntryTable({ title, spec, item, table, list, keys, added, add, none, path, ctx, update, remove }: {
   title: string;
   spec: JsonSchema;
@@ -685,10 +680,10 @@ function EntryTable({ title, spec, item, table, list, keys, added, add, none, pa
     return next;
   });
   const fields = (item.properties ?? {}) as Record<string, JsonSchema>;
-  // the row's remove button stands right before its text column (a server's url), which takes the rest of the row, so it
-  // stays by the entry's words on a wide window; a table without a text column ends with it
-  const textAt = table.text === undefined ? -1 : table.columns.indexOf(table.text);
-  const order = textAt < 0 ? [...table.columns, ""] : [...table.columns.slice(0, textAt), "", ...table.columns.slice(textAt)];
+  // the row's action ends the row, after its text column (a server's url), which takes the rest of the row, so the facts
+  // and the address span the pane and the remove button stands at its end (lane 6 review: at 3440 it stood between the
+  // facts and the address, the row's content in the pane's left third)
+  const order = [...table.columns, ""];
   const cell = (entry: JsonObject, key: string, i: number) => {
     const value = entry[key];
     const k = kindOf(fields[key] ?? {}, ctx.defs);
@@ -742,7 +737,7 @@ function EntryTable({ title, spec, item, table, list, keys, added, add, none, pa
       </Panel>
       {list.map((entry, i) =>
         shown.has(keys[i]) ? (
-          <Tested key={keys[i]} spec={spec} value={entry} index={i} onEdit={(v) => update(i, v)}>
+          <Tested key={keys[i]} spec={spec} value={entry} onEdit={(v) => update(i, v)} saved={ctx.saved}>
             {(slots) => (
               <Panel id={`${id}-${keys[i]}`} focus={keys[i] === focused} title={nameOf(entry, i)} aside={<IconButton small icon="close" label={`close ${nameOf(entry, i)}`} onClick={() => toggle(keys[i], false)} />}>
                 <Pad>
@@ -813,16 +808,28 @@ const buttonLabel = (label: string) => label.charAt(0).toLowerCase() + label.sli
     in the form right now (saved or not); secrets that are still masked are filled in by the server from the
     stored ones. While it runs, the line under the buttons names the step it is on, and the log under it keeps
     every step (see TestSteps). An MCP server's test is its setup step: it loads the tools (the picker; before
-    that, a line says how many are on), and a server that signs in with OAuth has its Connect button in the same row. */
-function Tested({ spec, value, index, onEdit, children }: {
-  spec?: JsonSchema; value: Json; index?: number; onEdit?: (v: Json) => void; children: (slots: Slots) => ReactNode;
+    that, a line says how many are on), and a server that signs in with OAuth has its Connect button in the same row
+    (`saved`: the settings as saved, whose URL of the server its login belongs to). */
+function Tested({ spec, value, onEdit, saved, children }: {
+  spec?: JsonSchema; value: Json; onEdit?: (v: Json) => void; saved?: JsonObject; children: (slots: Slots) => ReactNode;
 }) {
-  return <>{children(useConnectionTest(spec, value, index, onEdit))}</>;
+  return <>{children(useConnectionTest(spec, value, onEdit, saved))}</>;
+}
+
+/** The saved URL of the MCP server named `name` when it signs in with OAuth (`saved`: the settings as saved); null when
+    there is none: not saved yet, or saved with a token. */
+function savedOAuthUrl(saved: JsonObject | undefined, name: string): string | null {
+  const mcp = saved?.mcp;
+  const servers = mcp && typeof mcp === "object" && !Array.isArray(mcp) ? mcp.servers : null;
+  const server = (Array.isArray(servers) ? servers : []).find(
+    (s): s is JsonObject => !!s && typeof s === "object" && !Array.isArray(s) && s.name === name,
+  );
+  return server?.auth === "oauth" && typeof server.url === "string" ? server.url : null;
 }
 
 /** The connection test of a node as slots (see Tested): what a page shows in its assist column when the test of a
     connection stands beside its form (Settings → Outputs, the Telegram bot) rather than in a group of it. */
-export function useConnectionTest(spec: JsonSchema | undefined, value: Json, index?: number, onEdit?: (v: Json) => void): Slots {
+export function useConnectionTest(spec: JsonSchema | undefined, value: Json, onEdit?: (v: Json) => void, saved?: JsonObject): Slots {
   const kind = spec?.test;
   const mcp = kind === "mcp";
   const llmServer = kind === "llm_server";
@@ -848,7 +855,13 @@ export function useConnectionTest(spec: JsonSchema | undefined, value: Json, ind
   }, [snapshot, clear]);
   // an MCP server that signs in with OAuth shows its login state and the Connect button
   const server = mcp && value && typeof value === "object" && !Array.isArray(value) ? value : null;
-  const signIn = useMcpSignIn(server?.auth === "oauth" && typeof server.name === "string" && server.name !== "" ? server.name : null);
+  const signInName = server?.auth === "oauth" && typeof server.name === "string" && server.name !== "" ? server.name : null;
+  const signIn = useMcpSignIn(
+    signInName,
+    typeof server?.url === "string" ? server.url : "",
+    signInName === null ? null : savedOAuthUrl(saved, signInName),
+    saved,
+  );
   if (!kind) return {};
 
   const run = async (mode: string | null) => {
@@ -856,9 +869,10 @@ export function useConnectionTest(spec: JsonSchema | undefined, value: Json, ind
     setRunning(mode ?? "");
     setResult(null);
     log.start();
+    // Load tools of a server that signs in reads its sign-in state again too (a read that failed is not the last word)
+    signIn?.reload();
     const query = new URLSearchParams();
     if (mode) query.set("mode", mode);
-    if (index !== undefined) query.set("index", String(index));
     let outcome: ConnectionTestResult;
     try {
       const qs = query.toString();
@@ -891,7 +905,8 @@ export function useConnectionTest(spec: JsonSchema | undefined, value: Json, ind
     <>
       {running !== null && <TestRunning label={mcp && running === "" ? "loading…" : "testing…"} steps={log.steps} started={log.started} />}
       {result && <TestLine ok={result.ok}>{result.message}</TestLine>}
-      {signIn?.line}
+      {/* Load tools of a URL that is not saved answers with the row's own sentence: it is shown once, as that answer */}
+      {(!result || result.message !== signIn?.words) && signIn?.line}
     </>
   );
   // an LLM server's models: the ones the app uses, beside the ones its GET /models listed in the last test (refresh runs it)

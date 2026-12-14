@@ -68,7 +68,13 @@ def answer_stats(
     gen_tokens = gen_ms = 0
     for c in own:
         took = (c.get("total_ms") or 0) - (c.get("ttft_ms") or 0)
-        if c.get("status") == "ok" and c.get("ttft_ms") is not None and took > 0:
+        # (a call whose tokens the app counted has no speed: as in the hourly totals)
+        if (
+            c.get("status") == "ok"
+            and not c.get("usage_estimated")
+            and c.get("ttft_ms") is not None
+            and took > 0
+        ):
             gen_tokens += c.get("completion_tokens") or 0
             gen_ms += took
     prompt = last.get("prompt_tokens")

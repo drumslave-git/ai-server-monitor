@@ -77,17 +77,19 @@ function Usage({ models }: { models: ModelUsage[] }) {
       return next;
     });
   return (
-    <Panel title="Usage" meta="tokens count the calls whose server reported them; speed and first token the calls that finished">
+    <Panel title="Usage" meta="tokens count the calls whose server reported them (thinking: the reply tokens spent thinking); speed and first token come from the calls that finished">
       <Table
         stack
         stickyHead
         head={[
           { label: "server · model", role: "source", grow: true },
+          // where the table is tight (1280) a long column name breaks between its words, so the rows' names keep their line
           { label: "calls", role: "number" },
-          { label: "tokens in → out", role: "number" },
-          { label: "cache reuse", role: "number" },
+          { label: "tokens in → out", role: "number", wrap: true },
+          { label: "thinking", role: "number" },
+          { label: "cache reuse", role: "number", wrap: true },
           { label: "tok/s", role: "number" },
-          { label: "first token", role: "number" },
+          { label: "first token", role: "number", wrap: true },
           { label: "errors", role: "number" },
         ]}
       >
@@ -98,8 +100,11 @@ function Usage({ models }: { models: ModelUsage[] }) {
             <tbody key={key}>
               <Tr group facts>
                 <Td>
-                  <GroupHead open={open} onToggle={(o) => toggle(key, o)}>
-                    {nameOf(m)}
+                  {/* the server and the model open their calls in the call log (the model: those of this server), as in the
+                      chat's numbers */}
+                  <GroupHead open={open} onToggle={(o) => toggle(key, o)} linked>
+                    {m.server ? <Link href={llmCallsHref({ server: m.server })}>{m.server}</Link> : "no server recorded"} ·{" "}
+                    <Link href={llmCallsHref({ server: m.server, model: m.model })}>{m.model}</Link>
                   </GroupHead>
                 </Td>
                 <Numbers totals={m.total} server={m.server} model={m.model} />
@@ -131,6 +136,7 @@ function Numbers({ totals: t, server, model, purpose }: { totals: UsageTotals; s
         <Link href={calls}>{n(t.calls)}</Link>
       </Td>
       <Td nowrap right>{t.counted_calls ? `${n(t.prompt_tokens)} → ${n(t.completion_tokens)}` : "—"}</Td>
+      <Td nowrap right>{t.counted_calls ? n(t.reasoning_tokens) : "—"}</Td>
       <Td nowrap right>{t.cache_pct == null ? "—" : `${t.cache_pct} %`}</Td>
       <Td nowrap right>{t.tokens_per_s == null ? "—" : String(t.tokens_per_s)}</Td>
       <Td nowrap right>{millis(t.ttft_ms)}</Td>

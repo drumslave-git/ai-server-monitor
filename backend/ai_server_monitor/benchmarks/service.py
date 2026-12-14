@@ -48,6 +48,7 @@ from .scratch import pick_config
 from .store import BenchmarkStore, Pick
 
 if TYPE_CHECKING:
+    from ..config import Settings
     from ..context import AppContext
 
 log = logging.getLogger(__name__)
@@ -56,6 +57,17 @@ BUSY = (
     "A chat answer or a summary run is in progress: wait until it ends, then start the benchmark."
 )
 NO_JUDGE = "Pick a judge model first (Settings → Benchmarks)."
+JUDGE_GONE = (
+    "The judge is not a model of a server in Settings → LLM servers: pick it again "
+    "(Settings → Benchmarks)."
+)
+
+
+def judge_ready(owner: Settings) -> bool:
+    """Whether the judge pick (Settings → Benchmarks) is a model of a server in the list."""
+    bench = owner.benchmark
+    server = owner.servers.server(bench.judge_server)
+    return server is not None and server.model(bench.judge_model.strip()) is not None
 
 
 class CannotStart(RuntimeError):
@@ -237,6 +249,8 @@ class BenchmarkService:
         judge = app.settings.benchmark.judge_model.strip()
         if not judge and any(p.role == "chat" for p in chosen):
             raise CannotStart(NO_JUDGE)  # only the chat models' dialogs are rated by it
+        if judge and any(p.role == "chat" for p in chosen) and not judge_ready(app.settings):
+            raise CannotStart(JUDGE_GONE)  # else every model plays its whole run, then fails
         if judge and app.settings.benchmark.judge_server:
             judge = f"{app.settings.benchmark.judge_server} · {judge}"
         # the app's own work is held only by a run that pauses it: wait for what is going on
@@ -305,6 +319,7 @@ class BenchmarkService:
         app, store = self.app, self.store
         run_id, model_id = run["id"], entry["id"]
         base_url, model = entry["base_url"], entry["model"]
+        server = entry.get("server")  # NULL: a result played before the servers had names
         owner = self.app.settings
         decision = entry["role"] == "decision"
         scenarios = self.cases() if decision else self.scenarios()
@@ -325,7 +340,9 @@ class BenchmarkService:
                 await self._phase(run_id, entry, "running", text)
 
             await self._phase(run_id, entry, "running", f"model {n}/{of}: starting")
-            cfg = pick_config(owner, owner.llm, base_url, model, entry.get("context_size"))
+            cfg = pick_config(
+                owner, owner.llm, base_url, model, entry.get("context_size"), server=server
+            )
             facts = sampling_facts(cfg)
             await store.set_model(model_id, facts=facts)
             played: list[_Played] = []
@@ -345,6 +362,7 @@ class BenchmarkService:
                                 self.cases(),
                                 owner=owner,
                                 base_url=base_url,
+                                server=server,
                                 model=model,
                                 transport=app._llm_transport,
                                 progress=playing,
@@ -356,6 +374,7 @@ class BenchmarkService:
                                 scenarios,
                                 owner=owner,
                                 base_url=base_url,
+                                server=server,
                                 model=model,
                                 context_size=entry.get("context_size"),
                                 transport=app._llm_transport,

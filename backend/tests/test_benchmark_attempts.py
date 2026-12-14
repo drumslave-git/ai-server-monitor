@@ -398,14 +398,46 @@ def test_results_of_other_scenario_sets_are_compared_over_the_ones_they_share(
         apart = client.get("/api/benchmarks/compare", params={"ids": [old, other]})
         # (the refusal names both picked results, by model, server and run)
         detail = apart.json()["detail"]
-        assert apart.status_code == 400 and detail.startswith("There is nothing to compare: ")
-        assert detail.count(f"stored-m on {SERVER} (run #") == 2
+        assert apart.status_code == 400 and detail["code"] == "NOTHING_SHARED"
+        message = detail["message"]
+        assert message.startswith("There is nothing to compare: ")
+        assert message.count(f"stored-m on {SERVER} (run #") == 2
         mixed = client.get("/api/benchmarks/compare", params={"ids": [old, decision]})
         assert mixed.status_code == 400 and mixed.json()["detail"] == MIXED_ROLES
         saved = client.get(
             "/api/benchmarks/compare/export", params={"ids": [old, other], "format": "pdf"}
         )
         assert saved.status_code == 400
+
+
+async def _failed(store: Any) -> int:
+    """A result of a run that failed before its first level: no level, no scenario."""
+    run_id = await store.create_run(
+        [Pick(BASE, "stored-m", "chat", CTX, SERVER)],
+        judge="j",
+        pass_score=70,
+        levels=["none"],
+        attempts=1,
+    )
+    [model] = (await store.run(run_id))["models"]
+    await store.set_model(model["id"], status="failed")
+    await store.close_run(run_id, "error")
+    return int(model["id"])
+
+
+def test_two_results_that_played_nothing_are_refused_like_results_with_nothing_shared(
+    bootstrap: Bootstrap,
+) -> None:
+    with _client(bootstrap, Backends()) as client:
+        store = _app(client).benchmarks.store
+        first = client.portal.call(_failed, store)  # type: ignore[union-attr]
+        second = client.portal.call(_failed, store)  # type: ignore[union-attr]
+        got = client.get("/api/benchmarks/compare", params={"ids": [first, second]})
+        assert got.status_code == 400
+        assert got.json()["detail"]["code"] == "NOTHING_SHARED"
+        # said as what it is: neither played a scenario (not "no scenario was played by all")
+        assert " played a scenario." in got.json()["detail"]["message"]
+        assert got.json()["detail"]["message"].startswith("There is nothing to compare: neither ")
 
 
 # --------------------------------------------------------------------------- migration

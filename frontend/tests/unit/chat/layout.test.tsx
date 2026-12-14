@@ -33,8 +33,18 @@ describe("Chat layout", () => {
     expect(screen.getAllByRole("combobox", { name: "Channel" })).toHaveLength(1);
   });
 
-  it("the thread leads its Cols; the conversation's numbers are its assist, drawn only beside it", async () => {
+  it("a conversation with no numbers yet has no numbers column: the thread is alone in its Cols", async () => {
     renderChat("#/chat/s-disk");
+    await screen.findByText(/holds most of the disk/);
+    const thread = screen.getByRole("textbox", { name: "Message" }).closest(".fd-pane") as HTMLElement;
+    expect(thread.parentElement).toHaveClass("fd-cols", "fd-cols-xl");
+    expect(thread.parentElement!.children).toHaveLength(1);
+    expect(screen.queryByRole("region", { name: "Conversation numbers" })).not.toBeInTheDocument();
+  });
+
+  it("the thread leads its Cols; the conversation's numbers are its assist, drawn only beside it", async () => {
+    renderChat("#/chat/s-stats");
+    await screen.findByRole("region", { name: "Conversation numbers" });
     const thread = (await screen.findByRole("textbox", { name: "Message" })).closest(".fd-pane") as HTMLElement;
     expect(thread).toHaveClass("fd-pane-thread");
     expect(thread.parentElement).toHaveClass("fd-cols", "fd-cols-xl");

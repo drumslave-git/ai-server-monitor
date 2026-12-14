@@ -15,7 +15,7 @@ from ai_server_monitor.chat.stats import answer_stats
 from ai_server_monitor.config import Bootstrap
 from ai_server_monitor.db import Database, load_migrations
 from ai_server_monitor.tracing import trace_scope
-from ai_server_monitor.tracing.hourly import HourlyTotals, hour_of, increments
+from ai_server_monitor.tracing.hourly import HourlyTotals, first_hour, hour_of, increments
 
 from .conftest import sse
 from .test_chat import FakeLLM, make_app
@@ -141,21 +141,33 @@ async def test_calls_of_one_hour_add_up_and_the_series_buckets_them(db: Database
     rows = await hourly.rows(None)
     assert [(r["purpose"], r["calls"]) for r in rows] == [("chat", 3), ("report", 1)]
     assert rows[0]["prompt_tokens"] == 60 and rows[0]["cache_calls"] == 1
-    assert [r["calls"] for r in await hourly.rows(H + 3600 + 5)] == [1]  # from that hour on
-    series = await hourly.series(None, 3600)
-    assert [(s["bucket"], s["calls"], s["gen_tokens"]) for s in series] == [
-        (H, 3, 15),
-        (H + 3600, 1, 5),
-    ]
+    series = await hourly.series(None)
+    assert [(s["hour"], s["gen_tokens"]) for s in series] == [(H, 15), (H + 3600, 5)]
     assert hour_of(H + 3599) == H
+
+
+async def test_a_period_starts_at_the_first_whole_hour_after_its_start(db: Database) -> None:
+    # the hours hold sums, so the hour a period starts in is left out whole rather than counted
+    # whole: "24 h" is never 25 hours
+    hourly = HourlyTotals(db)
+    await hourly.add(call(ts=H + 10, server="gpu", model="m", purpose="chat"))
+    await hourly.add(call(ts=H + 3600 + 10, server="gpu", model="m", purpose="chat"))
+    assert [r["calls"] for r in await hourly.rows(H + 1800)] == [1]  # half way into the first hour
+    assert [r["calls"] for r in await hourly.rows(H)] == [2]  # exactly at its start: it is whole
+    assert [r["calls"] for r in await hourly.rows(H + 3600 + 1)] == []
+    assert [s["hour"] for s in await hourly.series(H + 1800)] == [H + 3600]
+    assert first_hour(H) == H and first_hour(H + 1) == H + 3600
 
 
 async def test_the_migration_fills_the_hours_from_the_call_log(tmp_path: Path) -> None:
     path = tmp_path / "old.db"
     old = sqlite3.connect(path)
-    for _version, _name, sql in load_migrations()[:38]:
+    # the database as it was before the migration under test (found by its name: a new migration
+    # does not move it)
+    before = [m for m in load_migrations() if m[1] < "0039_llm_stats.sql"]
+    for _version, _name, sql in before:
         old.executescript(sql)
-    old.execute("PRAGMA user_version = 38")
+    old.execute(f"PRAGMA user_version = {len(before)}")
     rows = [
         # ts, server, model, purpose, status, estimated, prompt, completion, ttft, total
         (H + 1, "gpu", "m", "chat", "ok", 0, 100, 20, 200, 1200),
@@ -232,6 +244,8 @@ def test_the_models_page_gets_totals_per_server_model_and_purpose(bootstrap: Boo
                 )
             )
             await hourly.add(call(ts=now - 10 * 86400, server="gpu", model="m", purpose="chat"))
+            # the hour 24 h ago is the one the period starts in (an hour is not split): not in it
+            await hourly.add(call(ts=now - 86400, server="gpu", model="m", purpose="chat"))
 
         client.portal.call(fill)  # type: ignore[union-attr]
         day = client.get("/api/models/stats").json()
@@ -247,11 +261,12 @@ def test_the_models_page_gets_totals_per_server_model_and_purpose(bootstrap: Boo
         report = next(p for p in model["purposes"] if p["purpose"] == "report")
         assert report["cache_pct"] is None
         (point,) = day["speed"]
-        assert point["hour"] == now and point["calls"] == 2 and point["tokens_per_s"] == 13.3
+        assert point["hour"] == now and point["tokens_per_s"] == 13.3
+        assert set(point) == {"hour", "server", "model", "tokens_per_s"}
 
         everything = client.get("/api/models/stats", params={"period": "all"}).json()
-        assert everything["since"] is None and everything["models"][0]["total"]["calls"] == 3
-        assert len(everything["speed"]) == 2
+        assert everything["since"] is None and everything["models"][0]["total"]["calls"] == 4
+        assert len(everything["speed"]) == 3
         assert client.get("/api/models/stats", params={"period": "1y"}).status_code == 422
 
 
@@ -356,3 +371,15 @@ def test_answer_numbers_without_chat_calls_speed_or_characters() -> None:
         tools=0,
     )
     assert odd is not None and odd["split"] == {"system": 3, "tools": 3, "history": 4}
+
+
+def test_an_answers_speed_leaves_out_calls_whose_tokens_the_app_counted() -> None:
+    # as the hourly totals do: a call with an estimated usage has no speed of its own
+    calls = [
+        _c(usage_estimated=True, completion_tokens=900, ttft_ms=100, total_ms=200),
+        _c(completion_tokens=40, ttft_ms=200, total_ms=1200),
+    ]
+    got = _stats(calls, server=None, context_size=None, tools=0)
+    assert got is not None and got["tokens_per_s"] == 40.0 and got["estimated"] is True
+    only = _stats(calls[:1], server=None, context_size=None, tools=0)
+    assert only is not None and only["tokens_per_s"] is None

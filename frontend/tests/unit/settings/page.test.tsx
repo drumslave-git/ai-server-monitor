@@ -596,7 +596,31 @@ describe("edit, discard, save", () => {
     release();
     expect(await screen.findByText("Saved and applied.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "save" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "save" })).toHaveAttribute("aria-busy", "false");
+    expect(screen.getByRole("button", { name: "save" })).not.toHaveAttribute("aria-busy");
+  });
+
+  it("keeps the focus on save while it saves and sends no second request for a second click", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const api = mockApi();
+    api.put = async (body) => {
+      await gate;
+      return HttpResponse.json({ values: withMasks(body) });
+    };
+    const { user } = await open();
+    await user.selectOptions(field("model"), "test-worker");
+    save().focus();
+    await user.click(save());
+    const busy = await screen.findByRole("button", { name: "saving…" });
+    expect(busy).toHaveAttribute("aria-busy", "true");
+    expect(busy).toHaveAttribute("aria-disabled", "true");
+    expect(busy).toHaveFocus();
+    await user.click(busy);
+    await user.keyboard("{Enter}");
+    expect(api.puts).toHaveLength(1);
+    release();
+    await screen.findByText("Saved and applied.");
+    expect(api.puts).toHaveLength(1);
   });
 
   it("takes the saved message away after four seconds", async () => {
@@ -785,16 +809,16 @@ describe("the main model's form", () => {
     ["worker", "#/settings/worker", "Worker model"],
     ["decision", "#/settings/decision", "Decision model"],
   ])(
-    "puts the fields of the %s model into Connection, Output, Sampling and Advanced; what the model is lives with its server",
+    "puts the fields of the %s model into Connection, Output and limits, and Sampling and request (no Advanced panel); what the model is lives with its server",
     async (_name, hash, heading) => {
       mockApi();
       await open(hash, heading);
       const rows: [string, string[]][] = [
         ["Connection", ["server", "model"]],
-        ["Output", ["max output tokens", "reasoning effort"]],
-        ["Sampling", ["temperature", "top p", "top k"]],
-        ["Advanced", ["no progress for", "extra body"]],
+        ["Output and limits", ["max output tokens", "reasoning effort", "no progress for"]],
+        ["Sampling and request", ["temperature", "top p", "top k", "extra body"]],
       ];
+      expect(screen.queryByRole("region", { name: "Advanced" })).toBeNull();
       for (const [title, labels] of rows) {
         const region = within(screen.getByRole("region", { name: title }));
         for (const label of labels) {
@@ -909,12 +933,23 @@ describe("a model's context size", () => {
     });
     await open();
     expect(screen.getByText(REQUIRED)).toBeInTheDocument();
-    // a model without a size is not offered: the stored one stays, marked
+    // a model without a size is not offered; the stored one stays, and says what is missing (it IS in the list)
     expect(
       within(field("model")).getByRole("option", {
-        name: "test-judge (not in the list)",
+        name: "test-judge — no context size",
       }),
     ).toBeInTheDocument();
+    expect(within(field("model")).queryByRole("option", { name: /not in the list/ })).toBeNull();
+    expect(
+      within(field("model"))
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual([
+      "none (LLM not configured)",
+      "test-main — 32768 tokens",
+      "test-worker — 4096 tokens",
+      "test-judge — no context size",
+    ]);
   });
 
   it("is not asked for while the picked model has one", async () => {
@@ -1102,7 +1137,7 @@ describe("the scripts section", () => {
     expect(
       screen.getByLabelText(/^value/, { selector: "input" }),
     ).toHaveAttribute("placeholder", "Saved — type to replace");
-    await user.click(screen.getByRole("button", { name: /remove/ }));
+    await user.click(screen.getAllByRole("button", { name: /remove/ })[0]);
     await user.click(save());
     await screen.findByText("Saved and applied.");
     expect((api.puts[0] as { scripts: JsonObject }).scripts).toEqual({
@@ -1117,13 +1152,13 @@ describe("the no-progress limit of a model", () => {
     ["the main model", "#/settings/llm", "Main model"],
     ["the worker model", "#/settings/worker", "Worker model"],
   ])(
-    "sits in the Advanced group of %s, in minutes, 10 by default",
+    "sits in the Output and limits group of %s, in minutes, 10 by default",
     async (_name, hash, heading) => {
       mockApi();
       await open(hash, heading);
-      const advanced = within(screen.getByRole("region", { name: "Advanced" }));
+      const limits = within(screen.getByRole("region", { name: "Output and limits" }));
       expect(
-        advanced.getByLabelText(/^no progress for \(minutes\)/),
+        limits.getByLabelText(/^no progress for \(minutes\)/),
       ).toHaveValue(10);
       expect(field("no progress for")).toBeInTheDocument();
     },
@@ -1268,7 +1303,7 @@ describe("connection test of a model", () => {
     expect(test.parentElement).toHaveClass("fd-flow", "fd-flow-grid");
     expect(test.previousElementSibling).toBe(group);
     expect(test.nextElementSibling).toBe(
-      screen.getByRole("region", { name: "Output" }),
+      screen.getByRole("region", { name: "Output and limits" }),
     );
     // its title is a group's, on the band, as the other groups' are
     expect(
@@ -1359,7 +1394,6 @@ describe("connection test of a model", () => {
     const { user } = await open();
     await user.click(testButton());
     await screen.findByText(/^Model replied/);
-    expect(screen.queryByText(/suggestions/)).not.toBeInTheDocument();
     expect(
       within(field("model"))
         .getAllByRole("option")
@@ -1633,7 +1667,7 @@ describe("other sections", () => {
     });
   });
 
-  it("lists the MCP servers as a table: the switch, the name, the values, remove, then the address taking the rest of the row", async () => {
+  it("lists the MCP servers as a table: the switch, the name, the values, the address taking the rest of the row, then remove at the row's end", async () => {
     mockApi();
     await open("#/settings/mcp", "MCP servers");
     const table = screen.getByRole("table");
@@ -1641,7 +1675,7 @@ describe("other sections", () => {
       within(table)
         .getAllByRole("columnheader")
         .map((h) => h.textContent),
-    ).toEqual(["enabled", "name", "transport", "auth", "", "url"]);
+    ).toEqual(["enabled", "name", "transport", "auth", "url", ""]);
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows).toHaveLength(2);
     const cells = within(rows[1]).getAllByRole("cell");
@@ -1650,16 +1684,16 @@ describe("other sections", () => {
     ).toBeInTheDocument();
     expect(cells[0]).toHaveTextContent("off");
     expect(cells[1]).toHaveTextContent("second-server");
-    expect(cells[5]).toHaveTextContent(/^https?:\/\//);
+    expect(cells[4]).toHaveTextContent(/^https?:\/\//);
     expect(
-      within(cells[4]).getByRole("button", { name: "remove second-server" }),
+      within(cells[5]).getByRole("button", { name: "remove second-server" }),
     ).toBeInTheDocument();
     // stacks into blocks below 640px; the address takes the rest of the row (Td fill), as the text of every table of
-    // records does, so the table spans its panel, and remove stands right before it, by the server's words on a wide window
+    // records does, so the table spans its panel, and remove ends the row (lane 6 review: the row's action at its end)
     expect(table).toHaveClass("fd-table-stack");
     expect(table.querySelectorAll("td.fd-cut")).toHaveLength(0);
     for (const row of rows)
-      expect(within(row).getAllByRole("cell").map((td) => td.classList.contains("fd-fill"))).toEqual([false, false, false, false, false, true]);
+      expect(within(row).getAllByRole("cell").map((td) => td.classList.contains("fd-fill"))).toEqual([false, false, false, false, true, false]);
     // no server's form is open until its name is chosen
     expect(
       screen.queryByRole("region", { name: "Connection" }),
@@ -2079,8 +2113,13 @@ describe("the LLM servers section", () => {
     const heads = within(table)
       .getAllByRole("columnheader")
       .map((h) => h.textContent);
-    expect(heads).toContain("name");
-    expect(heads).toContain("base url");
+    // the name, the pause switch, the address taking the rest of the row, and remove at the row's end (lane 6 review)
+    expect(heads).toEqual(["name", "pause during benchmarks", "base url", ""]);
+    for (const row of within(table).getAllByRole("row").slice(1)) {
+      const cells = within(row).getAllByRole("cell");
+      expect(cells.map((td) => td.classList.contains("fd-fill"))).toEqual([false, false, true, false]);
+      expect(within(cells[3]).getByRole("button", { name: /^remove / })).toBeInTheDocument();
+    }
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent("gpu");
@@ -2119,7 +2158,7 @@ describe("the LLM servers section", () => {
     const form = await openGpu(user);
     await user.click(form.getByRole("button", { name: "list models" }));
     expect(await form.findByText("4 listed by gpu.")).toBeInTheDocument();
-    expect(api.connTests[0].path).toBe("/api/settings/test/llm_server?index=0");
+    expect(api.connTests[0].path).toBe("/api/settings/test/llm_server");
     expect(api.connTests[0].body).toMatchObject({
       name: "gpu",
       base_url: "http://llm.test:11434/v1",
@@ -2199,5 +2238,74 @@ describe("SettingsPage: reads images (ASM-46)", () => {
     expect(
       screen.queryByRole("switch", { name: /reads images/i }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("the roles and the server list", () => {
+  it("links the server a role picks to its row in LLM servers", async () => {
+    mockApi();
+    await open();
+    expect(link("gpu")).toHaveAttribute("href", "#/settings/servers/gpu");
+  });
+
+  it("links the server an empty worker server falls back to", async () => {
+    mockApi();
+    await open("#/settings/worker", "Worker model");
+    expect(link("gpu")).toHaveAttribute("href", "#/settings/servers/gpu");
+  });
+
+  it("has the roles and the judge that name a renamed server name it by its new name", async () => {
+    const api = mockApi((doc) => {
+      (doc.values.worker as JsonObject).server = "gpu";
+      (doc.values.decision as JsonObject).server = "gpu";
+    });
+    const { user } = await openGpu();
+    await user.clear(field("name"));
+    await user.type(field("name"), "box");
+    await user.click(save());
+    await screen.findByText("Saved and applied.");
+    const body = api.puts[0] as Record<string, JsonObject>;
+    expect(body.servers.servers).toMatchObject([{ name: "box" }, { name: "cloud" }]);
+    expect([body.llm.server, body.worker.server, body.decision.server, body.benchmark.judge_server]).toEqual([
+      "box",
+      "box",
+      "box",
+      "box",
+    ]);
+    await user.click(link("main model"));
+    await screen.findByRole("heading", { name: "Main model" });
+    expect(field("server")).toHaveValue("box");
+  });
+
+  it("says under the key of a renamed server that its saved key stays with the old name, until a key is typed", async () => {
+    mockApi();
+    const { user } = await openGpu();
+    const note = /the saved key stays with the old name\. Type the key again, or the server is saved without one/;
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+    await user.clear(field("name"));
+    await user.type(field("name"), "box");
+    expect(await screen.findByText(note)).toBeInTheDocument();
+    expect(field("api key")).toHaveAttribute("aria-invalid", "true");
+    // the old name back: the saved key is its own again
+    await user.clear(field("name"));
+    await user.type(field("name"), "gpu");
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+    // a typed key goes with the new name
+    await user.clear(field("name"));
+    await user.type(field("name"), "box");
+    expect(await screen.findByText(note)).toBeInTheDocument();
+    await user.type(field("api key"), "box-key");
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+  });
+
+  it("leaves the picks alone when a server is deleted: the pick says it is not in the list", async () => {
+    mockApi();
+    const { user } = await open("#/settings/servers", "LLM servers");
+    await user.click(screen.getAllByRole("button", { name: /remove/ })[0]);
+    await user.click(link("main model"));
+    await screen.findByRole("heading", { name: "Main model" });
+    expect(
+      within(field("server")).getByRole("option", { name: "gpu (not in the list)" }),
+    ).toBeInTheDocument();
   });
 });

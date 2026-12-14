@@ -1,10 +1,13 @@
 // The calls of the Logs pages. The LLM list honours the filters it is asked for (purpose, status, link) so a
-// layout check that picks a filter sees a plausible list; the live tail of the app log (/api/logs/app/stream)
-// is an EventSource and has no handler here.
+// layout check that picks a filter sees a plausible list. The live tail of the app log (/api/logs/app/stream) is
+// answered once and ended, as the shell's /api/stream is, and asked again only in an hour: without an answer every
+// Playwright page of the app log went to the preview's proxy, which has no server behind it (an ECONNREFUSED line in the
+// run's log each time). The Vitest tests fake the EventSource itself.
 import { http, HttpResponse, type RequestHandler } from "msw";
 import { appLog, callList, defaultCalls, defaultLoggers, defaultRecords, makeFullCall, makeStats, makeTimeline, makeToolCall } from "../fixtures/logs";
 
 export const logsHandlers: RequestHandler[] = [
+  http.get("/api/logs/app/stream", () => new HttpResponse(": open\nretry: 3600000\n\n", { headers: { "Content-Type": "text/event-stream" } })),
   http.get("/api/logs/llm", ({ request }) => {
     const q = new URL(request.url).searchParams;
     let items = defaultCalls();

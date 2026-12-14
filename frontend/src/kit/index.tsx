@@ -3,9 +3,13 @@
 // A part that is missing is added here first and then used (see README.md in this folder).
 import "@fontsource/big-shoulders/800.css";
 import "@fontsource/ibm-plex-sans/400.css";
+// the real italic faces: a placeholder, a machine's comment and an answer's emphasis are italic, and a slant the browser
+// makes of the upright face drew them thinner and blurred, dimmer than the text beside them
+import "@fontsource/ibm-plex-sans/400-italic.css";
 import "@fontsource/ibm-plex-sans/500.css";
 import "@fontsource/ibm-plex-sans/600.css";
 import "@fontsource/ibm-plex-mono/400.css";
+import "@fontsource/ibm-plex-mono/400-italic.css";
 import "@fontsource/ibm-plex-mono/500.css";
 import "./tokens.css";
 import "./kit.css";
@@ -299,6 +303,7 @@ function headStays(head: HTMLElement, scroller: Element): boolean {
  *  still: the head starts full and still, and turns compactable only once its page first scrolls. */
 export function PageHeader({
   title,
+  subject,
   note,
   back,
   meta,
@@ -310,6 +315,9 @@ export function PageHeader({
   children,
 }: {
   title: string;
+  /** What the title is about, read out after it but not shown: a form's title is one word ("Edit") so it fits a phone, the
+   *  way back beside it names the thing, and a screen reader that lists the headings hears "Edit Example daily". */
+  subject?: string;
   note?: ReactNode;
   status?: ReactNode;
   back?: { label: string; href: string };
@@ -329,6 +337,12 @@ export function PageHeader({
   const toolsId = useId();
   const actionsId = useId();
   const folds = Boolean(tools && fold);
+  const heading = (
+    <h1 title={title}>
+      {title}
+      {subject && <span className="fd-sr"> {subject}</span>}
+    </h1>
+  );
   const ref = useRef<HTMLElement>(null);
   // Each scroll of the page's scroller (the one the head's compaction follows, --fd-page) settles, before that frame is drawn,
   // whether the head may turn compact there. The class is set on the element itself: React never changes this className,
@@ -363,16 +377,16 @@ export function PageHeader({
             ← <span className="fd-head-back-label">{back.label}</span>
           </a>
         )}
-        {/* one line, a longer title cut at its end: its whole text is its hint. With a status the two share the title's
+        {/* the whole title, wrapping between its words in the room the buttons leave. With a status the two share the title's
             room, the title first: the status stands after it, at the end of the line beside the buttons, where the title
             leaves it room, else under it (kit.css .fd-head-title) */}
         {status ? (
           <div className="fd-head-title">
-            <h1 title={title}>{title}</h1>
+            {heading}
             <div className="fd-head-status">{status}</div>
           </div>
         ) : (
-          <h1 title={title}>{title}</h1>
+          heading
         )}
         {(children || folds) && (
           <div className="fd-head-actions">
@@ -648,29 +662,35 @@ export function Pane({
     if (!thread) ref.current?.scrollTo(0, 0);
   }, [resetOn]);
   // the button goes with its click: the focus goes to the composer's text box (else the foot's first field that takes typing,
-  // not a file or a hidden input), not to the page's body. Not after a finger's (or a pen's) tap: a field focused then opens
-  // the phone's keyboard over the end it jumped to. What pressed it is the pointer that went down on it (an older Safari's
-  // click tells none), forgotten once its click comes or the browser takes it for a scroll; Enter and Space have none.
+  // not a file, a hidden input, a box to tick or a button), not to the page's body. Not after a finger's (or a pen's) tap: a
+  // field focused then opens the phone's keyboard over the end it jumped to. What pressed it is the pointer that went down on
+  // it (an older Safari's click tells none), forgotten once its click comes, the browser takes it for a scroll or a key is
+  // pressed on it; Enter and Space have none.
   const pressedBy = useRef("");
   const jumpToEnd = () => {
     follows.jump();
     const by = pressedBy.current;
     pressedBy.current = "";
     if (by === "touch" || by === "pen") return;
-    const field = foots.current?.querySelector<HTMLElement>("textarea") ?? foots.current?.querySelector<HTMLElement>("input:not([type=file]):not([type=hidden]), select");
+    const field = foots.current?.querySelector<HTMLElement>("textarea") ?? foots.current?.querySelector<HTMLElement>(TYPED);
     field?.focus({ preventScroll: true });
   };
   const className = cx("fd-pane", side && "fd-pane-side", side === "wide" && "fd-pane-side-wide", assist && "fd-col-assist", assist && beside && "fd-pane-beside", bare && "fd-pane-bare", flow && "fd-pane-flow", thread && "fd-pane-thread");
-  // over the foot, so it stands just above the composer, also on a phone where the foot sticks to the screen's foot
+  // a row of its own at the top of the foot, so it stands just above the composer and the thread's view ends above it (it
+  // covers no line), also on a phone where the foot sticks to the screen's foot. Its icon and its word: an icon alone is easy
+  // to miss on a wide screen.
   const jump = thread?.live && follows.away && (
     <div className="fd-pane-jump">
-      <IconButton
+      <Button
         icon="latest"
-        label="jump to latest"
         onPointerDown={(e) => (pressedBy.current = e.pointerType)}
         onPointerCancel={() => (pressedBy.current = "")}
+        // a key presses it: no pointer does, also when a finger went down on it before and was lifted off it with no click
+        onKeyDown={() => (pressedBy.current = "")}
         onClick={jumpToEnd}
-      />
+      >
+        jump to latest
+      </Button>
     </div>
   );
   const body = (
@@ -697,7 +717,7 @@ export function Pane({
           children
         )}
       </div>
-      {/* a thread with no foot sets the jump from a place of no height at the pane's foot: no empty bar */}
+      {/* a thread with no foot has the jump's row alone at the pane's foot, only while it shows: no empty bar */}
       {foot ? (
         <div ref={foots} className="fd-pane-foot">
           {jump}
@@ -721,6 +741,11 @@ export function Pane({
     </section>
   );
 }
+
+/** The fields of a pane's foot that take typing, for the focus after "jump to latest" where the foot has no text box: not a
+ *  file, a hidden input, a box to tick or a button made of an input. */
+const TYPED =
+  "input:not([type=file]):not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=reset]):not([type=image]), select";
 
 /** How near its end a thread stands at its end: a scroll can stop a fraction of a pixel short of it. */
 const AT_END = 2;
@@ -1622,21 +1647,36 @@ function useHeadWord(icon: IconName | undefined, variant: ButtonLook["variant"],
 /** Labels are lowercase verbs. Primary at most once per panel; warn is for something that changes the server;
  *  danger deletes something for good. */
 /** icon: an icon before the word, for the one main action of a page (save, new conversation).
- *  cut: its word may be cut with an ellipsis where its line is shorter (a long name as a link; the trim tooltip shows it whole). */
+ *  cut: its word may be cut with an ellipsis where its line is shorter (a long name as a link; the trim tooltip shows it whole).
+ *  busy: at work (save while it saves; its word says so, "saving…"): read out as busy and as not to be pressed, it looks so and
+ *  its icon blinks, and pressing it does nothing (a form it submits is not sent again, by a click or by Enter in a field). It
+ *  keeps the focus, which a disabled button would drop while a screen reader is on it. disabled stays for a button with
+ *  nothing to do (save with no change). */
 export function Button({
   variant,
   block,
   icon,
   cut,
+  busy,
   type = "button",
   toEnd,
+  onClick,
   children,
   ...rest
-}: ButtonLook & { icon?: IconName; cut?: boolean } & Pick<Place, "toEnd"> & NoLook<ButtonHTMLAttributes<HTMLButtonElement>>) {
+}: ButtonLook & { icon?: IconName; cut?: boolean; busy?: boolean } & Pick<Place, "toEnd"> & NoLook<ButtonHTMLAttributes<HTMLButtonElement>>) {
   const head = useHeadWord(icon, variant, cut ? undefined : children);
   return (
     <>
-      <button {...rest} {...head?.invoker} type={type} className={cx(buttonClass({ variant, block }), cut && "fd-btn-cut", head?.className)} style={place({ toEnd })}>
+      <button
+        {...rest}
+        {...head?.invoker}
+        {...(busy && { "aria-busy": true, "aria-disabled": true })}
+        // busy: the click is cancelled, so a submit button sends nothing (Enter in a field clicks it too)
+        onClick={busy ? (e) => e.preventDefault() : onClick}
+        type={type}
+        className={cx(buttonClass({ variant, block }), cut && "fd-btn-cut", head?.className)}
+        style={place({ toEnd })}
+      >
         {icon && <Icon name={icon} />}
         {head ? head.word : cut ? <span className="fd-btn-text">{children}</span> : children}
       </button>
@@ -1784,6 +1824,7 @@ export function Checkbox({
   onChange,
   label,
   hideLabel,
+  subject,
   some,
   disabled,
 }: {
@@ -1792,6 +1833,9 @@ export function Checkbox({
   label: ReactNode;
   /** Keep the label for assistive tech only (a checkbox in a table row). */
   hideLabel?: boolean;
+  /** What the box is about, read out after the label but not shown: rows that show the same label (a model's older results
+   *  under its name) each have a name of their own. */
+  subject?: string;
   /** Some, not all, of what this checkbox stands for is selected. */
   some?: boolean;
   disabled?: boolean;
@@ -1808,6 +1852,7 @@ export function Checkbox({
         onChange={(e) => onChange(e.target.checked)}
       />
       <span className={hideLabel ? "fd-sr" : undefined}>{label}</span>
+      {subject && <span className="fd-sr"> {subject}</span>}
     </label>
   );
 }
@@ -2066,7 +2111,8 @@ export function Lamp({
   blink,
   title,
 }: {
-  tone?: Tone | "text" | "next";
+  /** text, next and ground are legend swatches: a fill in the text colour, a planned cell's outline, a bar's empty ground. */
+  tone?: Tone | "text" | "next" | "ground";
   /** Outlined, not filled: nothing ran. */
   hollow?: boolean;
   /** Blinks while something is running. */
@@ -2091,7 +2137,7 @@ export function Status({
   href,
   children,
 }: {
-  tone?: Tone | "text" | "next";
+  tone?: Tone | "text" | "next" | "ground";
   plain?: boolean;
   hollow?: boolean;
   blink?: boolean;
@@ -2099,7 +2145,7 @@ export function Status({
   href?: string;
   children: ReactNode;
 }) {
-  const word = !plain && tone && tone !== "text" && tone !== "next" ? toneText(tone) : undefined;
+  const word = !plain && tone && tone !== "text" && tone !== "next" && tone !== "ground" ? toneText(tone) : undefined;
   const body = (
     <>
       <Lamp tone={tone} hollow={hollow} blink={blink} />
@@ -2371,12 +2417,16 @@ export function Gauge({ label, value, max, text, title }: { label: string; value
 }
 
 /** A small button that shows an amount out of a whole as cells and as text ("34 %"), and opens what it measures: the
- *  composer's context meter, which opens the conversation's numbers. Its name to assistive tech is label and the text. */
-export function MeterButton({ label, value, max, text, onClick }: { label: string; value: number; max: number; text: string; onClick: () => void }) {
+ *  composer's context meter, which opens the conversation's numbers. Its name to assistive tech is label and the text.
+ *  widest: its widest words ("ctx 100 %"), whose room it keeps, the words at its start, so it is one width before and after
+ *  a number comes and the row it stands in stays the same. */
+export function MeterButton({ label, value, max, text, widest, onClick }: { label: string; value: number; max: number; text: string; widest?: string; onClick: () => void }) {
   return (
     <button type="button" className={cx(buttonClass({}), "fd-btn-small", "fd-meter-btn")} aria-label={`${label}: ${text}`} onClick={onClick}>
       <Meter value={value} max={max} count={10} tone="text" />
-      <span className="fd-meter-btn-text">{text}</span>
+      <span className="fd-meter-btn-text" data-widest={widest}>
+        {text}
+      </span>
     </button>
   );
 }
@@ -2525,8 +2575,9 @@ export type StackPart = { label: string; value: number; tone: Exclude<Cell, "nex
 /** Parts of a whole laid end to end on one bar, each in its colour, the rest of the whole (`rest`) the bar's empty ground:
  *  what fills a model's context (system prompt, tools, history, reply, and what is free). `mark` outlines a span over the
  *  bar's start (the part of the prompt the server took from its cache). The key under the bar names every part, the mark and
- *  the rest with their amounts (`format`), an estimated one with "≈". A figure to assistive tech: `label` names it, the key
- *  reads it out. */
+ *  the rest with their amounts (`format`), an estimated one with "≈", each beside a swatch drawn as it is on the bar: a part
+ *  in its colour, the mark as its outline, the rest as the ground (edged on the bar and in the key, or it would hardly show
+ *  on a dark panel). A figure to assistive tech: `label` names it, the key reads it out. */
 export function StackBar({
   parts,
   total,
@@ -2564,12 +2615,12 @@ export function StackBar({
           </Status>
         ))}
         {mark && (
-          <Status tone="text" hollow>
+          <Status tone="next">
             {mark.label} {format(mark.value)}
           </Status>
         )}
         {rest && (
-          <Status tone="off" hollow>
+          <Status tone="ground">
             {rest} {format(Math.max(0, total - used))}
           </Status>
         )}
@@ -2593,6 +2644,7 @@ export function Axis({ labels, ...where }: { labels: ReactNode[] } & Place) {
 export function Code({
   inline,
   wrap,
+  fill,
   comment,
   maxHeight,
   lines,
@@ -2601,6 +2653,9 @@ export function Code({
 }: {
   inline?: boolean;
   wrap?: boolean;
+  /** As wide as its place, not as its longest line: a box that stands alone in a row of its own (a tool call's arguments
+   *  and result in a chat), so short JSON is no narrow strip at the left of a wide pane. */
+  fill?: boolean;
   comment?: ReactNode;
   /** Scroll inside this height (px). */
   maxHeight?: number;
@@ -2613,6 +2668,7 @@ export function Code({
     "fd-code",
     inline && "fd-code-inline",
     wrap && "fd-code-wrap",
+    fill && "fd-code-fill",
     (maxHeight !== undefined || lines !== undefined) && "fd-code-scroll",
     lines !== undefined && "fd-code-lines",
   );
@@ -3407,7 +3463,10 @@ function keepOneLine(all: Fitted[], heads: HTMLElement[][], one: number[][], set
       const costs = set.map((t) => want - least[t].widths[i]);
       return Math.max(...costs) > 0.5 ? [{ i, want, costs }] : [];
     });
-    wants.sort((a, b) => Math.max(...a.costs) - Math.max(...b.costs));
+    // the column that grows (TableColumn grow: the rows' names) keeps its line first, then the one that needs least: the
+    // Models table at 1280 kept its figures' names whole and broke a model's name after "test-"
+    const grows = (i: number) => heads[set[0]][i].classList.contains("fd-th-grow");
+    wants.sort((a, b) => Number(grows(b.i)) - Number(grows(a.i)) || Math.max(...a.costs) - Math.max(...b.costs));
     for (const { i, want, costs } of wants) {
       if (costs.some((cost, k) => cost > least[set[k]].left)) {
         if (!breaks.has(i)) held = false;
@@ -3553,7 +3612,7 @@ export function Table({
   useOneLineFit(wrap, columnsWith);
   return (
     <div ref={wrap} className={cx("fd-table-wrap", stickyHead && "fd-table-wrap-sticky")} data-aligned={columnsWith ? "" : undefined} data-stack-over={stack === "over" ? "" : undefined}>
-      <table className={cx("fd-table", dense && "fd-table-dense", fit && "fd-table-fit", stack && "fd-table-stack", acts && "fd-table-act")} data-name={named ? nameAt + 1 : undefined} data-breaks={breaksAt || undefined} data-rooms={rooms} style={{ minWidth, "--fd-rooms": `${roomsOf(head ?? [])}rem`, ...labels, ...lines, ...compared } as CSSProperties}>
+      <table className={cx("fd-table", dense && "fd-table-dense", fit && "fd-table-fit", stack && "fd-table-stack", acts && "fd-table-act")} data-name={named ? nameAt + 1 : undefined} data-breaks={breaksAt || undefined} data-rooms={rooms} style={{ minWidth, "--fd-table-min": minWidth, "--fd-rooms": `${roomsOf(head ?? [])}rem`, ...labels, ...lines, ...compared } as CSSProperties}>
         {columns.length > 0 && (
           <thead>
             <tr>
@@ -3634,11 +3693,23 @@ export function Td({
 }
 
 /** The name of a group row (Tr group: an MCP domain over its tools), a heading as a card's title is. With onToggle it is the
- *  button that opens and closes the group's rows, a chevron before the name; the page keeps whether it is open. */
-export function GroupHead({ open, onToggle, children }: { open?: boolean; onToggle?: (open: boolean) => void; children: ReactNode }) {
+ *  button that opens and closes the group's rows, a chevron before the name; the page keeps whether it is open.
+ *  linked: the name holds links (a model's server and model on the Models page, each opening its calls); a link cannot
+ *  stand in a button, so the button is the chevron alone, named by the name, and the name stands after it. */
+export function GroupHead({ open, onToggle, linked, children }: { open?: boolean; onToggle?: (open: boolean) => void; linked?: boolean; children: ReactNode }) {
+  const nameId = useId();
   return (
     <h3 className="fd-group-head">
-      {onToggle ? (
+      {onToggle && linked ? (
+        <span className="fd-group-linked">
+          <button type="button" className="fd-card-toggle fd-group-toggle" aria-expanded={Boolean(open)} aria-labelledby={nameId} onClick={() => onToggle(!open)}>
+            <Icon name="chevron" />
+          </button>
+          <span id={nameId} className="fd-group-name">
+            {children}
+          </span>
+        </span>
+      ) : onToggle ? (
         <button type="button" className="fd-card-toggle fd-group-toggle" aria-expanded={Boolean(open)} onClick={() => onToggle(!open)}>
           <Icon name="chevron" />
           <span>{children}</span>

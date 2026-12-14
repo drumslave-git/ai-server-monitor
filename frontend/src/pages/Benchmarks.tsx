@@ -1,4 +1,4 @@
-import { Fragment, useState, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useState, type ReactNode } from "react";
 import { api, ApiError, type Schemas } from "../api";
 import { ago, bytes, plural, seconds } from "../fmt";
 import { ActiveFilters, type ActiveFilter } from "../components/ActiveFilters";
@@ -21,6 +21,8 @@ import {
   FormGroup,
   FormGroups,
   FormWide,
+  GroupHead,
+  GroupRows,
   IconButton,
   Inline,
   Input,
@@ -47,6 +49,7 @@ import {
   TitleLink,
   Toolbar,
   Tr,
+  type TableColumn,
   type Tone,
 } from "../kit";
 import { useStream } from "../live";
@@ -116,14 +119,14 @@ function ModelStatus({ model }: { model: ModelRun }) {
   );
 }
 
-const numberOrDash = (n: number | null | undefined, unit: string, digits = 0) => (n === null || n === undefined ? "—" : `${n.toFixed(digits)} ${unit}`);
+const numberOrDash = (n: number | null | undefined, unit: string, digits = 0): ReactNode => (n === null || n === undefined ? "—" : together(`${n.toFixed(digits)} ${unit}`));
 
-/** A speed with its lowest and highest over the attempts: "42.5 (38.0–47.1) tok/s". */
-const speedText = (n: number | null | undefined, range: number[] | null | undefined, unit: string, digits = 0) =>
+/** A speed with its lowest and highest over the attempts: "42.5 (38.0–47.1) tok/s" (`ranged`). */
+const speedText = (n: number | null | undefined, range: number[] | null | undefined, unit: string, digits = 0): ReactNode =>
   n === null || n === undefined
     ? "—"
     : range
-      ? reading(n.toFixed(digits), `(${range[0].toFixed(digits)}–${range[1].toFixed(digits)}) ${unit}`)
+      ? ranged(n.toFixed(digits), `(${range[0].toFixed(digits)}–${range[1].toFixed(digits)})`, unit)
       : together(`${n.toFixed(digits)} ${unit}`);
 
 type LevelRun = Schemas["LevelRun"];
@@ -140,9 +143,14 @@ const rowKey = (r: Row) => `${r.model.id}-${r.level?.id ?? 0}`;
 
 const count = (n: number) => n.toLocaleString("en-US");
 
-/** "75 (55–95)": a number with the lowest and highest it had over the attempts; the range is left out where there was one attempt. */
-const withRange = (text: string, range: number[] | null | undefined, format: (n: number) => string = (n) => n.toFixed(0)) =>
-  range ? reading(text, `(${format(range[0])}–${format(range[1])})`) : together(text);
+/** A score as the server keeps it and its verdicts word it (`score.fit`: 91.7, 84): one decimal where it has one, none where
+ *  it is whole. A score cut to a whole number disagreed with its verdict ("weakest Tool calls 91.7" beside 92), and a 79.6
+ *  showed as 80 marked under a pass score of 80. */
+export const scoreText = (n: number) => String(Math.round(n * 10) / 10);
+
+/** "75 (55–95)": a score with the lowest and highest it had over the attempts; the range is left out where there was one attempt. */
+const withRange = (text: string, range: number[] | null | undefined, format: (n: number) => string = scoreText): ReactNode =>
+  range ? ranged(text, `(${format(range[0])}–${format(range[1])})`) : together(text);
 const timeRange = (median: number, range: number[] | null | undefined) => withRange(seconds(median), range, seconds);
 
 const median = (values: number[]) => {
@@ -155,7 +163,13 @@ const median = (values: number[]) => {
 const attemptsOf = (run: RunT) => run.attempts ?? 1;
 
 const COMPARE = "compare";
+/** The code of the server's refusal of results with no scenario in common. */
+const NOTHING_SHARED = "NOTHING_SHARED";
 const compareHref = (results?: number[]) => `#/benchmarks/${COMPARE}${results && results.length > 0 ? `/${results.join(",")}` : ""}`;
+
+/** What the page's parts read of the setup without being handed it: the names of the servers of Settings → LLM servers (a
+ *  result of one that is gone has no link). */
+const SetupContext = createContext<Setup | null>(null);
 
 export function BenchmarksPage({ params }: { params: string[] }) {
   const [rawRun, rawModel] = params;
@@ -198,7 +212,7 @@ export function BenchmarksPage({ params }: { params: string[] }) {
   };
 
   return (
-    <>
+    <SetupContext.Provider value={setup.data}>
       <PageHeader
         title="Benchmarks"
         note="Every picked model plays the same scenarios on an invented server, one after another."
@@ -247,7 +261,7 @@ export function BenchmarksPage({ params }: { params: string[] }) {
           )}
         </Cols>
       )}
-    </>
+    </SetupContext.Provider>
   );
 }
 
@@ -309,7 +323,7 @@ function NewRun({ setup }: { setup: Setup }) {
   const [attempts, setAttempts] = useState(String(setup.default_attempts));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const noJudge = setup.judge_model === "";
+  const noJudge = !setup.judge_ready; // no judge picked, or a pick whose server or model is no longer in Settings
   const running = setup.running_run_id !== null;
   const needsJudge = noJudge && picked.some((p) => p.role === "chat");
   const sizeOk = (p: Pick) => p.role !== "chat" || (p.context_size ?? 0) >= 1;
@@ -365,14 +379,20 @@ function NewRun({ setup }: { setup: Setup }) {
             </Notice>
           )}
           {noJudge ? (
-            <Notice tone="warn" title="No judge model" action={<LinkButton href="#/settings/benchmark">open settings</LinkButton>}>
+            <Notice tone="warn" title={setup.judge_model === "" ? "No judge model" : "The judge is not available"} action={<LinkButton href="#/settings/benchmark">open settings</LinkButton>}>
               The judge rates how good the answers of the dialogs are. Pick one in Settings → Benchmarks before a run with a chat model can start; a run of
               decision models alone needs none.
             </Notice>
           ) : (
             <KeyValue
               items={[
-                ["judge model", <TitleLink key="j" href="#/settings/benchmark" mono>{setup.judge_model}</TitleLink>],
+                [
+                  "judge",
+                  <Parts key="j">
+                    <TitleLink href={`#/settings/servers/${encodeURIComponent(setup.judge_server)}`} mono>{setup.judge_server}</TitleLink>
+                    <TitleLink href="#/settings/benchmark" mono>{setup.judge_model}</TitleLink>
+                  </Parts>,
+                ],
                 // the pass score links to where it is set, as the judge does (a help "(set in Settings → Benchmarks)" broke in two
                 // in a phone's column of values)
                 ["pass score", <TitleLink key="p" href="#/settings/benchmark">{`${setup.pass_score} of 100`}</TitleLink>],
@@ -563,11 +583,17 @@ type Fact<T = Row> = { name: string; cell: (r: T) => ReactNode; tone?: (r: T) =>
  *  had names at an address no server has now. */
 const whereOf = (m: { server?: string | null; base_url: string }) => m.server || m.base_url;
 
+/** The name of the server a model was played on while Settings → LLM servers still has it; none for a model played at an
+ *  address no server has, or on a server that was renamed or deleted since (its name leads nowhere). */
+const listedServer = (setup: Setup | null, model: { server?: string | null }): string | null =>
+  model.server && (!setup || setup.servers.includes(model.server)) ? model.server : null;
+
 /** The server of a model, a link to it in Settings; the address of one no server has now. */
 function ServerOf({ model }: { model: { server?: string | null; base_url: string } }) {
-  return model.server ? (
-    <TitleLink href={`#/settings/servers/${encodeURIComponent(model.server)}`} mono>
-      {model.server}
+  const server = listedServer(useContext(SetupContext), model);
+  return server ? (
+    <TitleLink href={`#/settings/servers/${encodeURIComponent(server)}`} mono>
+      {server}
     </TitleLink>
   ) : (
     <Address>{model.base_url}</Address>
@@ -639,7 +665,7 @@ function scoreFacts<T>(columns: T[], setup: Setup, level: (c: T) => LevelRun | n
     name: cat.label,
     cell: (c) => {
       const score = level(c)?.scores?.[cat.id];
-      return score === undefined ? "—" : withRange(score.toFixed(0), level(c)?.spread?.scores[cat.id]);
+      return score === undefined ? "—" : withRange(scoreText(score), level(c)?.spread?.scores[cat.id]);
     },
     tone: (c) => passTone(pass(c), level(c)?.scores?.[cat.id]),
   }));
@@ -650,7 +676,7 @@ function scoreFacts<T>(columns: T[], setup: Setup, level: (c: T) => LevelRun | n
 function levelFacts<T>(columns: T[], level: (c: T) => LevelRun | null | undefined, pass: (c: T) => number): Fact<T>[] {
   const sum = (c: T) => level(c)?.summary;
   return [
-    { name: "score", cell: (c) => (sum(c)?.score == null ? "—" : withRange(sum(c)!.score!.toFixed(0), sum(c)!.score_range)), tone: (c) => passTone(pass(c), sum(c)?.score) },
+    { name: "score", cell: (c) => (sum(c)?.score == null ? "—" : withRange(scoreText(sum(c)!.score!), sum(c)!.score_range)), tone: (c) => passTone(pass(c), sum(c)?.score) },
     { name: "pass rate", cell: (c) => numberOrDash(sum(c)?.pass_rate, "%") },
     { name: "median time", cell: (c) => (sum(c)?.median_s == null ? "—" : timeRange(sum(c)!.median_s!, sum(c)!.time_range)) },
     { name: "tokens out", cell: (c) => (sum(c) ? count(sum(c)!.tokens_out) : "—") },
@@ -814,9 +840,9 @@ function RunSetup({ run, onChanged }: { run: RunT; onChanged: () => void }) {
   );
 }
 
-/** A verdict's reason with each number kept on the line of the word before it ("Tool calls 92", "reaches 80"): a narrow
- *  role column broke a reason after a category's name and stood its score alone at the start of the next line. */
-export const reasonText = (reason: string) => reason.replace(/ (?=\d)/g, "\u00a0");
+/** A verdict's reason with each number kept on the line of the word before it ("reaches 80"): a narrow role column stood a
+ *  score alone at the start of the next line. Each number is whole (`wholeNumbers`). */
+export const reasonText = (reason: string): ReactNode => wholeNumbers(reason.replace(/ (?=\d)/g, "\u00a0"));
 
 /** One role of a model: fits or not, and why; the word opens the model's page at that level. */
 function Fit({ fit, href }: { fit: Schemas["Fit"] | undefined; href: string }) {
@@ -826,9 +852,7 @@ function Fit({ fit, href }: { fit: Schemas["Fit"] | undefined; href: string }) {
       <Status tone={fit.fits === null ? "off" : fit.fits ? "ok" : "crit"} hollow={fit.fits === null} href={href}>
         {fit.fits === null ? "not rated" : fit.fits ? "fits" : "does not fit"}
       </Status>
-      <Text block>
-        {reasonText(fit.reason)}
-      </Text>
+      <Text block>{reasonText(fit.reason)}</Text>
     </Stack>
   );
 }
@@ -1071,7 +1095,7 @@ function Saves({ href, models, waiting }: { href: string; models: ModelRun[]; wa
       <LinkButton icon="download" href={`${href}${join}format=json`} download>
         JSON
       </LinkButton>
-      <Button icon="download" disabled={busy} aria-busy={busy} title={busy ? "Drawing the charts and building the file…" : undefined} onClick={savePdf}>
+      <Button icon="download" busy={busy} title={busy ? "Drawing the charts and building the file…" : undefined} onClick={savePdf}>
         PDF
       </Button>
       {error && <ErrorText>{error}</ErrorText>}
@@ -1079,10 +1103,43 @@ function Saves({ href, models, waiting }: { href: string; models: ModelRun[]; wa
   );
 }
 
-const together = (text: string) => text.replaceAll(" ", "\u00a0");
+/** A number of a text ("91.7", "40,960"): */
+const NUMBER = /(\d+(?:[.,]\d+)*)/;
+/** Each number of a text in a piece that never breaks (Text nowrap): a result's cell breaks its text anywhere where a piece
+ *  is wider than the cell (Td wrap), and that broke a number inside itself ("12." over "0 GB"); it now breaks before or
+ *  after a number, never inside one. The words around a number break as before. */
+const wholeNumbers = (text: string): ReactNode =>
+  text.split(NUMBER).map((part, i) =>
+    i % 2 === 1 ? (
+      <Text key={i} nowrap>
+        {part}
+      </Text>
+    ) : (
+      part
+    ),
+  );
+/** A few words kept together ("12.0 GB", "tok/s"), each number of them whole (`wholeNumbers`). */
+const together = (text: string): ReactNode => wholeNumbers(text.replaceAll(" ", "\u00a0"));
 /** A reading and its context ("12.0 GB" and "of 25.8 GB", "91 %" and "(avg 74 %)"): each part keeps its words together, so
  *  a cell narrower than the whole reading (a stacked row's figure) breaks it between the parts only. */
-const reading = (...parts: string[]) => parts.map(together).join(" ");
+const reading = (...parts: string[]): ReactNode =>
+  parts.map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && " "}
+      {together(part)}
+    </Fragment>
+  ));
+/** A reading with its range and its unit ("42.5", "(38.0–47.1)" and "tok/s"): the range is one piece (Text whole), so the line
+ *  breaks before it or after it and never at its en dash where the cell holds the range (a cell narrower than the reading broke
+ *  "42.5 (38.0–" over "47.1) tok/s"). A range wider than its cell, a long one in a comparison's narrow column at 390, breaks
+ *  inside itself and stays in its cell: on one line it stood past its cell into the next one. The unit is a word of its own
+ *  after the range. */
+const ranged = (text: string, range: string, unit?: string): ReactNode => (
+  <>
+    {together(text)} <Text whole>{wholeNumbers(range)}</Text>
+    {unit ? <> {together(unit)}</> : null}
+  </>
+);
 
 /** One scenario of a model at one level. Played once: a fold with what happened. Played several times: a fold with the median
  *  score and the lowest and highest, and in it a fold per attempt. */
@@ -1104,17 +1161,21 @@ function ScenarioFold({
   if (attempts.length === 1) {
     const [s] = attempts;
     return (
-      <Fold wrap title={s.title} tag={s.score.toFixed(0)} tagTone={tone(s.score)} meta={level} keepMeta={Boolean(level)}>
+      <Fold wrap title={s.title} tag={scoreText(s.score)} tagTone={tone(s.score)} meta={level} keepMeta={Boolean(level)}>
         <Played s={s} category={category} only={only?.(s)} />
       </Fold>
     );
   }
   const scores = attempts.map((a) => a.score);
-  const middle = median(scores);
+  // The page takes this median itself, from the attempts, and rounds it once, to one decimal with toFixed on the exact
+  // value: 72.35 (the median of 72.3 and 72.4) is held as 72.3499… and reads 72.3, where Math.round(n * 10) put it at 72.4.
+  // The text and the tone read that one value, so a median of 79.95 reads "80" with the ok tone of a pass score of 80. An
+  // exact tie rounds up: 72.25 (the median of 72 and 72.5) reads 72.3.
+  const middle = Number(median(scores).toFixed(1));
   return (
-    <Fold wrap title={attempts[0].title} tag={withRange(middle.toFixed(0), [Math.min(...scores), Math.max(...scores)])} tagTone={tone(middle)} meta={`${level ? `${level} · ` : ""}${attempts.length} attempts`} keepMeta>
+    <Fold wrap title={attempts[0].title} tag={withRange(scoreText(middle), [Math.min(...scores), Math.max(...scores)])} tagTone={tone(middle)} meta={`${level ? `${level} · ` : ""}${attempts.length} attempts`} keepMeta>
       {attempts.map((s) => (
-        <Fold key={s.id} inline nested title={`attempt ${s.attempt ?? 1}`} tag={s.score.toFixed(0)} tagTone={tone(s.score)}>
+        <Fold key={s.id} inline nested title={`attempt ${s.attempt ?? 1}`} tag={scoreText(s.score)} tagTone={tone(s.score)}>
           <Played s={s} category={category} only={only?.(s)} />
         </Fold>
       ))}
@@ -1131,7 +1192,7 @@ function Played({ s, category, only }: { s: ModelDetail["scenarios"][number]; ca
     facts.push([
       "judge",
       <Parts>
-        {`${Math.round(s.judge.score * 100)} of 100`}
+        {`${scoreText(s.judge.score * 100)} of 100`}
         {s.judge.reason}
       </Parts>,
     ]);
@@ -1147,7 +1208,7 @@ function Played({ s, category, only }: { s: ModelDetail["scenarios"][number]; ca
       ))}
       {s.answer_issue && <ErrorText>{s.answer_issue === "limit" ? "The answer was cut off by the output limit." : "The model answered with nothing."}</ErrorText>}
       <Labeled label="what happened">
-        <Code wrap maxHeight={320}>
+        <Code wrap lines={13}>
           {s.transcript}
         </Code>
       </Labeled>
@@ -1181,17 +1242,57 @@ function groupsOf(items: StoredResult[]): ResultGroup[] {
 /** A result is a column of the comparison for each thinking level it played (one with none, as a result that failed early). */
 const columnsIn = (r: StoredResult) => Math.max(1, r.levels.length);
 
+/** A result in words, for the checkbox of an older result (its row's cells say the same, under their columns' names). */
 const resultText = (r: StoredResult, now: number) =>
   [`run #${r.run_id}`, ago(r.run_started_at, now), r.levels.map(levelLabel).join(", ") || "no level", plural(r.attempts ?? 1, "attempt"), plural(r.scenarios, "scenario"), r.status].join(" · ");
 
-/** Tick the results to compare: a model's row ticks its newest result, and the older results of the model are ticked in its
- *  row's fold, so a re-run can be put beside the run before it. Two or more columns make a comparison, so one result played
- *  at two levels is one of its own. */
+/** The columns of the picker: a model's row names it (the column that grows, as the Models page's), and a result's facts
+ *  stand in a column each at the row's end, so the table spans the pane (at 3440 the result as one text stood its rows in
+ *  the left third of the pane). */
+const PICK_HEAD: TableColumn[] = [
+  { label: "model", name: true, grow: true },
+  "server",
+  "run",
+  { label: "status", role: "status" },
+  { label: "started", role: "time" },
+  "levels",
+  "attempts",
+  "scenarios",
+];
+
+/** The cells of a result after its model and server: its run (a link to the result), status, start, levels, attempts and
+ *  scenarios. */
+function ResultCells({ result: r, now }: { result: StoredResult; now: number }) {
+  return (
+    <>
+      <Td nowrap>
+        <Link href={runHref(r.run_id, r.id)}>{`run #${r.run_id}`}</Link>
+      </Td>
+      <Td nowrap>
+        <Status tone={MODEL_TONE[r.status]} hollow={r.status === "queued"} blink={RUNNING.includes(r.status)}>
+          {r.status}
+        </Status>
+      </Td>
+      <Td nowrap>
+        <Text nowrap>{ago(r.run_started_at, now)}</Text>
+      </Td>
+      <Td nowrap>{r.levels.map(levelLabel).join(", ") || "no level"}</Td>
+      <Td nowrap>{r.attempts ?? 1}</Td>
+      <Td nowrap>{r.scenarios}</Td>
+    </>
+  );
+}
+
+/** Tick the results to compare: a model's row ticks its newest result, and the older results of the model are rows under
+ *  it, folded (its chevron opens them), so a re-run can be put beside the run before it. Two or more columns make a
+ *  comparison, so one result played at two levels is one of its own. */
 function ResultPick({ now }: { now: number }) {
   const list = usePoll(() => api.get<ResultList>("/api/benchmarks/results"), 60_000);
   useStream(["benchmark"], list.reload);
   // the results ticked, in the order they were ticked (the order of the comparison's columns)
   const [ticked, setTicked] = useState<number[]>([]);
+  // the models whose older results are open
+  const [opened, setOpened] = useState<string[]>([]);
   if (!list.data)
     return (
       <Pane label="Compare results">
@@ -1202,6 +1303,7 @@ function ResultPick({ now }: { now: number }) {
   const picked = ticked.map((id) => list.data!.items.find((r) => r.id === id)).filter((r): r is StoredResult => Boolean(r));
   const columns = picked.reduce((n, r) => n + columnsIn(r), 0);
   const tick = (id: number, on: boolean) => setTicked(on ? [...ticked, id] : ticked.filter((x) => x !== id));
+  const open = (key: string, on: boolean) => setOpened(on ? [...opened, key] : opened.filter((x) => x !== key));
   return (
     <Pane label="Compare results" title="Compare results">
       <Pad>
@@ -1212,37 +1314,47 @@ function ResultPick({ now }: { now: number }) {
         {groups.length === 0 ? (
           <Empty>No results yet.</Empty>
         ) : (
-          <Table stack head={[{ label: "model", name: true }, { label: "server", line: true }, { label: "result", line: true }]}>
-            <tbody>
-              {groups.map((g) => {
-                const [newest, ...older] = g.results;
-                const name = `${g.model}${g.role === "decision" ? " (decision model)" : ""}`;
-                return (
-                  <Tr key={g.key}>
+          <Table stack head={PICK_HEAD}>
+            {groups.map((g) => {
+              const [newest, ...older] = g.results;
+              const name = `${g.model}${g.role === "decision" ? " (decision model)" : ""}`;
+              const isOpen = opened.includes(g.key);
+              return (
+                <tbody key={g.key}>
+                  <Tr group facts>
                     <Td nowrap>
-                      <Checkbox label={name} checked={ticked.includes(newest.id)} onChange={(on) => tick(newest.id, on)} />
+                      {/* the chevron (a model with older results) opens them; it is named by the model and their count, which
+                          stand apart */}
+                      <GroupHead linked open={isOpen} onToggle={older.length > 0 ? (on) => open(g.key, on) : undefined}>
+                        <Parts>
+                          <Checkbox label={name} checked={ticked.includes(newest.id)} onChange={(on) => tick(newest.id, on)} />
+                          {older.length > 0 && <Meta>{plural(older.length, "older result")}</Meta>}
+                        </Parts>
+                      </GroupHead>
                     </Td>
                     <Td nowrap>
                       <ServerOf model={newest} />
                     </Td>
-                    <Td fill>
-                      <Stack gap={1}>
-                        <Link href={runHref(newest.run_id, newest.id)}>{resultText(newest, now)}</Link>
-                        {older.length > 0 && (
-                          <Fold inline title={plural(older.length, "older result")}>
-                            <Stack gap={1}>
-                              {older.map((r) => (
-                                <Checkbox key={r.id} label={resultText(r, now)} checked={ticked.includes(r.id)} onChange={(on) => tick(r.id, on)} />
-                              ))}
-                            </Stack>
-                          </Fold>
-                        )}
-                      </Stack>
-                    </Td>
+                    <ResultCells result={newest} now={now} />
                   </Tr>
-                );
-              })}
-            </tbody>
+                  <GroupRows open={isOpen}>
+                    {older.map((r) => (
+                      <Tr key={r.id}>
+                        {/* a row of the table as the model's is: its name and server shown (blank cells read as a broken row);
+                            read out, the box names which result it is */}
+                        <Td nowrap>
+                          <Checkbox label={name} subject={resultText(r, now)} checked={ticked.includes(r.id)} onChange={(on) => tick(r.id, on)} />
+                        </Td>
+                        <Td nowrap>
+                          <ServerOf model={r} />
+                        </Td>
+                        <ResultCells result={r} now={now} />
+                      </Tr>
+                    ))}
+                  </GroupRows>
+                </tbody>
+              );
+            })}
           </Table>
         )}
         <Actions>
@@ -1277,6 +1389,7 @@ const COMPARE_COLUMN_MIN = 8;
 /** The facts of the comparison as a table: a column to each result at each level, a row to each fact. All its tables share
  *  their columns (`columnsWith`), so a column's values stand under each other all the way down. */
 function Compared({ columns, facts, first = "" }: { columns: Column[]; facts: Fact<Column>[]; first?: string }) {
+  const setup = useContext(SetupContext);
   return (
     <Table
       fit
@@ -1285,13 +1398,13 @@ function Compared({ columns, facts, first = "" }: { columns: Column[]; facts: Fa
       head={[
         { label: first },
         ...columns.map((c) => ({
-          label: `${columnLabel(c)} · ${whereOf(c.result)} · ${levelLabel(c.level?.level ?? null)} · run #${c.result.run.id}`,
+          label: `${columnLabel(c)} · ${listedServer(setup, c.result) ?? c.result.base_url} · ${levelLabel(c.level?.level ?? null)} · run #${c.result.run.id}`,
           head: (
             <Stack gap={1}>
               <Link href={columnHref(c)}>{columnLabel(c)}</Link>
               {/* an address in place of a server breaks after its separators, never inside a name ("example." over "test") */}
               <Text>
-                {c.result.server ? together(c.result.server) : <Address>{c.result.base_url}</Address>} {reading("·", levelLabel(c.level?.level ?? null))}
+                {listedServer(setup, c.result) ? together(c.result.server!) : <Address>{c.result.base_url}</Address>} {reading("·", levelLabel(c.level?.level ?? null))}
               </Text>
               <Link href={runHref(c.result.run.id)}>{`run #${c.result.run.id}`}</Link>
             </Stack>
@@ -1321,12 +1434,13 @@ function Compared({ columns, facts, first = "" }: { columns: Column[]; facts: Fa
  *  column played (the server does that); the scenarios not in all results are a table of their own at the end. */
 function CompareView({ ids, setup }: { ids: number[]; setup: Setup }) {
   const query = ids.map((id) => `ids=${id}`).join("&");
-  // a refusal (400: no scenario in common, chat and decision models mixed, too few columns) is an answer, said in its own
-  // words, which name the picked results; anything else is an error
+  // results with no scenario in common (400 with the code NOTHING_SHARED) are an answer, said in the server's own words, which
+  // name the picked results; anything else, any other 400 included, is an error
   const data = usePoll(
     () =>
       api.get<Comparison>(`/api/benchmarks/compare?${query}`).catch((e: unknown) => {
-        if (e instanceof ApiError && e.status === 400) return { refused: e.message };
+        const detail = e instanceof ApiError && e.status === 400 ? (e.detail as { code?: unknown; message?: unknown } | string | null) : null;
+        if (typeof detail === "object" && detail !== null && detail.code === NOTHING_SHARED && typeof detail.message === "string") return { refused: detail.message };
         throw e;
       }),
     60_000,
@@ -1389,7 +1503,10 @@ function CompareView({ ids, setup }: { ids: number[]; setup: Setup }) {
       name: titleOf(id),
       cell: (col) => {
         const st = stat(col, id);
-        return st ? <Link href={columnHref(col, id)}>{`${withRange(st.score.toFixed(0), st.score_range)}${st.failed > 0 ? ` · ${st.failed} failed` : ""}`}</Link> : "—";
+        return st ? <Link href={columnHref(col, id)}>
+            {withRange(scoreText(st.score), st.score_range)}
+            {st.failed > 0 ? ` · ${st.failed} failed` : ""}
+          </Link> : "—";
       },
       tone: (col) => passTone(pass(col), stat(col, id)?.score),
     }));

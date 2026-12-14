@@ -71,7 +71,7 @@ function Harness({ schema, initial, ctx }: { schema: JsonSchema; initial: Json; 
 }
 
 function setup(properties: Record<string, JsonSchema>, initial: JsonObject, groups: FormContext["groups"]) {
-  const ctx: FormContext = { defs: {}, errors: {}, suggestions: {}, groups };
+  const ctx: FormContext = { defs: {}, errors: {}, groups };
   render(<Harness schema={{ type: "object", properties }} initial={initial} ctx={ctx} />);
   return userEvent.setup();
 }
@@ -227,5 +227,28 @@ describe("the Settings page", () => {
     expect(await within(group).findByText(/^Model replied/)).toBeInTheDocument();
     expect(within(group).getByText("5 steps")).toBeInTheDocument();
     expect(logText(group)).toContain("+1.4 s  The model called bash");
+  });
+
+  // lane 6 review: the main model's log named llm.example:8080 and test-model while the form showed gpu and test-main,
+  // and an LLM server's log was an MCP server's ("mcp.example:8080 … It listed 2 tools"): the mocked test logs follow
+  // what the form sends, as the backend's do
+  it("logs the model test of the server and the model the form names", async () => {
+    const user = await openPage("#/settings/llm", "Main model");
+    await user.click(screen.getByRole("button", { name: "test connection" }));
+    const group = screen.getByRole("region", { name: "Test connection" });
+    expect(await within(group).findByText(/^Model replied/)).toBeInTheDocument();
+    expect(logText(group)).toContain("Asking llm.test:11434 for its models");
+    expect(logText(group)).toContain("Asking test-main to run `echo check-ab12cd` with the bash tool");
+  });
+
+  it("logs an LLM server's test as the GET of its models at its own address, with no MCP step", async () => {
+    const user = await openPage("#/settings/servers/gpu", "LLM servers");
+    const models = screen.getByRole("region", { name: "Models" });
+    await user.click(within(models).getByRole("button", { name: "list models" }));
+    expect(await within(models).findByText("4 listed by gpu.")).toBeInTheDocument();
+    // the log stands in the server's group with its test connection button
+    const group = screen.getByRole("button", { name: "test connection" }).closest("section")!;
+    expect(logText(group)).toContain("GET http://llm.test:11434/v1/models");
+    expect(logText(group)).not.toMatch(/mcp|tools/i);
   });
 });

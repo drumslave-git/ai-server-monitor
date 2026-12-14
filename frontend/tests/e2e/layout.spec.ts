@@ -74,7 +74,8 @@ const hasBottomBar = (page: Page) => (page.viewportSize()?.width ?? 0) < 1024;
 async function scrollToEnd(page: Page) {
   await page.evaluate(() => {
     window.scrollTo(0, document.documentElement.scrollHeight);
-    for (const el of document.querySelectorAll<HTMLElement>(".fd-main, .fd-pane-scroll, .fd-cols, .fd-cols > *")) {
+    // .fd-panes: a ListPicker's page (Settings) under 1024px of main scrolls its select, note and form as one there
+    for (const el of document.querySelectorAll<HTMLElement>(".fd-main, .fd-panes, .fd-pane-scroll, .fd-cols, .fd-cols > *")) {
       if (el.scrollHeight > el.clientHeight) el.scrollTo(0, el.scrollHeight);
     }
   });
@@ -156,7 +157,7 @@ for (const { name, hash, head: hasHead, use } of PAGES) {
       } else {
         expect(doc.scroll, "the page must not scroll beside the rail").toBeLessThanOrEqual(doc.window);
         const scrolls = await page.evaluate(() =>
-          [...document.querySelectorAll<HTMLElement>(".fd-main, .fd-pane-scroll, .fd-cols, .fd-cols > *")].some(
+          [...document.querySelectorAll<HTMLElement>(".fd-main, .fd-panes, .fd-pane-scroll, .fd-cols, .fd-cols > *")].some(
             (el) => el.scrollHeight > el.clientHeight && getComputedStyle(el).overflowY !== "visible",
           ),
         );

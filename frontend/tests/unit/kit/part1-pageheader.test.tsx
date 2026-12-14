@@ -12,6 +12,19 @@ describe("PageHeader", () => {
     expect(screen.getByRole("banner")).toBeInTheDocument();
   });
 
+  it("subject: the heading is read out with what it is about, the line shows only the title (with or without a status)", () => {
+    const { rerender } = render(<PageHeader title="Edit" subject="Example daily" back={{ label: "Example daily", href: "#/jobs/daily" }} />);
+    const heading = screen.getByRole("heading", { level: 1, name: "Edit Example daily" });
+    // shown: one word, its hint the title alone; the subject is visually hidden (the way back already names it)
+    expect(heading).toHaveAttribute("title", "Edit");
+    expect(heading.querySelector(".fd-sr")).toHaveTextContent("Example daily");
+    expect(heading.childNodes[0].textContent).toBe("Edit");
+    rerender(<PageHeader title="Edit" subject="Example daily" status={<span>saving failed</span>} />);
+    expect(screen.getByRole("heading", { level: 1, name: "Edit Example daily" })).toBeInTheDocument();
+    rerender(<PageHeader title="Jobs" />);
+    expect(screen.getByRole("heading", { level: 1 }).querySelector(".fd-sr")).toBeNull();
+  });
+
   it("shows the note under the title only when given", () => {
     const { rerender } = render(<PageHeader title="Jobs" />);
     expect(screen.queryByText("Prompts that run on a schedule")).not.toBeInTheDocument();

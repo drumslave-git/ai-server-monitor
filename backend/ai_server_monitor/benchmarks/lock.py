@@ -7,8 +7,9 @@ summaries do not start, the ones in flight are cancelled; see `AppContext.pause_
 it off is refused with `BenchmarkRunning` until the run ends. Nothing else is held back: chat,
 manual runs and the Telegram bot keep working. The switch as it was before is kept in the database
 next to the lock, so `release` puts it back exactly (a pause the owner had set stays on), also
-when the process died meanwhile: `recover` does that at the next start. A run that does not pause
-leaves the switch alone: the owner can turn it on and off while that run goes.
+when the process died meanwhile: `recover` does that at the next start. A pause someone asks
+for during the run (`keep_paused`: a rule's) replaces the stored state, so it stays. A run that
+does not pause leaves the switch alone: the owner can turn it on and off while that run goes.
 """
 
 from __future__ import annotations
@@ -118,6 +119,19 @@ class BenchmarkLock:
         else:
             app.events.publish("automation.changed", app.automation_status())
         app.events.publish("benchmark.lock", self.to_dict())
+
+    async def keep_paused(self, by: str) -> bool:
+        """Someone (a rule) asked for the pause while a run that pauses the app holds the lock:
+        the switch is on because of the run, so the release would put back "not paused" and the
+        asked pause would be lost. The stored previous state becomes that pause (by `by`), so the
+        release keeps the switch on. True when it changed; False when no such run holds the lock
+        or the switch was on before it."""
+        state = self.state
+        if state is None or not state.pauses or state.previous.paused:
+            return False
+        state.previous = AutomationState(paused=True, since=time.time(), by=by)
+        await self.app.db.kv_set(KV_KEY, state.to_dict())
+        return True
 
     async def release(self) -> None:
         """Put the switch back as it was (when the run paused) and free the lock. Idempotent."""

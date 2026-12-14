@@ -207,8 +207,8 @@ describe("minor findings (kit)", () => {
     );
   });
 
-  it("the page title is one line, so a run's number never stands alone on a line of its own", () => {
-    expect(rule(".fd-head h1")).toContain("white-space: nowrap");
+  it("the page title balances its lines, so a run's number does not stand alone on the last one", () => {
+    expect(rule(".fd-head h1")).toContain("text-wrap: balance");
   });
 
   it("a head keeps its buttons one group at the right end of the title's line, or of a row of their own where they do not fit beside it", () => {

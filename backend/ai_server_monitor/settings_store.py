@@ -23,7 +23,8 @@ def merge_secrets(incoming: Any, current: Any) -> Any:
 
     The API never returns secrets, only SECRET_MASK; a client sending the mask back
     means "keep what is stored". List items are matched by their `name` when they have
-    one (so deleting/reordering MCP servers keeps the right keys), else by index.
+    one (so deleting/reordering/renaming servers never hands a key to another entry: a name that
+    is not stored is a new entry and keeps only what the form sent), else by index.
     """
     if incoming == SECRET_MASK:
         return current if isinstance(current, str) else ""
@@ -35,8 +36,8 @@ def merge_secrets(incoming: Any, current: Any) -> Any:
         by_name = {c.get("name"): c for c in cur_list if isinstance(c, dict) and c.get("name")}
         out = []
         for i, item in enumerate(incoming):
-            if isinstance(item, dict) and item.get("name") in by_name:
-                match = by_name[item["name"]]
+            if isinstance(item, dict) and "name" in item:
+                match = by_name.get(item["name"])
             else:
                 match = cur_list[i] if i < len(cur_list) else None
             out.append(merge_secrets(item, match))

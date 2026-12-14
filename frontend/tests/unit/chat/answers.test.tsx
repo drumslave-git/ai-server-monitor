@@ -291,16 +291,22 @@ describe("the conversation's numbers", () => {
     expect(pane.parentElement).toHaveClass("fd-cols-xl");
   });
 
-  it("a conversation without numbers yet says when they come", async () => {
+  it("a conversation without numbers yet has no numbers column; its meter opens a sheet that says when they come", async () => {
+    // v0.22.0: an empty column beside the thread took a quarter of the window from the thread for one sentence
+    const user = userEvent.setup();
     renderChat("#/chat/new");
-    const pane = await screen.findByRole("region", { name: "Conversation numbers" });
-    expect(within(pane).getByText(/The numbers come with the first answer/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "context used: ctx —" })).toBeInTheDocument();
+    const meter = await screen.findByRole("button", { name: "context used: ctx —" });
+    expect(screen.queryByRole("region", { name: "Conversation numbers" })).toBeNull();
+    await user.click(meter);
+    const sheet = await screen.findByRole("dialog", { name: "Numbers" });
+    expect(within(sheet).getByText(/The numbers come with the first answer/)).toBeInTheDocument();
   });
 
   it("the composer's meter shows how full the context is", async () => {
     renderChat("#/chat/s-stats");
-    expect(await screen.findByRole("button", { name: "context used: ctx 37 %" })).toBeInTheDocument();
+    const meter = await screen.findByRole("button", { name: "context used: ctx 37 %" });
+    // the room of a full context's words, so the composer's row is the same before the first number and after it
+    expect(meter.querySelector(".fd-meter-btn-text")).toHaveAttribute("data-widest", "ctx 100 %");
   });
 
   it("the meter opens the numbers in a sheet where they are not beside the thread, and the sheet closes", async () => {

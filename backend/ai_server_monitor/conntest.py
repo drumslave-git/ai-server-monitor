@@ -324,24 +324,20 @@ def _pick(data: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
     return {k: data[k] for k in keys if k in data}
 
 
-def _current_node(
-    kind: str, stored: dict[str, Any], body: dict[str, Any], index: int | None
-) -> Any:
+def _by_name(items: list[dict[str, Any]], body: dict[str, Any]) -> dict[str, Any]:
+    """The stored list item with the tested item's name. A name that is not stored is a new (or
+    renamed) entry: it never takes the secrets of another entry (as in `merge_secrets`)."""
+    return next((item for item in items if item.get("name") == body.get("name")), {})
+
+
+def _current_node(kind: str, stored: dict[str, Any], body: dict[str, Any]) -> Any:
     """The stored counterpart of the tested form node, used to un-mask secrets."""
     if kind == "mcp":
-        items = stored["mcp"]["servers"]
-        for item in items:
-            if item.get("name") == body.get("name"):
-                return item
-        return items[index] if index is not None and 0 <= index < len(items) else {}
+        return _by_name(stored["mcp"]["servers"], body)
     if kind == "telegram":
         return stored["outputs"]["telegram"]
     if kind == "llm_server":
-        servers = stored["servers"]["servers"]
-        for item in servers:
-            if item.get("name") == body.get("name"):
-                return item
-        return servers[index] if index is not None and 0 <= index < len(servers) else {}
+        return _by_name(stored["servers"]["servers"], body)
     return {}
 
 
@@ -368,14 +364,14 @@ async def run_test(
     settings: Settings,
     *,
     mode: str | None = None,
-    index: int | None = None,
     oauth: McpOAuth | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> ConnResult:
     """Run the connection test `kind` against the unsaved form values `body` (`transport`:
-    the HTTP transport of the LLM clients, for the LLM server test)."""
+    the HTTP transport of the LLM clients, for the LLM server test). Masked secrets are the
+    stored ones of the entry with the same name."""
     stored = settings.storage_dict()
-    merged = merge_secrets(body, _current_node(kind, stored, body, index))
+    merged = merge_secrets(body, _current_node(kind, stored, body))
     secrets = [
         v
         for k, v in _walk_strings(merged)
@@ -386,7 +382,9 @@ async def run_test(
     try:
         if kind == "mcp":
             mcp_cfg = McpServerSettings.model_validate(merged)
-            mcp_result = await check_mcp_server(mcp_cfg, oauth)
+            mcp_result = await check_mcp_server(
+                mcp_cfg, oauth, saved=settings.mcp.server(mcp_cfg.name)
+            )
             run = _done(ConnResult(mcp_result.ok, mcp_result.message, mcp_result.details))
         elif kind == "telegram":
             tg_cfg = TelegramConn.model_validate(

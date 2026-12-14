@@ -19,6 +19,8 @@ import {
   ListPicker,
   List,
   ListItem,
+  Meta,
+  Parts,
   Segmented,
   Select,
   Switch,
@@ -122,6 +124,36 @@ describe("Checkbox", () => {
     render(<Checkbox checked={false} onChange={() => {}} label="select row 3" hideLabel />);
     expect(screen.getByRole("checkbox", { name: "select row 3" })).toBeInTheDocument();
     expect(screen.getByText("select row 3")).toHaveClass("fd-sr");
+  });
+
+  it("subject is read out after the label but not shown: boxes with the same label still have names of their own", () => {
+    render(
+      <>
+        <Checkbox checked={false} onChange={() => {}} label="test-large" subject="run #1" />
+        <Checkbox checked={false} onChange={() => {}} label="test-large" subject="run #2" />
+      </>,
+    );
+    expect(screen.getByRole("checkbox", { name: "test-large run #2" })).toBeInTheDocument();
+    expect(screen.getAllByText("test-large")).toHaveLength(2);
+    expect(screen.getByText("run #1")).toHaveClass("fd-sr");
+  });
+
+  it("a checkbox that is a part of a line gives the line its label's baseline, so the words after it stand on its line", async () => {
+    render(
+      <Parts>
+        <Checkbox checked={false} onChange={() => {}} label="test-large" />
+        <Meta>1 older result</Meta>
+      </Parts>,
+    );
+    expect(screen.getByRole("checkbox", { name: "test-large" }).closest(".fd-parts")).toContainElement(screen.getByText("1 older result"));
+    // (happy-dom lays nothing out: the rules are pinned here, the baselines are measured in a browser by
+    // benchmarks-layout.fixed.spec.ts; with the parts standing top to top the words stood 11px higher)
+    const { readFileSync } = await import("node:fs");
+    const kit = readFileSync(`${process.cwd()}/src/kit/kit.css`, "utf8");
+    expect(kit).toContain(".fd-parts:has(> .fd-whole > .fd-check) > .fd-whole { vertical-align: baseline; }");
+    expect(kit).toContain(".fd-parts > .fd-whole > .fd-check { align-items: baseline; min-height: 0; padding-block: calc((var(--control) - 1lh) / 2); }");
+    expect(kit).toContain(".fd-parts > .fd-whole > .fd-check input { align-self: center; }");
+    expect(readFileSync(`${process.cwd()}/src/kit/README.md`, "utf8")).toContain("`Checkbox` they stand on the baseline, the checkbox's label's");
   });
 
   it("disabled does not call onChange", async () => {

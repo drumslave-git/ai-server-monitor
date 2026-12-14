@@ -86,7 +86,7 @@ const jobsPanel = () => screen.getByRole("heading", { level: 2, name: "Jobs in t
 
 describe("the list of jobs in a summary", () => {
   it("shows the jobs in the order they run, with their slugs, and how to move them", async () => {
-    await openForm(["daily", "edit"], "Edit");
+    await openForm(["daily", "edit"], "Edit Example daily");
     const panel = screen.getByRole("heading", { level: 2, name: "Jobs in this summary" }).closest("section")!;
     // the count says what it counts
     expect(panel.querySelector(".fd-meta")).toHaveTextContent(/^2 jobs$/);
@@ -109,7 +109,7 @@ describe("the list of jobs in a summary", () => {
 
   it("moves a job down and up, and sends the new order", async () => {
     const bodies = captureSave("patch", "/api/jobs/:slug");
-    await openForm(["daily", "edit"], "Edit");
+    await openForm(["daily", "edit"], "Edit Example daily");
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "move Disk usage down" }));
     expect(rowNames()).toEqual(["Services", "Disk usage"]);
@@ -124,7 +124,7 @@ describe("the list of jobs in a summary", () => {
 
   it("the edit of a summary sends its schedule and notify but no summaries", async () => {
     const bodies = captureSave("patch", "/api/jobs/:slug");
-    await openForm(["daily", "edit"], "Edit");
+    await openForm(["daily", "edit"], "Edit Example daily");
     const user = userEvent.setup();
     // save is pressed only when the summary differs from what it was
     expect(screen.getByRole("button", { name: "save" })).toBeDisabled();
@@ -136,10 +136,35 @@ describe("the list of jobs in a summary", () => {
     expect(bodies[0]).not.toHaveProperty("slug");
   });
 
+  it("while it saves the save button says so and is read out as busy; a second press sends nothing", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let sent = 0;
+    server.use(
+      http.patch("/api/jobs/:slug", async () => {
+        sent += 1;
+        await held;
+        return HttpResponse.json({ detail: "Name taken" }, { status: 409 });
+      }),
+    );
+    await openForm(["daily", "edit"], "Edit Example daily");
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText(/^name/), " 2");
+    await user.click(screen.getByRole("button", { name: "save" }));
+    const saving = await screen.findByRole("button", { name: "saving…" });
+    expect(saving).toHaveAttribute("aria-busy", "true");
+    expect(saving).not.toHaveAttribute("disabled");
+    await user.click(saving);
+    expect(sent).toBe(1);
+    release();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Name taken");
+    expect(screen.getByRole("button", { name: "save" })).not.toHaveAttribute("aria-busy");
+  });
+
   it("a new slug renames the summary and opens it under that slug", async () => {
     const user = userEvent.setup();
     const bodies = captureSave("patch", "/api/jobs/:slug");
-    await openForm(["daily", "edit"], "Edit");
+    await openForm(["daily", "edit"], "Edit Example daily");
     expect(screen.getByText(/Changing it keeps its runs and history; links to the old slug stop working/)).toBeInTheDocument();
     await user.clear(screen.getByLabelText(/^slug/));
     await user.type(screen.getByLabelText(/^slug/), "review:daily");
@@ -152,7 +177,7 @@ describe("the list of jobs in a summary", () => {
     const user = userEvent.setup();
     server.use(http.patch("/api/jobs/:slug", () => HttpResponse.json({ detail: "the job is running: change its slug when the run has finished" }, { status: 409 })));
     location.hash = "#/jobs/daily/edit";
-    await openForm(["daily", "edit"], "Edit");
+    await openForm(["daily", "edit"], "Edit Example daily");
     await user.clear(screen.getByLabelText(/^slug/));
     await user.type(screen.getByLabelText(/^slug/), "review:daily");
     await user.click(screen.getByRole("button", { name: "save" }));
@@ -163,7 +188,7 @@ describe("the list of jobs in a summary", () => {
   it("discard, right before save, leaves the form for the summary, nothing saved", async () => {
     const bodies = captureSave("patch", "/api/jobs/:slug");
     location.hash = "#/jobs/daily/edit";
-    await openForm(["daily", "edit"], "Edit");
+    await openForm(["daily", "edit"], "Edit Example daily");
     const names = [...document.querySelectorAll(".fd-head-acts button")].map((b) => b.getAttribute("aria-label") ?? b.textContent);
     expect(names.slice(-2)).toEqual(["discard", "save"]);
     expect(screen.queryByRole("link", { name: "cancel" })).not.toBeInTheDocument();
@@ -176,7 +201,7 @@ describe("the list of jobs in a summary", () => {
 
   it("removes a job from the list and counts the rest", async () => {
     const bodies = captureSave("patch", "/api/jobs/:slug");
-    await openForm(["daily", "edit"], "Edit");
+    await openForm(["daily", "edit"], "Edit Example daily");
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "remove Services" }));
     expect(rowNames()).toEqual(["Disk usage"]);
@@ -187,7 +212,7 @@ describe("the list of jobs in a summary", () => {
   });
 
   it("says so when the last job is removed, and the hint on dragging goes", async () => {
-    await openForm(["daily", "edit"], "Edit");
+    await openForm(["daily", "edit"], "Edit Example daily");
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "remove Disk usage" }));
     await user.click(screen.getByRole("button", { name: "remove Services" }));
@@ -199,7 +224,7 @@ describe("the list of jobs in a summary", () => {
 
   it("a member that is not among the jobs is shown by its slug", async () => {
     serve(jobsList().jobs.map((j) => (j.slug === "daily" ? { ...j, members: ["test:disk", "ghost"] } : j)));
-    await openForm(["daily", "edit"], "Edit");
+    await openForm(["daily", "edit"], "Edit Example daily");
     expect(rowNames()).toEqual(["Disk usage", "ghost"]);
     expect(screen.getByRole("button", { name: "remove ghost" })).toBeInTheDocument();
   });
@@ -207,7 +232,7 @@ describe("the list of jobs in a summary", () => {
   it("names the other summaries a job is in", async () => {
     const items = jobsList().jobs.map((j) => (j.slug === "test:disk" ? { ...j, summaries: ["daily", "weekly"] } : j));
     serve([...items, makeJob({ slug: "weekly", name: "Weekly review", kind: "summary", interval_s: null, members: ["test:disk"] })]);
-    await openForm(["daily", "edit"], "Edit");
+    await openForm(["daily", "edit"], "Edit Example daily");
     const first = within(list(DAILY_LIST)).getAllByRole("listitem")[0];
     expect(first).toHaveTextContent("test:disk · also in Weekly review");
     expect(within(list(DAILY_LIST)).getAllByRole("listitem")[1]).not.toHaveTextContent("also in");
@@ -216,7 +241,7 @@ describe("the list of jobs in a summary", () => {
 
 describe("adding a job to a summary", () => {
   it("offers the jobs that are not in the summary yet, in groups, with where they run", async () => {
-    await openForm(["daily", "edit"], "Edit");
+    await openForm(["daily", "edit"], "Edit Example daily");
     await userEvent.setup().click(screen.getByRole("button", { name: "add job" }));
     const dialog = screen.getByRole("dialog", { name: "Add a job to Example daily" });
     const group = (label: string) => within(within(dialog).getByRole("region", { name: label }));
@@ -235,7 +260,7 @@ describe("adding a job to a summary", () => {
   });
 
   it("finds a job by its name or its slug", async () => {
-    await openForm(["daily", "edit"], "Edit");
+    await openForm(["daily", "edit"], "Edit Example daily");
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "add job" }));
     const dialog = screen.getByRole("dialog");
@@ -250,7 +275,7 @@ describe("adding a job to a summary", () => {
 
   it("a picked job is added at the end, closes the picker and is sent on save", async () => {
     const bodies = captureSave("patch", "/api/jobs/:slug");
-    await openForm(["daily", "edit"], "Edit");
+    await openForm(["daily", "edit"], "Edit Example daily");
     const user = userEvent.setup();
     await addJob(user, "Loose check");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -264,7 +289,7 @@ describe("adding a job to a summary", () => {
   });
 
   it("a picked job is no longer offered", async () => {
-    await openForm(["daily", "edit"], "Edit");
+    await openForm(["daily", "edit"], "Edit Example daily");
     const user = userEvent.setup();
     await addJob(user, "Loose check");
     await user.click(screen.getByRole("button", { name: "add job" }));
@@ -272,7 +297,7 @@ describe("adding a job to a summary", () => {
   });
 
   it("a removed job is offered again", async () => {
-    await openForm(["daily", "edit"], "Edit");
+    await openForm(["daily", "edit"], "Edit Example daily");
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "remove Services" }));
     await user.click(screen.getByRole("button", { name: "add job" }));
@@ -282,13 +307,13 @@ describe("adding a job to a summary", () => {
   it("says when every job is in the summary already", async () => {
     const items = jobsList().jobs.filter((j) => j.slug === "daily" || j.slug.startsWith("test:d") || j.slug === "test:services");
     serve(items);
-    await openForm(["daily", "edit"], "Edit");
+    await openForm(["daily", "edit"], "Edit Example daily");
     await userEvent.setup().click(screen.getByRole("button", { name: "add job" }));
     expect(within(screen.getByRole("dialog")).getByText("Every job is in this summary already.")).toBeInTheDocument();
   });
 
   it("closing the picker adds nothing", async () => {
-    await openForm(["daily", "edit"], "Edit");
+    await openForm(["daily", "edit"], "Edit Example daily");
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "add job" }));
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "close" }));
@@ -299,7 +324,7 @@ describe("adding a job to a summary", () => {
   it("shows where a job that is in another summary runs, without a schedule note", async () => {
     const items = jobsList().jobs.map((j) => (j.slug === "test:solo" ? { ...j, interval_s: null, summaries: ["weekly"] } : j));
     serve([...items, makeJob({ slug: "weekly", name: "Weekly review", kind: "summary", interval_s: null, members: ["test:solo"] })]);
-    await openForm(["daily", "edit"], "Edit");
+    await openForm(["daily", "edit"], "Edit Example daily");
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "add job" }));
     expect(within(screen.getByRole("dialog")).getByRole("button", { name: /Solo check/ })).toHaveTextContent("test:solo · in Weekly review");

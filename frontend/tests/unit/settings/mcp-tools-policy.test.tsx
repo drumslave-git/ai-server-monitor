@@ -39,7 +39,7 @@ const tools = [
 
 function Harness({ initial, onValue }: { initial: Json; onValue: (v: Json) => void }) {
   const [value, setValue] = useState<Json>(initial);
-  const ctx: FormContext = { defs: {}, errors: {}, suggestions: {}, groups };
+  const ctx: FormContext = { defs: {}, errors: {}, groups };
   return (
     <ObjectFields
       schema={{ type: "object", properties: { servers: list } }}

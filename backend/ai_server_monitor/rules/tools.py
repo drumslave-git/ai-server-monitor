@@ -39,7 +39,10 @@ _ACTION = {
         'run, status, summary, output, findings, perf); {"kind": "mcp_call", "server": "...", '
         '"tool": "...", "arguments": {...}} (a tool of an enabled MCP server). Texts, commands '
         "and string arguments may hold {check} {status} {summary} {findings} {output} "
-        "{perf.<label>}; in a command each is shell-quoted, ${name} stays the shell's, and "
+        "{perf.<label>}; in a command each becomes a reference to an environment variable that "
+        "holds the value (never text in the command; a command that hands it to another "
+        "shell, ssh, bash -c, eval, or reads it in arithmetic, $(( )), [[ -eq ]], runs it as "
+        "code there), ${name} stays the shell's, and "
         "a jq object written like a placeholder is replaced too: read $ASM_* or stdin instead."
     ),
     "properties": {

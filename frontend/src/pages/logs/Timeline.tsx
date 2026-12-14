@@ -114,10 +114,10 @@ function ToolBody({ id, fallbackError }: { id: number; fallbackError: string | n
         <>
           <Split>
             <Labeled label="arguments" flex="1 1 260px">
-              <Code maxHeight={240}>{tool.args === null || tool.args === undefined ? "—" : show(tool.args)}</Code>
+              <Code lines={10}>{tool.args === null || tool.args === undefined ? "—" : show(tool.args)}</Code>
             </Labeled>
             <Labeled label={`${tool.ok ? "result" : "error"}${tool.truncated ? " (cut at the storage cap)" : ""}`} flex="1 1 260px">
-              <Code wrap maxHeight={240}>
+              <Code wrap lines={10}>
                 {tool.result === null || tool.result === undefined ? (tool.error ?? fallbackError ?? "—") : show(tool.result)}
               </Code>
             </Labeled>

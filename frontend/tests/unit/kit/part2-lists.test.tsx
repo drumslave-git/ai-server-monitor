@@ -1,5 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -337,6 +339,26 @@ describe("Composer", () => {
     expect(text).toHaveAttribute("rows", "1");
     expect(screen.getByRole("button", { name: "attach" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "send" })).toBeInTheDocument();
+  });
+
+  it("keeps the send button on the row of the leading buttons: the row never wraps, only the leading buttons wrap among themselves", () => {
+    const { container } = render(
+      <Composer aria-label="message" value="" onChange={() => {}} leading={<Button>attach</Button>} actions={<Button variant="primary">send</Button>} />,
+    );
+    const bar = container.querySelector(".fd-composer-bar")!;
+    expect([...bar.children].map((c) => c.className)).toEqual(["fd-composer-lead", "fd-composer-actions"]);
+    const kit = readFileSync(resolve(process.cwd(), "src/kit/kit.css"), "utf8");
+    const rule = (selector: string) => kit.match(new RegExp(`^${selector.replace(/[.]/g, "\\.")} \\{([^}]*)\\}`, "m"))?.[1] ?? "";
+    expect(rule(".fd-composer-bar")).not.toMatch(/flex-wrap/);
+    expect(rule(".fd-composer-bar")).toMatch(/align-items: flex-end;/);
+    expect(rule(".fd-composer-lead")).toMatch(/flex: 1 1 auto;[^]*flex-wrap: wrap;[^]*min-width: 0;/);
+    expect(rule(".fd-composer-actions")).toMatch(/flex: none;/);
+  });
+
+  it("takes react-dropzone's file input out of the row: in it, the input of no width took a gap of the row's room", () => {
+    // lane 6 review, round 2: at 390 px the gap was part of what pushed the context meter and the send button off the row
+    const kit = readFileSync(resolve(process.cwd(), "src/kit/kit.css"), "utf8");
+    expect(kit).toMatch(/^\.fd-composer-lead > input\[type="file"\] \{ position: absolute; \}$/m);
   });
 
   it("typing calls onChange with the text", async () => {

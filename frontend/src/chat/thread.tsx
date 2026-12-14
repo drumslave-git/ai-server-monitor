@@ -343,7 +343,7 @@ function UserMessage({ text, explain, attachments }: { text: string; explain?: E
       <Text block>{explain.label}</Text>
       {explain.source && (
         <Fold inline title="source data">
-          <Code wrap maxHeight={320}>
+          <Code wrap lines={13}>
             {explain.source}
           </Code>
         </Fold>
@@ -444,11 +444,12 @@ function AssistantMessage({
                 <ToolArguments args={t.args} />
                 {t.kept && (
                   <Text>
-                    kept whole as {t.kept.ref} · {t.kept.size.toLocaleString()} chars
+                    {/* written as the server writes it in the preview under this line ({n:,}), whatever the browser's language */}
+                    kept whole as {t.kept.ref} · {t.kept.size.toLocaleString("en-US")} chars
                   </Text>
                 )}
                 {t.preview && (
-                  <Code wrap lines={TOOL_BOX_LINES}>
+                  <Code wrap fill lines={TOOL_BOX_LINES}>
                     {t.preview}
                   </Code>
                 )}

@@ -36,19 +36,34 @@ const lines = (target: Locator) =>
     return tops.filter((t, i) => i === 0 || t - tops[i - 1] > 8).length;
   });
 
-/** The page head at a phone: the title on one line, the way back and the buttons on its line, the head about one control
- *  high (with the meta under it); logged with the title's width, which the buttons leave it. */
+/** The words of a title broken inside themselves (a word on two lines), and whether the title is cut (wider than its box,
+ *  or ended by an ellipsis). */
+const titleWhole = (target: Locator) =>
+  target.evaluate((h1) => {
+    const text = h1.firstChild!;
+    const broken = [...(text.textContent ?? "").matchAll(/\S+/g)].filter((m) => {
+      const range = document.createRange();
+      range.setStart(text, m.index!);
+      range.setEnd(text, m.index! + m[0].length);
+      return new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top))).size > 1;
+    });
+    return { cut: h1.scrollWidth > h1.clientWidth + 1 || getComputedStyle(h1).textOverflow === "ellipsis", broken: broken.map((m) => m[0]) };
+  });
+
+/** The page head at a phone: the title whole, wrapping only between its words (cut at its end on one line, a rule's name
+ *  read "BATTERY LOW AND DI…" at 390 px: lane 6 review, round 2), the way back and the buttons on its first line, the head
+ *  compact (with the meta under it); logged with the title's width and lines. */
 async function compactHead(page: Page, what: string, height: number) {
   const head = await box(page.locator("header.fd-head").first());
   const h1 = page.locator(".fd-head h1");
   const title = await box(h1);
   const actions = await box(page.locator(".fd-head-actions"));
   const back = await box(page.locator(".fd-head-back"));
-  expect(await lines(h1), `${what}: the title on one line`).toBe(1);
+  expect(await titleWhole(h1), `${what}: the title whole, broken only between its words`).toEqual({ cut: false, broken: [] });
   expect(actions.y, `${what}: the buttons beside the title`).toBeLessThan(title.y + title.height);
   expect(back.y, `${what}: the way back on the title's line`).toBeLessThan(title.y + title.height);
   expect(actions.x, `${what}: the buttons after the title`).toBeGreaterThanOrEqual(title.x + title.width - 1);
-  console.log(`MEASURE ${what}: head ${head.height}px of ${height}, title ${Math.round(title.width)}px wide`);
+  console.log(`MEASURE ${what}: head ${head.height}px of ${height}, title ${Math.round(title.width)}px wide on ${await lines(h1)} lines`);
   return head;
 }
 
@@ -231,7 +246,7 @@ for (const { name, width, height } of SIZES) {
       }
       if (width <= 640) {
         const head = await compactHead(page, `${name} rule editor`, height);
-        // the title's line and the meta's under it: a control's height and a line of text, with the head's padding
+        // the title's lines and the meta's under them, with the head's padding
         expect(head.height, "the head two lines high at most").toBeLessThanOrEqual(110);
       }
       const run = tester.getByRole("button", { name: "test" });

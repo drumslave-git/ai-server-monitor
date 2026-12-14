@@ -49,7 +49,7 @@ test.describe("Settings, connection tests under their fields", () => {
     await expect(button).toBeVisible();
     await expect(group.getByRole("button", { name: "test connection" })).toHaveCount(0);
     await expectAbove(group, assist);
-    await expectAbove(assist, page.getByRole("region", { name: "Output" }));
+    await expectAbove(assist, page.getByRole("region", { name: "Output and limits", exact: true }));
     await button.click();
     const result = assist.getByText(/^Model replied/);
     await expect(result).toBeVisible();
@@ -188,11 +188,28 @@ test.describe("Settings, the log of a test", () => {
     await expectInside(page, group, lines);
     // a long line wraps: the log never scrolls sideways
     expect(await lines.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), "no sideways scroll in the log").toBe(true);
+    // every step shows whole, at every width: the log has no scroll of its own (on a phone its wrapped lines ran past ten
+    // lines, and the box showed three of the steps and the top of the next line under them)
+    expect(await lines.evaluate((el) => el.scrollHeight <= el.clientHeight + 1), "the log does not scroll inside the page").toBe(true);
     // closed, it is one line under the result
     await log.locator("summary").click();
     await expect(lines).toBeHidden();
     await expectInside(page, group, log);
     await expectNoSidewaysScroll(page);
+  });
+
+  test("model: a log of short lines is as wide as its place, not as its longest line (lane 6 shots: at 3440 it stood half the width of the panel)", async ({ page, network }) => {
+    network.use(http.post("/api/settings/test-llm", () => testStream([llmTestSteps[0]], { done: llmTestOk })));
+    await page.goto("/#/settings/llm");
+    const group = page.getByRole("region", { name: "Test connection" });
+    await group.getByRole("button", { name: "test connection" }).click();
+    await expect(group.getByText(/^Model replied/)).toBeVisible();
+    const log = logOf(group);
+    const lines = log.locator("pre");
+    await expect(lines).toContainText(llmTestSteps[0].text);
+    const [box, place] = await Promise.all([lines.boundingBox(), log.boundingBox()]);
+    expect(Math.abs(box!.width - place!.width), "the log is as wide as its place").toBeLessThanOrEqual(1);
+    await expectInside(page, group, lines);
   });
 
   test("model: while it runs, its step is beside testing… where it fits and on a full line under it on a phone", async ({ page }) => {

@@ -53,6 +53,24 @@ describe("a thread follows its end", () => {
     expect(page.top).toBe(600);
   });
 
+  it("leaves nothing behind when it goes: each listener it put on the page taken off, its observers disconnected", () => {
+    page.set(1000, 400);
+    page.desktop();
+    const added = vi.spyOn(document, "addEventListener");
+    const removed = vi.spyOn(document, "removeEventListener");
+    const sizes = vi.spyOn(ResizeObserver.prototype, "disconnect");
+    const parts = vi.spyOn(MutationObserver.prototype, "disconnect");
+    const { unmount } = render(<Pane thread={{ live: true }}><p>thread</p></Pane>);
+    const types = ["scroll", "wheel", "touchstart", "touchmove", "keydown", "pointerdown", "pointerup", "pointercancel"];
+    const put = added.mock.calls.filter(([type]) => types.includes(type));
+    expect(put.map(([type]) => type).sort()).toEqual([...types].sort());
+    expect(sizes).not.toHaveBeenCalled();
+    unmount();
+    for (const [type, listener] of put) expect(removed.mock.calls.some(([t, l]) => t === type && l === listener), `${type} taken off`).toBe(true);
+    expect(sizes).toHaveBeenCalled();
+    expect(parts).toHaveBeenCalled();
+  });
+
   it("stays at the end when the composer under it gets taller: the view of it gets shorter", () => {
     page.set(1000, 400);
     page.desktop();
@@ -631,21 +649,87 @@ describe("the jump button", () => {
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveFocus();
   });
 
-  it("in a thread with no foot stands at the pane's foot all the same, with no empty bar under the thread", () => {
+  it("forgets a finger that went down on the jump and was lifted off it with no click: a key that presses it later takes the focus", async () => {
+    const user = userEvent.setup();
+    page.set(1000, 400);
+    render(
+      <Pane thread={{ live: true }} foot={<textarea aria-label="Message" />}>
+        <p>thread</p>
+      </Pane>,
+    );
+    page.scroll(300, document);
+    // the finger slides off the button and is lifted elsewhere: no click comes, nor a cancel
+    act(() => {
+      jump()!.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true }));
+      document.body.dispatchEvent(new PointerEvent("pointerup", { pointerType: "touch", bubbles: true }));
+    });
+    act(() => jump()!.focus());
+    await user.keyboard("{Enter}");
+    expect(page.top).toBe(600);
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveFocus();
+  });
+
+  it("with no text box in the foot, passes over a box to tick and the buttons made of inputs to the first field that takes typing", async () => {
+    const user = userEvent.setup();
+    page.set(1000, 400);
+    page.desktop();
+    render(
+      <Pane
+        thread={{ live: true }}
+        foot={
+          <>
+            <input type="checkbox" aria-label="Think" />
+            <input type="radio" aria-label="Short" />
+            <input type="button" value="clear" />
+            <input type="submit" value="send" />
+            <input type="reset" value="reset" />
+            <input type="image" alt="go" />
+            <input aria-label="Ask" />
+          </>
+        }
+      >
+        <p>thread</p>
+      </Pane>,
+    );
+    page.scroll(300);
+    await user.click(jump()!);
+    expect(screen.getByRole("textbox", { name: "Ask" })).toHaveFocus();
+  });
+
+  it("in a thread with no foot stands in a row alone at the pane's foot, only while it shows: no empty bar under the thread", () => {
     page.set(1000, 400);
     page.desktop();
     render(<Pane thread={{ live: true }}><p>thread</p></Pane>);
     expect(document.querySelector(".fd-pane-foot")).toBeNull();
+    expect(document.querySelector(".fd-pane-jump-at")).toBeNull();
     page.scroll(300);
     expect(jump()).toBeInTheDocument();
     expect(document.querySelector(".fd-pane-foot")).toBeNull();
-    expect(jump()!.closest(".fd-pane-jump-at")).not.toBeNull();
-    // the place it is set from has no height of its own; on a phone it sticks to the screen's foot as a foot does
-    expect(kit).toMatch(/\.fd-pane-jump-at \{[^}]*position: relative;[^}]*height: 0;/);
+    // the row is drawn as a foot, after the thread's body: the thread's view ends above it
+    const row = jump()!.closest(".fd-pane-jump-at")!;
+    expect(row).not.toBeNull();
+    expect(row.previousElementSibling).toHaveClass("fd-pane-scroll");
+    expect(kit).toMatch(/\.fd-pane-jump-at \{ flex: none; padding: var\(--space-3\) var\(--space-5\); border-top: 1px solid var\(--line\); background: var\(--panel\); \}/);
+    // on a phone it sticks to the screen's foot as a foot does
     expect(kit).toMatch(/\.fd-pane-foot, \.fd-pane-jump-at, \.fd-row-sticky \{ position: sticky;/);
   });
 
-  it("stands over the thread above its foot: the foot is the place it is set from, on a phone too", () => {
+  it("shows its word beside its icon, a whole control: an icon alone over the thread is easy to miss on a wide screen", () => {
+    page.set(1000, 400);
+    page.desktop();
+    render(
+      <Pane thread={{ live: true }} foot={<textarea aria-label="Message" />}>
+        <p>thread</p>
+      </Pane>,
+    );
+    page.scroll(300);
+    expect(jump()).toHaveTextContent("jump to latest");
+    expect(jump()!.querySelector("svg.fd-icon")).not.toBeNull();
+    expect(jump()).not.toHaveClass("fd-btn-icon");
+    expect(jump()).not.toHaveClass("fd-btn-small");
+  });
+
+  it("stands in a row of its own at the top of the foot, over the composer: it covers no line of the thread, on a phone too", () => {
     page.set(1000, 400);
     page.desktop();
     render(
@@ -654,8 +738,12 @@ describe("the jump button", () => {
       </Pane>,
     );
     page.scroll(300);
-    expect(jump()!.closest(".fd-pane-foot")).not.toBeNull();
-    expect(kit).toMatch(/\.fd-pane-jump \{[^}]*position: absolute;[^}]*bottom: calc\(100% \+ var\(--space-3\)\);/);
-    expect(kit).toMatch(/\.fd-pane-thread > \.fd-pane-foot \{ position: relative; \}/);
+    const row = jump()!.closest(".fd-pane-jump")!;
+    expect(row.parentElement).toHaveClass("fd-pane-foot");
+    expect(row.nextElementSibling).toHaveTextContent("composer");
+    // in the foot's flow, not laid over the thread: the foot grows by its row while it shows, and the thread's view ends above it
+    expect(kit).toMatch(/\.fd-pane-jump \{ display: flex; justify-content: flex-end; \}/);
+    expect(kit).not.toMatch(/\.fd-pane-jump \{[^}]*position: absolute/);
+    expect(kit).toMatch(/\.fd-pane-foot > \.fd-pane-jump \{ margin-bottom: var\(--space-3\); \}/);
   });
 });

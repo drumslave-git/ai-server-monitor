@@ -253,11 +253,27 @@ class ChatStore:
         return {"messages": [_message(r) for r in rows], "last": end is None}
 
     async def delete_messages(self, session_id: str, ids: list[int]) -> None:
-        """Deletes these messages, and the cards asked by their tool calls."""
+        """Deletes these messages, the cards asked by their tool calls, and the tool results
+        kept whole since the message before the first of them (the turn's own, whether or not
+        a message names them: a worker's are named by none)."""
         if not ids:
             return
         marks = ",".join("?" * len(ids))
         async with self.db.transaction() as conn:
+            # (the time the turn began: its question, the message before the first deleted one;
+            # else the first deleted message itself)
+            cur = await conn.execute(
+                "SELECT COALESCE((SELECT MAX(ts) FROM chat_messages WHERE session_id = ? "
+                f"AND id < (SELECT MIN(id) FROM chat_messages WHERE id IN ({marks}))), "
+                f"(SELECT MIN(ts) FROM chat_messages WHERE id IN ({marks})))",
+                (session_id, *ids, *ids),
+            )
+            row = await cur.fetchone()
+            if row is not None and row[0] is not None:
+                await conn.execute(
+                    "DELETE FROM chat_tool_results WHERE session_id = ? AND ts >= ?",
+                    (session_id, row[0]),
+                )
             await conn.execute(
                 "DELETE FROM chat_cards WHERE session_id = ? AND call_id IN ("
                 "SELECT json_extract(c.value, '$.id') FROM chat_messages m, "

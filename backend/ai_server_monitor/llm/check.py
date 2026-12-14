@@ -137,7 +137,7 @@ async def check_model(
     profile: Profile = "main",
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any]:
-    """{ok, reply, latency_s, models, model_listed, tool_call} or {ok: False, error, ...}.
+    """{ok, reply, latency_s, model_listed, tool_call} or {ok: False, error, ...}.
     `cfg` is the model to test (for the worker or decision model already merged with the
     endpoint it inherits)."""
     hub = ModelHub(
@@ -164,14 +164,16 @@ async def check_model(
         if listed is False:
             return {
                 "ok": False,
-                "error": f"The endpoint has no model named {cfg.model!r}.",
-                "models": models[:100] if models else None,
+                "error": (
+                    f"The endpoint has no model named {cfg.model!r}. Pick another model, or fix "
+                    "the name in the server's row in Settings → LLM servers."
+                ),
                 "model_listed": False,
             }
 
         word = f"check-{secrets.token_hex(3)}"
         if profile == "decision":
-            return await _decision_test(model, cfg, word, models, listed)
+            return await _decision_test(model, cfg, word, listed)
         agent_cfg, prompt = _test_config(
             app, profile, model, word, cfg.no_progress_minutes, hub.context_window("main")
         )
@@ -215,20 +217,20 @@ async def check_model(
         except ModelHTTPError as exc:
             body = str(exc.body or "")[:300]
             if "tool" in body.lower():
-                return {**_base(models, listed), "error": f"{NO_TOOLS} ({exc.status_code}: {body})"}
-            return {**_base(models, listed), "error": f"HTTP {exc.status_code}: {body}"}
+                return {**_base(listed), "error": f"{NO_TOOLS} ({exc.status_code}: {body})"}
+            return {**_base(listed), "error": f"HTTP {exc.status_code}: {body}"}
         except UnexpectedModelBehavior as exc:
             # e.g. a worker that keeps answering with text where a structured result is due
             error = str(exc)[:300] if called else f"{TEXT_INSTEAD} ({str(exc)[:200]})"
-            return {**_base(models, listed), "error": error}
+            return {**_base(listed), "error": error}
         except ModelAPIError as exc:
-            return {**_base(models, listed), "error": str(exc)[:300]}
+            return {**_base(listed), "error": str(exc)[:300]}
         if stopped == "stalled":
-            return {**_base(models, listed), "error": str(output)}
+            return {**_base(listed), "error": str(output)}
         answer = getattr(output, "summary", output)
         text = strip_reasoning(str(answer or ""))[:200]
         if not called:
-            return {**_base(models, listed), "error": TEXT_INSTEAD, "reply": text}
+            return {**_base(listed), "error": TEXT_INSTEAD, "reply": text}
         if printed is not None and word in printed:
             reply = f"{word} (printed by bash)"
         else:
@@ -240,7 +242,6 @@ async def check_model(
             "ok": True,
             "reply": reply,
             "latency_s": latency,
-            "models": models[:100] if models else None,
             "model_listed": listed,
             "tool_call": True,
             "structured_output": (await _structured(model, cfg, word))[0],
@@ -250,18 +251,17 @@ async def check_model(
 
 
 async def _decision_test(
-    model: Any, cfg: LLMSettings, word: str, models: list[str] | None, listed: bool | None
+    model: Any, cfg: LLMSettings, word: str, listed: bool | None
 ) -> dict[str, Any]:
     """The test of the decision model: one structured answer, no tool call."""
     started = time.monotonic()
     structured, answered = await _structured(model, cfg, word)
     if not structured["ok"]:
-        return {**_base(models, listed), "error": structured["text"]}
+        return {**_base(listed), "error": structured["text"]}
     return {
         "ok": True,
         "reply": answered,
         "latency_s": round(time.monotonic() - started, 2),
-        "models": models[:100] if models else None,
         "model_listed": listed,
         "tool_call": False,
         "structured_output": structured,
@@ -285,12 +285,15 @@ async def _structured(model: Any, cfg: LLMSettings, word: str) -> tuple[dict[str
     except Exception as exc:
         text = f"structured output failed ({mode}): {type(exc).__name__}: {str(exc)[:300]}"
         if cfg.structured_output == "json_schema":
-            text += '. Set "Structured output" to tool_call if this endpoint does not support it.'
+            text += (
+                '. Set "Structured output" to tool_call in the model\'s row in Settings → LLM '
+                "servers if this endpoint does not support it."
+            )
         progress.note(f"No structured answer after {time.monotonic() - started:.1f} s")
         return {"ok": False, "text": text}, ""
     progress.note(f"Structured answer after {time.monotonic() - started:.1f} s")
     return {"ok": True, "text": f"structured output OK ({mode})"}, result.output.word
 
 
-def _base(models: list[str] | None, listed: bool | None) -> dict[str, Any]:
-    return {"ok": False, "models": models[:100] if models else None, "model_listed": listed}
+def _base(listed: bool | None) -> dict[str, Any]:
+    return {"ok": False, "model_listed": listed}
