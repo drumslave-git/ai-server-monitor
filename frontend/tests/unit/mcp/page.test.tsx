@@ -42,11 +42,11 @@ describe("McpToolsPage: loading and errors", () => {
     expect(await screen.findByText("HTTP 503")).toBeInTheDocument();
   });
 
-  it("says no server is configured, with no list, no filters and no way to sort", async () => {
+  it("says no server is on (none configured, or all off), with no list, no filters and no way to sort", async () => {
     mockApi(mcpPage({ servers: [], domains: [], tools: [] }));
     render(<McpToolsPage />);
-    expect(await screen.findByText("No MCP server is configured.")).toBeInTheDocument();
-    expect(screen.getByText("Add one under Settings → MCP servers.")).toBeInTheDocument();
+    expect(await screen.findByText("No MCP server is on.")).toBeInTheDocument();
+    expect(screen.getByText(/Turn one on or add one under Settings → MCP servers/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "sort into domains…" })).toBeDisabled();
     expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Domains" })).not.toBeInTheDocument();
@@ -181,13 +181,12 @@ describe("McpToolsPage: domains and tool rows", () => {
     expect(screen.getByRole("switch", { name: "test-main_read_disk on" })).toHaveAttribute("title", "Turn on");
   });
 
-  it("marks tools of a server that is switched off or unreachable", async () => {
+  it("marks tools of an unreachable server, and has no mark for a server that is off (its tools are not listed at all)", async () => {
     mockApi();
     await renderLoaded();
-    expect(row("test-extra_purge_cache").getByText("server off")).toBeInTheDocument();
+    expect(screen.queryByText("server off")).not.toBeInTheDocument();
     expect(row("test-extra_purge_cache").queryByText("unreachable")).not.toBeInTheDocument();
     expect(row("test-down_ping").getByText("unreachable")).toBeInTheDocument();
-    expect(row("test-main_list_hosts").queryByText("server off")).not.toBeInTheDocument();
     expect(row("test-main_list_hosts").queryByText("unreachable")).not.toBeInTheDocument();
   });
 

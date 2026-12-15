@@ -105,7 +105,8 @@ class ToolEdit(BaseModel):
 
 
 async def page(ctx: AppContext) -> McpToolsPage:
-    configured = {s.name: s for s in ctx.settings.mcp.servers}
+    # a server that is off contributes nothing (its saved tool choices stay in the settings)
+    configured = {s.name: s for s in ctx.settings.mcp.servers if s.enabled}
     listings = await ctx.domains.listings()
     tools = []
     for t in await ctx.domains.tools(configured):
@@ -130,7 +131,7 @@ async def page(ctx: AppContext) -> McpToolsPage:
             )
             for s in configured.values()
         ],
-        domains=[McpDomain.model_validate(d) for d in await ctx.domains.domains()],
+        domains=[McpDomain.model_validate(d) for d in await ctx.domains.domains(configured)],
         tools=tools,
     )
 

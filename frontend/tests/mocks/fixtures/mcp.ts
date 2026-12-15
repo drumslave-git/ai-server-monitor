@@ -1,4 +1,4 @@
-// Invented data for the MCP tools page (GET /api/mcp/tools). Three servers (one off, one down), three
+// Invented data for the MCP tools page (GET /api/mcp/tools). Three servers (all on, one of them down; the API leaves a server that is off out), three
 // domains (one without tools) and tools without a domain, so every state of the page has something to show.
 import { mockNow } from "../clock";
 import type { ApiResponse } from "../types";
@@ -53,7 +53,7 @@ export function mcpPage(over: Partial<McpPage> = {}): McpPage {
   const down = makeServer({ name: "test-down", error: "connection refused", listed_ts: nowSeconds() - 7200 });
   return {
     sorting: false,
-    servers: [makeServer(), makeServer({ name: "test-extra", enabled: false, listed_ts: null }), down],
+    servers: [makeServer(), makeServer({ name: "test-extra", listed_ts: null }), down],
     domains: [
       makeDomain({
         id: 1,

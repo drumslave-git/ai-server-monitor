@@ -325,7 +325,7 @@ describe("Sort into domains", () => {
     await renderLoaded();
     const { d } = await openDialog();
     const menu = d.getByRole("combobox");
-    expect([...menu.querySelectorAll("option")].map((o) => o.textContent)).toEqual(["all enabled servers", "test-main", "test-down"]);
+    expect([...menu.querySelectorAll("option")].map((o) => o.textContent)).toEqual(["all enabled servers", "test-main", "test-extra", "test-down"]);
   });
 
   it("counts the tools the owner placed by hand, which stay where they are", async () => {

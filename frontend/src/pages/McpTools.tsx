@@ -49,7 +49,7 @@ import {
   type Cell,
 } from "../kit";
 
-/* All tools of the configured MCP servers, organised by domain (the area a person asks about), in one table.
+/* All tools of the MCP servers that are on (a server that is off contributes nothing, the API leaves it out), organised by domain (the area a person asks about), in one table.
    Every domain is a heading row ("Not sorted" on top when a sorting failed): its bulk buttons in the on column, its name and
    counts in the tool column, its description in the description column, its rename button in the domain column; its name
    opens it to its tools, rows of the same columns under it. On/off goes to the server's tool_filter (the same value as the
@@ -249,7 +249,7 @@ export function McpToolsPage() {
         </Button>
       </PageHeader>
       {servers.length === 0 ? (
-        <Notice title="No MCP server is configured.">Add one under Settings → MCP servers.</Notice>
+        <Notice title="No MCP server is on.">Turn one on or add one under Settings → MCP servers. The tools of a server that is off are not listed.</Notice>
       ) : (
         <Cols from="l">
           <Pane bare label="Tools">
@@ -533,7 +533,6 @@ function ToolRow({
           <Inline gap={2}>
             <Tag tone={tool.kind === "write" ? "warn" : undefined} href={mcpToolsHref({ kind: tool.kind })}>{tool.kind}</Tag>
             <ServerRef name={tool.server} />
-            {state && !state.enabled && <Status tone="off" hollow>server off</Status>}
             {state?.error && <Status tone="crit">unreachable</Status>}
           </Inline>
         </Stack>
@@ -586,7 +585,7 @@ function SortDialog({ page, onClose, onDone, onStart }: { page: Page; onClose: (
         <Field label="servers">
           <Select value={server} onChange={(e) => setServer(e.target.value)}>
             <option value="">all enabled servers</option>
-            {page.servers.filter((s) => s.enabled).map((s) => <option key={s.name} value={s.name}>{s.name}</option>)}
+            {page.servers.map((s) => <option key={s.name} value={s.name}>{s.name}</option>)}
           </Select>
         </Field>
         <Text block>

@@ -163,15 +163,28 @@ class DomainStore:
 
     # ------------------------------------------------------------------ reading
 
-    async def domains(self) -> list[dict[str, Any]]:
-        """Every domain with its tool count and the names of the jobs that use it."""
+    async def domains(self, servers: Iterable[str] | None = None) -> list[dict[str, Any]]:
+        """The domains with their tool count and the names of the jobs that use them. With
+        `servers`, only those servers' tools are counted and a domain whose tools all belong to
+        other servers is left out (an empty domain the owner made stays)."""
         rows = await self.db.fetchall(
             "SELECT d.id, d.name, d.description, d.set_by, "
             "(SELECT COUNT(*) FROM mcp_tools t WHERE t.domain_id = d.id) AS tools "
             "FROM mcp_domains d ORDER BY d.name"
         )
         users = await self.used_by()
-        return [{**dict(r), "used_by": users.get(r["id"], [])} for r in rows]
+        out = [{**dict(r), "used_by": users.get(r["id"], [])} for r in rows]
+        if servers is None:
+            return out
+        counted: dict[int, int] = {}
+        for t in await self.tools(servers):
+            if t["domain_id"] is not None:
+                counted[t["domain_id"]] = counted.get(t["domain_id"], 0) + 1
+        return [
+            {**d, "tools": counted.get(d["id"], 0)}
+            for d in out
+            if d["tools"] == 0 or counted.get(d["id"], 0) > 0
+        ]
 
     async def used_by(self) -> dict[int, list[dict[str, str]]]:
         """Domain id → the jobs that have it, each as {"slug", "name"}."""
