@@ -71,7 +71,7 @@ export function CheckRunPage({ slug, runId }: { slug: string; runId: number }) {
                   ["trigger", <Link key="t" href={jobRunsHref(slug, { trigger: run.trigger })}>{TRIGGER_WORD[run.trigger]}</Link>],
                 ]}
               />
-              {run.status === "running" ? <Text block>The script is running. This view updates when it ends.</Text> : <CheckResult result={run} titled />}
+              {run.status === "running" ? <Text block>The script is running. This view updates when it ends.</Text> : <CheckResult result={run} titled runId={runId} />}
             </Panel>
           </Pane>
           {run.status === "error" && (

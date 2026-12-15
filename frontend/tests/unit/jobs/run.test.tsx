@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it } from "vitest";
 import { placeConversation, runPlace } from "../../../src/chat/conversation";
+import { takeExplain } from "../../../src/components/Explain";
 import { authorEvents, sseResponse } from "../../mocks/fixtures/chat";
 import { scriptRuns } from "../../mocks/fixtures/jobs";
 import { server } from "../../mocks/server";
@@ -32,6 +33,15 @@ describe("a run that said warning", () => {
     // the status is the panel's title and is said once: the result under it does not repeat it
     expect(screen.getAllByText("warning")).toHaveLength(1);
     expect(screen.getByText("warning").closest("h2")).not.toBeNull();
+  });
+
+  it("has Explain for the run, which asks the chat to explain this run", async () => {
+    const user = userEvent.setup();
+    await openRun("51");
+    await screen.findByText("DISK WARNING - 91% used", { selector: ".fd-data" });
+    await user.click(screen.getAllByRole("button", { name: "explain" })[0]);
+    expect(location.hash).toBe("#/chat/new");
+    expect(takeExplain()).toEqual({ runId: 51, finding: null });
   });
 
   it("run now starts the check and shows the new run", async () => {

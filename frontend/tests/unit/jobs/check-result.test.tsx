@@ -3,6 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { CheckResult, resultFacts, type CheckOutcome } from "../../../src/components/CheckResult";
+import { takeExplain } from "../../../src/components/Explain";
 import { ScriptDiff } from "../../../src/components/ScriptDiff";
 import { exampleSummary, galleryHref, paramFields, paramValues } from "../../../src/jobs";
 import { GLYPHS } from "../../../src/kit/icons";
@@ -17,6 +18,20 @@ const result = (over: Partial<CheckOutcome> = {}): CheckOutcome => ({
   duration_s: 0.2,
   exit_code: 1,
   ...over,
+});
+
+describe("CheckResult explain", () => {
+  it("a stored run (runId) has Explain for the run and for each finding; a Test run has none", async () => {
+    const findings = [{ severity: "warn" as const, title: "Disk is filling", detail: "d", evidence: [] }];
+    const { unmount } = render(<CheckResult result={result({ findings })} runId={5} />);
+    expect(screen.getAllByRole("button", { name: "explain" })).toHaveLength(2);
+    await userEvent.setup().click(screen.getAllByRole("button", { name: "explain" })[1]);
+    expect(takeExplain()).toEqual({ runId: 5, finding: 0 });
+    unmount();
+    history.replaceState(null, "", "#/");
+    render(<CheckResult result={result({ findings })} />);
+    expect(screen.queryByRole("button", { name: "explain" })).not.toBeInTheDocument();
+  });
 });
 
 describe("CheckResult", () => {
