@@ -833,10 +833,7 @@ function RunSetup({ run, onChanged }: { run: RunT; onChanged: () => void }) {
               ["models", decision.length === 0 ? String(chat.length) : `${chat.length} chat, ${decision.length} decision`],
             ]}
           />
-          <Actions>
-            <Text>save as</Text>
-            <Saves href={`/api/benchmarks/runs/${run.id}/export`} models={run.models} waiting={live ? "A run can be saved once it has finished or been stopped." : undefined} />
-          </Actions>
+          <Saves href={`/api/benchmarks/runs/${run.id}/export`} models={run.models} label="save as" unfinished={live} />
           {run.error && <ErrorText>{run.error}</ErrorText>}
           {error && <ErrorText>{error}</ErrorText>}
         </Pad>
@@ -1063,21 +1060,13 @@ function ModelView({ run, modelId, setup, filters }: { run: RunT; modelId: numbe
 /** The JSON and the PDF of what the page shows; href is the export address without its format. The JSON is a plain download link.
  *  The PDF takes the page's own charts: this draws the charts of every model in `models` and every level it has hardware readings
  *  for (the ones not on screen too), as pictures, and sends them with the request; the server puts them in the file.
- *  waiting: a run still goes, so there is nothing to save yet; the buttons are off and the title says why. */
-function Saves({ href, models, waiting }: { href: string; models: ModelRun[]; waiting?: string }) {
+ *  unfinished: a run still goes (queued or running), so there is nothing to save yet: the whole row, its label included, is not
+ *  drawn (not even disabled buttons). label: a word before the buttons ("save as"). */
+function Saves({ href, models, label, unfinished }: { href: string; models: ModelRun[]; label?: string; unfinished?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const join = href.includes("?") ? "&" : "?";
-  if (waiting)
-    return (
-      <>
-        {["JSON", "PDF"].map((name) => (
-          <Button key={name} icon="download" disabled title={waiting}>
-            {name}
-          </Button>
-        ))}
-      </>
-    );
+  if (unfinished) return null;
   const savePdf = async () => {
     setBusy(true);
     setError(null);
@@ -1101,7 +1090,8 @@ function Saves({ href, models, waiting }: { href: string; models: ModelRun[]; wa
     }
   };
   return (
-    <>
+    <Actions>
+      {label && <Text>{label}</Text>}
       <LinkButton icon="download" href={`${href}${join}format=json`} download>
         JSON
       </LinkButton>
@@ -1109,7 +1099,7 @@ function Saves({ href, models, waiting }: { href: string; models: ModelRun[]; wa
         PDF
       </Button>
       {error && <ErrorText>{error}</ErrorText>}
-    </>
+    </Actions>
   );
 }
 
@@ -1529,10 +1519,8 @@ function CompareView({ ids, setup }: { ids: number[]; setup: Setup }) {
           title="Results side by side"
           meta={`${plural(c.results.length, "result")}, ${plural(columns.length, "column")}`}
           aside={
-            <Actions>
-              {/* (picking other results is the page head's "compare results") */}
-              <Saves href={`/api/benchmarks/compare/export?${query}`} models={c.results} waiting={running ? "A comparison can be saved once every run in it has finished or been stopped." : undefined} />
-            </Actions>
+            /* (picking other results is the page head's "compare results") */
+            <Saves href={`/api/benchmarks/compare/export?${query}`} models={c.results} unfinished={running} />
           }
         >
           <Compared columns={columns} facts={setupFacts} />
