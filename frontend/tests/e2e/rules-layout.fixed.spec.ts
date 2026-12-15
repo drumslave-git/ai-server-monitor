@@ -2,7 +2,6 @@
 // tables that stay inside their place, the check filter is in the page head; a rule's editor has its form beside the test
 // (under it where the columns stack), every kind of condition and action fits, the delete dialog opens; a check's page
 // has its rules between its numbers and its runs; on a phone Rules is a tab of the bottom bar, in view when it is open.
-// Pictures go to the test's output folder, with the dialog and the test result open.
 import type { Locator, Page } from "@playwright/test";
 import { http, HttpResponse } from "msw";
 import { authorSession } from "../mocks/fixtures/chat";
@@ -16,14 +15,11 @@ const SIZES = [
   { name: "390", width: 390, height: 844 },
 ];
 
-const scheme = (info: { project: { name: string } }) => (info.project.name.endsWith("light") ? "light" : "dark");
-// the shots show the app connected (the rail's lamp green, "live"), as it is in use: the mock's stream ends once it has
+// the app is shown connected (the rail's lamp green, "live"), as it is in use: the mock's stream ends once it has
 // opened, so without the open stream (fixtures liveStream) the rail stood amber or green by the run's timing
 test.beforeEach(({ page }) => liveStream(page));
-const shot = async (page: Page, label: string, name: string, info: { project: { name: string }; outputPath: (n: string) => string }) => {
+const expectRailLive = async (page: Page) => {
   await expect(page.locator('aside.fd-rail [title="Live updates on"]')).toHaveCount(1);
-  await page.evaluate(() => document.fonts.ready);
-  await page.screenshot({ path: info.outputPath(`${label}-${name}-${scheme(info)}.png`), animations: "disabled" });
 };
 
 /** How many lines the text of `target` takes: its pieces' boxes grouped by their tops (a badge's box may stand a few pixels
@@ -75,7 +71,7 @@ for (const { name, width, height } of SIZES) {
   test.describe(`at ${name}`, () => {
     test.use({ viewport: { width, height } });
 
-    test("the list: the rules and their firings are tables inside their place", async ({ page }, info) => {
+    test("the list: the rules and their firings are tables inside their place", async ({ page }) => {
       await load(page, "#/rules");
       const rules = panel(page, "Rules");
       await expect(rules.getByRole("link", { name: "Battery low and discharging" })).toBeVisible();
@@ -109,10 +105,10 @@ for (const { name, width, height } of SIZES) {
           expect(await lines(result), `“${await result.textContent()}” on one line`).toBe(1);
       await noSideScroll(page);
       await typeFloor(page);
-      await shot(page, "rules", name, info);
+      await expectRailLive(page);
     });
 
-    test("a long rule in the list: its conditions and its actions share the rest of the row, each condition on one line", async ({ page, network }, info) => {
+    test("a long rule in the list: its conditions and its actions share the rest of the row, each condition on one line", async ({ page, network }) => {
       // a long name, seven conditions and five long actions (a script of several lines among them) make the list tight at
       // every size (its cells on one line are wider than its place); left to the table's own sharing, the actions took
       // 1335px at 3440 and the conditions 278px, "and output does not contain" over "“on mains”" (kit.css: two texts in a
@@ -175,7 +171,7 @@ for (const { name, width, height } of SIZES) {
       await expect(script).toContainText("set -euo pipefail");
       expect(await lines(script), "the command's seven lines kept").toBeGreaterThanOrEqual(7);
       await noSideScroll(page);
-      await shot(page, "rules-list-long-rule", name, info);
+      await expectRailLive(page);
     });
 
     test("the rules' columns stand at one x in every list of them, and their facts' line spans the row", async ({ page, network }) => {
@@ -218,16 +214,16 @@ for (const { name, width, height } of SIZES) {
       }
     });
 
-    test("the list of one check: its filter is in the page head", async ({ page }, info) => {
+    test("the list of one check: its filter is in the page head", async ({ page }) => {
       await load(page, "#/rules?check=test%3Adisk");
       const chip = await showInHead(page.getByRole("button", { name: "Clear the check filter" }));
       expect(await chip.evaluate((el) => Boolean(el.closest("header.fd-head")))).toBe(true);
       await expect(panel(page, "Rules").getByText("2 rules")).toBeVisible();
       await noSideScroll(page);
-      await shot(page, "rules-check-filter", name, info);
+      await expectRailLive(page);
     });
 
-    test("a rule's editor: the form beside the test, the test's result, the delete dialog", async ({ page }, info) => {
+    test("a rule's editor: the form beside the test, the test's result, the delete dialog", async ({ page }) => {
       await load(page, "#/rules/1");
       await expect(page.getByRole("heading", { level: 1, name: "Battery low and discharging" })).toBeVisible();
       const form = await box(panel(page, "Rule"));
@@ -267,9 +263,9 @@ for (const { name, width, height } of SIZES) {
       }
       await noSideScroll(page);
       await typeFloor(page);
-      await shot(page, "rule-editor", name, info);
+      await expectRailLive(page);
       await centre(tester.getByText("the rule would fire on this run"));
-      await shot(page, "rule-tested", name, info);
+      await expectRailLive(page);
 
       await (await headAction(page.getByRole("button", { name: "delete" }))).click();
       const dialog = page.getByRole("dialog");
@@ -297,10 +293,10 @@ for (const { name, width, height } of SIZES) {
         return words.flatMap((w, i) => (i > 0 && w.top - words[i - 1].top > 4 ? [words[i - 1].right + space + (w.right - w.left) - end] : []));
       });
       for (const over of wraps) expect(over, "the word after a wrap would have run past the title's end").toBeGreaterThan(0);
-      await shot(page, "rule-delete", name, info);
+      await expectRailLive(page);
     });
 
-    test("a new rule takes every kind of condition and action, each inside the form", async ({ page }, info) => {
+    test("a new rule takes every kind of condition and action, each inside the form", async ({ page }) => {
       await load(page, "#/rules/new?check=test%3Adisk");
       await expect(page.getByRole("heading", { level: 1, name: "New rule" })).toBeVisible();
       const when = panel(page, "When");
@@ -330,7 +326,7 @@ for (const { name, width, height } of SIZES) {
       await expect(when.getByText("a number", { exact: true })).toHaveCount(0);
       await expect(then.getByText("a command", { exact: true })).toHaveCount(0);
       await centre(when.getByRole("textbox", { name: /^number/ }));
-      await shot(page, "rule-new-untouched", name, info);
+      await expectRailLive(page);
       // the fields the browser checks itself are filled, as a save or a test wants them first (it marks an empty one at
       // its field); the value is no number and the command is empty, which the form's own errors say
       await when.getByRole("textbox", { name: /^number/ }).fill("battery");
@@ -428,12 +424,12 @@ for (const { name, width, height } of SIZES) {
       await typeFloor(page);
       // the conditions in view: at 1280 and 390 adding the actions has scrolled the form to Then
       await centre(when.getByRole("textbox", { name: /^number/ }));
-      await shot(page, "rule-new", name, info);
+      await expectRailLive(page);
       await centre(then.getByRole("combobox", { name: /^MCP server/ }));
-      await shot(page, "rule-new-actions", name, info);
+      await expectRailLive(page);
       // the host command's error in view as well (at 390 the MCP call's fields above leave it out of the shot before)
       await centre(then.getByText("a command", { exact: true }));
-      await shot(page, "rule-new-command", name, info);
+      await expectRailLive(page);
     });
 
     test("an MCP call's JSON error stands under its arguments, never under the schema", async ({ page }) => {
@@ -477,7 +473,7 @@ for (const { name, width, height } of SIZES) {
       await noSideScroll(page);
     });
 
-    test("a check's page has its rules between its numbers and its runs", async ({ page }, info) => {
+    test("a check's page has its rules between its numbers and its runs", async ({ page }) => {
       await load(page, "#/jobs/test%3Adisk");
       const rules = panel(page, "Rules");
       await expect(rules.getByRole("link", { name: "Battery low and discharging" })).toBeAttached();
@@ -492,10 +488,10 @@ for (const { name, width, height } of SIZES) {
       }
       await noSideScroll(page);
       await centre(rules.getByRole("link", { name: "add rule" }));
-      await shot(page, "check-rules", name, info);
+      await expectRailLive(page);
     });
 
-    test("a rule the chat drafted stands as a row of the Rules table", async ({ page, network }, info) => {
+    test("a rule the chat drafted stands as a row of the Rules table", async ({ page, network }) => {
       const [first, call, result, answer] = authorSession.messages;
       const draft = {
         name: "Pause on battery",
@@ -549,16 +545,16 @@ for (const { name, width, height } of SIZES) {
       expect(table.width, "inside the card").toBeLessThanOrEqual(wrap.width + 1);
       await centre(card);
       await noSideScroll(page);
-      await shot(page, "chat-rule-draft", name, info);
+      await expectRailLive(page);
     });
 
     if (width <= 760)
-      test("Rules is a tab of the bottom bar, in view and current while it is open", async ({ page }, info) => {
+      test("Rules is a tab of the bottom bar, in view and current while it is open", async ({ page }) => {
         await load(page, "#/rules");
         const tab = page.locator("nav.fd-bottom").getByRole("link", { name: "rules" });
         await expect(tab).toHaveAttribute("aria-current", "page");
         await expect(tab).toBeInViewport({ ratio: 1 });
-        await shot(page, "rules-bottom-bar", name, info);
+        await expectRailLive(page);
       });
   });
 }

@@ -1,8 +1,9 @@
 // Approvals and the audit log. All names and values are invented. Times are relative to the moment the
 // module loads, so "requested 10m ago" / "expires in 2h" read the same whenever the tests run.
+import { mockNow } from "../clock";
 import type { ActionRecord, ApprovalBatch } from "../../../src/api";
 
-const NOW = Math.floor(Date.now() / 1000);
+const NOW = Math.floor(mockNow() / 1000);
 export const MINUTE = 60;
 export const HOUR = 3600;
 

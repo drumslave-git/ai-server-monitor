@@ -233,10 +233,10 @@ for (const width of [1920, 2560])
     expect(box.width, "the timeline's column takes a table's room").toBeGreaterThanOrEqual(640);
     const lines = await timeline.locator(":scope > .fd-row:not(.fd-row-col)").evaluateAll((rows) =>
       rows.map((row) => {
-        const tops = new Set(
-          [...row.children].filter((c) => !c.matches(".fd-bar")).map((c) => Math.round(c.getBoundingClientRect().top)),
-        );
-        return { text: (row.textContent ?? "").slice(0, 40), lines: tops.size };
+        // one line when the boxes share a band (centred boxes of unlike heights start at unlike tops)
+        const boxes = [...row.children].filter((c) => !c.matches(".fd-bar")).map((c) => c.getBoundingClientRect());
+        const band = Math.min(...boxes.map((b) => b.bottom)) - Math.max(...boxes.map((b) => b.top));
+        return { text: (row.textContent ?? "").slice(0, 40), lines: band > 0 ? 1 : 2 };
       }),
     );
     expect(lines.length).toBe(3);

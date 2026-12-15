@@ -1,8 +1,6 @@
 // The layout system (src/kit/README.md, "Layout system") on real pages at six window widths, in both colour schemes:
 // where the columns of each template stand, and what holds on every page (no sideways scroll, one page timeline, the type floor).
-// With SHOT_DIR set it also takes a picture of every state at every width.
 import { expect, test } from "./fixtures";
-import { STATES } from "./checks-support";
 import {
   atLeast,
   besideFromM,
@@ -17,9 +15,6 @@ import {
   widthClass,
   WINDOWS,
 } from "./layout-support";
-
-const DIR = process.env.SHOT_DIR;
-const CHECK_SHOTS = ["check", "check-ai-chat", "check-ai-editor", "check-new"];
 
 for (const { width, height } of WINDOWS) {
   const at = widthClass(width);
@@ -977,18 +972,6 @@ for (const { width, height } of WINDOWS) {
           ).toBeLessThanOrEqual(1);
       }
     });
-
-    if (DIR)
-      for (const state of STATES.filter((s) => CHECK_SHOTS.includes(s.name)))
-        test(`picture: ${state.name}`, async ({ page }, info) => {
-          await state.run(page);
-          const scheme = info.project.name.endsWith("light") ? "light" : "dark";
-          await page.screenshot({
-            path: `${DIR}/${state.name}-${width}-${scheme}.png`,
-            animations: "disabled",
-          });
-          expect(true).toBe(true);
-        });
   });
 }
 

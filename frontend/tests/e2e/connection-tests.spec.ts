@@ -198,7 +198,7 @@ test.describe("Settings, the log of a test", () => {
     await expectNoSidewaysScroll(page);
   });
 
-  test("model: a log of short lines is as wide as its place, not as its longest line (lane 6 shots: at 3440 it stood half the width of the panel)", async ({ page, network }) => {
+  test("model: a log of short lines is as wide as its place, not as its longest line (at 3440 it stood half the width of the panel)", async ({ page, network }) => {
     network.use(http.post("/api/settings/test-llm", () => testStream([llmTestSteps[0]], { done: llmTestOk })));
     await page.goto("/#/settings/llm");
     const group = page.getByRole("region", { name: "Test connection" });

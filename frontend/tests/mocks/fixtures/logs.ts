@@ -1,5 +1,6 @@
 // Invented data for the Logs pages: LLM calls (list, one call, timeline, tool call, stats) and the app log.
 // Everything is typed with the generated API types, so these stop compiling when the API changes.
+import { mockNow } from "../clock";
 import type { ApiResponse } from "../types";
 
 export type CallSummary = ApiResponse<"/api/logs/llm">["items"][number];
@@ -14,7 +15,7 @@ export type AppRecord = AppLogAnswer["items"][number];
 
 export const CHAT_ID = "abcdef1234567890";
 
-export const nowSeconds = () => Date.now() / 1000;
+export const nowSeconds = () => mockNow() / 1000;
 
 /** One LLM call as the list shows it. */
 export function makeCall(over: Partial<CallSummary> = {}): CallSummary {

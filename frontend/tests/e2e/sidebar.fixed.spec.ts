@@ -2,21 +2,11 @@
 // automation controls stand in the window with no scrolling. In a window too short for that the list of pages scrolls inside the
 // rail while the gauges and the automation controls stay in view; in one shorter than 600 px the list, the gauges and the
 // automation controls scroll together in the rail, under the brand that stays whole at its top.
-// A fixed-size spec: it sets its own window, so it runs in the two fixed-width projects (dark and light) only. With SHOT_DIR set
-// a shot of each state is kept, with the live updates connected: the rail's lamp on and "live" under the version.
+// A fixed-size spec: it sets its own window, so it runs in the two fixed-width projects (dark and light) only.
 import type { Page } from "@playwright/test";
 import { expect, liveStream, test } from "./fixtures";
 
 test.beforeEach(({ page }) => liveStream(page));
-
-const shot = async (page: Page, name: string, project: string) => {
-  if (!process.env.SHOT_DIR) return;
-  // the page itself is loaded too (its code comes on its own, "Loading…" stands in the meantime)
-  await expect(page.getByText("Loading…", { exact: true })).toHaveCount(0);
-  // the shot shows the rail of a server that is up: the lamp on (its word stands under the version where the window is tall enough)
-  await expect(page.locator('aside.fd-rail [title="Live updates on"]')).toHaveCount(1);
-  await page.screenshot({ path: `${process.env.SHOT_DIR}/sidebar-${name}-${project}.png` });
-};
 
 /** The page at `hash`, once the rail is whole: the gauges and the automation box come with the first answers of the API and
  *  shorten the list of pages, which then puts the current page back in view (Rail) and undoes a scroll made before. */
@@ -56,7 +46,7 @@ const measure = (page: Page) =>
     };
   });
 
-test("at 1400x900 every page, the gauges and the automation controls are in view without scrolling", async ({ page }, info) => {
+test("at 1400x900 every page, the gauges and the automation controls are in view without scrolling", async ({ page }) => {
   await open(page, 1400, 900);
   const m = await measure(page);
   expect(m.items).toHaveLength(12);
@@ -68,10 +58,9 @@ test("at 1400x900 every page, the gauges and the automation controls are in view
   }
   expect(m.railScrolls, "the sidebar needs scrolling").toBeLessThanOrEqual(1);
   expect(m.navScrolls, "the list of pages scrolls inside itself").toBeLessThanOrEqual(1);
-  await shot(page, "1400x900", info.project.name);
 });
 
-test("at 1280x800 (a laptop) every page, the gauges and the automation controls are in view without scrolling, the brand's lines under the mark gone", async ({ page }, info) => {
+test("at 1280x800 (a laptop) every page, the gauges and the automation controls are in view without scrolling, the brand's lines under the mark gone", async ({ page }) => {
   await open(page, 1280, 800);
   const m = await measure(page);
   expect(m.items).toHaveLength(12);
@@ -83,7 +72,6 @@ test("at 1280x800 (a laptop) every page, the gauges and the automation controls 
   expect(m.railScrolls, "the sidebar needs scrolling").toBeLessThanOrEqual(1);
   expect(m.navScrolls, "the list of pages scrolls inside itself").toBeLessThanOrEqual(1);
   await expect(page.locator("aside.fd-rail .fd-brand .fd-meta").first()).toBeHidden();
-  await shot(page, "1280x800", info.project.name);
 });
 
 test("at 1400x900 the brand keeps its name and version under the mark", async ({ page }) => {
@@ -93,7 +81,7 @@ test("at 1400x900 the brand keeps its name and version under the mark", async ({
   await expect(page.locator("aside.fd-rail .fd-brand .fd-meta").last()).not.toContainText("reconnecting");
 });
 
-test("at 1280x700 the gauges and the automation controls stay in view and the list of pages scrolls inside, to its last page", async ({ page }, info) => {
+test("at 1280x700 the gauges and the automation controls stay in view and the list of pages scrolls inside, to its last page", async ({ page }) => {
   await open(page, 1280, 700);
   const before = await measure(page);
   expect(before.railScrolls, "the rail scrolls as a whole in a window that still holds the foot").toBeLessThanOrEqual(1);
@@ -105,10 +93,9 @@ test("at 1280x700 the gauges and the automation controls stay in view and the li
   const last = end.items[end.items.length - 1];
   expect(last.bottom, "the last page is not reached").toBeLessThanOrEqual(end.navBottom + 1);
   expect(last.top).toBeGreaterThanOrEqual(end.navTop - 1);
-  await shot(page, "1280x700-end", info.project.name);
 });
 
-test("at 1280x440 the list, the gauges and the automation controls scroll together in the rail, under the brand that stays whole", async ({ page }, info) => {
+test("at 1280x440 the list, the gauges and the automation controls scroll together in the rail, under the brand that stays whole", async ({ page }) => {
   await open(page, 1280, 440);
   const before = await measure(page);
   expect(before.railScrolls, "the rail does not scroll in a window too short for its foot").toBeGreaterThan(0);
@@ -116,7 +103,6 @@ test("at 1280x440 the list, the gauges and the automation controls scroll togeth
   expect(before.mark.top, "the mark is cut at the top").toBeGreaterThanOrEqual(before.railTop - 0.5);
   const inView = before.items.filter((i) => i.top >= before.brandFoot - 1 && i.bottom <= before.window);
   expect(inView.length, "the list has the rail's height: ten pages under the brand").toBeGreaterThanOrEqual(10);
-  await shot(page, "1280x440-rail-top", info.project.name);
   await page.locator("aside.fd-rail").evaluate((rail) => rail.scrollTo(0, rail.scrollHeight));
   await expect.poll(async () => (await measure(page)).railScroll).toBeGreaterThan(0);
   const end = await measure(page);
@@ -126,11 +112,10 @@ test("at 1280x440 the list, the gauges and the automation controls scroll togeth
     expect(part.top, "a part of the foot lies under the brand").toBeGreaterThanOrEqual(end.brandFoot - 1);
     expect(part.bottom).toBeLessThanOrEqual(end.railBottom + 1);
   }
-  await shot(page, "1280x440-rail-foot", info.project.name);
 });
 
 for (const [hash, name] of [["#/logs/llm", "logs"], ["#/settings", "settings"]] as const) {
-  test(`at 1280x700 the active page (${name}) is in view inside the list, and the rail and the page stay where they are`, async ({ page }, info) => {
+  test(`at 1280x700 the active page (${name}) is in view inside the list, and the rail and the page stay where they are`, async ({ page }) => {
     await open(page, 1280, 700, hash);
     await expect(page.locator("aside.fd-rail nav.fd-nav a[aria-current='page']")).toBeVisible();
     const m = await page.evaluate(() => {
@@ -144,11 +129,10 @@ for (const [hash, name] of [["#/logs/llm", "logs"], ["#/settings", "settings"]] 
     expect(m.bottom, "the active page ends below the list").toBeGreaterThanOrEqual(-1);
     expect(m.rail, "the rail moved").toBe(0);
     expect(m.page, "the page moved").toBe(0);
-    await shot(page, `1280x700-${name}`, info.project.name);
   });
 }
 
-test("at 1280x440 the current page at the end of the list (settings) is in view under the brand, and the page stays where it is", async ({ page }, info) => {
+test("at 1280x440 the current page at the end of the list (settings) is in view under the brand, and the page stays where it is", async ({ page }) => {
   await open(page, 1280, 440, "#/settings");
   await expect(page.locator("aside.fd-rail nav.fd-nav a[aria-current='page']")).toBeVisible();
   await expect.poll(async () => (await measure(page)).railScroll).toBeGreaterThan(0);
@@ -157,10 +141,9 @@ test("at 1280x440 the current page at the end of the list (settings) is in view 
   expect(current.top, "the current page is under the brand").toBeGreaterThanOrEqual(m.brandFoot - 1);
   expect(current.bottom, "the current page ends below the window").toBeLessThanOrEqual(m.window);
   expect(await page.evaluate(() => window.scrollY), "the page moved").toBe(0);
-  await shot(page, "1280x440-settings", info.project.name);
 });
 
-test("at 1280x700 the list fades into the rail at the side that has more, and not at its ends", async ({ page }, info) => {
+test("at 1280x700 the list fades into the rail at the side that has more, and not at its ends", async ({ page }) => {
   await open(page, 1280, 700, "#/chat");
   await expect(page.locator("aside.fd-rail nav.fd-nav a[aria-current='page']")).toBeVisible();
   const nav = page.locator("aside.fd-rail nav.fd-nav");
@@ -181,13 +164,12 @@ test("at 1280x700 the list fades into the rail at the side that has more, and no
   await to("mid");
   await expect.poll(() => opacity("::before"), "a fade at the top while there is more above").toBe("1");
   await expect.poll(() => opacity("::after"), "a fade at the foot while there is more below").toBe("1");
-  await shot(page, "1280x700-nav-middle", info.project.name);
   await to("end");
   await expect.poll(() => opacity("::before"), "a fade at the top while there is more above").toBe("1");
   await expect.poll(() => opacity("::after"), "no fade at the end of the list").toBe("0");
 });
 
-test("at 1280x700 the mouse over a page that is not the current one (approvals) fills it", async ({ page }, info) => {
+test("at 1280x700 the mouse over a page that is not the current one (approvals) fills it", async ({ page }) => {
   await open(page, 1280, 700, "#/");
   const item = page.locator("aside.fd-rail nav.fd-nav a[href='#/approvals']");
   await item.scrollIntoViewIfNeeded();
@@ -197,7 +179,6 @@ test("at 1280x700 the mouse over a page that is not the current one (approvals) 
   expect(fill, "the hovered page has no fill").not.toBe("rgba(0, 0, 0, 0)");
   expect(fill, "the hovered page's fill is the rail's").not.toBe(rail);
   await expect(item).not.toHaveAttribute("aria-current", "page");
-  if (process.env.SHOT_DIR) await page.locator("aside.fd-rail").screenshot({ path: `${process.env.SHOT_DIR}/sidebar-1280x700-hover-approvals-${info.project.name}.png` });
 });
 
 /** Where the fades lie: the nav, the active page, the scroll position and the foot's fade. */
@@ -209,7 +190,7 @@ const foot = (page: Page) => page.evaluate(() => {
 });
 
 for (const hover of [false, true]) {
-  test(`at 1280x700 the foot's edge lies on the next page, not on the active one (logs)${hover ? ", with the mouse over that page's peek" : ""}`, async ({ page }, info) => {
+  test(`at 1280x700 the foot's edge lies on the next page, not on the active one (logs)${hover ? ", with the mouse over that page's peek" : ""}`, async ({ page }) => {
     await open(page, 1280, 700, "#/logs/llm");
     await expect(page.locator("aside.fd-rail nav.fd-nav a[aria-current='page']")).toBeVisible();
     const nav = page.locator("aside.fd-rail nav.fd-nav");
@@ -227,8 +208,6 @@ for (const hover of [false, true]) {
     expect(m.bottom, "the active page ends at least the fade's height above the foot").toBeGreaterThanOrEqual(m.strip);
     const under = await page.evaluate((p) => document.elementFromPoint(p.x, p.y)?.closest("a")?.getAttribute("href"), at);
     expect(under, "the point in the fade belongs to the next page: clicks pass through").toBe("#/settings");
-    const rail = page.locator("aside.fd-rail");
-    if (process.env.SHOT_DIR) await rail.screenshot({ path: `${process.env.SHOT_DIR}/sidebar-1280x700-logs-foot${hover ? "-hover" : ""}-${info.project.name}.png` });
     if (!hover) {
       await page.mouse.click(at.x, at.y);
       await expect(page).toHaveURL(/#\/settings/);
@@ -247,12 +226,11 @@ test("at 1280x700 moving to a page above the fold leaves room over it, so the to
   expect(m.before, "the top's edge is on").toBe("1");
 });
 
-test("at 1280x700 on the first page the list starts at its top: no edge there, one at the foot", async ({ page }, info) => {
+test("at 1280x700 on the first page the list starts at its top: no edge there, one at the foot", async ({ page }) => {
   await open(page, 1280, 700, "#/");
   await expect(page.locator("aside.fd-rail nav.fd-nav a[aria-current='page']")).toBeVisible();
   const nav = page.locator("aside.fd-rail nav.fd-nav");
   const opacity = (w: string) => nav.evaluate((el, x) => getComputedStyle(el, x).opacity, w);
   expect(await opacity("::before"), "no edge at the top").toBe("0");
   expect(await opacity("::after"), "an edge at the foot").toBe("1");
-  await shot(page, "1280x700-dashboard", info.project.name);
 });

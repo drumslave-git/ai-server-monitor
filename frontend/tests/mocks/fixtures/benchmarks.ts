@@ -1,5 +1,6 @@
 // Invented data for the Benchmarks page: the setup (judge, roles, categories), the backends with their models, and runs in
 // every state (running, done with a fit and a misfit, failed, stopped). Model names and URLs are made up.
+import { mockNow } from "../clock";
 import type { Schemas } from "../../../src/api";
 import type { ApiResponse } from "../types";
 
@@ -9,7 +10,7 @@ export type ModelRun = Schemas["ModelRun"];
 export type ModelDetail = Schemas["ModelDetail"];
 export type BackendList = ApiResponse<"/api/benchmarks/backends">;
 
-const nowSeconds = () => Math.floor(Date.now() / 1000);
+const nowSeconds = () => Math.floor(mockNow() / 1000);
 
 export function makeSetup(over: Partial<Setup> = {}): Setup {
   return {

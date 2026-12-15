@@ -116,7 +116,7 @@ describe("header", () => {
     await named("Example daily");
     expect(screen.getByRole("link", { name: "← jobs" })).toHaveAttribute("href", "#/jobs");
     expect(screen.getByRole("link", { name: "edit" })).toHaveAttribute("href", "#/jobs/daily/edit");
-    const run = screen.getByRole("button", { name: "Run Example daily now: sums up its 2 checks" });
+    const run = screen.getByRole("button", { name: "run now: Example daily, sums up its 2 checks" });
     expect(run).toHaveTextContent("run now");
   });
 
@@ -152,7 +152,7 @@ describe("run now", () => {
     const user = userEvent.setup();
     renderDetail("daily");
     await named("Example daily");
-    await user.click(screen.getByRole("button", { name: "Run Example daily now: sums up its 2 checks" }));
+    await user.click(screen.getByRole("button", { name: "run now: Example daily, sums up its 2 checks" }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0].url.pathname).toBe("/api/jobs/daily/run");
     await waitFor(() => expect(location.hash).toBe("#/jobs/daily/runs/99"));
@@ -164,7 +164,7 @@ describe("run now", () => {
     renderDetail("daily");
     await named("Example daily");
     await waitFor(() => expect(runs).toHaveLength(1));
-    await user.click(screen.getByRole("button", { name: "Run Example daily now: sums up its 2 checks" }));
+    await user.click(screen.getByRole("button", { name: "run now: Example daily, sums up its 2 checks" }));
     await waitFor(() => expect(runs).toHaveLength(2));
     expect(runs[1].url.search).toBe("?limit=50");
   });
@@ -174,7 +174,7 @@ describe("run now", () => {
     const user = userEvent.setup();
     renderDetail("daily");
     await named("Example daily");
-    await user.click(screen.getByRole("button", { name: "Run Example daily now: sums up its 2 checks" }));
+    await user.click(screen.getByRole("button", { name: "run now: Example daily, sums up its 2 checks" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("The model is not configured");
     expect(location.hash).toBe("");
   });
@@ -185,7 +185,7 @@ describe("run now", () => {
     const user = userEvent.setup();
     renderDetail("daily");
     await named("Example daily");
-    const button = await screen.findByRole("button", { name: "Run Example daily now: sums up its 2 checks" });
+    const button = await screen.findByRole("button", { name: "run now: Example daily, sums up its 2 checks" });
     await waitFor(() => expect(button).toBeDisabled());
     await user.click(button);
     expect(posts).toHaveLength(0);

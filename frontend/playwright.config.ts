@@ -17,6 +17,10 @@ const WIDTHS = [
 const SCHEMES = ["dark", "light"] as const;
 
 const PORT = 4173;
+// The one instant every run stands at: the mocks count their data's times from it (tests/mocks/clock.ts) and every page's
+// clock is fixed at it (tests/e2e/fixtures.ts), so a page shows the same times and ages, and the same pictures, every run.
+// Set here, before the workers start, so each one has it before it imports the mocks.
+process.env.MOCK_NOW ??= String(Date.parse("2026-12-15T12:00:00Z"));
 const FIXED = /\.fixed\.spec\.ts$/;
 
 export default defineConfig({

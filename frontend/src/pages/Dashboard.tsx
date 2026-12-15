@@ -314,7 +314,7 @@ function SummaryCard({ job, state, running, paused, now }: { job: Job; state: Su
             onClick={start}
             disabled={busy || running}
             title={`Sums up the runs of its ${jobsWord}`}
-            aria-label={`Run ${job.name} now: sums up its ${jobsWord}`}
+            aria-label={`${running ? "running…" : "run now"}: ${job.name}, sums up its ${jobsWord}`}
           >
             {running ? "running…" : "run now"}
           </Button>

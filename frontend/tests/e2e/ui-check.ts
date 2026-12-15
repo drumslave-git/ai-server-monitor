@@ -33,7 +33,9 @@ export const openerName = (opener: Locator) =>
  *    under what is pinned at the window's top (the sticky head) and foot (the phone's bottom bar), only what lies between
  *    them: the page scrolls under those on purpose;
  *  - "text over text": the middle halves of two lines of text of different elements cross (the outer quarters are left out:
- *    a font's line box is taller than its letters, so lines that sit close touch there without a letter touching);
+ *    a font's line box is taller than its letters, so lines that sit close touch there without a letter touching); a line
+ *    and a control count only by the part that is seen in the boxes above them (a long line of a scrolling `pre` runs on past
+ *    the box that clips it, and what is clipped overlaps nothing);
  *  - "control over control": the boxes of two controls, neither inside the other, cross by 2px or more each way;
  *  - both overlap rules compare what is pinned with what is pinned and the page with the page, never the one with the
  *    other: the page scrolls under the pinned head and bar, and a line or control half under them is on its way out;
@@ -44,7 +46,8 @@ export const openerName = (opener: Locator) =>
  *    window's foot;
  *  - "cut": a line of text reaches by more than 1px past the nearest box above it that does not show what overflows it
  *    (on each axis on its own), that box clips (overflow hidden or clip; one that scrolls shows the rest by scrolling) and
- *    does not cut on purpose (text-overflow: ellipsis sideways, a line clamp at the foot); or a line stands across the
+ *    does not cut on purpose (text-overflow: ellipsis sideways, a line clamp at the foot, at the foot of a box a
+ *    scroll-driven animation shrinks as the page scrolls, as the sticky head's under-row is); or a line stands across the
  *    window's edge, part in and part out, with nothing above it that clips or scrolls sideways (a line wholly outside the
  *    window was moved out of it, as a closed drawer is, and is not cut). */
 export function layoutFaults(page: Page, scope: string | null, atEnd = false) {
@@ -117,6 +120,13 @@ export function layoutFaults(page: Page, scope: string | null, atEnd = false) {
         }
         return true;
       };
+      // the part of a box that is seen in its room: what a box above it clips or scrolls away is not there to overlap anything
+      const seenPart = (b: Box, room: Box): Box => ({
+        left: Math.max(b.left, room.left),
+        top: Math.max(b.top, room.top),
+        right: Math.min(b.right, room.right),
+        bottom: Math.min(b.bottom, room.bottom),
+      });
       const inside = (b: Box, room: Box) => {
         const x = (b.left + b.right) / 2;
         const y = (b.top + b.bottom) / 2;
@@ -144,6 +154,8 @@ export function layoutFaults(page: Page, scope: string | null, atEnd = false) {
           for (let a: Element | null = el; a && a !== document.documentElement && !(doneX && doneY); a = a.parentElement) {
             const s = getComputedStyle(a);
             const ar = a.getBoundingClientRect();
+            // a box the page's scroll shrinks (the sticky head's under-row) cuts at its foot on purpose: what it holds is on its way out
+            const shrinking = a.getAnimations().some((x) => x.timeline && !(x.timeline instanceof DocumentTimeline));
             const clips = (o: string) => o === "hidden" || o === "clip";
             if (!doneX && s.overflowX !== "visible") {
               doneX = true;
@@ -154,13 +166,13 @@ export function layoutFaults(page: Page, scope: string | null, atEnd = false) {
             if (!doneY && s.overflowY !== "visible") {
               doneY = true;
               const past = Math.max(box.bottom - ar.bottom, ar.top - box.top);
-              if (clips(s.overflowY) && past > 1 && s.webkitLineClamp === "none")
+              if (clips(s.overflowY) && !shrinking && past > 1 && s.webkitLineClamp === "none")
                 faults.push(`cut: ${said(text)} in ${name(el)} reaches ${Math.round(past)}px past the ${box.top < ar.top ? "top" : "foot"} of ${name(a)}`);
             }
           }
           const across = (box.left < W && box.right > W + 1) || (box.right > 0 && box.left < -1);
           if (across && !doneX) faults.push(`cut: ${said(text)} in ${name(el)} reaches past the window's edge`);
-          if (inside(box, room)) lines.push({ el, box, what: `${said(text)} in ${name(el)}` });
+          if (inside(box, room)) lines.push({ el, box: seenPart(box, room), what: `${said(text)} in ${name(el)}` });
         }
       }
       const controls: Item[] = [];
@@ -169,15 +181,17 @@ export function layoutFaults(page: Page, scope: string | null, atEnd = false) {
         const r = el.getBoundingClientRect();
         if (r.width < 1 || r.height < 1) continue;
         const box = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
-        if (inside(box, seenIn(el))) controls.push({ el, box, what: `${name(el)} ${said(el.getAttribute("aria-label") || el.textContent || "")}` });
+        const room = seenIn(el);
+        if (inside(box, room)) controls.push({ el, box: seenPart(box, room), what: `${name(el)} ${said(el.getAttribute("aria-label") || el.textContent || "")}` });
       }
 
       // of the page under what is pinned, only what lies between the pinned top and foot
       const between = (items: Item[]) =>
         items.filter((i) => {
           if ((i.pin = pinned.some((p) => p.contains(i.el)))) return true;
+          // by more than 1px: the window hit-tests whole pixels, and a middle half a pixel off the edge reads as on it
           const y = (i.box.top + i.box.bottom) / 2;
-          return y > top && y < foot;
+          return y > top + 1 && y < foot - 1;
         });
       const seenLines = between(lines);
       const seenControls = between(controls);

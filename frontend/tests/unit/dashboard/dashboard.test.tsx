@@ -91,7 +91,7 @@ describe("summary card", () => {
     const section = heading.closest("section")!;
     expect(section).not.toHaveTextContent("critical");
     expect(section).not.toHaveTextContent("ran ");
-    expect(within(section).getByRole("button", { name: /Run Example daily now/ })).toBeEnabled();
+    expect(within(section).getByRole("button", { name: /: Example daily, sums up its 2 checks/ })).toBeEnabled();
     expect(within(section).queryByRole("button", { name: "explain" })).not.toBeInTheDocument();
   });
 
@@ -146,7 +146,7 @@ describe("summary card", () => {
     await card();
     expect(screen.getByRole("heading", { level: 2, name: "Example weekly has not run yet" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: /Example off/ })).not.toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: /^Run .* now/ })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: /^run now: / })).toHaveLength(2);
   });
 });
 
@@ -165,7 +165,7 @@ describe("run now", () => {
     const user = userEvent.setup();
     renderDashboard();
     const section = await card();
-    const button = within(section).getByRole("button", { name: "Run Example daily now: sums up its 2 checks" });
+    const button = within(section).getByRole("button", { name: "run now: Example daily, sums up its 2 checks" });
     expect(button).toHaveTextContent("run now");
     await user.click(button);
 
@@ -183,7 +183,7 @@ describe("run now", () => {
     const user = userEvent.setup();
     renderDashboard();
     const section = await card();
-    const button = within(section).getByRole("button", { name: /Run Example daily now/ });
+    const button = within(section).getByRole("button", { name: /: Example daily, sums up its 2 checks/ });
     await user.click(button);
     expect(await within(section).findByRole("alert")).toHaveTextContent("Automation is paused");
     expect(button).toBeEnabled();
@@ -194,7 +194,7 @@ describe("run now", () => {
     renderDashboard();
     const section = await card();
     expect(within(section).getByText("running: sums up its 2 checks")).toBeInTheDocument();
-    const button = within(section).getByRole("button", { name: /Run Example daily now/ });
+    const button = within(section).getByRole("button", { name: /: Example daily, sums up its 2 checks/ });
     expect(button).toBeDisabled();
     expect(button).toHaveTextContent("running…");
     expect(laneOf("Example daily")).toHaveTextContent("running now");

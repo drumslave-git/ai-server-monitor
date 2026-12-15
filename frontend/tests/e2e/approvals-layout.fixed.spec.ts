@@ -2,9 +2,7 @@
 // table (its facts in columns, its detail beside them or on a line of its own under them), the approvals waiting for the owner come
 // first and the log after them in the same order at every width, both panes scroll inside, its
 // filters are in the page head, and the proposals' small tables are tables, not a pair of columns far apart, their facts whole
-// (a link that loads its name is measured again). Pictures are taken
-// into the test's output folder, with the filters folded open too.
-import type { Page } from "@playwright/test";
+// (a link that loads its name is measured again).
 import { expect, showInHead, test } from "./fixtures";
 import { box, load, noSideScroll, twoLineRows } from "./layout-support";
 
@@ -16,17 +14,11 @@ const SIZES = [
   { name: "390", width: 390, height: 844 },
 ];
 
-const scheme = (info: { project: { name: string } }) => (info.project.name.endsWith("light") ? "light" : "dark");
-const shot = async (page: Page, label: string, name: string, info: { project: { name: string }; outputPath: (n: string) => string }) => {
-  await page.evaluate(() => document.fonts.ready);
-  await page.screenshot({ path: info.outputPath(`${label}-${name}-${scheme(info)}.png`), animations: "disabled" });
-};
-
 for (const { name, width, height } of SIZES) {
   test.describe(`at ${name}`, () => {
     test.use({ viewport: { width, height } });
 
-    test("Approvals: the approvals first, the audit log a table after them; filters in the head", async ({ page }, info) => {
+    test("Approvals: the approvals first, the audit log a table after them; filters in the head", async ({ page }) => {
       await load(page, "#/approvals");
       const audit = page.locator("#audit-log");
       const approvals = page.locator(".fd-pane").filter({ has: page.getByRole("heading", { name: "Approvals", exact: true }) });
@@ -69,11 +61,10 @@ for (const { name, width, height } of SIZES) {
       expect(await audit.getByRole("combobox").count()).toBe(0);
       const status = await showInHead(page.getByRole("combobox", { name: "Status" }));
       expect(await status.evaluate((el) => Boolean(el.closest("header.fd-head")))).toBe(true);
-      await shot(page, "approvals-filters-open", name, info);
       await noSideScroll(page);
     });
 
-    test("Proposals: the filter in the head, the small tables read as tables", async ({ page }, info) => {
+    test("Proposals: the filter in the head, the small tables read as tables", async ({ page }) => {
       await load(page, "#/proposals");
       const cards = page.getByRole("button", { name: /better script|other schedule|new check/ });
       await expect(cards.first()).toBeVisible();
@@ -89,10 +80,8 @@ for (const { name, width, height } of SIZES) {
             .map((e) => e.textContent),
         );
       await expect.poll(cut, { message: "no fact of a proposal cut short" }).toEqual([]);
-      await shot(page, "proposals", name, info);
       const status = await showInHead(page.getByRole("combobox", { name: "Status" }));
       expect(await status.evaluate((el) => Boolean(el.closest("header.fd-head")))).toBe(true);
-      await shot(page, "proposals-filters-open", name, info);
       await noSideScroll(page);
     });
   });

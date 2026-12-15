@@ -1,6 +1,7 @@
 // What the dashboard shows: jobs, their runs, the status of the summaries. All values are invented.
 // Every time is relative to `now` (unix seconds, default: the real clock), so the texts "ran 5m ago" and
 // "next in 10m" hold whenever a test or a layout check runs.
+import { mockNow } from "../clock";
 import type { ApiResponse } from "../types";
 
 export type JobsAnswer = ApiResponse<"/api/jobs">;
@@ -8,7 +9,7 @@ export type JobItem = JobsAnswer["jobs"][number];
 export type RunItem = ApiResponse<"/api/jobs/{slug}/runs">["items"][number];
 export type StatusAnswer = ApiResponse<"/api/status">;
 
-export const nowSeconds = () => Math.floor(Date.now() / 1000);
+export const nowSeconds = () => Math.floor(mockNow() / 1000);
 
 /** A run with every field filled; `over` changes what a test cares about. */
 export function makeRun(over: Partial<RunItem> & Pick<RunItem, "id" | "job_slug">, now = nowSeconds()): RunItem {

@@ -1187,6 +1187,7 @@ export function Scroll({ max, endOn, label, fill, children }: { max: string; end
       style={fill ? ({ "--fd-scroll-max": max } as CSSProperties) : { maxHeight: max }}
       role={label ? "region" : undefined}
       aria-label={label}
+      tabIndex={0}
     >
       {children}
     </div>
@@ -1522,7 +1523,7 @@ function SortableRow({
         className="fd-sort-handle"
         {...attributes}
         {...listeners}
-        aria-label={`Move ${entry.name}, ${shown + 1} of ${count}`}
+        aria-label={`${String(shown + 1).padStart(2, "0")}: Move ${entry.name}, ${shown + 1} of ${count}`}
         aria-pressed={isDragging}
       >
         {String(shown + 1).padStart(2, "0")}
@@ -2676,8 +2677,9 @@ export function Code({
   const style =
     lines !== undefined ? ({ ...place(where), "--code-lines": lines } as CSSProperties) : maxHeight !== undefined ? { ...place(where), maxHeight } : place(where);
   return (
-    <pre className={className} style={style}>
-      {comment && <span className="fd-code-comment">{comment}{"\n"}</span>}
+    // tabIndex: the box scrolls, so the keyboard must reach it (axe scrollable-region-focusable)
+    <pre className={className} style={style} tabIndex={0}>
+      {comment &&<span className="fd-code-comment">{comment}{"\n"}</span>}
       {children}
     </pre>
   );
@@ -2735,7 +2737,7 @@ export function Tail({ lines, children }: { lines: number; children: ReactNode }
 export function Command({ comment, wrap, action, children, ...where }: { comment?: ReactNode; wrap?: boolean; action?: ReactNode; children: ReactNode } & Place) {
   return (
     <div className="fd-command" style={place(where)}>
-      <pre className={cx("fd-code", wrap && "fd-code-wrap")}>
+      <pre className={cx("fd-code", wrap && "fd-code-wrap")} tabIndex={0}>
         {comment && <span className="fd-code-comment">{comment}{"\n"}</span>}
         {children}
       </pre>
@@ -3611,7 +3613,7 @@ export function Table({
   const wrap = useRef<HTMLDivElement>(null);
   useOneLineFit(wrap, columnsWith);
   return (
-    <div ref={wrap} className={cx("fd-table-wrap", stickyHead && "fd-table-wrap-sticky")} data-aligned={columnsWith ? "" : undefined} data-stack-over={stack === "over" ? "" : undefined}>
+    <div ref={wrap} tabIndex={0} className={cx("fd-table-wrap", stickyHead && "fd-table-wrap-sticky")} data-aligned={columnsWith ? "" : undefined} data-stack-over={stack === "over" ? "" : undefined}>
       <table className={cx("fd-table", dense && "fd-table-dense", fit && "fd-table-fit", stack && "fd-table-stack", acts && "fd-table-act")} data-name={named ? nameAt + 1 : undefined} data-breaks={breaksAt || undefined} data-rooms={rooms} style={{ minWidth, "--fd-table-min": minWidth, "--fd-rooms": `${roomsOf(head ?? [])}rem`, ...labels, ...lines, ...compared } as CSSProperties}>
         {columns.length > 0 && (
           <thead>
@@ -3808,6 +3810,8 @@ export function Prose({ html, onClick }: { html: string; onClick?: (e: MouseEven
     root.querySelectorAll<HTMLElement>(".fd-icon-slot[data-icon]").forEach((slot) => {
       slot.innerHTML = iconSvg(slot.dataset.icon!);
     });
+    // a code block of the text scrolls sideways: the keyboard must reach it (the sanitizer keeps no tabindex)
+    root.querySelectorAll<HTMLElement>("pre").forEach((pre) => pre.setAttribute("tabindex", "0"));
     root.querySelectorAll<HTMLButtonElement>("button[data-hint]").forEach((button, i) => {
       const id = `${prefix}hint${i}`;
       const text = button.dataset.hint!;

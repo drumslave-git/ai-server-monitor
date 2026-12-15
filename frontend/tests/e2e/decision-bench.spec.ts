@@ -1,6 +1,6 @@
 // Benchmarks with a decision model: the setup row with the role picker, the run with both kinds of model, and a decision
 // model's page, at every width and in both themes. Nothing sticks out sideways, the role picker stays whole, a status word
-// stays on one line. With SHOT_DIR set a shot of each state is kept.
+// stays on one line.
 import type { Locator, Page } from "@playwright/test";
 import { http, HttpResponse } from "msw";
 import { makeBackends, makeDecisionDetail, makeMixedRun, makeSetup } from "../mocks/fixtures/benchmarks";
@@ -16,10 +16,6 @@ const routes = () => {
   ];
 };
 
-const shot = async (page: Page, name: string, project: string) => {
-  if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/decision-${name}-${project}.png` });
-};
-
 const lines = (el: Locator) =>
   el.evaluate((n) => {
     const range = document.createRange();
@@ -32,7 +28,7 @@ const noSidewaysScroll = async (page: Page) => {
   expect(wide, "the page does not scroll sideways").toBe(false);
 };
 
-test("the setup keeps the role picker of a decision pick whole", async ({ page, network }, info) => {
+test("the setup keeps the role picker of a decision pick whole", async ({ page, network }) => {
   network.use(...routes());
   await page.goto("/#/benchmarks/new");
   await page.getByRole("checkbox", { name: "test-large" }).check();
@@ -50,10 +46,9 @@ test("the setup keeps the role picker of a decision pick whole", async ({ page, 
     expect(await lines(el), `"${label}" stays on one line`).toBe(1);
   }
   await noSidewaysScroll(page);
-  await shot(page, "setup", info.project.name);
 });
 
-test("the run with both kinds of model keeps its tables inside the window", async ({ page, network }, info) => {
+test("the run with both kinds of model keeps its tables inside the window", async ({ page, network }) => {
   network.use(...routes());
   await page.goto("/#/benchmarks/4");
   // the decision model is a column beside the chat model in the same tables, not a section of its own
@@ -69,15 +64,13 @@ test("the run with both kinds of model keeps its tables inside the window", asyn
     expect(await lines(el), "the status stays on one line").toBe(1);
   }
   await noSidewaysScroll(page);
-  await shot(page, "results", info.project.name);
 });
 
-test("the page of a decision model shows its cases inside the window", async ({ page, network }, info) => {
+test("the page of a decision model shows its cases inside the window", async ({ page, network }) => {
   network.use(...routes());
   await page.goto("/#/benchmarks/4/42");
   await expect(page.getByRole("heading", { name: "test-tiny" })).toBeVisible();
   await page.getByText("Editing a file in place").click();
   await expect(page.getByText(/answered read-only/)).toBeVisible();
   await noSidewaysScroll(page);
-  await shot(page, "model", info.project.name);
 });

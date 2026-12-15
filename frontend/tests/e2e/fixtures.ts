@@ -27,6 +27,8 @@ export const test = base.extend<{ handlers: AnyHandler[]; network: NetworkFixtur
   handlers: [handlers, { option: true }],
   network: [
     async ({ context, handlers }, use) => {
+      // the pages' clock stands at the instant the mocks count from (MOCK_NOW, playwright.config.ts); timers still run
+      await context.clock.setFixedTime(Number(process.env.MOCK_NOW));
       const network = defineNetworkFixture({ context, handlers });
       await network.enable();
       await use(network);

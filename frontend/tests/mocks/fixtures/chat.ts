@@ -1,4 +1,5 @@
 // Invented chat data: conversations, their stored messages and the events of an answer stream.
+import { mockNow } from "../clock";
 import { HttpResponse } from "msw";
 import type { ApiResponse } from "../types";
 
@@ -6,7 +7,7 @@ type SessionList = ApiResponse<"/api/chat/sessions">;
 export type SessionDoc = ApiResponse<"/api/chat/sessions/{session_id}">;
 type Message = SessionDoc["messages"][number];
 
-const now = Date.now() / 1000;
+const now = mockNow() / 1000;
 
 export const LONG_TITLE =
   "Example conversation about why the container test-main on host-a restarts every night after the backup job and what to do about it";

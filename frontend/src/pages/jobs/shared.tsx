@@ -108,15 +108,16 @@ export function NextRun({ job, paused, now, via = [] }: { job: Job; paused: bool
  *  In a row a small icon with its hint (big: the size of the page header's other icon buttons); main: the page's main action, icon and word. */
 export function RunButton({ job, names, disabled, onRun, main, big }: { job: Job; names: Record<string, string>; disabled: boolean; onRun: () => void; main?: boolean; big?: boolean }) {
   const where = job.summaries.map((s) => names[s] ?? s).join(", ");
-  const { word, label, hint } =
+  const { word, label, detail, hint } =
     job.kind === "summary"
-      ? { word: "run now", label: `Run ${job.name} now: sums up its ${job.members.length} checks`, hint: "Sum up the runs of its checks now" }
+      ? { word: "run now", label: `Run ${job.name} now: sums up its ${job.members.length} checks`, detail: `${job.name}, sums up its ${job.members.length} checks`, hint: "Sum up the runs of its checks now" }
       : job.summaries.length === 0
-        ? { word: "run now", label: `Run ${job.name} now`, hint: undefined }
-        : { word: "run alone", label: `Run ${job.name} alone, without ${where}`, hint: "Run only this check" };
+        ? { word: "run now", label: `Run ${job.name} now`, detail: job.name, hint: undefined }
+        : { word: "run alone", label: `Run ${job.name} alone, without ${where}`, detail: `${job.name}, without ${where}`, hint: "Run only this check" };
   if (!main) return <IconButton small={!big} icon="run" label={label} hint={hint} disabled={disabled} onClick={onRun} />;
+  // the button shows its word, so its name starts with that word and adds what it runs (WCAG 2.5.3, label in name)
   return (
-    <Button variant="primary" icon="run" onClick={onRun} disabled={disabled} title={hint} aria-label={label}>
+    <Button variant="primary" icon="run" onClick={onRun} disabled={disabled} title={hint} aria-label={`${word}: ${detail}`}>
       {word}
     </Button>
   );

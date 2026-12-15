@@ -1,7 +1,7 @@
 // Saving a run or a comparison as JSON or PDF: the JSON link and the PDF button on the run and in the head of the comparison,
 // the pictures of the page's charts that the PDF button sends (light whatever the theme, sharp, with their lines drawn), and the
 // names of scenarios that wrap in their fold instead of being cut, at every width and in both themes. Nothing sticks out
-// sideways and the head keeps its save controls whole. With SHOT_DIR set a shot of each state is kept.
+// sideways and the head keeps its save controls whole.
 import type { Locator, Page } from "@playwright/test";
 import { http, HttpResponse } from "msw";
 import { makeAttemptsRunWithSpread, makeBackends, makeComparison, makeHardwareRun, makeHardwareSeries, makeLongNamesDetail, makeRun, makeRunningRun, makeSetup, toResult } from "../mocks/fixtures/benchmarks";
@@ -16,17 +16,6 @@ const routes = () => [
   http.get("/api/benchmarks/compare/export", () => new HttpResponse("{}", { headers: { "content-type": "application/json", "content-disposition": 'attachment; filename="benchmark-compare-11-71.json"' } })),
   http.get("/api/benchmarks/runs/:id/export", ({ params }) => new HttpResponse("{}", { headers: { "content-type": "application/json", "content-disposition": `attachment; filename="benchmark-run-${params.id}.json"` } })),
 ];
-
-const shot = async (page: Page, name: string, project: string) => {
-  if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/export-${name}-${project}.png` });
-};
-
-/** A shot of one part of the page: the panes scroll, so a shot of the window shows only what is on top. */
-const shotOf = async (el: Locator, name: string, project: string) => {
-  if (!process.env.SHOT_DIR) return;
-  await el.page().addStyleTag({ content: ".fd-bottom, .fd-head-sticky, .fd-pane-foot { visibility: hidden !important; }" });
-  await el.screenshot({ path: `${process.env.SHOT_DIR}/export-${name}-${project}.png` });
-};
 
 const noSidewaysScroll = async (page: Page) => {
   const wide = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
@@ -52,7 +41,7 @@ const checkHead = async (page: Page, head: Locator) => {
   }
 };
 
-test("the run has its save controls beside 'save as' and they download the file", async ({ page, network }, info) => {
+test("the run has its save controls beside 'save as' and they download the file", async ({ page, network }) => {
   network.use(...routes());
   await page.goto("/#/benchmarks/7");
   const heading = page.getByRole("heading", { name: "Run #7" });
@@ -60,8 +49,6 @@ test("the run has its save controls beside 'save as' and they download the file"
   const head = heading.locator("xpath=ancestor::section[1]");
   await checkHead(page, head);
   await noSidewaysScroll(page);
-  await shot(page, "run", info.project.name);
-  await shotOf(head, "run-saves", info.project.name);
   // the file name comes from the server's Content-Disposition (checked in the backend tests). The link downloads (its download
   // attribute) the run's JSON; it is not clicked: a link's download is asked for by the browser itself, outside the page's
   // network, so neither the network fixture nor page.route answers it and it reached the preview's proxy, which has no server
@@ -71,7 +58,7 @@ test("the run has its save controls beside 'save as' and they download the file"
   await expect(json).toHaveAttribute("download", "");
 });
 
-test("the comparison has its save links in its head; picking other results is the page head's compare results", async ({ page, network }, info) => {
+test("the comparison has its save links in its head; picking other results is the page head's compare results", async ({ page, network }) => {
   network.use(...routes());
   await page.goto("/#/benchmarks/compare/11,71");
   const heading = page.getByRole("heading", { name: "Results side by side" });
@@ -84,8 +71,6 @@ test("the comparison has its save links in its head; picking other results is th
   await expect(await headAction(page.getByRole("link", { name: "compare results" }))).toHaveAttribute("href", "#/benchmarks/compare");
   if (await page.getByRole("button", { name: "more actions" }).isVisible()) await page.keyboard.press("Escape");
   await noSidewaysScroll(page);
-  await shot(page, "compare", info.project.name);
-  await shotOf(head, "compare-head", info.project.name);
 });
 
 /** The two save buttons are off, whole, side by side and say why in their title. */
@@ -103,7 +88,7 @@ const checkOff = async (head: Locator, why: string) => {
   expect(Math.abs(first.y - second.y), "the two buttons stand on one line").toBeLessThan(8);
 };
 
-test("a run that goes cannot be saved: the buttons are off and say why", async ({ page, network }, info) => {
+test("a run that goes cannot be saved: the buttons are off and say why", async ({ page, network }) => {
   network.use(...routes());
   await page.goto("/#/benchmarks/2");
   const heading = page.getByRole("heading", { name: "Run #2" });
@@ -111,10 +96,9 @@ test("a run that goes cannot be saved: the buttons are off and say why", async (
   const head = heading.locator("xpath=ancestor::section[1]");
   await checkOff(head, "A run can be saved once it has finished or been stopped.");
   await noSidewaysScroll(page);
-  await shotOf(head, "run-saves-off", info.project.name);
 });
 
-test("a comparison with a result whose run goes cannot be saved either", async ({ page, network }, info) => {
+test("a comparison with a result whose run goes cannot be saved either", async ({ page, network }) => {
   network.use(...routes());
   network.use(http.get("/api/benchmarks/compare", () => HttpResponse.json({ ...makeComparison(), results: [makeComparison().results[0], toResult(makeRunningRun().models[0], makeRunningRun())] })));
   await page.goto("/#/benchmarks/compare/11,21");
@@ -123,10 +107,9 @@ test("a comparison with a result whose run goes cannot be saved either", async (
   const head = heading.locator("xpath=ancestor::div[contains(@class,'fd-panel-head')][1]");
   await checkOff(head, "A comparison can be saved once every run in it has finished or been stopped.");
   await noSidewaysScroll(page);
-  await shotOf(head, "compare-head-off", info.project.name);
 });
 
-test("long scenario names wrap in their fold and are shown whole", async ({ page, network }, info) => {
+test("long scenario names wrap in their fold and are shown whole", async ({ page, network }) => {
   network.use(...routes());
   await page.goto("/#/benchmarks/7/71");
   const folds = page.locator("details.fd-fold-wrap");
@@ -146,8 +129,6 @@ test("long scenario names wrap in their fold and are shown whole", async ({ page
   await expect(folds.nth(1).locator("> summary .fd-meta")).toHaveText("3 attempts");
   expect(await folds.nth(1).locator("> summary .fd-meta").evaluate((el) => el.scrollWidth <= el.clientWidth), "the attempts count is not cut").toBe(true);
   await noSidewaysScroll(page);
-  await shot(page, "names", info.project.name);
-  await shotOf(folds.first().locator("xpath=ancestor::section[1]"), "names-list", info.project.name);
 });
 
 /** What the page sent with the PDF request. */
@@ -195,7 +176,7 @@ const look = (page: Page, image: string) =>
     return { width: img.width, height: img.height, corner: Array.from(ctx.getImageData(2, 2, 1, 1).data), coloured, dark, key };
   }, image);
 
-test("the PDF button sends the page's own charts of every model and level, light and sharp, and downloads the file", async ({ page, network }, info) => {
+test("the PDF button sends the page's own charts of every model and level, light and sharp, and downloads the file", async ({ page, network }) => {
   const sent: Sent[] = [];
   network.use(...routes());
   network.use(...pdfRoutes(sent));
@@ -220,11 +201,6 @@ test("the PDF button sends the page's own charts of every model and level, light
     expect(seen.dark, "its text is dark on the white").toBeGreaterThan(200);
     expect(seen.key, "its key (the coloured swatches of the lines) is in the picture, at the bottom").toBeGreaterThan(200);
   }
-  if (process.env.SHOT_DIR) {
-    const fs = await import("node:fs");
-    fs.writeFileSync(`${process.env.SHOT_DIR}/export-chart-load-${info.project.name}.png`, Buffer.from(charts[0].image, "base64"));
-    fs.writeFileSync(`${process.env.SHOT_DIR}/export-chart-power-${info.project.name}.png`, Buffer.from(charts[1].image, "base64"));
-  }
   // nothing of the drawing is left behind
   await expect(page.locator(".fd-light")).toHaveCount(0);
   await expect(head.getByRole("button", { name: "PDF" })).toBeEnabled();
@@ -248,7 +224,7 @@ test("the comparison's PDF button sends the charts of all its results", async ({
   expect(sent[0].body.charts.every((c) => c.image.startsWith("iVBORw0KGgo")), "every picture is a PNG").toBe(true);
 });
 
-test("a refused PDF shows the server's words under the buttons and the button works again", async ({ page, network }, info) => {
+test("a refused PDF shows the server's words under the buttons and the button works again", async ({ page, network }) => {
   network.use(...routes());
   network.use(...pdfRoutes([], () => HttpResponse.json({ detail: "run 8 is still running: wait for it to finish or stop it" }, { status: 409 })));
   await page.goto("/#/benchmarks/8");
@@ -263,5 +239,4 @@ test("a refused PDF shows the server's words under the buttons and the button wo
   expect(box.x, "the message starts inside the window").toBeGreaterThanOrEqual(0);
   expect(box.x + box.width, "the message ends inside the window").toBeLessThanOrEqual(page.viewportSize()!.width);
   await noSidewaysScroll(page);
-  await shotOf(head, "run-saves-error", info.project.name);
 });

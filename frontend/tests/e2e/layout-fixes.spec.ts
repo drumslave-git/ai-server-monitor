@@ -1,7 +1,6 @@
 // Three layout checks, at the widths and schemes of the Playwright projects: a comparison of results names its models whole in
 // its column heads (a name longer than its column wraps inside it), a comparison wider than the window
 // shows by a soft edge that it scrolls sideways, and the list of LLM calls has a short column header and keeps "retry 2" together.
-// With SHOT_DIR set a shot of each state is kept.
 import type { Locator, Page } from "@playwright/test";
 import { http, HttpResponse } from "msw";
 import { makeBackends, makeComparison, makeRun, makeSetup } from "../mocks/fixtures/benchmarks";
@@ -11,10 +10,6 @@ import { expectNoSidewaysScroll } from "./polish-support";
 
 /** How many lines a link stands on: the distinct tops of its boxes (a link of two words has two boxes on one line). */
 const linesOf = (link: Locator) => link.evaluate((a) => new Set([...a.getClientRects()].map((r) => Math.round(r.top))).size);
-
-const shot = async (page: Page, name: string, project: string) => {
-  if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/${name}-${project}.png` });
-};
 
 const LONG_NAME = "test-lab/test-large-instruct-2507-q4_k_m:32b";
 
@@ -39,7 +34,7 @@ const benchmarkRoutes = () => [
   comparison(),
 ];
 
-test("the comparison's column heads keep a model's name whole, and a name longer than its column wraps inside it", async ({ page, network }, info) => {
+test("the comparison's column heads keep a model's name whole, and a name longer than its column wraps inside it", async ({ page, network }) => {
   network.use(...benchmarkRoutes());
   await open(page, "#/benchmarks/compare/11,71", "Results side by side");
   const heads = page.locator(".fd-panel").first().locator("thead th");
@@ -53,7 +48,6 @@ test("the comparison's column heads keep a model's name whole, and a name longer
   expect(long.x + long.width).toBeLessThanOrEqual(box.x + box.width + 1);
   expect(await longHead.evaluate((th) => th.scrollWidth - th.clientWidth)).toBeLessThanOrEqual(1);
   await expectNoSidewaysScroll(page);
-  await shot(page, "compare", info.project.name);
 });
 
 test("a comparison stacks under its head where it is narrow, and a table wider than its place shows by a soft edge that it scrolls sideways", async ({ page, network }) => {
@@ -95,7 +89,7 @@ test("a comparison stacks under its head where it is narrow, and a table wider t
   expect(end, "the right edge looks the same at the end of the scroll as at the start").not.toBe(start);
 });
 
-test("the LLM calls list keeps its token column header to two lines where it has room and 'retry 2' on one line", async ({ page, network }, info) => {
+test("the LLM calls list keeps its token column header to two lines where it has room and 'retry 2' on one line", async ({ page, network }) => {
   network.use(http.get("/api/logs/llm", () => HttpResponse.json(callList([...defaultCalls(), makeCall({ id: 40, attempt: 2, purpose: "chat" })]))));
   await open(page, "#/logs/llm", "");
   const header = page.getByRole("columnheader", { name: /tokens in/ });
@@ -115,5 +109,4 @@ test("the LLM calls list keeps its token column header to two lines where it has
   await expect(retry).toBeVisible();
   expect(await linesOf(retry), "retry 2 is broken over two lines").toBe(1);
   await expectNoSidewaysScroll(page);
-  await shot(page, "llm-calls", info.project.name);
 });

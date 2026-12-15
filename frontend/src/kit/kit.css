@@ -12,7 +12,7 @@
 
 /* Text helpers */
 .fd-mono { font-family: var(--font-mono); }
-.fd-meta { font: 400 0.9375rem/1.5 var(--font-mono); color: var(--text); }
+.fd-meta { font: 400 0.9375rem/1.375rem var(--font-mono); color: var(--text); }
 .fd-disp { font-family: var(--font-display); font-weight: 800; line-height: 0.88; letter-spacing: 0.01em; }
 .fd-t-ok { color: var(--ok-text); }
 .fd-t-warn { color: var(--warn-text); }
@@ -36,13 +36,13 @@
 .fd-gauges:empty { display: none; }
 .fd-gauges:not(:empty) + .fd-auto { margin-top: 0; }
 .fd-gauge { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.fd-gauge-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--space-2); font: 400 0.9375rem/1.5 var(--font-mono); }
+.fd-gauge-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--space-2); font: 400 0.9375rem/1.375rem var(--font-mono); }
 .fd-gauge-label { color: var(--text); white-space: nowrap; }
 .fd-gauge-value { margin-left: auto; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .fd-gauge .fd-cells-sm { --cell: 6px; }
 
 /* Count badge */
-.fd-count { margin-left: auto; min-width: 22px; padding: 0 6px; text-align: center; background: var(--warn); color: var(--on-fill); font: 500 0.9375rem/1.4286rem var(--font-mono); }
+.fd-count { margin-left: auto; min-width: 22px; padding: 0 6px; text-align: center; background: var(--warn); color: var(--on-fill); font: 500 0.9375rem/1.375rem var(--font-mono); }
 
 /* Page header */
 /* One line on every page: the way back, the title and the buttons. The title starts at one height on every page and the
@@ -163,7 +163,7 @@
 .fd-lamp-crit { background: var(--crit); }
 .fd-lamp-info { background: var(--info); }
 .fd-lamp-hollow { background: transparent; box-shadow: inset 0 0 0 1px var(--text); }
-.fd-status, .fd-testline-twin { display: inline-flex; align-items: center; gap: var(--space-2); font: 500 0.9375rem/1.5 var(--font-mono); }
+.fd-status, .fd-testline-twin { display: inline-flex; align-items: center; gap: var(--space-2); font: 500 0.9375rem/1.375rem var(--font-mono); }
 /* a status word stands whole, never broken inside a narrow cell that breaks its long words ("runnin" over "g" in a model's
    column of four at 390) */
 .fd-status { overflow-wrap: normal; }
@@ -207,7 +207,7 @@ a.fd-link.fd-counter:hover .fd-counter-label, a.fd-link.fd-counter:focus-visible
 a.fd-link.fd-counter { padding-block: 6px; padding-left: 6px; margin-block: -6px; margin-left: -6px; }
 .fd-counters > a.fd-link.fd-counter::before { inset-block: 6px; left: calc(6px - (var(--fd-counter-pad) + 1px)); }
 .fd .fd-counters > a.fd-link.fd-counter:focus-visible, .fd a.fd-link.fd-counter:focus-visible { outline-offset: -2px; }
-.fd-counter-label { font: 400 0.9375rem/1.5 var(--font-mono); color: var(--text); }
+.fd-counter-label { font: 400 0.9375rem/1.375rem var(--font-mono); color: var(--text); }
 
 /* Cells: schedule strips and meters */
 .fd-cells { display: flex; align-items: center; gap: 3px; min-width: 0; }
@@ -262,13 +262,13 @@ a.fd-link.fd-counter { padding-block: 6px; padding-left: 6px; margin-block: -6px
 
 /* Fields */
 .fd-field { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.fd-field-label { font: 500 0.9375rem/1.5 var(--font-mono); }
+.fd-field-label { font: 500 0.9375rem/1.375rem var(--font-mono); }
 /* Field aside: the label and the field's own button on one line, the button at the line's end (its right edge is the
    control's, as both span the field) */
 .fd-field-head { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .fd-field-head > .fd-field-label { min-width: 0; }
-.fd-field-help { font: 400 0.9375rem/1.5 var(--font-sans); color: var(--text); }
-.fd-input, .fd-select, .fd-textarea { width: 100%; min-height: var(--control); padding: 0 var(--space-3); border: 1px solid var(--line-strong); border-radius: var(--radius-0); background: var(--bg); color: var(--text); font: 400 0.9375rem/1.5 var(--font-mono); }
+.fd-field-help { font: 400 0.9375rem/1.375rem var(--font-sans); color: var(--text); }
+.fd-input, .fd-select, .fd-textarea { width: 100%; min-height: var(--control); padding: 0 var(--space-3); border: 1px solid var(--line-strong); border-radius: var(--radius-0); background: var(--bg); color: var(--text); font: 400 0.9375rem/1.375rem var(--font-mono); }
 .fd-input::placeholder, .fd-textarea::placeholder { color: var(--text); opacity: 1; font-style: italic; }
 /* a placeholder or a value longer than its field ends in an ellipsis instead of a cut glyph (the tooltip has the whole) */
 .fd-input { text-overflow: ellipsis; }
@@ -285,7 +285,7 @@ a.fd-link.fd-counter { padding-block: 6px; padding-left: 6px; margin-block: -6px
 .fd-tabs { display: inline-flex; }
 
 /* Code */
-.fd-code { margin: 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--line); background: var(--bg); color: var(--text); font: 400 0.9375rem/1.5 var(--font-mono); white-space: pre; overflow-x: auto; }
+.fd-code { margin: 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--line); background: var(--bg); color: var(--text); font: 400 0.9375rem/1.375rem var(--font-mono); white-space: pre; overflow-x: auto; }
 .fd-code-inline { display: inline; padding: 1px 6px; white-space: normal; overflow-wrap: anywhere; }
 /* a block of code (a command, an output, a traceback) is as wide as its longest line, so its buttons stand right after it,
    never across an empty box; a line longer than its place scrolls sideways */
@@ -313,7 +313,7 @@ a.fd-link.fd-counter { padding-block: 6px; padding-left: 6px; margin-block: -6px
 .fd-panel-inset .fd-table-fit :is(th, td):first-child { background: var(--bg); }
 .fd-table-fit tr.fd-group > td:first-child, .fd-table-fit tr[aria-selected="true"] > td:first-child { background: var(--raised); }
 /* the column names stand on one line at their foot: a name of two lines (Parts) ends on the line of the others */
-.fd-table th { padding: 10px 14px; text-align: left; vertical-align: bottom; white-space: nowrap; font: 600 0.9375rem/1.5 var(--font-mono); color: var(--text); }
+.fd-table th { padding: 10px 14px; text-align: left; vertical-align: bottom; white-space: nowrap; font: 600 0.9375rem/1.375rem var(--font-mono); color: var(--text); }
 .fd-table td { padding: 12px 14px; border-top: 1px solid var(--line); vertical-align: middle; }
 /* a row that holds a long text (Clamp: a tool's description, folded or open) stands its cells at the top, so a switch or a
    select beside it stands on the name's line, not halfway down the text */
@@ -370,7 +370,7 @@ a.fd-link.fd-counter { padding-block: 6px; padding-left: 6px; margin-block: -6px
 .fd-item-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 /* a list's title wraps onto more lines rather than end in an ellipsis: the list is as wide as its side, its title whole */
 .fd-item-title { font-weight: 600; overflow-wrap: anywhere; }
-.fd-item-mono .fd-item-title { font: 500 0.9375rem/1.5 var(--font-mono); }
+.fd-item-mono .fd-item-title { font: 500 0.9375rem/1.375rem var(--font-mono); }
 
 /* Chat message */
 .fd-msg { max-width: 100%; display: flex; flex-direction: column; gap: 6px; }
@@ -388,7 +388,7 @@ a.fd-link.fd-counter { padding-block: 6px; padding-left: 6px; margin-block: -6px
 
 /* Fold: a collapsed section */
 .fd-fold { border-top: 1px solid var(--line); }
-.fd-fold > summary { display: flex; align-items: center; gap: var(--space-3); min-height: var(--control); padding: 0 var(--space-5); font: 500 0.9375rem/1.5 var(--font-mono); list-style: none; cursor: pointer; }
+.fd-fold > summary { display: flex; align-items: center; gap: var(--space-3); min-height: var(--control); padding: 0 var(--space-5); font: 500 0.9375rem/1.375rem var(--font-mono); list-style: none; cursor: pointer; }
 .fd-fold > summary::-webkit-details-marker { display: none; }
 .fd-fold > summary::before { content: ""; flex: none; box-sizing: content-box; width: 6px; height: 6px; margin: 0 3px; border: solid currentColor; border-width: 0 2px 2px 0; color: var(--text); transform: rotate(-45deg); transition: transform 0.12s; }
 /* a chevron: it points at the closed body, and down once it is open */
@@ -439,7 +439,7 @@ a.fd-link.fd-counter { padding-block: 6px; padding-left: 6px; margin-block: -6px
    other on the line, a regular gap apart, as many as the box holds, and the next line takes the rest, so a run's facts read
    as one sentence across a wide panel instead of a column at its left or a quarter of the screen apart. A value longer
    than the line breaks inside itself (an address) */
-.fd-kv { margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-7); font: 400 0.9375rem/1.5 var(--font-mono); }
+.fd-kv { margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-7); font: 400 0.9375rem/1.375rem var(--font-mono); }
 .fd-kv-pair { display: flex; gap: var(--space-3); min-width: 0; max-width: 100%; }
 .fd-kv dt { flex: none; font-weight: 500; }
 .fd-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
@@ -461,7 +461,7 @@ a.fd-link.fd-counter { padding-block: 6px; padding-left: 6px; margin-block: -6px
 /* Text helpers */
 .fd-nowrap { white-space: nowrap; }
 /* a block's label (Labeled): the same type as a field's label, so a label reads the same everywhere */
-.fd-sub { margin: 0; font: 500 0.9375rem/1.5 var(--font-mono); color: var(--text); }
+.fd-sub { margin: 0; font: 500 0.9375rem/1.375rem var(--font-mono); color: var(--text); }
 .fd-title-link { color: inherit; text-decoration: none; font: 600 1.0714rem/1.4 var(--font-sans); }
 .fd-title-link:hover { text-decoration: underline; }
 /* A name that opens the thing it names (EntityLink): its kind's icon, then the name; sits in a line of text */
@@ -497,7 +497,7 @@ a.fd-link.fd-counter { padding-block: 6px; padding-left: 6px; margin-block: -6px
 .fd-entity-tail-text { flex: none; white-space: pre; }
 
 /* Page header: the way back stands before the title, on its line, at its baseline */
-.fd-head-back { flex: none; color: var(--ok-text); font: 500 0.9375rem/1.5 var(--font-mono); }
+.fd-head-back { flex: none; color: var(--ok-text); font: 500 0.9375rem/1.375rem var(--font-mono); }
 .fd-head-back:hover { color: var(--text); }
 
 /* Panel on the page ground: a card inside a panel */
@@ -511,7 +511,7 @@ a.fd-link.fd-counter { padding-block: 6px; padding-left: 6px; margin-block: -6px
 a.fd-seg-item { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 
 /* Switch with its visible text */
-.fd-switch-row { display: inline-flex; align-items: center; gap: var(--space-2); font: 500 0.9375rem/1.5 var(--font-mono); }
+.fd-switch-row { display: inline-flex; align-items: center; gap: var(--space-2); font: 500 0.9375rem/1.375rem var(--font-mono); }
 /* the switch's box is a whole control tall (its touch target), its track half of that: the help or error under it stands
    as close to the track as a help stands to its input */
 .fd-switch-row + :is(.fd-field-help, .fd-field-error) { margin-top: -11px; }
@@ -527,10 +527,10 @@ a.fd-seg-item { display: inline-flex; align-items: center; justify-content: cent
 .fd-counter-plain { flex: none; padding: 0; border-left: 0; }
 
 /* Axis under a strip of cells or a bar */
-.fd-axis { display: flex; justify-content: space-between; min-width: 0; font: 400 0.9375rem/1.5 var(--font-mono); color: var(--text); }
+.fd-axis { display: flex; justify-content: space-between; min-width: 0; font: 400 0.9375rem/1.375rem var(--font-mono); color: var(--text); }
 /* Chart: readings over time. Lines use the -text tones (legible on both themes); the grid and axes the line and text colours. */
 .fd-chart { margin: 0; display: flex; color: var(--text); flex-direction: column; gap: var(--space-2); min-width: 0; container-type: inline-size; }
-.fd-chart-title { font: 500 0.9375rem/1.5 var(--font-mono); color: var(--text); }
+.fd-chart-title { font: 500 0.9375rem/1.375rem var(--font-mono); color: var(--text); }
 /* the plot grows taller with its width (a quarter of it), from 11rem to 20rem: a chart across a wide panel at 11rem was a strip */
 .fd-chart-plot { height: clamp(11rem, 25cqi, 20rem); min-width: 0; }
 .fd-chart-plot .recharts-wrapper:focus-visible, .fd-chart-plot .recharts-surface:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -545,10 +545,10 @@ a.fd-seg-item { display: inline-flex; align-items: center; justify-content: cent
 .fd-chart-info { --chart: var(--info-text); }
 .fd-chart-text { --chart: var(--text); }
 .fd-chart-plot .recharts-line-curve { stroke: var(--chart); }
-.fd-chart-key { display: flex; flex-wrap: wrap; gap: 0 var(--space-4); margin: 0; padding: 0; list-style: none; font: 400 0.9375rem/1.5 var(--font-mono); color: var(--text); }
+.fd-chart-key { display: flex; flex-wrap: wrap; gap: 0 var(--space-4); margin: 0; padding: 0; list-style: none; font: 400 0.9375rem/1.375rem var(--font-mono); color: var(--text); }
 .fd-chart-key li { display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; }
 .fd-chart-swatch { flex: none; width: 12px; height: 3px; background: var(--chart); }
-.fd-chart-tip { display: flex; flex-direction: column; gap: 2px; padding: var(--space-2) var(--space-3); background: var(--raised); border: 1px solid var(--line-strong); font: 400 0.9375rem/1.5 var(--font-mono); color: var(--text); }
+.fd-chart-tip { display: flex; flex-direction: column; gap: 2px; padding: var(--space-2) var(--space-3); background: var(--raised); border: 1px solid var(--line-strong); font: 400 0.9375rem/1.375rem var(--font-mono); color: var(--text); }
 .fd-chart-tip-time { color: var(--text); }
 .fd-chart-tip-line { display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; }
 .fd-chart-tip-line b { margin-left: auto; padding-left: var(--space-3); font-weight: 500; font-variant-numeric: tabular-nums; }
@@ -597,7 +597,7 @@ a.fd-seg-item { display: inline-flex; align-items: center; justify-content: cent
 .fd-table td.fd-cut { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* a line of text cut at its place's end (Text cut); the trim tooltip shows the rest */
 .fd-text-cut { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fd-title-link.fd-mono { font: 500 0.9375rem/1.5 var(--font-mono); }
+.fd-title-link.fd-mono { font: 500 0.9375rem/1.375rem var(--font-mono); }
 .fd-panel-head h2.fd-mono { font: 500 1.0714rem/1.4 var(--font-mono); }
 /* a group row (an MCP domain over its tools): the raised ground; its cells stand in the table's columns */
 /* a group row opens its group: a strong rule over it as well as its band, so it never reads as a row of the group above or
@@ -670,7 +670,7 @@ a.fd-seg-item { display: inline-flex; align-items: center; justify-content: cent
 .fd-md > * { margin: 0; }
 .fd-md h1, .fd-md h2, .fd-md h3, .fd-md h4 { font: 600 1.125rem/1.4 var(--font-sans); }
 .fd-md ul, .fd-md ol { padding-left: 20px; }
-.fd-md code { padding: 1px 6px; border: 1px solid var(--line); background: var(--bg); font: 400 0.9375rem/1.5 var(--font-mono); }
+.fd-md code { padding: 1px 6px; border: 1px solid var(--line); background: var(--bg); font: 400 0.9375rem/1.375rem var(--font-mono); }
 .fd-md pre { margin: 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--line); background: var(--bg); overflow-x: auto; }
 .fd-md pre code { padding: 0; border: 0; background: transparent; }
 .fd-md table { border-collapse: collapse; }
@@ -721,7 +721,7 @@ a.fd-seg-item { display: inline-flex; align-items: center; justify-content: cent
 .fd-actions-fill { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--fill-button)), 1fr)); }
 .fd-actions-fill > .fd-btn-link { justify-self: start; }
 /* a chart's key: words, so sans like the other captions under a chart */
-.fd-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font: 400 0.9375rem/1.5 var(--font-sans); color: var(--text); }
+.fd-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font: 400 0.9375rem/1.375rem var(--font-sans); color: var(--text); }
 .fd-legend .fd-status { font: inherit; }
 
 /* Narrow screens: the rail becomes a bar with a scrolling nav, the page padding tightens */
@@ -777,7 +777,7 @@ a.fd-seg-item { display: inline-flex; align-items: center; justify-content: cent
    (8px padding and 1px border at both ends). It reads as a quote: sans, bold, code and links in its one colour,
    with a 2px rule at its left. The bottom edge fades out over half a line, so the newest line stays readable;
    the top edge fades over two lines once the content is cut (.fd-tail-cut: set by the component). */
-.fd-tail { --fade-top: 2lh; --fade-bottom: 0.5lh; display: flex; flex-direction: column; justify-content: flex-end; min-width: 0; overflow: hidden; max-height: calc(var(--tail-lines) * 1lh + 2 * var(--space-2) + 2px); padding-left: var(--space-3); border-left: 2px solid var(--line-strong); font: 400 0.9375rem/1.5 var(--font-sans); color: var(--text); mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade-bottom)), transparent); }
+.fd-tail { --fade-top: 2lh; --fade-bottom: 0.5lh; display: flex; flex-direction: column; justify-content: flex-end; min-width: 0; overflow: hidden; max-height: calc(var(--tail-lines) * 1lh + 2 * var(--space-2) + 2px); padding-left: var(--space-3); border-left: 2px solid var(--line-strong); font: 400 0.9375rem/1.375rem var(--font-sans); color: var(--text); mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade-bottom)), transparent); }
 .fd-tail-cut { mask-image: linear-gradient(to bottom, transparent var(--tail-skip, 0px), #000 calc(var(--tail-skip, 0px) + var(--fade-top)), #000 calc(100% - var(--fade-bottom)), transparent); }
 /* (--tail-skip: set by the component: the top of the window that the cut edge of the content would slice a line through stays blank) */
 @media (prefers-color-scheme: light) { .fd-tail { --fade-top: 3lh; } }
@@ -821,8 +821,8 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
 /* ---- parts added when the pages stopped writing classes and styles themselves ---- */
 
 /* Text styles as kit classes */
-.fd-data { font: 400 0.9375rem/1.5 var(--font-mono); }
-.fd-label { font: 500 0.9375rem/1.5 var(--font-mono); }
+.fd-data { font: 400 0.9375rem/1.375rem var(--font-mono); }
+.fd-label { font: 500 0.9375rem/1.375rem var(--font-mono); }
 .fd-heading { font: 600 1.125rem/1.4 var(--font-sans); overflow-wrap: anywhere; }
 .fd-keep { white-space: pre-wrap; overflow-wrap: anywhere; }
 
@@ -874,10 +874,10 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
 .fd-joined > :hover, .fd-joined > :focus-visible, .fd-joined > [aria-invalid="true"] { position: relative; z-index: 1; }
 
 /* A value where a control would stand */
-.fd-field-value { display: flex; align-items: center; min-height: var(--control); font: 400 0.9375rem/1.5 var(--font-mono); overflow-wrap: anywhere; }
+.fd-field-value { display: flex; align-items: center; min-height: var(--control); font: 400 0.9375rem/1.375rem var(--font-mono); overflow-wrap: anywhere; }
 
 /* Chip: one of several chosen things with its remove button */
-.fd-chip { display: inline-flex; align-items: stretch; min-height: 30px; border: 1px solid var(--line-strong); font: 500 0.9375rem/1.5 var(--font-mono); }
+.fd-chip { display: inline-flex; align-items: stretch; min-height: 30px; border: 1px solid var(--line-strong); font: 500 0.9375rem/1.375rem var(--font-mono); }
 .fd-chip > span { display: flex; align-items: center; padding: 0 var(--space-2); }
 /* its remove is the Carbon close icon (a small action, as an IconButton's), on a square as tall as the chip */
 .fd-chip > button { display: flex; align-items: center; justify-content: center; min-width: 30px; padding: 0 var(--space-1); border: 0; border-left: 1px solid var(--line-strong); border-radius: 0; background: var(--raised); color: var(--text); font: inherit; cursor: pointer; }
@@ -895,7 +895,7 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
 .fd-fold > summary > .fd-fold-title { flex: 0 1 auto; }
 .fd-fold > summary > .fd-meta { flex: 0 1 auto; overflow: visible; white-space: normal; }
 .fd-fold-keep-meta > summary > .fd-meta { flex: none; }
-.fd-fold-peek { flex: 1 1 0; font: 400 0.9375rem/1.5 var(--font-mono); color: var(--text); }
+.fd-fold-peek { flex: 1 1 0; font: 400 0.9375rem/1.375rem var(--font-mono); color: var(--text); }
 .fd-fold[open] > summary > .fd-fold-peek { display: none; }
 /* the dot stands one space after the meta, as between the parts of a line */
 .fd-fold > summary > .fd-meta + .fd-fold-peek { margin-left: calc(1ch - var(--space-3)); }
@@ -1113,7 +1113,7 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
      text's name stands at its start, as a stacked cell's does, so the row says which is which and what the line is. A
      list's row with one text (a call's prompt, a check's last result, an audit entry's detail) has it as the line under
      the facts with no name: its name repeated in bold in every row was a column of the same words down the list */
-  .fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill::before { margin-inline-end: var(--space-3); font: 600 0.9375rem/1.5 var(--font-mono); color: var(--text); }
+  .fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill::before { margin-inline-end: var(--space-3); font: 600 0.9375rem/1.375rem var(--font-mono); color: var(--text); }
   /* a text of lines (a status over its message) keeps its name beside its first line, not on a line of its own above it */
   .fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill:has(> .fd-stack:only-child) { display: flex; align-items: baseline; }
   .fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill > .fd-stack:only-child { flex: 1; min-width: 0; }
@@ -1145,7 +1145,7 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
   .fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill ~ td.fd-fill { grid-row: 3; }
   .fd-table-wrap[data-crowded="line"] > .fd-table tr.fd-group { background: var(--raised); border-top: 2px solid var(--line-strong); }
   .fd-table-wrap[data-crowded="line"] > .fd-table tr.fd-group > td:only-child { grid-column: 1 / -1; }
-  .fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill::before { margin-inline-end: var(--space-3); font: 600 0.9375rem/1.5 var(--font-mono); color: var(--text); }
+  .fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill::before { margin-inline-end: var(--space-3); font: 600 0.9375rem/1.375rem var(--font-mono); color: var(--text); }
   .fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill:has(> .fd-stack:only-child) { display: flex; align-items: baseline; }
   .fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill > .fd-stack:only-child { flex: 1; min-width: 0; }
   .fd-table-wrap[data-crowded="line"] > .fd-table tr:is(:only-child, :has(> td.fd-fill ~ td.fd-fill)) > td.fd-fill:nth-child(1)::before { content: var(--fd-l1, none); }
@@ -1243,7 +1243,7 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
   .fd-table-stack td :is(.fd-input, .fd-select) { max-width: 100%; }
   .fd-table-stack td:empty { display: none; }
   /* a fact's column name stands before its value on its line; a text's, a control's over it */
-  .fd-table-stack td::before { display: inline; margin-inline-end: 1ch; font: 600 0.9375rem/1.5 var(--font-mono); color: var(--text); }
+  .fd-table-stack td::before { display: inline; margin-inline-end: 1ch; font: 600 0.9375rem/1.375rem var(--font-mono); color: var(--text); }
   .fd-table-stack td:is(.fd-fill, .fd-wrap, .fd-cut, :has(.fd-input, .fd-select, .fd-clamp))::before { display: block; margin-inline-end: 0; }
   /* a text that starts with a status (a job's last result: its state and when, then what the run said): the status is a fact,
      so the column's name stands before it on its line, as a fact's does, and the text under both across the cell */
@@ -1504,7 +1504,7 @@ dialog.fd-sheet > .fd-dialog-body > h2 { position: sticky; top: calc(-1 * var(--
 /* the filter is as wide as the list under it (the control measure would leave it short of the list's edge) */
 .fd-picker-filter .fd-input { max-width: none; }
 .fd-picker-group + .fd-picker-group { border-top: 1px solid var(--line-strong); }
-.fd-picker-head { padding: var(--space-2) var(--space-5); background: var(--raised); color: var(--text); font: 500 0.9375rem/1.5 var(--font-mono); }
+.fd-picker-head { padding: var(--space-2) var(--space-5); background: var(--raised); color: var(--text); font: 500 0.9375rem/1.375rem var(--font-mono); }
 .fd-picker .fd-item:first-child { border-top: 1px solid var(--line); }
 
 /* Small button, for controls repeated on every row */
@@ -1593,6 +1593,9 @@ dialog.fd-sheet > .fd-dialog-body > h2 { position: sticky; top: calc(-1 * var(--
 /* Panes: a narrow side pane (a list) beside the lead one (what is open in it) */
 .fd-panes { min-width: 0; display: flex; gap: var(--space-4); }
 .fd-pane { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--frame); }
+/* a pane's head keeps the height of its lines, as its foot does: a head whose title and meta wrap onto two rows, in a pane
+   whose body is taller than the pane, shrank (it may down to its min-height) and let its meta run over the top of the body */
+.fd-pane > .fd-panel-head { flex: none; }
 .fd-pane:where(:not(.fd-pane-side)) { flex: 1 1 0; }
 .fd-pane-side { flex: 0 0 var(--pane-side); }
 .fd-pane-side-wide { flex-basis: var(--pane-side-wide); }
@@ -1682,7 +1685,10 @@ dialog.fd-sheet > .fd-dialog-body > h2 { position: sticky; top: calc(-1 * var(--
 .fd-head-sticky { position: sticky; top: 0; z-index: 3; margin: 0 calc(-1 * var(--fd-main-x)); padding: var(--fd-main-y) var(--fd-main-x) var(--space-4); border-bottom: 1px solid transparent; background: var(--bg) radial-gradient(var(--grid-dot) 1px, transparent 1px) 0 0 / 22px 22px fixed; interpolate-size: allow-keywords; }
 /* first in the main part, it reaches its top edge (a notice above it keeps it under the notice) */
 .fd-main > .fd-head-sticky:first-child { margin-top: calc(-1 * var(--fd-main-y)); }
-.fd-head-sticky > .fd-head-under { overflow: hidden; }
+/* the under-row's height shrinks with the scroll, so it clips at its foot only: clipped sideways (overflow: hidden) it also cut
+   what stands past its sides on purpose (the room a line's first part keeps for its dot, a focus ring), and on a phone, where
+   the line wraps, the dot of a part that starts a line (hidden by the parts' clip-path) lay cut by the row's left edge */
+.fd-head-sticky > .fd-head-under { overflow-x: visible; overflow-y: clip; }
 @supports ((animation-timeline: scroll()) and (animation-range: 0% 100%)) {
   .fd-head-sticky { animation: fd-head-compact linear both; animation-timeline: --fd-page; animation-range: 0 var(--head-shrink); }
   .fd-head-sticky > .fd-head-under { animation: fd-head-note linear both; animation-timeline: --fd-page; animation-range: 0 var(--head-shrink); }
@@ -1746,7 +1752,7 @@ dialog.fd-sheet > .fd-dialog-body > h2 { position: sticky; top: calc(-1 * var(--
 .fd-btn-count { font: 500 0.9375rem var(--font-mono); font-variant-numeric: tabular-nums; }
 
 /* Hint: the name of an icon button, shown on hover, focus or long press, above it (below where there is no room) */
-.fd-hint, .fd-trim-tip { max-width: 320px; margin: 0; padding: var(--space-1) var(--space-2); border: 1px solid var(--line-strong); background: var(--panel); color: var(--text); font: 400 0.9375rem/1.5 var(--font-mono); pointer-events: none; }
+.fd-hint, .fd-trim-tip { max-width: 320px; margin: 0; padding: var(--space-1) var(--space-2); border: 1px solid var(--line-strong); background: var(--panel); color: var(--text); font: 400 0.9375rem/1.375rem var(--font-mono); pointer-events: none; }
 /* the hint of a head button that shows its icon alone (Button, LinkButton; in a main part narrower than L, the main action on
    a phone): its word, from the attribute; where the button shows its word it has none */
 .fd-hint-word::before { content: attr(data-word); }
@@ -1828,7 +1834,7 @@ dialog.fd-sheet > .fd-dialog-body > h2 { position: sticky; top: calc(-1 * var(--
 .fd-composer-box:has(.fd-composer-text:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .fd-composer-above { flex: none; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) var(--space-2) 0; }
 .fd-composer-scrolls .fd-composer-above, .fd-composer-expanded .fd-composer-above { padding-right: calc(var(--control) + var(--space-1)); }
-.fd-composer-text { display: block; width: 100%; min-width: 0; min-height: calc(1lh + 2 * var(--space-3)); max-height: calc(12lh + 2 * var(--space-3)); padding: var(--space-3); border: 0; background: transparent; color: var(--text); font: 400 0.9375rem/1.5 var(--font-mono); resize: none; field-sizing: content; }
+.fd-composer-text { display: block; width: 100%; min-width: 0; min-height: calc(1lh + 2 * var(--space-3)); max-height: calc(12lh + 2 * var(--space-3)); padding: var(--space-3); border: 0; background: transparent; color: var(--text); font: 400 0.9375rem/1.375rem var(--font-mono); resize: none; field-sizing: content; }
 .fd-composer-text::placeholder { color: var(--text); opacity: 1; font-style: italic; }
 .fd .fd-composer-text:focus-visible { outline: 0; }
 /* the expand button stands at the top right: the text keeps clear of it */

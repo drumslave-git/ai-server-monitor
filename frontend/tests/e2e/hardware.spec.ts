@@ -1,7 +1,7 @@
 // Benchmarks with the hardware watched: the Hardware table of a run, the model's info on the model page and the folds with
 // the charts under each level, at every width and in both themes. Nothing sticks out sideways, a table scrolls inside its
-// panel, a chart stays inside the window and has its lines. With SHOT_DIR set a shot of each state is kept.
-import type { Locator, Page } from "@playwright/test";
+// panel, a chart stays inside the window and has its lines.
+import type { Page } from "@playwright/test";
 import { http, HttpResponse } from "msw";
 import { makeBackends, makeHardwareDetail, makeHardwareRun, makeHardwareSeries, makeSetup } from "../mocks/fixtures/benchmarks";
 import { expect, test } from "./fixtures";
@@ -14,23 +14,12 @@ const routes = () => [
   http.get("/api/benchmarks/models/:id/hardware", () => HttpResponse.json(makeHardwareSeries())),
 ];
 
-const shot = async (page: Page, name: string, project: string) => {
-  if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/hardware-${name}-${project}.png` });
-};
-
-/** A shot of one part of the page: the panes scroll, so a shot of the window shows only what is on top. */
-const shotOf = async (el: Locator, name: string, project: string) => {
-  if (!process.env.SHOT_DIR) return;
-  await el.page().addStyleTag({ content: ".fd-bottom, .fd-head-sticky, .fd-pane-foot { visibility: hidden !important; }" });
-  await el.screenshot({ path: `${process.env.SHOT_DIR}/hardware-${name}-${project}.png` });
-};
-
 const noSidewaysScroll = async (page: Page) => {
   const wide = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   expect(wide, "the page does not scroll sideways").toBe(false);
 };
 
-test("the run has a Hardware table with its readings: a short row where it is wide, each reading whole under its name where it stacks", async ({ page, network }, info) => {
+test("the run has a Hardware table with its readings: a short row where it is wide, each reading whole under its name where it stacks", async ({ page, network }) => {
   network.use(...routes());
   await page.goto("/#/benchmarks/8");
   const heading = page.getByRole("heading", { name: "Hardware" });
@@ -59,17 +48,14 @@ test("the run has a Hardware table with its readings: a short row where it is wi
   const box = (await panel.boundingBox())!;
   expect(box.x + box.width, "the panel is inside the window").toBeLessThanOrEqual(page.viewportSize()!.width);
   await noSidewaysScroll(page);
-  await shot(page, "run", info.project.name);
-  await shotOf(panel, "run-table", info.project.name);
 });
 
-test("the model page shows its info and the charts under each level, inside the window", async ({ page, network }, info) => {
+test("the model page shows its info and the charts under each level, inside the window", async ({ page, network }) => {
   network.use(...routes());
   await page.goto("/#/benchmarks/8/81");
   await expect(page.getByRole("heading", { name: "test-large" })).toBeVisible();
   await expect(page.getByText("Ollama 0.13.1")).toBeVisible();
   await expect(page.getByText("0.8 (Ollama default)")).toBeVisible();
-  await shotOf(page.getByText("server software", { exact: true }).locator("xpath=ancestor::section[1]"), "model-facts", info.project.name);
   const section = page.getByRole("region", { name: "hardware while played" });
   const folds = section.locator("details");
   await expect(folds).toHaveCount(2);
@@ -95,8 +81,6 @@ test("the model page shows its info and the charts under each level, inside the 
     }
   }
   await noSidewaysScroll(page);
-  await shot(page, "model", info.project.name);
-  await shotOf(section, "model-charts", info.project.name);
   // the pointer over the chart shows the values at that moment
   const first = charts.first();
   const at = (await first.locator(".recharts-wrapper").boundingBox())!;
@@ -105,7 +89,6 @@ test("the model page shows its info and the charts under each level, inside the 
   const tip = (await first.locator(".fd-chart-tip").boundingBox())!;
   expect(tip.x, "the tooltip starts inside the window").toBeGreaterThanOrEqual(0);
   expect(tip.x + tip.width, "the tooltip ends inside the window").toBeLessThanOrEqual(width);
-  await shotOf(first, "model-tooltip", info.project.name);
   await folds.nth(1).locator("summary").click();
   await expect(folds.nth(1).getByRole("img")).toHaveCount(2);
   await noSidewaysScroll(page);

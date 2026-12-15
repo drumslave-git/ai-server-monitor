@@ -1,7 +1,9 @@
 import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { metricText } from "../../../src/kit";
-import { MetricChart, timeSpan } from "../../../src/kit/metrics";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { Chart, chartRoom, MetricChart, TICK_FONT_REM, timeSpan } from "../../../src/kit/metrics";
 
 // happy-dom has no layout: a ResizeObserver that reports one size stands in for the browser's
 beforeEach(() => {
@@ -79,6 +81,59 @@ describe("MetricChart", () => {
     expect(times.length).toBeGreaterThan(2);
     // a day (its date, as the viewer's language writes it) before the time
     for (const t of times) expect(t.textContent).toMatch(/^\S.*\D\d\d:\d\d$/);
+  });
+});
+
+describe("room for the axes' numbers", () => {
+  // The svg clips what reaches past its edge. happy-dom has no layout, so the numbers' boxes are worked out from where recharts
+  // puts them (the y of a tick's text) and the height of one line; that the browser's line is no taller is the e2e gate's to show.
+  const lineOf = () => chartRoom().band - chartRoom().gap;
+  const numbers = (container: HTMLElement) => {
+    const svg = container.querySelector("svg.recharts-surface") as SVGSVGElement;
+    const boxes = (selector: string) => [...container.querySelectorAll<SVGTextElement>(selector)].map((t) => Number(t.getAttribute("y")));
+    return { height: Number(svg.getAttribute("height")), values: boxes(".recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value"), times: boxes(".recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value") };
+  };
+  // readings from the lowest to the highest value the scale allows
+  const extremes = (): [number, number][] => Array.from({ length: 10 }, (_, i) => [1_800_000_000 + i * 600, (i % 2) * 100]);
+
+  it("takes the size of the numbers from kit.css, so the room is worked out for the size they are drawn at", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/kit/kit.css"), "utf8");
+    const rule = css.match(/\.fd-chart \.recharts-cartesian-axis-tick-value \{ font: [^;]*? ([\d.]+)rem /);
+    expect(Number(rule?.[1])).toBe(TICK_FONT_REM);
+  });
+
+  it("scales with the root font size and is at least half a line above the plot and a line under it", () => {
+    for (const rem of [12, 16, 24]) {
+      const room = chartRoom(rem);
+      const line = Math.ceil(TICK_FONT_REM * 1.4 * rem);
+      expect(room.top).toBeGreaterThanOrEqual(line / 2);
+      expect(room.band).toBeGreaterThanOrEqual(line + room.gap);
+    }
+    expect(chartRoom(24).top).toBeGreaterThan(chartRoom(12).top);
+  });
+
+  it("keeps the top value (the maximum) and the time numbers (under the plot) inside the picture, in a metric chart", () => {
+    const { container } = render(<MetricChart label="speed" unit=" tok/s" points={extremes()} min={0} max={100} />);
+    const { height, values, times } = numbers(container);
+    expect(values.length).toBeGreaterThan(1);
+    // a number stands centred on its tick: its box runs half a line either way of the y
+    expect(Math.min(...values) - lineOf() / 2).toBeGreaterThanOrEqual(0);
+    expect(times.length).toBeGreaterThan(1);
+    for (const y of times) expect(y + lineOf()).toBeLessThanOrEqual(height);
+  });
+
+  it("does the same in a line chart, for its highest and its lowest value", () => {
+    const points = [
+      { t: 0, a: 0 },
+      { t: 60, a: 100 },
+    ];
+    const { container } = render(<Chart label="Load" points={points} lines={[{ key: "a", label: "a" }]} unit=" %" max={100} />);
+    const { height, values, times } = numbers(container);
+    expect(values.length).toBeGreaterThan(1);
+    expect(times.length).toBeGreaterThan(1);
+    expect(Math.min(...values) - lineOf() / 2).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...values) + lineOf() / 2).toBeLessThanOrEqual(height);
+    for (const y of times) expect(y + lineOf()).toBeLessThanOrEqual(height);
   });
 });
 

@@ -2,7 +2,7 @@
 import { test } from "./fixtures";
 import { checkVerdict, verdictRoutes } from "./verdict-support";
 
-test("the verdict table keeps its status words whole and its rows short", async ({ page, network }, info) => {
+test("the verdict table keeps its status words whole and its rows short", async ({ page, network }) => {
   network.use(...verdictRoutes());
-  await checkVerdict(page, info.project.name);
+  await checkVerdict(page);
 });

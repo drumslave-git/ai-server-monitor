@@ -20,6 +20,17 @@ describe("scriptLanguage", () => {
   });
 });
 
+describe("CodeEditor line numbers", () => {
+  // jsdom lays nothing out, so it cannot show that a number's box is as tall as its line; it can show the rule that makes it so
+  // is in the editor's theme (the e2e gate's cut-text check shows the result in a browser)
+  it("never lets a line number's box be shorter than a line, which the gutter would cut the last one by", async () => {
+    render(<CodeEditor value={"#!/bin/bash\necho hi\n"} label="Script" readOnly />);
+    await screen.findByRole("textbox", { name: "Script" });
+    const css = [...document.querySelectorAll("style")].map((s) => s.textContent).join("\n");
+    expect(css).toMatch(/\.cm-lineNumbers \.cm-gutterElement:not\(:first-child\)\s*\{[^}]*min-height: 1lh/);
+  });
+});
+
 describe("CodeEditor", () => {
   it("shows the script in an editor named by its label and reports a change", async () => {
     const onChange = vi.fn();

@@ -1,5 +1,6 @@
 // Invented data for the MCP tools page (GET /api/mcp/tools). Three servers (one off, one down), three
 // domains (one without tools) and tools without a domain, so every state of the page has something to show.
+import { mockNow } from "../clock";
 import type { ApiResponse } from "../types";
 
 export type McpPage = ApiResponse<"/api/mcp/tools">;
@@ -7,7 +8,7 @@ export type McpTool = McpPage["tools"][number];
 export type McpDomain = McpPage["domains"][number];
 export type McpServer = McpPage["servers"][number];
 
-const nowSeconds = () => Math.floor(Date.now() / 1000);
+const nowSeconds = () => Math.floor(mockNow() / 1000);
 
 export function makeServer(over: Partial<McpServer> = {}): McpServer {
   return { name: "test-main", enabled: true, error: null, listed_ts: nowSeconds() - 300, ...over };

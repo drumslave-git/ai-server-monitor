@@ -30,8 +30,9 @@ async function noShift(page: Page, link: Locator) {
   const own = await link.boundingBox();
   await link.hover();
   expect(await boxes(page)).toEqual(before);
+  // focus leaves the link and comes back (not by Tab: the next stop may be a scrolling box, and focusing that scrolls the page on purpose)
   await link.focus();
-  await page.keyboard.press("Tab");
+  await link.evaluate((el) => (el as HTMLElement).blur());
   await link.focus();
   expect(await boxes(page)).toEqual(before);
   expect(await link.boundingBox()).toEqual(own);

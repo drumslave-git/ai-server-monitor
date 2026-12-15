@@ -45,7 +45,7 @@ function Stateful() {
   );
 }
 const setupStateful = () => ({ user: userEvent.setup(), ...render(<Stateful />) });
-const rowNames = () => screen.getAllByRole("button", { name: /^Move .*, \d+ of \d+$/ }).map((b) => b.getAttribute("aria-label")!.replace(/^Move (.*), \d+ of \d+$/, "$1"));
+const rowNames = () => screen.getAllByRole("button", { name: /^\d+: Move .*, \d+ of \d+$/ }).map((b) => b.getAttribute("aria-label")!.replace(/^\d+: Move (.*), \d+ of \d+$/, "$1"));
 
 describe("SortableList", () => {
   it("is a list named by its label with one item per entry, in order", () => {
@@ -66,15 +66,15 @@ describe("SortableList", () => {
 
   it("each row has a handle named with its position, showing its number", () => {
     setup();
-    const first = screen.getByRole("button", { name: "Move Disk check, 1 of 3" });
+    const first = screen.getByRole("button", { name: "01: Move Disk check, 1 of 3" });
     expect(first).toHaveTextContent("01");
-    expect(screen.getByRole("button", { name: "Move Network review, 2 of 3" })).toHaveTextContent("02");
-    expect(screen.getByRole("button", { name: "Move Backup test, 3 of 3" })).toHaveTextContent("03");
+    expect(screen.getByRole("button", { name: "02: Move Network review, 2 of 3" })).toHaveTextContent("02");
+    expect(screen.getByRole("button", { name: "03: Move Backup test, 3 of 3" })).toHaveTextContent("03");
   });
 
   it("the handle has instructions for the keyboard", () => {
     setup();
-    const handle = screen.getByRole("button", { name: "Move Disk check, 1 of 3" });
+    const handle = screen.getByRole("button", { name: "01: Move Disk check, 1 of 3" });
     expect(handle).toHaveAttribute("aria-roledescription", "sortable");
     expect(handle).toHaveAccessibleDescription(/press space, then the up and down arrows, then space to drop it/);
   });
@@ -164,8 +164,8 @@ describe("SortableList", () => {
   it("renumbers its handles when the list changes", () => {
     const { rerender } = render(<SortableList label="jobs" items={entries} onMove={() => {}} />);
     rerender(<SortableList label="jobs" items={[entries[2], entries[0]]} onMove={() => {}} />);
-    expect(screen.getByRole("button", { name: "Move Backup test, 1 of 2" })).toHaveTextContent("01");
-    expect(screen.getByRole("button", { name: "Move Disk check, 2 of 2" })).toHaveTextContent("02");
+    expect(screen.getByRole("button", { name: "01: Move Backup test, 1 of 2" })).toHaveTextContent("01");
+    expect(screen.getByRole("button", { name: "02: Move Disk check, 2 of 2" })).toHaveTextContent("02");
   });
 
   it("shows an empty list without rows", () => {
@@ -175,7 +175,7 @@ describe("SortableList", () => {
 
   it("picks a row up with the keyboard and announces it, then Esc cancels without a move", async () => {
     const { onMove, user } = setup();
-    screen.getByRole("button", { name: "Move Disk check, 1 of 3" }).focus();
+    screen.getByRole("button", { name: "01: Move Disk check, 1 of 3" }).focus();
     await user.keyboard(" ");
     const dndLive = document.querySelector('[id^="DndLiveRegion"]')!;
     expect(dndLive.textContent).toMatch(/Disk check/);
@@ -191,7 +191,7 @@ describe("SortableList", () => {
     document.querySelectorAll<HTMLElement>("[data-sort-id]").forEach((row, i) => {
       row.getBoundingClientRect = () => ({ x: 0, y: i * 40, top: i * 40, bottom: i * 40 + 40, left: 0, right: 100, width: 100, height: 40, toJSON() {} }) as DOMRect;
     });
-    screen.getByRole("button", { name: "Move Disk check, 1 of 3" }).focus();
+    screen.getByRole("button", { name: "01: Move Disk check, 1 of 3" }).focus();
     await user.keyboard(" ");
     await user.keyboard("{ArrowDown}");
     await user.keyboard(" ");

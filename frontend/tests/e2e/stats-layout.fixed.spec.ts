@@ -237,7 +237,7 @@ test("Models at 3440: the table fills its pane, the chart beside or under it, no
   }
 });
 
-test("Models at 1280: each model's name keeps its line, the figures share what the names leave, nothing sideways (lane 6 shots)", async ({ page }) => {
+test("Models at 1280: each model's name keeps its line, the figures share what the names leave, nothing sideways", async ({ page }) => {
   // at 1280 the seven figures stood at the number measure (10rem each) and left the names 160px: "rig-one · test-" over "main"
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/#/models");

@@ -73,7 +73,7 @@ function captureSave(method: "patch" | "post", path: string) {
 const list = (name: string) => screen.getByRole("list", { name });
 const DAILY_LIST = "Jobs of Example daily, in the order they run";
 /** The names of the rows, in order (from the handles: "Move <name>, 1 of 2"). */
-const rowNames = () => screen.getAllByRole("button", { name: /^Move .*, \d+ of \d+$/ }).map((b) => b.getAttribute("aria-label")!.replace(/^Move (.*), \d+ of \d+$/, "$1"));
+const rowNames = () => screen.getAllByRole("button", { name: /^\d+: Move .*, \d+ of \d+$/ }).map((b) => b.getAttribute("aria-label")!.replace(/^\d+: Move (.*), \d+ of \d+$/, "$1"));
 const addJob = async (user: ReturnType<typeof userEvent.setup>, ...names: string[]) => {
   for (const name of names) {
     await user.click(screen.getByRole("button", { name: "add job" }));

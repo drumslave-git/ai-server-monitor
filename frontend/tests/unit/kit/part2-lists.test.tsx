@@ -505,9 +505,9 @@ describe("SortableList", () => {
 
   it("each handle says which row it moves and where it stands", () => {
     render(<SortableList label="jobs" items={entries} onMove={() => {}} />);
-    expect(screen.getByRole("button", { name: "Move job a, 1 of 3" })).toHaveTextContent("01");
-    expect(screen.getByRole("button", { name: "Move job b, 2 of 3" })).toHaveTextContent("02");
-    expect(screen.getByRole("button", { name: "Move job c, 3 of 3" })).toHaveTextContent("03");
+    expect(screen.getByRole("button", { name: "01: Move job a, 1 of 3" })).toHaveTextContent("01");
+    expect(screen.getByRole("button", { name: "02: Move job b, 2 of 3" })).toHaveTextContent("02");
+    expect(screen.getByRole("button", { name: "03: Move job c, 3 of 3" })).toHaveTextContent("03");
   });
 
   it("the down button moves a row one place down: onMove(from, to)", async () => {
@@ -585,7 +585,7 @@ describe("SortableList", () => {
     expect(rows.map((r) => r.textContent)).toEqual([expect.stringContaining("Job B"), expect.stringContaining("Job A"), expect.stringContaining("Job C")]);
     expect(screen.getByRole("button", { name: "move job a down" })).toHaveFocus();
     // the number follows the row
-    expect(screen.getByRole("button", { name: "Move job a, 2 of 3" })).toHaveTextContent("02");
+    expect(screen.getByRole("button", { name: "02: Move job a, 2 of 3" })).toHaveTextContent("02");
     await waitFor(() => expect(screen.getByText("job a is now at position 2 of 3.")).toBeInTheDocument(), { timeout: 2000 });
   });
 
@@ -621,7 +621,7 @@ describe("SortableList", () => {
 
   it("the handle is reachable and carries the keyboard instructions", () => {
     render(<SortableList label="jobs" items={entries} onMove={() => {}} />);
-    const handle = screen.getByRole("button", { name: "Move job a, 1 of 3" });
+    const handle = screen.getByRole("button", { name: "01: Move job a, 1 of 3" });
     expect(handle).toHaveAttribute("aria-roledescription", "sortable");
     expect(handle).toHaveAttribute("tabindex", "0");
     const instructions = document.getElementById(handle.getAttribute("aria-describedby")!);

@@ -1,6 +1,6 @@
 // The kit's charts (recharts): one metric of a check over time with its warn and crit lines, and a line chart of readings over time.
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Text, Tooltip, XAxis, YAxis, type XAxisTickContentProps } from "recharts";
-import { metricText, type Tone } from "./index";
+import { metricText, rootPx, type Tone } from "./index";
 
 /** A reading: [unix seconds, value]. */
 export type MetricPoint = [number, number];
@@ -33,6 +33,24 @@ function MetricTip({ active, payload, label, unit, name }: { active?: boolean; p
  *  #666 by default), which a stylesheet cannot override, so the ticks take the colour of the chart (`.fd-chart`, the text colour). */
 const tick = { fill: "currentColor" };
 
+/** The axes' numbers are `.fd-chart .recharts-cartesian-axis-tick-value` (kit.css): this font size in rem. The room the chart
+ *  leaves for them is worked out from it (see chartRoom), so a number never reaches past the edge of the picture, where the
+ *  svg clips it; tests/unit/kit/metrics.test.tsx checks that this is the size kit.css gives them. */
+export const TICK_FONT_REM = 0.9375;
+/** A line of those numbers is this many times its font size tall (the font's own line height is about 1.2; one more fifth
+ *  is left for its descent and the rounding of the browser). */
+const TICK_LINE_EM = 1.4;
+/** The gap between the plot and the time scale's numbers (the marks between them are off, so their length, tickSize, is 0). */
+const TICK_GAP = 4;
+
+/** The room the plot leaves for its numbers, in px, from the size of one line of them. The value scale's top and bottom numbers
+ *  stand centred on the plot's top and foot: the top margin is half a line (the foot one falls in the time scale's band, under
+ *  the plot, which is the gap and one line). */
+export function chartRoom(rem: number = rootPx()) {
+  const line = Math.ceil(TICK_FONT_REM * TICK_LINE_EM * rem);
+  return { top: Math.ceil(line / 2), band: line + TICK_GAP, gap: TICK_GAP };
+}
+
 /** The time scale's labels as recharts writes them, but the first starts at its mark and the last ends at it, so neither runs
  *  into the value scale's labels at the left nor sticks out of the chart at the right; the ones between stand centred. */
 function TimeTick(props: XAxisTickContentProps) {
@@ -63,6 +81,7 @@ export function timeSpan(points: MetricPoint[]): number {
 }
 
 export function MetricChart({ label, unit = "", points, warn, crit, min, max }: { label: string; unit?: string } & Limits & { points: MetricPoint[] }) {
+  const room = chartRoom();
   const data = points.map(([t, v]) => ({ t, v }));
   const title = unit ? `${label} (${unit})` : label;
   // readings over more than a day: the time alone repeats ("14:00, 02:00, 14:00"), so the labels name the day too
@@ -72,9 +91,9 @@ export function MetricChart({ label, unit = "", points, warn, crit, min, max }: 
       <figcaption className="fd-chart-title">{title}</figcaption>
       <div className="fd-chart-plot">
         <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 320, height: 176 }}>
-          <LineChart data={data} margin={{ top: 4, right: 20, bottom: 0, left: 0 }}>
+          <LineChart data={data} margin={{ top: room.top, right: 20, bottom: 0, left: 0 }}>
             <CartesianGrid className="fd-chart-grid" vertical={false} />
-            <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={format} tickLine={false} minTickGap={32} tick={timeTick} />
+            <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={format} tickLine={false} minTickGap={32} tick={timeTick} height={room.band} tickSize={0} tickMargin={room.gap} />
             <YAxis domain={[min ?? "auto", max ?? "auto"]} tickFormatter={(v: number) => metricText(v, unit)} tickLine={false} tick={tick} width="auto" />
             <Tooltip content={(p) => <MetricTip {...p} unit={unit} name={label} />} cursor={{ className: "fd-chart-cursor" }} isAnimationActive={false} />
             {warn != null && <ReferenceLine y={warn} className="fd-metric-warn" ifOverflow="extendDomain" />}
@@ -136,14 +155,15 @@ function ChartTip({ active, payload, label, unit, digits, lines }: { active?: bo
  *  highest reading). Colours come from the tokens (tones). A figure to assistive tech: `label` names it. Hover, focus or touch
  *  shows the values at that moment. */
 export function Chart({ label, points, lines, unit, max, digits = 0 }: { label: string; points: ChartPoint[]; lines: ChartLine[]; unit: string; max?: number; digits?: number }) {
+  const room = chartRoom();
   return (
     <figure className="fd-chart" role="img" aria-label={`${label}: ${lines.map((l) => l.label).join(", ")}`}>
       <figcaption className="fd-chart-title">{label}</figcaption>
       <div className="fd-chart-plot">
         <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 320, height: 176 }}>
-          <LineChart data={points} margin={{ top: 4, right: 20, bottom: 0, left: 0 }}>
+          <LineChart data={points} margin={{ top: room.top, right: 20, bottom: 0, left: 0 }}>
             <CartesianGrid className="fd-chart-grid" vertical={false} />
-            <XAxis dataKey="t" type="number" domain={[0, "dataMax"]} tickFormatter={clock} tickLine={false} minTickGap={24} tick={timeTick} />
+            <XAxis dataKey="t" type="number" domain={[0, "dataMax"]} tickFormatter={clock} tickLine={false} minTickGap={24} tick={timeTick} height={room.band} tickSize={0} tickMargin={room.gap} />
             <YAxis domain={[0, max ?? "auto"]} tickFormatter={(v: number) => `${v.toFixed(digits)}${unit}`} tickLine={false} tick={tick} width="auto" />
             <Tooltip content={(p) => <ChartTip {...p} unit={unit} digits={digits} lines={lines} />} cursor={{ className: "fd-chart-cursor" }} isAnimationActive={false} />
             {lines.map((l) => (

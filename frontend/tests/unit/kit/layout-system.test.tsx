@@ -1794,7 +1794,7 @@ describe("a list of names and values", () => {
   it("follows its pairs on the line, each as wide as it is, a regular gap apart, the next line taking the rest", () => {
     // a value is as wide as it is, not a share of the row: four short facts stood a quarter of a wide screen apart
     expect(kit).toContain(
-      ".fd-kv { margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-7); font: 400 0.9375rem/1.5 var(--font-mono); }",
+      ".fd-kv { margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-7); font: 400 0.9375rem/1.375rem var(--font-mono); }",
     );
     expect(kit).toContain(
       ".fd-kv-pair { display: flex; gap: var(--space-3); min-width: 0; max-width: 100%; }",
@@ -3131,7 +3131,7 @@ describe("a table in a place of 640px or more", () => {
 
       it("kit.css: in a row with two texts under the facts, or a record's one row, each text names its column at its start; a list's row with one text has no name, a group's text none", () => {
         expect(lines).toContain(
-          '.fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill::before { margin-inline-end: var(--space-3); font: 600 0.9375rem/1.5 var(--font-mono); color: var(--text); }',
+          '.fd-table-wrap[data-crowded="line"] > .fd-table td.fd-fill::before { margin-inline-end: var(--space-3); font: 600 0.9375rem/1.375rem var(--font-mono); color: var(--text); }',
         );
         for (let n = 1; n <= 12; n++) {
           expect(lines).toContain(

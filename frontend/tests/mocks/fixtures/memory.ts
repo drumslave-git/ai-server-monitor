@@ -1,12 +1,13 @@
 // Invented data for the Memory page (GET /api/memory): notes the chat model wrote in a chat and in a run, one the owner
 // edited, one without an area and one whose writer is gone, so every state of the page has something to show.
+import { mockNow } from "../clock";
 import type { ApiRequest, ApiResponse } from "../types";
 
 export type MemoryPage = ApiResponse<"/api/memory">;
 export type MemoryNote = MemoryPage["items"][number];
 export type MemoryNoteEdit = ApiRequest<"/api/memory/{note_id}", "put">;
 
-const nowSeconds = () => Math.floor(Date.now() / 1000);
+const nowSeconds = () => Math.floor(mockNow() / 1000);
 
 export function makeNote(over: Partial<MemoryNote> = {}): MemoryNote {
   const now = nowSeconds();

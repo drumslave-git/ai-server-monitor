@@ -38,7 +38,7 @@ describe("a run that said warning", () => {
     const user = userEvent.setup();
     server.use(http.post("/api/jobs/:slug/run", () => HttpResponse.json({ run_id: 90 })));
     await openRun("51");
-    await user.click(screen.getByRole("button", { name: "Run Disk of the root volume now" }));
+    await user.click(screen.getByRole("button", { name: "run now: Disk of the root volume" }));
     await waitFor(() => expect(location.hash).toBe("#/jobs/script:disk/runs/90"));
   });
 

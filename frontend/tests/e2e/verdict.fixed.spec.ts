@@ -2,8 +2,8 @@
 import { test } from "./fixtures";
 import { checkVerdict, verdictRoutes } from "./verdict-support";
 
-test("the verdict table at 2000 px", async ({ page, network }, info) => {
+test("the verdict table at 2000 px", async ({ page, network }) => {
   await page.setViewportSize({ width: 2000, height: 1100 });
   network.use(...verdictRoutes());
-  await checkVerdict(page, `wide-2000-${info.project.name.replace("fixed-width-", "")}`);
+  await checkVerdict(page);
 });

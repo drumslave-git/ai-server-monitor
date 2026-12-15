@@ -39,6 +39,11 @@ const look = EditorView.theme({
   ".cm-content": { caretColor: "var(--text)" },
   ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--text)" },
   ".cm-gutters": { backgroundColor: "var(--panel)", color: "var(--text)", border: "none", borderRight: "1px solid var(--line)" },
+  // A line number is never shorter than the line it numbers. Until CodeMirror has measured the text it sizes every number to its
+  // estimate of a line (14px), shorter than the kit's line (1.5 × the font size): the number's box, the last one's at the foot of
+  // the gutter, was then shorter than the number, which the gutter (overflow: hidden) cut. The first child is CodeMirror's own
+  // spacer (height 0, hidden), which must stay flat.
+  ".cm-lineNumbers .cm-gutterElement:not(:first-child)": { minHeight: "1lh" },
   ".cm-activeLine": { backgroundColor: "color-mix(in srgb, var(--raised) 60%, transparent)" },
   ".cm-activeLineGutter": { backgroundColor: "var(--raised)", color: "var(--text)" },
   "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, ::selection": {

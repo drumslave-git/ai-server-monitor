@@ -8,50 +8,76 @@ import { headAction, liveStream, test } from "./fixtures";
 import { load } from "./layout-support";
 import { axeFaults, expect, layoutFaults, OPENERS, openCount, openerName, openLayer, selectOptionFaults, sideScroll } from "./ui-check";
 
-const PAGES: { slug: string; hash: string; dialogs?: RegExp[] }[] = [
-  { slug: "dashboard", hash: "#/" },
+/** A dialog of a page: the name of the button that opens it, or what opens it when that is not a button. */
+type DialogOpener = RegExp | { name: string; open: (page: Page) => Promise<void> };
+
+/** Every route of the app, each with the paths it stands for (`route`, the address's path without its query; when left
+ *  out, its own path only) and the dialogs it opens. The routes are the pages' own (App.tsx, and each page reads the rest
+ *  of the path: Jobs.tsx, Benchmarks.tsx, Memory.tsx, Logs.tsx and so on); "every link has a route here" below fails when
+ *  the app links to a path none of these stands for. */
+const PAGES: { slug: string; hash: string; route?: RegExp; dialogs?: DialogOpener[] }[] = [
+  { slug: "dashboard", hash: "#/", route: /^\/(dashboard)?$/ },
   { slug: "jobs", hash: "#/jobs" },
-  { slug: "check", hash: "#/jobs/script:disk", dialogs: [/^delete$/i] },
+  { slug: "gallery", hash: "#/jobs?view=gallery" },
+  { slug: "gallery-example", hash: "#/jobs?view=gallery&example=disk" },
+  { slug: "check-new", hash: "#/jobs/new" },
+  { slug: "summary-new", hash: "#/jobs/new/summary" },
+  // a check and a summary share their route: the job's kind picks the page
+  { slug: "check", hash: "#/jobs/script:disk", route: /^\/jobs\/(?!new$)[^/]+$/, dialogs: [/^delete$/, /^update from gallery$/] },
+  { slug: "summary", hash: "#/jobs/daily", route: /^\/jobs\/(?!new$)[^/]+$/ },
+  { slug: "summary-edit", hash: "#/jobs/daily/edit", route: /^\/jobs\/(?!new$)[^/]+\/edit$/, dialogs: [/^delete$/] },
+  { slug: "check-run", hash: "#/jobs/test:disk/runs/21", route: /^\/jobs\/[^/]+\/runs\/\d+$/ },
+  { slug: "summary-run", hash: "#/jobs/daily/runs/31", route: /^\/jobs\/[^/]+\/runs\/\d+$/ },
   { slug: "rules", hash: "#/rules" },
+  { slug: "rule-new", hash: "#/rules/new" },
+  { slug: "rule", hash: "#/rules/1", route: /^\/rules\/\d+$/, dialogs: [/^delete$/] },
   { slug: "approvals", hash: "#/approvals" },
+  { slug: "approval", hash: "#/approvals/41", route: /^\/approvals\/\d+$/ },
   { slug: "proposals", hash: "#/proposals" },
-  { slug: "proposal", hash: "#/proposals/2" },
+  { slug: "proposal", hash: "#/proposals/2", route: /^\/proposals\/\d+$/ },
   { slug: "chat", hash: "#/chat" },
-  { slug: "mcp", hash: "#/mcp", dialogs: [/^Rename or describe/] },
+  { slug: "chat-new", hash: "#/chat/new" },
+  { slug: "chat-thread", hash: "#/chat/s-disk", route: /^\/chat\/(?!new$)[^/]+$/ },
+  {
+    slug: "mcp",
+    hash: "#/mcp",
+    dialogs: [
+      /^Rename or describe/,
+      /^sort into domains/,
+      {
+        name: "new-domain",
+        open: (page) => page.getByRole("combobox", { name: /^Move .* to another domain$/ }).first().selectOption({ label: "new domain…" }).then(() => undefined),
+      },
+    ],
+  },
   { slug: "memory", hash: "#/memory" },
+  { slug: "memory-note", hash: "#/memory/1", route: /^\/memory\/\d+$/, dialogs: [/^delete$/] },
+  { slug: "memory-edit", hash: "#/memory/1/edit", route: /^\/memory\/\d+\/edit$/ },
   { slug: "models", hash: "#/models" },
   { slug: "benchmarks", hash: "#/benchmarks" },
-  { slug: "llm-calls", hash: "#/logs/llm" },
+  { slug: "benchmark-new", hash: "#/benchmarks/new" },
+  { slug: "benchmark-run", hash: "#/benchmarks/1", route: /^\/benchmarks\/\d+$/, dialogs: [/^delete run$/] },
+  { slug: "benchmark-model", hash: "#/benchmarks/2/21", route: /^\/benchmarks\/\d+\/\d+$/ },
+  { slug: "compare", hash: "#/benchmarks/compare" },
+  { slug: "compare-results", hash: "#/benchmarks/compare/11,21", route: /^\/benchmarks\/compare\/\d+(,\d+)+$/ },
+  { slug: "llm-calls", hash: "#/logs/llm", route: /^\/logs(\/llm)?$/ },
+  { slug: "llm-call", hash: "#/logs/llm/1", route: /^\/logs\/llm\/\d+$/ },
+  { slug: "llm-calls-for", hash: "#/logs/llm/for/chat/s-disk/t-1", route: /^\/logs\/llm\/for\/[^/]+\/[^/]+(\/[^/]+)?$/ },
   { slug: "app-log", hash: "#/logs/app" },
+  // the settings: each section is a page of its own, and an entry of the servers or the MCP servers opens on its card
   { slug: "settings", hash: "#/settings" },
+  ...["general", "llm", "servers", "worker", "decision", "chat", "jobs", "scripts", "approvals", "outputs", "mcp", "benchmark", "logs", "storage"].map((s) => ({
+    slug: `settings-${s}`,
+    hash: `#/settings/${s}`,
+  })),
+  { slug: "settings-server", hash: "#/settings/servers/gpu", route: /^\/settings\/servers\/[^/]+$/ },
+  { slug: "settings-mcp-server", hash: "#/settings/mcp/test-main", route: /^\/settings\/mcp\/[^/]+$/ },
 ];
 
-/** Faults the checks found that are still to be fixed, each with the release or task that fixes it: v0.22.1 at the
- *  desktop and tablet widths, ASM-60 on the phone. The page's check leaves out the findings a case matches (and only those:
- *  anything else on the page still fails it), and each case stands in the report as a test marked fixme. */
-const PHONE = /^phone-/;
-const WIDE = /^(tablet|desktop|fixed-width)-/;
-const KNOWN: { slug: string; fault: RegExp; projects: RegExp; reason: string }[] = [];
-for (const [projects, fix] of [[WIDE, "v0.22.1"], [PHONE, "ASM-60"]] as const)
-  KNOWN.push(
-    { slug: "dashboard", fault: /label-content-name-mismatch: \.fd-btn-primary/, projects, reason: `${fix}: a job's run button (pages/jobs/shared.tsx) is named by an aria-label that leaves out its own text (axe label-content-name-mismatch)` },
-    { slug: "models", fault: /cut: .* in tspan reaches \d+px past the (top|foot) of svg/, projects, reason: `${fix}: a label of the model's chart is cut by the chart's edge` },
-    { slug: "check", fault: /cut: .* in tspan reaches \d+px past the (top|foot) of svg/, projects, reason: `${fix}: a label of the check's chart is cut by the chart's edge` },
-    { slug: "proposals", fault: /cut: .* in div\.cm-gutterElement reaches \d+px past the (top|foot) of div\.cm-gutter/, projects, reason: `${fix}: the last line number of a proposal's script is cut by the editor's gutter` },
-  );
-const knownFor = (slug: string, project: string) => KNOWN.filter((k) => k.slug === slug && k.projects.test(project));
-
-/** What changes from run to run, left out of the pictures: the rail's gauges, the grids whose cells are stretches of time
- *  counted from now (the dashboard's clock, the app log's levels), clock times, dates, "… ago" and "in …". */
-const changing = (page: Page): Locator[] => [
-  page.locator(".fd-gauges"),
-  page.locator(".fd-clock-lanes"),
-  page.locator('[aria-label^="Worst level logged in each stretch"]'),
-  page.getByText(/\b\d{1,2}:\d{2}\b/),
-  page.getByText(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}\b/),
-  page.getByText(/\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/),
-  page.getByText(/\bago\b|^in \d|\bjust now\b/),
-];
+/** The path of an address (`#/jobs/test%3Adisk?x=1` → `/jobs/test:disk`), as the app reads it. */
+const pathOf = (hash: string) =>
+  hash.replace(/^#/, "").split("?")[0].split("/").map((s) => decodeURIComponent(s)).join("/");
+const routeOf = (p: (typeof PAGES)[number]) => p.route ?? new RegExp(`^${pathOf(p.hash).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
 
 /** Waits until what moves has stopped: the running animations on the clock that end have ended (one that follows a scroll,
  *  as the page head's, has no end to wait for). */
@@ -65,12 +91,26 @@ const still = (page: Page) =>
     ),
   );
 
+/** Scrolls to its end (or its start) every box of the page that scrolls, found by what it does: the document and each
+ *  element whose overflow-y is auto or scroll and whose content is taller than it. */
+const scrollEverything = (page: Page, to: "start" | "end") =>
+  page.evaluate((to) => {
+    const boxes = [
+      document.scrollingElement,
+      ...[...document.querySelectorAll("*")].filter((el) => {
+        const y = getComputedStyle(el).overflowY;
+        return (y === "auto" || y === "scroll") && el.scrollHeight > el.clientHeight;
+      }),
+    ];
+    for (const el of boxes) if (el) el.scrollTop = to === "end" ? el.scrollHeight : 0;
+  }, to);
+
 const slugOf = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "x";
 
 /** Opens the page and calls `look` in its default state, then in each open state: each shown opener opened in turn (its
  *  layer, a dialog or a popover, passed when it has one) and shut again (Escape, else the opener again, else the page
  *  loaded anew), then each dialog the page names. */
-async function eachState(page: Page, hash: string, dialogs: RegExp[], look: (state: string, layer: string | null) => Promise<void>) {
+async function eachState(page: Page, hash: string, dialogs: DialogOpener[], look: (state: string, layer: string | null) => Promise<void>) {
   await liveStream(page);
   await load(page, hash);
   await still(page);
@@ -87,6 +127,9 @@ async function eachState(page: Page, hash: string, dialogs: RegExp[], look: (sta
   for (let i = 0; i < (await openers.count()); i++) {
     const opener = openers.nth(i);
     const name = await openerName(opener);
+    // brought to the top of its pane first: the click scrolls an opener out of view only as far as it must, and how far
+    // depends on what covered it at that moment, so each state is seen from one place
+    await opener.evaluate((el) => el.scrollIntoView({ block: "start" }));
     await opener.click();
     await expect.poll(() => openCount(page), { message: `the opener ${JSON.stringify(name)} opens something` }).toBeGreaterThan(base);
     await page.waitForLoadState("networkidle");
@@ -95,17 +138,33 @@ async function eachState(page: Page, hash: string, dialogs: RegExp[], look: (sta
     await shut(opener);
   }
   for (const [i, dialog] of dialogs.entries()) {
-    const button = await headAction(page.getByRole("button", { name: dialog }).first());
-    await button.click();
+    if (dialog instanceof RegExp) await (await headAction(page.getByRole("button", { name: dialog }).first())).click();
+    else await dialog.open(page);
     await expect(page.locator("dialog[open]")).toBeVisible();
+    await page.waitForLoadState("networkidle");
     await still(page);
-    await look(`dialog-${i + 1}-${slugOf(String(dialog.source))}`, "dialog[open]");
+    await look(`dialog-${i + 1}-${slugOf(dialog instanceof RegExp ? dialog.source : dialog.name)}`, "dialog[open]");
     await shut(null);
   }
 }
 
+test("every link has a route here, and every route here is its own page's", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-1280-dark", "the routes are the same at every width");
+  test.slow();
+  for (const p of PAGES) expect(pathOf(p.hash), `${p.slug}: its route stands for its own path`).toMatch(routeOf(p));
+  const missing = new Set<string>();
+  await liveStream(page);
+  for (const p of PAGES) {
+    await load(page, p.hash);
+    const hrefs = await page.locator('a[href^="#/"]').evaluateAll((as) => as.map((a) => a.getAttribute("href") ?? ""));
+    for (const path of hrefs.map(pathOf))
+      if (!PAGES.some((q) => routeOf(q).test(path))) missing.add(`${path} (linked from ${p.slug})`);
+  }
+  expect([...missing], "paths the app links to that no entry of PAGES stands for").toEqual([]);
+});
+
 for (const { slug, hash, dialogs = [] } of PAGES) {
-  test(`${slug}: nothing overlaps, no text is cut, nothing scrolls sideways, axe finds nothing, open states too`, async ({ page }, info) => {
+  test(`${slug}: nothing overlaps, no text is cut, nothing scrolls sideways, axe finds nothing, open states too`, async ({ page }) => {
     test.slow();
     const found: string[] = [];
     let seen = new Set<string>();
@@ -120,34 +179,22 @@ for (const { slug, hash, dialogs = [] } of PAGES) {
       if (state === "default") {
         seen = new Set(axe);
         // and scrolled to its end: nothing lies under the bottom bar
-        await page.evaluate(() => {
-          for (const el of [document.scrollingElement, ...document.querySelectorAll("main, .fd-pane-scroll")])
-            if (el) el.scrollTop = el.scrollHeight;
-        });
+        await scrollEverything(page, "end");
         await still(page);
         const atEnd = (await layoutFaults(page, null, true)).filter((f) => !faults.includes(f));
         faults.push(...atEnd.map((f) => `scrolled to the end, ${f}`));
-        await page.evaluate(() => {
-          for (const el of [document.scrollingElement, ...document.querySelectorAll("main, .fd-pane-scroll")]) if (el) el.scrollTop = 0;
-        });
+        await scrollEverything(page, "start");
         await still(page);
       }
       found.push(...faults.map((f) => `${state}: ${f}`));
     });
-    const known = knownFor(slug, info.project.name);
-    expect(found.filter((f) => !known.some((k) => k.fault.test(f)))).toEqual([]);
+    expect(found).toEqual([]);
   });
-
-  for (const k of KNOWN.filter((k) => k.slug === slug))
-    test(`${slug}: ${k.reason}`, async ({}, info) => {
-      test.skip(!k.projects.test(info.project.name), "a case of the other widths");
-      test.fixme(true, k.reason);
-    });
 
   test(`${slug}: each state looks as its picture`, { tag: "@looks" }, async ({ page }) => {
     test.slow();
     await eachState(page, hash, dialogs, async (state) => {
-      await expect(page).toHaveScreenshot(`${slug}-${state}.png`, { mask: changing(page), maxDiffPixelRatio: 0.001 });
+      await expect(page).toHaveScreenshot(`${slug}-${state}.png`, { maxDiffPixelRatio: 0.001 });
     });
   });
 }
