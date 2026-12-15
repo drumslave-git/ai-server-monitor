@@ -11,7 +11,8 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:watch": "vitest",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:e2e:small": "playwright test --project=phone-393-dark --project=desktop-1280-dark --project=fixed-width-dark"
   },
   "dependencies": {
     "@carbon/icons-react": "11.92.0",

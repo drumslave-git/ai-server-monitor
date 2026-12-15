@@ -29,7 +29,8 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check .
       - run: ruff format --check .
-      - run: pytest -q
+      # Coverage only here and in scripts/gate.sh: fails below fail_under in pyproject.toml.
+      - run: pytest -q --cov
 
   frontend:
     name: Frontend (tsc, vite build, vitest, playwright)
@@ -54,6 +55,7 @@ jobs:
       - run: npm run test:coverage
       # Chromium and its system libraries for the layout checks; they build and serve the app themselves.
       - run: npx playwright install --with-deps chromium
+      # The full matrix: three widths (the phone a Pixel 5 profile) in both schemes, plus the fixed-width projects.
       - run: npm run test:e2e
       - uses: actions/upload-artifact@v7
         if: failure()
