@@ -762,7 +762,8 @@ describe("a model", () => {
   it("shows the median of a scenario's attempts and marks it from one value, rounded as the server rounds it", async () => {
     mockApi();
     const detail = makeScenariosDetail();
-    // two attempts each: the medians are 79.95 (80 at one decimal, a pass at 80) and 72.35 (72.3 as the server rounds it)
+    // two attempts each: the medians are 79.95 (80 at one decimal, a pass at 80), 72.35 (72.3 as the server rounds it) and
+    // 72.25, an exact tie, which the server's round(median, 1) takes to the even 72.2 (compare and export show 72.2)
     const uptime = detail.scenarios.find((s) => s.title === "Reads the uptime")!;
     const attempt = (id: number, scenario_id: string, title: string, attempt: number, score: number) => ({ ...uptime, id, scenario_id, title, attempt, score });
     const scenarios = [
@@ -771,6 +772,8 @@ describe("a model", () => {
       attempt(202, "tools-uptime", "Reads the uptime", 2, 80),
       attempt(203, "tools-load", "Reads the load", 1, 72.3),
       attempt(204, "tools-load", "Reads the load", 2, 72.4),
+      attempt(205, "tools-disk", "Reads the disk", 1, 72),
+      attempt(206, "tools-disk", "Reads the disk", 2, 72.5),
     ];
     server.use(http.get("/api/benchmarks/models/:id", () => HttpResponse.json({ ...detail, scenarios })));
     await renderPage(["1", "11"]);
@@ -780,6 +783,8 @@ describe("a model", () => {
     expect(tag("Reads the uptime")).toHaveClass("fd-tag-ok");
     expect(tag("Reads the load")).toHaveTextContent(/^72\.3 \(72\.3–72\.4\)$/);
     expect(tag("Reads the load")).toHaveClass("fd-tag-crit");
+    expect(tag("Reads the disk")).toHaveTextContent(/^72\.2 \(72–72\.5\)$/);
+    expect(tag("Reads the disk")).toHaveClass("fd-tag-crit");
   });
 
   it("says the model's status once, as a fact: the head's meta is only the link back to its run", async () => {

@@ -159,6 +159,16 @@ const median = (values: number[]) => {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 };
 
+/** A number at one decimal exactly as Python's `round(x, 1)` gives it, the way the server rounds a scenario's median
+ *  (`score.scenario_stats`). Both round the exact binary value, as toFixed does: 72.35 is held as 72.3499… and gives 72.3. They
+ *  part only on an exact tie, which Python takes to the even tenth and toFixed up: 72.25 gives 72.2, not 72.3. A binary number
+ *  is a tie at one decimal only at k + 1/4 and k + 3/4, where x * 4 and x * 10 are exact. */
+const roundAsServer = (x: number) => {
+  if (!Number.isInteger(x * 4) || Number.isInteger(x * 2)) return Number(x.toFixed(1));
+  const low = Math.floor(x * 10);
+  return (low % 2 === 0 ? low : low + 1) / 10;
+};
+
 /** How many times each scenario was played: a run from before repeats was played once. */
 const attemptsOf = (run: RunT) => run.attempts ?? 1;
 
@@ -1167,11 +1177,11 @@ function ScenarioFold({
     );
   }
   const scores = attempts.map((a) => a.score);
-  // The page takes this median itself, from the attempts, and rounds it once, to one decimal with toFixed on the exact
-  // value: 72.35 (the median of 72.3 and 72.4) is held as 72.3499… and reads 72.3, where Math.round(n * 10) put it at 72.4.
-  // The text and the tone read that one value, so a median of 79.95 reads "80" with the ok tone of a pass score of 80. An
-  // exact tie rounds up: 72.25 (the median of 72 and 72.5) reads 72.3.
-  const middle = Number(median(scores).toFixed(1));
+  // The page takes this median itself, from the attempts, and rounds it once, as the server rounds the same median for the
+  // comparison and the export, so all three show one number: 72.35 (the median of 72.3 and 72.4) reads 72.3, and the exact
+  // tie 72.25 (the median of 72 and 72.5) reads 72.2. The text and the tone read that one value, so a median of 79.95 reads
+  // "80" with the ok tone of a pass score of 80.
+  const middle = roundAsServer(median(scores));
   return (
     <Fold wrap title={attempts[0].title} tag={withRange(scoreText(middle), [Math.min(...scores), Math.max(...scores)])} tagTone={tone(middle)} meta={`${level ? `${level} · ` : ""}${attempts.length} attempts`} keepMeta>
       {attempts.map((s) => (
