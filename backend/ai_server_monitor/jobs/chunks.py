@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from datetime import UTC, tzinfo
 from typing import Any
 
+from pydantic_ai.exceptions import ModelContextWindowExceededError
+
 from ..db import Database
 from .prompts import chunk_prompt, combine_prompt, render_check_run
 
@@ -213,9 +215,16 @@ async def summarize_check(
     for index in range(len(stretches)):
         rest = stretches[index]
         while rest:
-            count = take_chunk(rest, budget(), zone)
-            chunk, rest = rest[:count], rest[count:]
-            answer = await ask(False, chunk_prompt(name, slug, note, chunk, zone))
+            used = budget()
+            count = take_chunk(rest, used, zone)
+            chunk = rest[:count]
+            try:
+                answer = await ask(False, chunk_prompt(name, slug, note, chunk, zone))
+            except ModelContextWindowExceededError:
+                if budget() >= used:  # the server's numbers did not make the next chunk smaller
+                    raise
+                continue
+            rest = rest[count:]
             piece = Piece(chunk[0]["started"], chunk[-1]["started"], len(chunk), 0, answer.text)
             await save_piece(db, slug, piece, answer, turn)
             pieces.append(piece)
@@ -224,14 +233,23 @@ async def summarize_check(
             pieces.append(reuse[index])
     while len(pieces) > 1:
         merged: list[Piece] = []
-        for group in group_pieces(pieces, budget()):
+        used = budget()
+        groups = group_pieces(pieces, used)
+        for position, group in enumerate(groups):
             if len(group) == 1:
                 merged.append(group[0])
                 continue
             prompt = combine_prompt(
                 name, slug, note, [(p.first, p.last, p.runs, p.text) for p in group], zone
             )
-            answer = await ask(True, prompt)
+            try:
+                answer = await ask(True, prompt)
+            except ModelContextWindowExceededError:
+                if budget() >= used:
+                    raise
+                # Group again what is left, at the smaller budget.
+                pieces = [*merged, *(p for rest_group in groups[position:] for p in rest_group)]
+                break
             piece = Piece(
                 group[0].first,
                 group[-1].last,
@@ -242,5 +260,6 @@ async def summarize_check(
             await save_piece(db, slug, piece, answer, turn)
             merged.append(piece)
             written += 1
-        pieces = merged
+        else:
+            pieces = merged
     return CheckText(pieces[0].text, reused=len(reuse), written=written)

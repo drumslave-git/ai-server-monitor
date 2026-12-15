@@ -455,7 +455,6 @@ class JobRunner:
         and how many chunk summaries were reused and written."""
         slug = job["slug"]
         app = self.app
-        window = app.models.context_window("main")
         zone = host_zone(app)
         checks = []
         expected: dict[str, str] = {}
@@ -478,7 +477,7 @@ class JobRunner:
                 start=start,
                 end=end,
                 budget=lambda check=check: chunk_budget(
-                    window, app.models.chars_per_token("main", check)
+                    app.models.context_window("main"), app.models.chars_per_token("main", check)
                 ),
                 zone=zone,
                 turn=turn,

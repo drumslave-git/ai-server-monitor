@@ -614,7 +614,10 @@ class ModelHub:
                 f"{profile} model is not configured: type the context size of {cfg.model} "
                 f"in Settings → LLM servers → {cfg.server or PROFILE_SECTION[profile]}"
             )
-        return cfg.context_size
+        windows = getattr(self._tracing, "windows", None)
+        return (
+            windows.window(cfg.model, cfg.context_size) if windows is not None else cfg.context_size
+        )
 
     def _build(self, cfg: LLMSettings, profile: Profile) -> OpenAIChatModel:
         transport = self._transport

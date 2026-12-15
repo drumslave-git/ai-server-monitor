@@ -22,6 +22,7 @@ import httpx
 
 from ..db import Database
 from ..llm.rates import TokenRates, prompt_chars
+from ..llm.window import WindowLimits, parse_overflow
 from .applog import AppLog
 from .config import TraceConfig
 from .hourly import HourlyTotals
@@ -97,6 +98,9 @@ class Tracing:
         self.rates = TokenRates(db)
         """Characters per token of each model, from the counts its server reports (measured also
         with the trace off); `ModelHub` sizes chunks, tool results and explains with them."""
+        self.windows = WindowLimits()
+        """The context window a server said a model has when it refused a request as too long;
+        `ModelHub.context_window` takes the smaller of it and the typed size."""
         self.events = events
         self.applog = AppLog(self.store, self.config)
         self._tasks: set[asyncio.Task[Any]] = set()
@@ -135,13 +139,24 @@ class Tracing:
     def _measure(self, call: PendingCall, record: Any) -> None:
         """Characters per token of a call whose prompt the server counted (`llm/rates.py`): kept
         for the model, and for the check when it is one of its summary chunks."""
-        if not record.prompt_tokens or record.usage_estimated or not record.model:
+        if not record.model:
+            return
+        tokens = record.prompt_tokens
+        if record.status == "error" and record.http_status == 400:
+            # A request refused as too long: the error holds the server's window and its count
+            # of the request, as good as the usage of an answer.
+            overflow = parse_overflow(record.error)
+            if overflow is None:
+                return
+            self.windows.observe(record.model, overflow.limit)
+            tokens = overflow.prompt_tokens
+        elif record.usage_estimated:
             return
         chars = prompt_chars(call.payload)
-        if not chars:
+        if not tokens or not chars:
             return
         for scope in {"", call.rate_scope}:
-            if self.rates.observe(record.model, scope, chars, record.prompt_tokens):
+            if self.rates.observe(record.model, scope, chars, tokens):
                 self._spawn(self._save_rate(record.model, scope))
 
     async def _save_hourly(self, record: Any) -> None:
