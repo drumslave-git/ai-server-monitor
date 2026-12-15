@@ -6,7 +6,7 @@ import type { components } from "../../api-types";
 import { ago, clock, until } from "../../fmt";
 import { cronText, errorText, STATUS_LEVEL, STATUS_WORD, UNITS, whereWord, type Job, type JobRun } from "../../jobs";
 import { Button, Column, EntityList, Field, IconButton, Inline, Input, Link, Meta, Parts, Segmented, Select, Status, Text, type Choice, type Tone } from "../../kit";
-import { useNow } from "../../ui";
+import { useNewestRead, useNow } from "../../ui";
 
 export type JobListResponse = components["schemas"]["JobList"];
 
@@ -143,12 +143,18 @@ export function useAllJobs() {
   const [all, setAll] = useState<Job[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  const ask = useNewestRead();
   useEffect(() => {
+    const isNewest = ask();
     api.get<JobListResponse>("/api/jobs").then(
-      (r) => setAll(r.jobs),
-      (e) => setError(errorText(e)),
+      (r) => {
+        if (!isNewest()) return;
+        setAll(r.jobs);
+        setError(null);
+      },
+      (e) => isNewest() && setError(errorText(e)),
     );
-  }, [tick]);
+  }, [tick, ask]);
   return { all, error, reload: () => setTick((t) => t + 1) };
 }
 

@@ -906,7 +906,8 @@ export function useConnectionTest(spec: JsonSchema | undefined, value: Json, onE
       {running !== null && <TestRunning label={mcp && running === "" ? "loading…" : "testing…"} steps={log.steps} started={log.started} />}
       {result && <TestLine ok={result.ok}>{result.message}</TestLine>}
       {/* Load tools of a URL that is not saved answers with the row's own sentence: it is shown once, as that answer */}
-      {(!result || result.message !== signIn?.words) && signIn?.line}
+      {signIn?.words != null && result?.message !== signIn.words && <Text block>{signIn.words}</Text>}
+      {signIn?.line}
     </>
   );
   // an LLM server's models: the ones the app uses, beside the ones its GET /models listed in the last test (refresh runs it)

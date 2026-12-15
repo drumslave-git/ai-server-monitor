@@ -5,16 +5,19 @@ import { bytes } from "../../fmt";
 import { Axis, Bar, Button, Code, Column, EntityLink, ErrorText, Inline, Labeled, Legend, Meta, Panel, Parts, Row, Split, Status, Text } from "../../kit";
 import { ms, num, prettyJson } from "./format";
 import { CallStatus } from "./parts";
+import { useNewestRead } from "../../ui";
 import type { Timeline, TimelineEntry, ToolCallDetail } from "./types";
 
 /** The LLM calls and tool calls that belong together (a chat turn, an agent run),
  *  in time order on one scale. Renders nothing for a call that stands alone. */
 export function TimelinePanel({ callId }: { callId: number }) {
   const [timeline, setTimeline] = useState<Timeline | null>(null);
+  const ask = useNewestRead();
   useEffect(() => {
     setTimeline(null);
-    api.get<Timeline>(`/api/logs/llm/${callId}/timeline`).then(setTimeline, () => undefined);
-  }, [callId]);
+    const isNewest = ask();
+    api.get<Timeline>(`/api/logs/llm/${callId}/timeline`).then((t) => isNewest() && setTimeline(t), () => undefined);
+  }, [callId, ask]);
   if (!timeline || timeline.entries.length < 2) return null;
   return <TimelineView timeline={timeline} />;
 }
@@ -100,9 +103,16 @@ function TimelineRow({ entry: e, t0, span, selected }: { entry: TimelineEntry; t
 function ToolBody({ id, fallbackError }: { id: number; fallbackError: string | null }) {
   const [tool, setTool] = useState<ToolCallDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const ask = useNewestRead();
   useEffect(() => {
-    api.get<ToolCallDetail>(`/api/logs/tools/${id}`).then(setTool, (e: Error) => setError(e.message));
-  }, [id]);
+    setTool(null);
+    setError(null);
+    const isNewest = ask();
+    api.get<ToolCallDetail>(`/api/logs/tools/${id}`).then(
+      (t) => isNewest() && setTool(t),
+      (e: Error) => isNewest() && setError(e.message),
+    );
+  }, [id, ask]);
   const show = (v: unknown) => (typeof v === "string" ? prettyJson(v) : JSON.stringify(v, null, 2));
   return (
     <Column gap={2} flex="1 0 100%">

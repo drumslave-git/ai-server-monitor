@@ -41,22 +41,40 @@ export function useNow(intervalMs = 15_000): number {
 
 /** Fetch `load()` now and every `intervalMs`; `reload` triggers it on demand. `load` is the one of the render in which
  *  the fetch starts: when it reads something that changes (a filter), name that in `deps` to fetch again with it. */
+/** Reads of one thing that can overlap (a poll tick, a stream event, a switch of id): only the newest one asked for may
+ *  write its answer, so an older, slower one never takes the newer answer's place. Ask before each read, check after it:
+ *  `const isNewest = ask(); const d = await read(); if (isNewest()) set(d);`. An ask whose answer is not wanted (the
+ *  thing was cleared) makes every read before it stale. */
+export const newestRead = () => {
+  let last = 0;
+  return () => {
+    const mine = ++last;
+    return () => mine === last;
+  };
+};
+
+/** newestRead for a component: one counter for all its reads of one thing, kept across renders. */
+export const useNewestRead = () => useState(newestRead)[0];
+
 export function usePoll<T>(load: () => Promise<T>, intervalMs: number, deps: readonly unknown[] = []) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     let alive = true;
-    const run = () =>
-      load().then(
+    const ask = newestRead();
+    const run = () => {
+      const isNewest = ask();
+      return load().then(
         (d) => {
-          if (alive) {
+          if (alive && isNewest()) {
             setData(d);
             setError(null);
           }
         },
-        (e: Error) => alive && setError(e.message),
+        (e: Error) => alive && isNewest() && setError(e.message),
       );
+    };
     void run();
     const timer = setInterval(run, intervalMs);
     return () => {

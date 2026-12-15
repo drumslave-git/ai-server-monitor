@@ -386,7 +386,7 @@ describe("Joined, FieldValue, Chip", () => {
 
   it("FieldValue shows a value that has no control", () => {
     render(<FieldValue>v1.2.3</FieldValue>);
-    const value = screen.getByText("v1.2.3");
+    const value = screen.getByText("v1.2.3").closest(".fd-field-value");
     expect(value).toHaveClass("fd-field-value");
     expect(screen.queryByRole("textbox")).toBeNull();
   });

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RulesPage } from "../../../src/pages/Rules";
 import { pendingRule, setPendingRule } from "../../../src/rules";
 import { makeJob, makeRun, nowSeconds } from "../../mocks/fixtures/dashboard";
-import { RESTART_SCHEMA } from "../../mocks/fixtures/mcp";
+import { RESTART_SCHEMA, makeServer, makeTool, mcpPage } from "../../mocks/fixtures/mcp";
 import { firingsList, ruleTestAnswer, rulesList } from "../../mocks/fixtures/rules";
 import { server } from "../../mocks/server";
 import { capture } from "../jobs/support";
@@ -671,6 +671,99 @@ describe("a rule that exists", () => {
     await settle();
     expect(screen.getByRole("textbox", { name: /^number \(perf label\)/ })).not.toHaveAttribute("list");
     expect(document.querySelector("datalist")).toBeNull();
+  });
+});
+
+describe("the editor's reads that overlap", () => {
+  const perf = (label: string) => ({ label, value: 1, uom: "", warn: null, crit: null, warn_value: null, crit_value: null, min: null, max: null });
+  const checkWith = (slug: string, labels: string[]) => makeJob({ slug, name: "Disk usage", last_run: makeRun({ id: 39, job_slug: slug, perf: labels.map(perf) }) });
+  /** The first request to `path` waits for `release` and then answers `older`; the later ones answer `newer` at once. */
+  function slowFirst(path: string, older: () => Response, newer: () => Response) {
+    let asked = 0;
+    let landed = false;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    server.use(
+      http.get(path, async () => {
+        asked += 1;
+        if (asked > 1) return newer();
+        await gate;
+        landed = true;
+        return older();
+      }),
+    );
+    return { asked: () => asked, release, landed: () => landed };
+  }
+  const labelOptions = () => {
+    // with a list it is a combobox, without one a textbox
+    const label = screen.getByLabelText(/^number \(perf label\)/);
+    const list = label.getAttribute("list");
+    return list ? [...document.querySelectorAll(`datalist#${CSS.escape(list)} option`)].map((o) => o.getAttribute("value")) : [];
+  };
+  /** The number condition taken away and put back while the first read of the labels is still out: the form asks again. */
+  async function askLabelsAgain(user: ReturnType<typeof userEvent.setup>, read: { asked: () => number }) {
+    open("#/rules/1");
+    await screen.findByRole("heading", { level: 1, name: "Battery low and discharging" });
+    await waitFor(() => expect(read.asked()).toBe(1));
+    await user.click(screen.getByRole("button", { name: "remove the number condition" }));
+    await user.click(screen.getByRole("button", { name: "number" }));
+    await waitFor(() => expect(labelOptions()).toEqual(["fresh_label"]));
+  }
+
+  it("keeps the labels of the newest read of the check when an older, slower one lands after it", async () => {
+    const user = userEvent.setup();
+    const read = slowFirst("/api/jobs/:slug", () => HttpResponse.json(checkWith("test:disk", ["stale_label"])), () => HttpResponse.json(checkWith("test:disk", ["fresh_label"])));
+    await askLabelsAgain(user, read);
+    read.release();
+    await waitFor(() => expect(read.landed()).toBe(true));
+    await settle();
+    expect(labelOptions()).toEqual(["fresh_label"]);
+  });
+
+  it("does not drop the labels when the older read of the check fails after the newer one answered", async () => {
+    const user = userEvent.setup();
+    const read = slowFirst("/api/jobs/:slug", () => HttpResponse.json({ detail: "down" }, { status: 500 }), () => HttpResponse.json(checkWith("test:disk", ["fresh_label"])));
+    await askLabelsAgain(user, read);
+    read.release();
+    await waitFor(() => expect(read.landed()).toBe(true));
+    await settle();
+    expect(labelOptions()).toEqual(["fresh_label"]);
+  });
+
+  /** An MCP call added, taken away and added again while the first read of the tools is still out: the form asks again. */
+  async function askToolsAgain(user: ReturnType<typeof userEvent.setup>, read: { asked: () => number }) {
+    open("#/rules/new?check=test%3Adisk");
+    await screen.findByRole("heading", { level: 1, name: "New rule" });
+    await user.click(screen.getByRole("button", { name: "MCP tool call" }));
+    await waitFor(() => expect(read.asked()).toBe(1));
+    await user.click(screen.getByRole("button", { name: "remove the MCP tool call action" }));
+    await user.click(screen.getByRole("button", { name: "MCP tool call" }));
+    await waitFor(() => expect(read.asked()).toBe(2));
+    const serverSelect = screen.getByRole("combobox", { name: "MCP server" });
+    await waitFor(() => expect(within(serverSelect).getByRole("option", { name: "test-extra" })).toBeInTheDocument());
+  }
+
+  it("keeps the servers of the newest read of the MCP tools when an older, slower one lands after it", async () => {
+    const user = userEvent.setup();
+    const stale = mcpPage({ servers: [makeServer({ name: "stale-server" })], tools: [makeTool({ server: "stale-server", tool: "stale_tool" })] });
+    const read = slowFirst("/api/mcp/tools", () => HttpResponse.json(stale), () => HttpResponse.json(mcpPage()));
+    await askToolsAgain(user, read);
+    read.release();
+    await waitFor(() => expect(read.landed()).toBe(true));
+    await settle();
+    const serverSelect = screen.getByRole("combobox", { name: "MCP server" });
+    expect(within(serverSelect).queryByRole("option", { name: "stale-server" })).not.toBeInTheDocument();
+    expect(within(serverSelect).getByRole("option", { name: "test-extra" })).toBeInTheDocument();
+  });
+
+  it("does not empty the servers when the older read of the MCP tools fails after the newer one answered", async () => {
+    const user = userEvent.setup();
+    const read = slowFirst("/api/mcp/tools", () => HttpResponse.json({ detail: "down" }, { status: 500 }), () => HttpResponse.json(mcpPage()));
+    await askToolsAgain(user, read);
+    read.release();
+    await waitFor(() => expect(read.landed()).toBe(true));
+    await settle();
+    expect(within(screen.getByRole("combobox", { name: "MCP server" })).getByRole("option", { name: "test-extra" })).toBeInTheDocument();
   });
 });
 

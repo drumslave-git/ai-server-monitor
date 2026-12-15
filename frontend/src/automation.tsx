@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { api } from "./api";
 import { Button, ErrorText, LinkButton, Notice, Status } from "./kit";
 import { useStream } from "./live";
+import { useNewestRead } from "./ui";
 
 export type AutomationState = {
   /** The LLM is paused: scheduled summaries do not run. Checks, housekeeping and approved actions keep running. */
@@ -35,14 +36,15 @@ export function AutomationProvider({ children }: { children: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(
-    () =>
-      api.get<AutomationState>("/api/automation").then(
-        (s) => setState(s),
-        () => undefined,
-      ),
-    [],
-  );
+  // a tick, a stream event and a switch's own answer write the same state: only the newest one asked for lands
+  const ask = useNewestRead();
+  const load = useCallback(() => {
+    const isNewest = ask();
+    return api.get<AutomationState>("/api/automation").then(
+      (s) => isNewest() && setState(s),
+      () => undefined,
+    );
+  }, [ask]);
   useEffect(() => {
     void load();
     const timer = setInterval(() => void load(), 30_000);
@@ -53,14 +55,16 @@ export function AutomationProvider({ children }: { children: ReactNode }) {
   const change = useCallback(async (what: "automation/pause" | "automation/resume") => {
     setBusy(true);
     setError(null);
+    const isNewest = ask();
     try {
-      setState(await api.post<AutomationState>(`/api/${what}`, {}));
+      const s = await api.post<AutomationState>(`/api/${what}`, {});
+      if (isNewest()) setState(s);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [ask]);
 
   const value = useMemo<Value>(
     () => ({

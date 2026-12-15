@@ -110,6 +110,75 @@ describe("loading and errors", () => {
   });
 });
 
+describe("a switch of job while the read of the first is under way", () => {
+  /** `daily` answers (with `older`) only after `release`; the check `test:disk` answers at once. */
+  function slowDaily(older: () => Response) {
+    let release!: () => void;
+    let landed = false;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.get("/api/jobs/:slug", async ({ params }) => {
+        const slug = decodeURIComponent(String(params.slug));
+        if (slug !== "daily") return HttpResponse.json(jobsList().jobs.find((j) => j.slug === slug));
+        await gate;
+        landed = true;
+        return older();
+      }),
+    );
+    return { release, landed: () => landed };
+  }
+  const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
+  const rerenderAt = (view: ReturnType<typeof renderDetail>, ...params: string[]) =>
+    view.rerender(
+      <AutomationProvider>
+        <JobsPage params={params} />
+      </AutomationProvider>,
+    );
+
+  it("keeps the page of the newest job when the slower read of the one left behind lands after it", async () => {
+    const read = slowDaily(() => HttpResponse.json(jobsList().jobs.find((j) => j.slug === "daily")));
+    const view = renderDetail("daily");
+    rerenderAt(view, "test:disk");
+    await named("Disk usage");
+    read.release();
+    await waitFor(() => expect(read.landed()).toBe(true));
+    await settle();
+    expect(screen.getByRole("heading", { level: 1, name: "Disk usage" })).toBeInTheDocument();
+    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+  });
+
+  it("clears the error of the job left behind when the next one is asked for", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.get("/api/jobs/:slug", async ({ params }) => {
+        if (params.slug === "nope") return HttpResponse.json({ detail: "Job not found" }, { status: 404 });
+        await gate;
+        return HttpResponse.json(jobsList().jobs.find((j) => j.slug === params.slug));
+      }),
+    );
+    const view = renderDetail("nope");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Job not found");
+    rerenderAt(view, "test:disk");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("Loading…")).toBeInTheDocument();
+    release();
+    await named("Disk usage");
+  });
+
+  it("does not show the error of the read of the job left behind", async () => {
+    const read = slowDaily(() => HttpResponse.json({ detail: "Job not found" }, { status: 404 }));
+    const view = renderDetail("daily");
+    rerenderAt(view, "test:disk");
+    await named("Disk usage");
+    read.release();
+    await waitFor(() => expect(read.landed()).toBe(true));
+    await settle();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Disk usage" })).toBeInTheDocument();
+  });
+});
+
 describe("header", () => {
   it("has the back link, the edit link and a run button that names the jobs of a summary", async () => {
     renderDetail("daily");

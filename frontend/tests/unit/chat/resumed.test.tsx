@@ -73,3 +73,67 @@ describe("the run that goes on after a decision", () => {
     expect(screen.queryByText("thinking…")).not.toBeInTheDocument();
   });
 });
+
+describe("reads of one thread that overlap", () => {
+  const OLD = "The old answer, from a slow read.";
+  const NEW = "The new answer, from the read that came after.";
+  const doc = (text: string) => waiting({ messages: [{ id: 1, ts: 1, role: "user", content: "question" }, { id: 2, ts: 1, role: "assistant", content: text }] });
+  /** The first read of s-x waits for `release` and then answers with `first`; every later read answers at once with `later`. */
+  function slowFirst(first: () => Response, later: Doc) {
+    let asked = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let landed = false;
+    server.use(
+      http.get("/api/chat/sessions/s-x", async () => {
+        asked += 1;
+        if (asked > 1) return HttpResponse.json(later);
+        await gate;
+        landed = true;
+        return first();
+      }),
+    );
+    return { asked: () => asked, release, landed: () => landed };
+  }
+  const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
+
+  it("shows the thread of the newest read when an older, slower one lands after it", async () => {
+    const read = slowFirst(() => HttpResponse.json(doc(OLD)), doc(NEW));
+    renderChat("#/chat/s-x");
+    await waitFor(() => expect(read.asked()).toBe(1));
+    act(() => FakeEventSource.current().emit("chat.message", { session_id: "s-x", message_id: 2 }));
+    expect(await screen.findByText(NEW)).toBeInTheDocument();
+    read.release();
+    await waitFor(() => expect(read.landed()).toBe(true));
+    await settle();
+    expect(screen.getByText(NEW)).toBeInTheDocument();
+    expect(screen.queryByText(OLD)).not.toBeInTheDocument();
+  });
+
+  it("does not show the error of an older read after a newer one answered", async () => {
+    const read = slowFirst(() => HttpResponse.json({ detail: "the database was locked" }, { status: 500 }), doc(NEW));
+    renderChat("#/chat/s-x");
+    await waitFor(() => expect(read.asked()).toBe(1));
+    act(() => FakeEventSource.current().emit("chat.message", { session_id: "s-x", message_id: 2 }));
+    expect(await screen.findByText(NEW)).toBeInTheDocument();
+    read.release();
+    await waitFor(() => expect(read.landed()).toBe(true));
+    await settle();
+    expect(screen.getByText(NEW)).toBeInTheDocument();
+    expect(screen.queryByText(/database was locked/)).not.toBeInTheDocument();
+  });
+
+  it("shows nothing of a thread that was left for a new conversation while its read was under way", async () => {
+    const read = slowFirst(() => HttpResponse.json(doc(OLD)), doc(NEW));
+    renderChat("#/chat/s-x");
+    await waitFor(() => expect(read.asked()).toBe(1));
+    act(() => {
+      history.replaceState(null, "", "#/chat/new");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    read.release();
+    await waitFor(() => expect(read.landed()).toBe(true));
+    await settle();
+    expect(screen.queryByText(OLD)).not.toBeInTheDocument();
+  });
+});

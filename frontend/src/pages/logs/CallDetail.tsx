@@ -6,6 +6,7 @@ import { bytes } from "../../fmt";
 import { Actions, Address, AssistSlot, AttachmentChip, AttachmentImage, AttachmentRow, Bar, Button, Code, Cols, Empty, ErrorText, Fold, KeyValue, Labeled, Legend, Link, LinkButton, Meta, Notice, PageHeader, Pad, Pane, Panel, Parts, Row, Status, Text } from "../../kit";
 import { approxTokensText, messageText, ms, prettyJson, purposeLabel, stamp, tokens } from "./format";
 import { CallStatus } from "./parts";
+import { useNewestRead } from "../../ui";
 import { TimelinePanel } from "./Timeline";
 import type { ChatMessage, LlmCall, MessagePart, ResponseToolCall, ToolSpec } from "./types";
 
@@ -15,11 +16,17 @@ const BACK = { label: "all LLM calls", href: "#/logs/llm" };
 export function CallDetail({ id }: { id: number }) {
   const [call, setCall] = useState<LlmCall | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // a switch of id while a read is under way: the read of the id left behind does not land
+  const ask = useNewestRead();
   useEffect(() => {
     setCall(null);
     setError(null);
-    api.get<LlmCall>(`/api/logs/llm/${id}`).then(setCall, (e: Error) => setError(e.message));
-  }, [id]);
+    const isNewest = ask();
+    api.get<LlmCall>(`/api/logs/llm/${id}`).then(
+      (c) => isNewest() && setCall(c),
+      (e: Error) => isNewest() && setError(e.message),
+    );
+  }, [id, ask]);
 
   if (error) {
     return (

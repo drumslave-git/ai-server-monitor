@@ -5,6 +5,7 @@ import { HardwareMeters } from "./hardware";
 import { Main, Meta, Rail, setRootFontSize, Shell, type IconName, type NavItem } from "./kit";
 import { useConnected, useStream } from "./live";
 import { parseHash } from "./route";
+import { useNewestRead } from "./ui";
 
 // Each page is its own chunk, loaded when it is first opened: the script editor (CodeMirror) and the charts (recharts)
 // come only with the pages that show them, so the first load is the shell and the page that is open.
@@ -79,14 +80,19 @@ export function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
-  const loadPending = () =>
-    api.get<StatusResponse>("/api/status").then(
+  // stream events come in bursts: only the newest read asked for sets the counts
+  const ask = useNewestRead();
+  const loadPending = () => {
+    const isNewest = ask();
+    return api.get<StatusResponse>("/api/status").then(
       (s) => {
+        if (!isNewest()) return;
         setPending(s.pending_approvals);
         setProposals(s.pending_proposals);
       },
       () => undefined,
     );
+  };
   useEffect(() => {
     void loadPending();
   }, []);

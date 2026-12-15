@@ -185,6 +185,53 @@ describe("the sign-in line of an OAuth server", () => {
     expect(fail.asked).toBe(2);
   });
 
+  it("says a read that failed beside the sentence of an unsaved URL, which an earlier read gave", async () => {
+    mockOauth([]);
+    const fail = failingRead();
+    fail.now = false;
+    const user = await open();
+    expect(await within(card()).findByText("not connected")).toBeInTheDocument();
+    await user.clear(urlField());
+    await user.type(urlField(), "http://mcp-c.test/sse");
+    const words = "Connect signs in to second-server at its saved url http://mcp-b.test/sse, not http://mcp-c.test/sse: save, then press Connect.";
+    expect(within(card()).getByText(words)).toBeInTheDocument();
+    fail.now = true;
+    await user.click(within(card()).getByRole("button", { name: "load tools" }));
+    expect(await within(card()).findByText("Could not read the sign-in state: Database is locked")).toBeInTheDocument();
+    expect(within(card()).getByText(words)).toBeInTheDocument();
+    expect(fail.asked).toBe(2);
+  });
+
+  it("shows the answer of the last read asked for when two reads overlap, though the older one lands last", async () => {
+    mockOauth([]);
+    let asked = 0;
+    let late = false;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    server.use(
+      http.get("/api/mcp/oauth", async () => {
+        asked += 1;
+        if (asked === 1) {
+          await gate;
+          late = true;
+          return HttpResponse.json([{ name: "second-server", connected: true, error: null }]);
+        }
+        return HttpResponse.json([{ name: "second-server", connected: false, error: null }]);
+      }),
+      http.post("/api/settings/test/mcp", () => HttpResponse.json({ ok: true, message: "Connected: 0 tools.", details: { tools: [] } })),
+    );
+    const user = await open();
+    await waitFor(() => expect(asked).toBe(1));
+    await user.click(within(card()).getByRole("button", { name: "load tools" }));
+    expect(await within(card()).findByText("not connected")).toBeInTheDocument();
+    release();
+    await waitFor(() => expect(late).toBe(true));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 80)));
+    expect(within(card()).getByText("not connected")).toBeInTheDocument();
+    expect(within(card()).getByRole("button", { name: "connect" })).toBeInTheDocument();
+    expect(within(card()).queryByRole("button", { name: "disconnect" })).not.toBeInTheDocument();
+  });
+
   it("shows no state and no button before the first read lands", async () => {
     mockOauth([{ name: "second-server", connected: false, error: null }]);
     let release!: () => void;

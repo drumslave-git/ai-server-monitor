@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Schemas } from "../api";
 import { useStream } from "../live";
+import { useNewestRead } from "../ui";
 import { pendingToThread, type Pending } from "./attachments";
 import { approvalOf, authorTarget, keptOf, proposalOf, toTurns, type CommandRun, type ExplainNote, type Turn } from "./thread";
 
@@ -68,17 +69,21 @@ export function useConversation(
     };
   }, []);
 
+  // a stream burst or a switch of thread starts reads that overlap: only the newest one asked for shows
+  const ask = useNewestRead();
   const load = useCallback(async (id: string) => {
+    const isNewest = ask();
     try {
       const doc = await api.get<SessionDoc>(`/api/chat/sessions/${id}`);
+      if (!isNewest()) return;
       setTurns(toTurns(doc));
       setResuming(!!doc.resuming);
       hooks.current.onLoad?.();
       setLoadError(null);
     } catch (e) {
-      setLoadError((e as Error).message);
+      if (isNewest()) setLoadError((e as Error).message);
     }
-  }, []);
+  }, [ask]);
 
   useEffect(() => {
     if (busy) return; // the live stream owns the thread meanwhile
@@ -87,10 +92,11 @@ export function useConversation(
     sessionId.current = current;
     if (current) void load(current);
     else {
+      ask(); // a read of the thread left behind lands on no thread
       setTurns([]);
       setResuming(false);
     }
-  }, [current, busy, load]);
+  }, [current, busy, load, ask]);
 
   // A run that waited for an approval continues on the server: its answer arrives as
   // chat.message, the rewritten waiting note as chat.message.updated (prefix match).

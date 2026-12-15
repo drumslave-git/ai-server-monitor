@@ -80,8 +80,8 @@ describe("review r2 (kit)", () => {
         <Tag tone="crit">50</Tag>
       </>,
     );
-    expect(screen.getByText("100")).toHaveClass("fd-tag-ok");
-    expect(screen.getByText("50")).toHaveClass("fd-tag-crit");
+    expect(screen.getByText("100").closest(".fd-tag")).toHaveClass("fd-tag-ok");
+    expect(screen.getByText("50").closest(".fd-tag")).toHaveClass("fd-tag-crit");
     expect(rule(".fd-tag-ok")).not.toContain("background");
     expect(rule(".fd-tag-info")).not.toContain("background");
     expect(rule(".fd-tag-crit")).toContain("background: var(--crit)");

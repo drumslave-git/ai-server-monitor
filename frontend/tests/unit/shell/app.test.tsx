@@ -1,6 +1,7 @@
 // The app shell: hash routing, the title of the page, the rail (nav, badge, version, lamp, text size).
 // The eight pages are replaced by stubs that print the params they got: their own tests live elsewhere.
 import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../../src/App";
@@ -185,6 +186,33 @@ describe("pending approvals badge", () => {
     expect(await screen.findByText("dashboard page")).toBeInTheDocument();
   });
 
+  it("keeps the count of the newest read when an older, slower one lands after it", async () => {
+    let asked = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let late = false;
+    server.use(
+      http.get("/api/status", async () => {
+        asked += 1;
+        if (asked === 1) {
+          await gate;
+          late = true;
+          return HttpResponse.json({ ...status, pending_approvals: 1, pending_proposals: 1 });
+        }
+        return HttpResponse.json({ ...status, pending_approvals: 4, pending_proposals: 5 });
+      }),
+    );
+    renderAt("");
+    await waitFor(() => expect(asked).toBe(1));
+    act(() => FakeEventSource.current().emit("approval.pending", { id: 5 }));
+    await waitFor(() => expect(screen.getAllByRole("link", { name: "approvals 4" })).toHaveLength(2));
+    release();
+    await waitFor(() => expect(late).toBe(true));
+    await settle();
+    expect(screen.getAllByRole("link", { name: "approvals 4" })).toHaveLength(2);
+    expect(screen.getAllByRole("link", { name: "proposals 5" })).toHaveLength(2);
+  });
+
   it("asks again when an approval or an action event arrives, and ignores the other events", async () => {
     let pending = 1;
     let asked = 0;
@@ -323,6 +351,59 @@ describe("what stands around the page", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("LLM paused since");
     expect(await screen.findByText("chat page")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "resume LLM" })).toBeInTheDocument();
+  });
+
+  it("keeps the state of the newest read of the automation when an older, slower one lands after it", async () => {
+    let asked = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let late = false;
+    server.use(
+      http.get("/api/automation", async () => {
+        asked += 1;
+        if (asked === 1) {
+          await gate;
+          late = true;
+          return HttpResponse.json(automationRunning);
+        }
+        return HttpResponse.json({ ...automationRunning, paused: true, since: 1_800_000_000 });
+      }),
+    );
+    renderAt("#/settings");
+    await waitFor(() => expect(asked).toBe(1));
+    act(() => FakeEventSource.current().emit("automation.changed", {}));
+    expect(await screen.findByRole("button", { name: "resume LLM" })).toBeInTheDocument();
+    release();
+    await waitFor(() => expect(late).toBe(true));
+    await settle();
+    expect(screen.getByRole("button", { name: "resume LLM" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "pause LLM" })).not.toBeInTheDocument();
+  });
+
+  it("keeps a newer read of the automation when the answer of the switch's own request lands after it", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let posted = false;
+    let paused = false;
+    server.use(
+      http.get("/api/automation", () => HttpResponse.json({ ...automationRunning, paused, since: paused ? 1_800_000_000 : null })),
+      http.post("/api/automation/pause", async () => {
+        await gate;
+        posted = true;
+        return HttpResponse.json({ ...automationRunning, paused: true, since: 1_700_000_000 });
+      }),
+    );
+    renderAt("#/settings");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "pause LLM" }));
+    // somebody else paused and resumed again meanwhile: the read that follows the event says it runs
+    act(() => FakeEventSource.current().emit("automation.changed", {}));
+    await settle();
+    release();
+    await waitFor(() => expect(posted).toBe(true));
+    await settle();
+    expect(screen.getByRole("button", { name: "pause LLM" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "resume LLM" })).not.toBeInTheDocument();
   });
 
   it("scrolls the main part back to the top when another page opens", () => {

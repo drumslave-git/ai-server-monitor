@@ -6,6 +6,7 @@ import { Button, Cells, Code, Cols, Column, Counter, Counters, Empty, ErrorText,
 import { useSearchBox, useUrlFilters } from "../../route";
 import { clockTime } from "./format";
 import { LogsHead } from "./parts";
+import { useNewestRead } from "../../ui";
 import type { AppLogList, AppLogRecord } from "./types";
 
 const MAX_ROWS = 1500;
@@ -41,9 +42,12 @@ export function AppLogView() {
 
   // (the search box and its pause are useSearchBox, above)
 
+  // a switch of source while a read is under way: the list of the source left behind does not land
+  const askLoggers = useNewestRead();
   useEffect(() => {
-    api.get<string[]>("/api/logs/app/loggers").then(setLoggers, () => undefined);
-  }, [source]);
+    const isNewest = askLoggers();
+    api.get<string[]>("/api/logs/app/loggers").then((l) => isNewest() && setLoggers(l), () => undefined);
+  }, [source, askLoggers]);
 
   const query = useCallback(
     (extra: Record<string, string> = {}) => {
@@ -109,17 +113,23 @@ export function AppLogView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live, source, loaded, level, logger, q]);
 
+  const askOlder = useNewestRead();
   const older = async () => {
     const last = rows[rows.length - 1];
     const before = source === "memory" ? last?.seq : last?.id;
     if (before === null || before === undefined) return;
+    // its rows belong below the page it was asked under, once: not under a page of other filters, nor twice
+    const page = generation.current;
+    const isNewest = askOlder();
+    const current = () => page === generation.current && isNewest();
     try {
       const d = await api.get<AppLogList>(`/api/logs/app?${query({ before: String(before) })}`);
+      if (!current()) return;
       setRows((old) => [...old, ...d.items]);
       setMore(d.items.length === 200);
       setOlderError(null);
     } catch (e) {
-      setOlderError((e as Error).message); // shown by the button that asked
+      if (current()) setOlderError((e as Error).message); // shown by the button that asked
     }
   };
 

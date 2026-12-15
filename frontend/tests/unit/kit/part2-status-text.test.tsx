@@ -89,12 +89,12 @@ describe("Status", () => {
 describe("Tag and Count", () => {
   it("Tag shows its text with the tone class", () => {
     render(<Tag tone="warn">waiting</Tag>);
-    expect(screen.getByText("waiting")).toHaveClass("fd-tag", "fd-tag-warn");
+    expect(screen.getByText("waiting").closest(".fd-tag")).toHaveClass("fd-tag", "fd-tag-warn");
   });
 
   it("Tag without tone has only the base class", () => {
     render(<Tag>plain</Tag>);
-    expect(screen.getByText("plain").className).toBe("fd-tag");
+    expect(screen.getByText("plain").closest(".fd-tag")!.className).toBe("fd-tag");
   });
 
   it("Count shows its number; crit is marked, warn is the base look", () => {

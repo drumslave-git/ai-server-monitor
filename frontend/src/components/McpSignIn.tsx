@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api, type Schemas } from "../api";
-import { Button, Status, TestLine, Text } from "../kit";
+import { Button, Status, TestLine } from "../kit";
+import { useNewestRead } from "../ui";
 
 type State = Schemas["McpOAuthState"];
 
@@ -26,7 +27,8 @@ const same = (a: string, b: string) => {
 
 /** The sign-in of an MCP server that uses OAuth (Auth = oauth), for the action row of its Connection group:
  *  `actions` is whether a login is saved and the Connect (or Disconnect) button, `line` the last error (or, while the URL
- *  is not saved, why Connect waits for the save; `words` is then that sentence, which Load tools answers with too).
+ *  is not saved, a read that failed; `words` is then why Connect waits for the save, a sentence the caller shows unless Load
+ *  tools answered with it).
  *  Connect sends the browser to the server's login; the server sends it back to the app's callback,
  *  which lands on this card again (#/settings/mcp/<name>). A server that does not sign in (name null)
  *  has neither. `url` is the server's URL in the form, `savedUrl` the one saved for this name when the saved
@@ -59,26 +61,26 @@ export function useMcpSignIn(
     setWas(about);
     setFailed(null);
   }
-  const now = useRef(key);
-  useEffect(() => {
-    now.current = key;
-  }, [key]);
+  // the number of the last read asked for: only its answer counts, so that of two reads that overlap (a save and Load tools,
+  // or Connect failing while one is under way) the older one landing last does not take the place of the newer one
+  const ask = useNewestRead();
 
-  /** Reads the state again; a good read clears the error an older one left. Whether the answer is still for this row. */
+  /** Reads the state again; a good read clears the error an older one left. Whether the answer is the last one asked for. */
   const load = useCallback(async () => {
     if (name === null) return false;
     const asked = `${name}\n${savedUrl}`;
+    const isNewest = ask();
     try {
       const all = await api.get<State[]>("/api/mcp/oauth");
-      if (asked !== now.current) return false;
+      if (!isNewest()) return false;
       setRead({ key: asked, state: all.find((s) => s.name === name) ?? null });
       setFailed(null);
     } catch (e) {
-      if (asked !== now.current) return false;
+      if (!isNewest()) return false;
       setFailed(`Could not read the sign-in state: ${(e as Error).message}`);
     }
     return true;
-  }, [name, savedUrl]);
+  }, [name, savedUrl, ask]);
   useEffect(() => {
     void load();
   }, [load, saved]);
@@ -125,7 +127,9 @@ export function useMcpSignIn(
           : `Connect signs in to ${name} at its saved url ${savedUrl}, not ${typed}: save, then press Connect.`;
     return {
       actions: <Status tone="warn">url not saved</Status>,
-      line: words !== null ? <Text block>{words}</Text> : failed && <TestLine ok={false}>{failed}</TestLine>,
+      // a read that failed is said beside the sentence (which the caller shows): the sentence comes from an earlier read,
+      // which may be out of date
+      line: failed && <TestLine ok={false}>{failed}</TestLine>,
       words,
       reload,
     };

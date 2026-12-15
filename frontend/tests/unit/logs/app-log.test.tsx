@@ -270,6 +270,32 @@ describe("app log: filters", () => {
     await waitFor(() => expect(loggerReads).toBe(2));
   });
 
+  it("keeps the loggers of the newest read when the slower read for the source left behind lands after it", async () => {
+    const user = userEvent.setup();
+    let reads = 0;
+    let landed = false;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    server.use(
+      http.get("/api/logs/app/loggers", async () => {
+        reads += 1;
+        if (reads > 1) return HttpResponse.json(defaultLoggers);
+        await gate;
+        landed = true;
+        return HttpResponse.json(["ai_server_monitor.late"]);
+      }),
+    );
+    render(<AppLogView />);
+    await loaded();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Source" }), "stored");
+    const logger = screen.getByRole("combobox", { name: "Logger" });
+    await waitFor(() => expect(within(logger).getAllByRole("option")).toHaveLength(1 + defaultLoggers.length));
+    release();
+    await waitFor(() => expect(landed).toBe(true));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
+    expect(within(logger).getAllByRole("option").map((o) => o.textContent)).toEqual(["all loggers", "llm", "mcp", "scheduler", "httpx"]);
+  });
+
   it("shows the saved records of the stored log", async () => {
     const user = userEvent.setup();
     render(<AppLogView />);
@@ -439,6 +465,83 @@ describe("app log: older records", () => {
     fail = false;
     await user.click(screen.getByRole("button", { name: "older records" }));
     await waitFor(() => expect(screen.queryByText("the log is not readable")).not.toBeInTheDocument());
+  });
+
+  describe("a page of older records that lands late", () => {
+    /** The first page answers 200 records at once. The first request for older records waits for `release`, then answers `late`;
+     *  the later ones answer `fresh` at once. */
+    function slowOlder(late: () => Response, fresh: AppRecord[] = manyRecords(3, 100)) {
+      let olderReads = 0;
+      let landed = false;
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      server.use(
+        http.get("/api/logs/app", async ({ request }) => {
+          const q = new URL(request.url).searchParams;
+          if (!q.has("before")) return HttpResponse.json(appLog(manyRecords(200, 300)));
+          olderReads += 1;
+          if (olderReads > 1) return HttpResponse.json(appLog(fresh));
+          await gate;
+          landed = true;
+          return late();
+        }),
+      );
+      return { olderReads: () => olderReads, release, landed: () => landed };
+    }
+    const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
+    const staleRows = () => HttpResponse.json(appLog(Array.from({ length: 5 }, (_, i) => makeRecord({ seq: 90 - i, ts: BASE, message: `stale older ${i}` }))));
+
+    it("does not put its rows under the page of other filters", async () => {
+      const user = userEvent.setup();
+      const read = slowOlder(staleRows);
+      render(<AppLogView />);
+      await loaded();
+      const logger = screen.getByRole("combobox", { name: "Logger" });
+      await waitFor(() => expect(within(logger).getAllByRole("option")).toHaveLength(5));
+      await user.click(screen.getByRole("button", { name: "older records" }));
+      await waitFor(() => expect(read.olderReads()).toBe(1));
+      await user.selectOptions(logger, "ai_server_monitor.mcp");
+      await waitFor(() => expect(location.hash).toContain("logger=ai_server_monitor.mcp"));
+      await screen.findByText("200 loaded");
+      read.release();
+      await waitFor(() => expect(read.landed()).toBe(true));
+      await settle();
+      expect(screen.queryByText("stale older 0")).not.toBeInTheDocument();
+      expect(screen.getByText("200 loaded")).toBeInTheDocument();
+    });
+
+    it("does not put its rows under the rows of a newer ask for the same page, which would show them twice", async () => {
+      const user = userEvent.setup();
+      const read = slowOlder(staleRows);
+      render(<AppLogView />);
+      await loaded();
+      const button = screen.getByRole("button", { name: "older records" });
+      await user.click(button);
+      await waitFor(() => expect(read.olderReads()).toBe(1));
+      await user.click(button);
+      await waitFor(() => expect(screen.getByText("203 loaded")).toBeInTheDocument());
+      read.release();
+      await waitFor(() => expect(read.landed()).toBe(true));
+      await settle();
+      expect(screen.getByText("203 loaded")).toBeInTheDocument();
+      expect(screen.queryByText("stale older 0")).not.toBeInTheDocument();
+    });
+
+    it("does not show the error of the older ask after a newer one answered", async () => {
+      const user = userEvent.setup();
+      const read = slowOlder(() => HttpResponse.json({ detail: "the log is not readable" }, { status: 500 }), manyRecords(200, 100));
+      render(<AppLogView />);
+      await loaded();
+      const button = screen.getByRole("button", { name: "older records" });
+      await user.click(button);
+      await waitFor(() => expect(read.olderReads()).toBe(1));
+      await user.click(button);
+      await waitFor(() => expect(screen.getByText("400 loaded")).toBeInTheDocument());
+      read.release();
+      await waitFor(() => expect(read.landed()).toBe(true));
+      await settle();
+      expect(screen.queryByText("the log is not readable")).not.toBeInTheDocument();
+    });
   });
 
   it("asks for nothing when the last record has no number to page from", async () => {

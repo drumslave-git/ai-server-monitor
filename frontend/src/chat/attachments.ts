@@ -2,6 +2,7 @@
 // list of files waiting to be sent.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import { useNewestRead } from "../ui";
 
 /** One attachment of a stored user message (`meta.attachments`). */
 export type StoredAttachment = {
@@ -87,6 +88,8 @@ export function useAttachments() {
   const current = useRef<Pending[]>([]);
   current.current = items;
 
+  // adds that overlap: only the newest read of what the model takes sets it
+  const askCapabilities = useNewestRead();
   const add = useCallback((files: File[]) => {
     if (!files.length) return;
     const fresh = files.map((file): Pending => {
@@ -97,12 +100,13 @@ export function useAttachments() {
     });
     setItems((all) => [...all, ...fresh]);
     if (fresh.some((p) => p.image)) {
+      const isNewest = askCapabilities();
       void api.get<ChatCapabilities>("/api/chat/capabilities").then(
-        setCapabilities,
+        (c) => isNewest() && setCapabilities(c),
         () => undefined, // (the server decides at the send)
       );
     }
-  }, []);
+  }, [askCapabilities]);
 
   const revoke = (url: string | null) => {
     if (url && live.current.delete(url)) URL.revokeObjectURL(url);

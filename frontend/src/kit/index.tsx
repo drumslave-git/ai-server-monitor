@@ -2000,9 +2000,17 @@ export function Joined({ children, ...where }: { children: ReactNode } & Place) 
   );
 }
 
+/** The words of a flex box, in a box of their own: a flex box drops the spaces between its children ("80" and a range
+ *  "(79.9–80)" read "80(79.9–80)"), the words keep them. Every kit box that holds a caller's words in a flex box takes it. */
+const Words = ({ children }: { children: ReactNode }) => <span>{children}</span>;
+
 /** A value shown where a control would stand: it cannot be changed here. */
 export function FieldValue({ children }: { children: ReactNode }) {
-  return <span className="fd-field-value">{children}</span>;
+  return (
+    <span className="fd-field-value">
+      <Words>{children}</Words>
+    </span>
+  );
 }
 
 /** One of several chosen things, with the button that takes it away. label names that button for assistive tech. */
@@ -2158,7 +2166,8 @@ export function Status({
 
 export function Tag({ tone, href, children }: { tone?: Exclude<Tone, "off">; /** Makes the tag a link to the list of what carries it. */ href?: string; children: ReactNode }) {
   const className = cx("fd-tag", tone && `fd-tag-${tone}`);
-  return href === undefined ? <span className={className}>{children}</span> : <a className={cx(className, "fd-link")} href={href}>{children}</a>;
+  const words = <Words>{children}</Words>;
+  return href === undefined ? <span className={className}>{words}</span> : <a className={cx(className, "fd-link")} href={href}>{words}</a>;
 }
 
 /** A small number that asks for attention: waiting approvals (warn), errors (crit). */
@@ -3708,7 +3717,7 @@ export function GroupHead({ open, onToggle, linked, children }: { open?: boolean
             <Icon name="chevron" />
           </button>
           <span id={nameId} className="fd-group-name">
-            {children}
+            <Words>{children}</Words>
           </span>
         </span>
       ) : onToggle ? (
@@ -3717,7 +3726,9 @@ export function GroupHead({ open, onToggle, linked, children }: { open?: boolean
           <span>{children}</span>
         </button>
       ) : (
-        <span className="fd-group-name">{children}</span>
+        <span className="fd-group-name">
+          <Words>{children}</Words>
+        </span>
       )}
     </h3>
   );

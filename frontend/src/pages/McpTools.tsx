@@ -6,6 +6,7 @@ import { ActiveFilters, type ActiveFilter } from "../components/ActiveFilters";
 import { JobRef, ServerRef, appLogHref, mcpToolsHref } from "../components/EntityRefs";
 import { useSearchBox, useUrlFilters } from "../route";
 import { errorText } from "../jobs";
+import { useNewestRead } from "../ui";
 import {
   Actions,
   Button,
@@ -108,10 +109,15 @@ export function McpToolsPage() {
   const [sortOpen, setSortOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const load = useCallback(
-    () => api.get<Page>("/api/mcp/tools").then((p) => { setPage(p); setError(null); }, (e) => setError(errorText(e))),
-    [],
-  );
+  // the 2 s look while sorting and the read after each action overlap: only the newest one asked for shows
+  const ask = useNewestRead();
+  const load = useCallback(() => {
+    const isNewest = ask();
+    return api.get<Page>("/api/mcp/tools").then(
+      (p) => { if (isNewest()) { setPage(p); setError(null); } },
+      (e) => { if (isNewest()) setError(errorText(e)); },
+    );
+  }, [ask]);
   useEffect(() => { void load(); }, [load]);
   // While a sorting runs (also one started by a Settings save), look again every 2 s.
   useEffect(() => {

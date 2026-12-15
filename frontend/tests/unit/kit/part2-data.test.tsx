@@ -762,7 +762,7 @@ describe("Fold", () => {
     const summary = container.querySelector("summary") as HTMLElement;
     expect(summary).toHaveTextContent("Details");
     expect(summary).toHaveTextContent("3 lines");
-    expect(within(summary).getByText("warn")).toHaveClass("fd-tag-warn");
+    expect(within(summary).getByText("warn").closest(".fd-tag")).toHaveClass("fd-tag-warn");
     expect(screen.getByText("the body")).toBeInTheDocument();
     expect(container.querySelector("details")).not.toHaveAttribute("open");
   });

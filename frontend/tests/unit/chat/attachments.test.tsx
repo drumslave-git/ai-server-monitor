@@ -1,6 +1,6 @@
 // Chat attachments (ASM-46): files added by the button, a drop or a paste; the chips; the capability check that says
 // "no images" before sending; the multipart send; a refused send that keeps everything; the bubbles of a reloaded thread.
-import { createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -172,6 +172,33 @@ describe("images and a model that cannot read them", () => {
     expect(off(sendButton())).toBe(true);
     await user.click(sendButton());
     await user.click(screen.getByRole("button", { name: "remove chart.png" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(off(sendButton())).toBe(false);
+  });
+
+  it("goes by the newest read of what the model takes when an older, slower one lands after it", async () => {
+    const user = userEvent.setup();
+    let asked = 0;
+    let landed = false;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    server.use(
+      http.get("/api/chat/capabilities", async () => {
+        asked++;
+        if (asked > 1) return HttpResponse.json({ images: true, reason: "" });
+        await gate;
+        landed = true;
+        return HttpResponse.json(capabilitiesNo);
+      }),
+    );
+    renderChat("#/chat/new");
+    await user.upload(fileInput(), picture());
+    await waitFor(() => expect(asked).toBe(1));
+    await user.upload(fileInput(), picture("chart2.png"));
+    await waitFor(() => expect(asked).toBe(2));
+    release();
+    await waitFor(() => expect(landed).toBe(true));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(off(sendButton())).toBe(false);
   });

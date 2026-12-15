@@ -35,7 +35,7 @@ import {
 } from "../../kit";
 import { useStream } from "../../live";
 import { useUrlFilters } from "../../route";
-import { Markdown, useNow, usePoll } from "../../ui";
+import { Markdown, useNewestRead, useNow, usePoll } from "../../ui";
 import { getSavedNotice, hasSchedule, RunButton, ScheduleField, setSavedNotice, SLUG_PATTERN, SLUG_RENAME_HELP, SLUG_TITLE, summaryNames, useSchedule, useAllJobs, useRunDetail, Where, cellTone, tokenSum, seconds } from "./shared";
 
 
@@ -649,9 +649,17 @@ export function SummaryEdit({ slug }: { slug: string }) {
   const [job, setJob] = useState<Job | null>(null);
   const [error, setError] = useState<string | null>(null);
   const others = useAllJobs();
+  // a switch of job while a read is under way: the form never shows (nor saves) the job left behind
+  const ask = useNewestRead();
   useEffect(() => {
-    api.get<Job>(`/api/jobs/${encodeURIComponent(slug)}`).then(setJob, (e) => setError(errorText(e)));
-  }, [slug]);
+    setJob(null);
+    setError(null);
+    const isNewest = ask();
+    api.get<Job>(`/api/jobs/${encodeURIComponent(slug)}`).then(
+      (j) => isNewest() && setJob(j),
+      (e) => isNewest() && setError(errorText(e)),
+    );
+  }, [slug, ask]);
   if (error || others.error) return <ErrorText>{error ?? others.error}</ErrorText>;
   if (!job || !others.all) return <Meta>Loading…</Meta>;
   return <SummaryForm key={job.updated} job={job} all={others.all} />;

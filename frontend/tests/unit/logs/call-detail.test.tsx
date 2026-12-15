@@ -29,7 +29,8 @@ function serveCall(over: Partial<CallAnswer> = {}) {
 async function open(over: Partial<CallAnswer> = {}, id = 12) {
   serveCall(over);
   const view = render(<CallDetail id={id} />);
-  await screen.findByRole("heading", { level: 1 });
+  // the loading view has the same heading as the loaded one: wait for something only the loaded view has
+  await screen.findByRole("button", { name: "copy as JSON" });
   return view;
 }
 
@@ -683,5 +684,47 @@ describe("CallDetail: the timeline of the turn", () => {
       await new Promise((r) => setTimeout(r, 30));
     });
     expect(screen.queryByRole("heading", { name: "Timeline" })).not.toBeInTheDocument();
+  });
+});
+
+describe("CallDetail: a switch of call while the read of the first is under way", () => {
+  /** Call 12 answers (with `older`) only after `release`; call 13 answers at once, as a call of a job. */
+  function slowTwelve(older: () => Response) {
+    let release!: () => void;
+    let landed = false;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.get("/api/logs/llm/:id", async ({ params }) => {
+        if (params.id === "13") return HttpResponse.json(makeFullCall({ id: 13, purpose: "job", link_kind: "job", link_id: "example-job" }));
+        await gate;
+        landed = true;
+        return older();
+      }),
+    );
+    return { release, landed: () => landed };
+  }
+
+  it("keeps the call of the newest id when the slower read of the one left behind lands after it", async () => {
+    const read = slowTwelve(() => HttpResponse.json(makeFullCall({ id: 12, purpose: "chat" })));
+    const view = render(<CallDetail id={12} />);
+    view.rerender(<CallDetail id={13} />);
+    await waitFor(() => expect(within(screen.getByRole("banner")).getByText("Job")).toBeInTheDocument());
+    read.release();
+    await waitFor(() => expect(read.landed()).toBe(true));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
+    expect(within(screen.getByRole("banner")).getByText("Job")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "LLM call #13" })).toBeInTheDocument();
+  });
+
+  it("does not show the error of the read of the id left behind", async () => {
+    const read = slowTwelve(() => HttpResponse.json({ detail: "Call 12 was cleaned up" }, { status: 404 }));
+    const view = render(<CallDetail id={12} />);
+    view.rerender(<CallDetail id={13} />);
+    await waitFor(() => expect(within(screen.getByRole("banner")).getByText("Job")).toBeInTheDocument());
+    read.release();
+    await waitFor(() => expect(read.landed()).toBe(true));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
+    expect(screen.queryByText("Call 12 was cleaned up")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("banner")).getByText("Job")).toBeInTheDocument();
   });
 });

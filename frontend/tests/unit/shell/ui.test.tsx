@@ -1,8 +1,8 @@
-// src/ui.tsx: useNow and usePoll. (Markdown from the same file is tested in tests/unit/kit/part2-prose.test.tsx,
+// src/ui.tsx: useNow, usePoll and newestRead. (Markdown from the same file is tested in tests/unit/kit/part2-prose.test.tsx,
 // which repairs DOMPurify for happy-dom; without that repair it strips every tag and keeps scripts.)
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useNow, usePoll } from "../../../src/ui";
+import { newestRead, useNewestRead, useNow, usePoll } from "../../../src/ui";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -60,6 +60,29 @@ describe("usePoll", () => {
     await flush();
     expect(load).toHaveBeenCalledTimes(1);
     expect(result.current.data).toEqual({ n: 1 });
+    expect(result.current.error).toBeNull();
+  });
+
+  it("keeps the answer of the newest load when an older, slower one lands after it (and drops that one's error)", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const pending: { resolve: (v: string) => void; reject: (e: Error) => void }[] = [];
+    const load = vi.fn(() => new Promise<string>((resolve, reject) => pending.push({ resolve, reject })));
+    const { result } = renderHook(() => usePoll(load, 5_000));
+    act(() => vi.advanceTimersByTime(5_000));
+    expect(load).toHaveBeenCalledTimes(2);
+    pending[1].resolve("newer");
+    await flush();
+    expect(result.current.data).toBe("newer");
+    pending[0].resolve("older");
+    await flush();
+    expect(result.current.data).toBe("newer");
+    act(() => vi.advanceTimersByTime(5_000));
+    act(() => vi.advanceTimersByTime(5_000));
+    pending[3].resolve("newest");
+    await flush();
+    pending[2].reject(new Error("timed out"));
+    await flush();
+    expect(result.current.data).toBe("newest");
     expect(result.current.error).toBeNull();
   });
 
@@ -170,5 +193,32 @@ describe("usePoll", () => {
     expect(result.current.data).toBeNull();
     expect(errors).not.toHaveBeenCalled();
     errors.mockRestore();
+  });
+});
+
+describe("newestRead", () => {
+  it("lets only the read asked for last count as the newest, and a later ask makes the earlier ones stale", () => {
+    const ask = newestRead();
+    const first = ask();
+    expect(first()).toBe(true);
+    const second = ask();
+    expect(first()).toBe(false);
+    expect(second()).toBe(true);
+    expect(second()).toBe(true);
+  });
+
+  it("keeps separate counters per ask function, and one counter across the renders of a component", () => {
+    const a = newestRead()();
+    const other = newestRead();
+    const b = other();
+    other();
+    expect(a()).toBe(true);
+    expect(b()).toBe(false);
+    const { result, rerender } = renderHook(() => useNewestRead());
+    const mine = result.current();
+    rerender();
+    expect(mine()).toBe(true);
+    result.current();
+    expect(mine()).toBe(false);
   });
 });

@@ -5,7 +5,7 @@ import { OwnerRef, callHref, llmCallsHref } from "../../components/EntityRefs";
 import { Actions, Button, Cols, Empty, ErrorText, Field, Inline, Input, Legend, Link, Meta, Meter, Notice, Pane, Panel, Parts, Row, Select, Stack, Stamp, Status, Table, Td, Text, TitleLink, Toolbar } from "../../kit";
 import { useStream } from "../../live";
 import { useUrlFilters } from "../../route";
-import { useMatchMedia } from "../../ui";
+import { useMatchMedia, useNewestRead } from "../../ui";
 import { ms, purposeLabel, stampParts, tokens } from "./format";
 import { CallStatus, LogsHead, type CallsLink } from "./parts";
 import type { LlmCallList, LlmCallSummary, TraceStats } from "./types";
@@ -93,9 +93,12 @@ export function LlmCallsList({ link: pathLink }: { link: CallsLink | null }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [purpose, status, range, q, model, server, since, until, offset, tick, link?.kind, link?.id, link?.turn]);
 
+  // the 30 s tick and stream events overlap: only the newest read asked for sets the sums
+  const askStats = useNewestRead();
   useEffect(() => {
-    api.get<TraceStats>("/api/logs/llm/stats").then(setStats, () => undefined);
-  }, [tick]);
+    const isNewest = askStats();
+    api.get<TraceStats>("/api/logs/llm/stats").then((s) => isNewest() && setStats(s), () => undefined);
+  }, [tick, askStats]);
 
   const reload = useCallback(() => setTick((t) => t + 1), []);
   useEffect(() => {

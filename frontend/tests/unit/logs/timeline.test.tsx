@@ -1,6 +1,6 @@
 // The timeline of a chat turn or an agent run: the panel that fetches it (and stays away for a call that
 // stands alone) and the rows, with a tool call that opens to show what it was given and what it returned.
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
@@ -387,5 +387,27 @@ describe("TimelinePanel", () => {
     await waitFor(() => expect(seen).toEqual(["11", "12"]));
     // the selected row follows: call 12 is 'this call' now and 11 is a link
     await waitFor(() => expect(screen.getByRole("link", { name: "call #11" })).toBeInTheDocument());
+  });
+
+  it("keeps the timeline of the newest call when the slower read of the one left behind lands after it", async () => {
+    let release!: () => void;
+    let landed = false;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.get("/api/logs/llm/:id/timeline", async ({ params }) => {
+        if (params.id === "12") return HttpResponse.json(makeTimeline({ selected: 12 }));
+        await gate;
+        landed = true;
+        return HttpResponse.json(makeTimeline({ selected: 11 }));
+      }),
+    );
+    const { rerender } = render(<TimelinePanel callId={11} />);
+    rerender(<TimelinePanel callId={12} />);
+    await waitFor(() => expect(screen.getByRole("link", { name: "call #11" })).toBeInTheDocument());
+    release();
+    await waitFor(() => expect(landed).toBe(true));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
+    expect(screen.getByRole("link", { name: "call #11" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "call #12" })).not.toBeInTheDocument();
   });
 });

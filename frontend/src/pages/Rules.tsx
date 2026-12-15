@@ -76,7 +76,7 @@ import {
   type RuleCreate,
   type RuleTestResult,
 } from "../rules";
-import { useNow, usePoll } from "../ui";
+import { useNewestRead, useNow, usePoll } from "../ui";
 import { useAllJobs } from "./jobs/shared";
 
 /** The filters of the list, in the address (`#/rules?check=ecoflow`): the server filters by them. */
@@ -392,24 +392,28 @@ function RuleEditor({
   const [testError, setTestError] = useState<string | null>(null);
   const [mcp, setMcp] = useState<McpTools | null>(null);
   const needsMcp = actions.some((r) => r.action.kind === "mcp_call");
+  const askMcp = useNewestRead();
   useEffect(() => {
     if (!needsMcp || mcp) return;
+    const isNewest = askMcp();
     api.get<Schemas["McpToolsPage"]>("/api/mcp/tools").then(
-      (r) => setMcp({ servers: r.servers.map((s) => s.name), tools: r.tools.map((t) => ({ server: t.server, tool: t.tool, schema: t.input_schema })) }),
-      () => setMcp({ servers: [], tools: [] }),
+      (r) => isNewest() && setMcp({ servers: r.servers.map((s) => s.name), tools: r.tools.map((t) => ({ server: t.server, tool: t.tool, schema: t.input_schema })) }),
+      () => isNewest() && setMcp({ servers: [], tools: [] }),
     );
-  }, [needsMcp, mcp]);
+  }, [needsMcp, mcp, askMcp]);
   // the perf labels the check's newest finished run printed (the job's last run, as its page shows it), offered for a
   // number condition (free text stays allowed)
   const [printed, setPrinted] = useState<{ check: string; labels: string[] } | null>(null);
   const needsLabels = check !== "" && conditions.some((r) => r.condition.kind === "perf");
+  const askLabels = useNewestRead();
   useEffect(() => {
     if (!needsLabels || printed?.check === check) return;
+    const isNewest = askLabels();
     api.get<Schemas["Job"]>(`/api/jobs/${encodeURIComponent(check)}`).then(
-      (job) => setPrinted({ check, labels: (job.last_run?.perf ?? []).map((p) => p.label) }),
-      () => setPrinted({ check, labels: [] }),
+      (job) => isNewest() && setPrinted({ check, labels: (job.last_run?.perf ?? []).map((p) => p.label) }),
+      () => isNewest() && setPrinted({ check, labels: [] }),
     );
-  }, [needsLabels, check, printed]);
+  }, [needsLabels, check, printed, askLabels]);
   const labels = printed?.check === check ? printed.labels : [];
   const labelList = `${formId}-labels`;
 

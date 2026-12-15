@@ -511,6 +511,33 @@ describe("LLM calls list: the log settings", () => {
   });
 });
 
+describe("LLM calls list: statistics read twice", () => {
+  it("keeps the notices of the newest read of the statistics when an older, slower one lands after it", async () => {
+    let asked = 0;
+    let landed = false;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    server.use(
+      http.get("/api/logs/llm/stats", async () => {
+        asked += 1;
+        if (asked > 1) return HttpResponse.json(makeStats({ store_bodies: false }));
+        await gate;
+        landed = true;
+        return HttpResponse.json(makeStats({ enabled: false }));
+      }),
+    );
+    renderList();
+    await waitFor(() => expect(asked).toBe(1));
+    act(() => FakeEventSource.current().emit("llm.call", { id: 5 }));
+    expect(await screen.findByText(/Only metadata is stored/)).toBeInTheDocument();
+    release();
+    await waitFor(() => expect(landed).toBe(true));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
+    expect(screen.getByText(/Only metadata is stored/)).toBeInTheDocument();
+    expect(screen.queryByText(/switched off/)).not.toBeInTheDocument();
+  });
+});
+
 describe("LLM calls list: errors", () => {
   it("shows the message of a failed request and no table", async () => {
     server.use(http.get("/api/logs/llm", () => HttpResponse.json({ detail: "The log database is locked" }, { status: 500 })));

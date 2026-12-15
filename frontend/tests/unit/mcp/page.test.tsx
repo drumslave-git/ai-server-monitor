@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
@@ -245,6 +245,59 @@ describe("McpToolsPage: switching tools", () => {
     await userEvent.setup().click(screen.getByRole("switch", { name: "test-main_list_hosts on" }));
     expect(await screen.findByText("Settings are locked")).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "test-main_list_hosts on" })).toBeChecked();
+  });
+
+  describe("two loads that overlap (a switch, then another before the first load is answered)", () => {
+    const readDiskOn = () => mcpPage({ tools: mcpPage().tools.map((t) => (t.tool === "read_disk" ? { ...t, enabled: true } : t)) });
+    /** After the page is loaded, the first load asked for waits for `release`; the later ones answer at once with the newer page. */
+    function slowFirstLoad(older: () => Response) {
+      let asked = 0;
+      let landed = false;
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      server.use(
+        http.get("/api/mcp/tools", async () => {
+          asked += 1;
+          if (asked > 1) return HttpResponse.json(readDiskOn());
+          await gate;
+          landed = true;
+          return older();
+        }),
+      );
+      return { asked: () => asked, release, landed: () => landed };
+    }
+    const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
+
+    it("keeps the page of the newest load when an older, slower one lands after it", async () => {
+      mockApi();
+      await renderLoaded();
+      const load = slowFirstLoad(() => HttpResponse.json(mcpPage()));
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("switch", { name: "test-main_list_hosts on" }));
+      await waitFor(() => expect(load.asked()).toBe(1));
+      await user.click(screen.getByRole("switch", { name: "test-main_read_disk on" }));
+      await waitFor(() => expect(screen.getByRole("switch", { name: "test-main_read_disk on" })).toBeChecked());
+      load.release();
+      await waitFor(() => expect(load.landed()).toBe(true));
+      await settle();
+      expect(screen.getByRole("switch", { name: "test-main_read_disk on" })).toBeChecked();
+    });
+
+    it("does not show the error of an older load after a newer one answered", async () => {
+      mockApi();
+      await renderLoaded();
+      const load = slowFirstLoad(() => HttpResponse.json({ detail: "The database is locked" }, { status: 500 }));
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("switch", { name: "test-main_list_hosts on" }));
+      await waitFor(() => expect(load.asked()).toBe(1));
+      await user.click(screen.getByRole("switch", { name: "test-main_read_disk on" }));
+      await waitFor(() => expect(screen.getByRole("switch", { name: "test-main_read_disk on" })).toBeChecked());
+      load.release();
+      await waitFor(() => expect(load.landed()).toBe(true));
+      await settle();
+      expect(screen.queryByText("The database is locked")).not.toBeInTheDocument();
+      expect(screen.getByRole("switch", { name: "test-main_read_disk on" })).toBeChecked();
+    });
   });
 
   it("clears the error when the next load works", async () => {

@@ -1,12 +1,13 @@
 // The jobs of a summary on the form (`#/jobs/<summary>/edit`, `#/jobs/new/summary`): the ordered list with its up, down and
 // remove buttons, the picker that adds a job, what is said about a job that gives up its own schedule, and what Save sends.
 // Dragging a row with the pointer is not tested: the kit's sortable list owns it (tests/unit/kit/part1-sortable.test.tsx).
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { AutomationProvider } from "../../../src/automation";
 import { JobsPage } from "../../../src/pages/Jobs";
+import { SummaryEdit } from "../../../src/pages/jobs/Summary";
 import { makeJob } from "../../mocks/fixtures/dashboard";
 import { jobsList, mcpTools, type JobItem } from "../../mocks/fixtures/jobs";
 import { server } from "../../mocks/server";
@@ -370,5 +371,90 @@ describe("a new summary", () => {
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({ kind: "summary", slug: "weekly", members: ["test:fresh", "loose"] });
     await waitFor(() => expect(location.hash).toBe("#/jobs/weekly"));
+  });
+});
+
+describe("the form of a summary when the slug changes while its read is under way", () => {
+  const first = makeJob({ slug: "first-sum", name: "First sum", kind: "summary", members: [] });
+  const second = makeJob({ slug: "second-sum", name: "Second sum", kind: "summary", members: [] });
+  const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
+  /** The jobs answer from the list; `first-sum` is read only after `release`, and then answers with `older`. */
+  function slowFirst(older: () => Response) {
+    let release!: () => void;
+    let landed = false;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.get("/api/jobs", () => HttpResponse.json({ jobs: [first, second] })),
+      http.get("/api/jobs/:slug", async ({ params }) => {
+        if (params.slug === "second-sum") return HttpResponse.json(second);
+        await gate;
+        landed = true;
+        return older();
+      }),
+    );
+    return { release, landed: () => landed };
+  }
+
+  it("shows the form of the newest slug when the slower read of the one left behind lands after it", async () => {
+    const read = slowFirst(() => HttpResponse.json(first));
+    const view = render(<SummaryEdit slug="first-sum" />);
+    view.rerender(<SummaryEdit slug="second-sum" />);
+    await screen.findByRole("heading", { level: 1, name: "Edit Second sum" });
+    read.release();
+    await waitFor(() => expect(read.landed()).toBe(true));
+    await settle();
+    expect(screen.getByRole("heading", { level: 1, name: "Edit Second sum" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 1, name: "Edit First sum" })).not.toBeInTheDocument();
+  });
+
+  it("does not show the error of the read of the slug left behind", async () => {
+    const read = slowFirst(() => HttpResponse.json({ detail: "Job not found" }, { status: 404 }));
+    const view = render(<SummaryEdit slug="first-sum" />);
+    view.rerender(<SummaryEdit slug="second-sum" />);
+    await screen.findByRole("heading", { level: 1, name: "Edit Second sum" });
+    read.release();
+    await waitFor(() => expect(read.landed()).toBe(true));
+    await settle();
+    expect(screen.queryByText("Job not found")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Edit Second sum" })).toBeInTheDocument();
+  });
+
+  it("shows Loading… instead of the form of the slug left behind until the new one is read", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.get("/api/jobs", () => HttpResponse.json({ jobs: [first, second] })),
+      http.get("/api/jobs/:slug", async ({ params }) => {
+        if (params.slug === "first-sum") return HttpResponse.json(first);
+        await gate;
+        return HttpResponse.json(second);
+      }),
+    );
+    const view = render(<SummaryEdit slug="first-sum" />);
+    await screen.findByRole("heading", { level: 1, name: "Edit First sum" });
+    view.rerender(<SummaryEdit slug="second-sum" />);
+    expect(screen.getByText("Loading…")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 1, name: "Edit First sum" })).not.toBeInTheDocument();
+    release();
+    await screen.findByRole("heading", { level: 1, name: "Edit Second sum" });
+  });
+
+  it("clears the error of the slug left behind when the next one is asked for", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.get("/api/jobs", () => HttpResponse.json({ jobs: [first, second] })),
+      http.get("/api/jobs/:slug", async ({ params }) => {
+        if (params.slug === "first-sum") return HttpResponse.json({ detail: "Job not found" }, { status: 404 });
+        await gate;
+        return HttpResponse.json(second);
+      }),
+    );
+    const view = render(<SummaryEdit slug="first-sum" />);
+    expect(await screen.findByText("Job not found")).toBeInTheDocument();
+    view.rerender(<SummaryEdit slug="second-sum" />);
+    expect(screen.queryByText("Job not found")).not.toBeInTheDocument();
+    release();
+    await screen.findByRole("heading", { level: 1, name: "Edit Second sum" });
   });
 });
