@@ -73,13 +73,6 @@ for (const { name, width, height } of SIZES) {
       await noSideScroll(page);
     });
 
-    test("Approvals: pictures of the page", async ({ page }, info) => {
-      await load(page, "#/approvals");
-      await shot(page, "approvals", name, info);
-      await load(page, "#/approvals?batch=41");
-      await shot(page, "approvals-batch", name, info);
-    });
-
     test("Proposals: the filter in the head, the small tables read as tables", async ({ page }, info) => {
       await load(page, "#/proposals");
       const cards = page.getByRole("button", { name: /better script|other schedule|new check/ });

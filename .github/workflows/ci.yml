@@ -33,7 +33,7 @@ jobs:
       - run: pytest -q --cov
 
   frontend:
-    name: Frontend (tsc, vite build, vitest, playwright)
+    name: Frontend (tsc, vite build, vitest)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -53,9 +53,26 @@ jobs:
           IBM_TELEMETRY_DISABLED: "true"
       - run: npm run build
       - run: npm run test:coverage
-      # Chromium and its system libraries for the layout checks; they build and serve the app themselves.
-      - run: npx playwright install --with-deps chromium
+
+  e2e:
+    name: Frontend (playwright)
+    runs-on: ubuntu-latest
+    # The image the release gate runs Playwright in (docker/gate.Dockerfile): the same browser, fonts and libraries, so a page
+    # renders to the same pixels here as there and the pictures of ui-states.spec.ts, taken in the gate, compare equal.
+    # User 1001 is the runner's, who owns the checkout.
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.0-noble
+      options: --user 1001 --ipc=host
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm install --no-audit --no-fund
+        env:
+          IBM_TELEMETRY_DISABLED: "true"
       # The full matrix: three widths (the phone a Pixel 5 profile) in both schemes, plus the fixed-width projects.
+      # The layout checks build and serve the app themselves.
       - run: npm run test:e2e
       - uses: actions/upload-artifact@v7
         if: failure()

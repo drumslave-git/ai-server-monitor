@@ -1,4 +1,4 @@
-// The states of the check pages that checks.spec.ts measures at every width and checks-shots.fixed.spec.ts photographs:
+// The states of the check pages that checks.spec.ts measures at every width:
 // each one opens a page and brings it into a state with something open (the AI card, its conversation, a test result, a dialog).
 import type { Page } from "@playwright/test";
 import { testResult } from "../mocks/fixtures/jobs";

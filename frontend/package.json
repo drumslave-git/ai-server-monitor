@@ -42,6 +42,7 @@
     "recharts": "3.11.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@msw/playwright": "0.7.0",
     "@playwright/test": "1.65.0",
     "@testing-library/dom": "10.4.2",
