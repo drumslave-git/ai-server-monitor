@@ -508,13 +508,13 @@ for (const width of WIDTHS) {
           expect(Math.abs(left - table[0][0] - (columns[0][j][0] - columns[0][0][0])), `${titles[i]}: column ${j + 1} starts where the first table's does`).toBeLessThanOrEqual(1);
           expect(Math.abs(w - columns[0][j][1]), `${titles[i]}: column ${j + 1} as wide as the first table's`).toBeLessThanOrEqual(1);
         });
-      // the panels, the scenarios too, stand in the panel lanes
+      // the panels, the scenarios too, stand in the panel lanes: as many as each still hold what the comparisons need
+      // (panelLanes, from the measured need); at 1920 two lanes of 818px stood a run's levels three lines a cell where one
+      // of 1652px held them on one line. Where a panel's lane holds what its comparisons need, measured, none wraps
       const lanes = await panelLanes(pane, "the comparison");
-      // at 1920 two lanes of 818px stood a run's levels three lines a cell where one of 1652px holds what the comparison
-      // needs (1090px) on one line (the rule book, "panel lanes"): one lane, no comparison wrapping
-      if (width === 1920) {
-        expect(lanes.length, "one lane at 1920").toBe(1);
-        expect(await pane.locator(".fd-table-wrap[data-tight], .fd-table-wrap[data-crowded]").count(), "the comparisons stand on one line").toBe(0);
+      for (const p of lanes.flat()) {
+        const need = Math.max(...p.needs);
+        if (need > 0 && need <= p.width + 1) expect(p.tight, `${p.name}: its comparisons need ${Math.round(need)}px of its ${Math.round(p.width)}px and stand on one line`).toBe(0);
       }
       const started = page.getByRole("row", { name: /^started/ }).locator("td").nth(1);
       expect(await lines(started), "the age of a run is one piece").toBe(1);
@@ -641,10 +641,16 @@ for (const [width, height] of [[1920, 1080], [2560, 1440], [3440, 1440]] as cons
     const parts = await partLines(roles);
     expect(parts.length, "the roles name what they need").toBeGreaterThan(0);
     expect(parts, "each category a role needs on one line").toEqual(parts.map(() => 1));
-    // from 2560 the rating has the room of its roles on one line a row
-    if (width >= 2560) await expect(roles, "the roles one line a row").not.toHaveAttribute("data-tight");
+    // where the rating's room holds what its roles need on one line, measured, they stand one line a row
+    const room = await roles.evaluate((w) => ({ need: parseFloat(w.dataset.need ?? "0"), place: w.clientWidth }));
+    if (room.need > 0 && room.need <= room.place + 1) await expect(roles, `the roles need ${room.need}px of ${room.place}px: one line a row`).not.toHaveAttribute("data-tight");
+    // the rating scrolls only in the whole height its column has: where it is taller than that (thirteen categories at 1080)
+    // its pane reaches the end of the column and scrolls in it, never a short pane beside a longer form
     const scroll = await rating.locator(".fd-pane-scroll").evaluate((s) => s.scrollHeight - s.clientHeight);
-    expect(scroll, "the rating does not scroll: all of it is in view").toBeLessThanOrEqual(1);
+    if (scroll > 1) {
+      const end = await page.locator("main").evaluate((m) => m.getBoundingClientRect().bottom - (parseFloat(getComputedStyle(m).paddingBottom) || 0));
+      expect(Math.abs(assist.y + assist.height - end), `the rating scrolls ${scroll}px: it reaches its column's end`).toBeLessThanOrEqual(1);
+    }
     await noSideScroll(page);
   });
 

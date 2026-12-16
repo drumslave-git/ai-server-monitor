@@ -848,8 +848,22 @@ function RunSetup({ run, onChanged }: { run: RunT; onChanged: () => void }) {
 }
 
 /** A verdict's reason with each number kept on the line of the word before it ("reaches 80"): a narrow role column stood a
- *  score alone at the start of the next line. Each number is whole (`wholeNumbers`). */
-export const reasonText = (reason: string): ReactNode => wholeNumbers(reason.replace(/ (?=\d)/g, "\u00a0"));
+ *  score alone at the start of the next line. Each number is whole (`wholeNumbers`). A reason that lists its categories
+ *  ("below 80: Tool calls 50, Short dialogs 62.5", "not rated: no scenarios ran for Memory, Summary") has them as whole
+ *  parts (`Parts`), as a role's needs are: where its column is tight it breaks between its categories, never inside one
+ *  (a comparison stood "Read/write" over "marks 75"). */
+export const reasonText = (reason: string): ReactNode => {
+  const line = (text: string) => wholeNumbers(text.replace(/ (?=\d)/g, "\u00a0"));
+  const items = reason.split(", ");
+  if (items.length === 1) return line(reason);
+  return (
+    <Parts>
+      {items.map((item, i) => (
+        <Fragment key={i}>{line(item)}</Fragment>
+      ))}
+    </Parts>
+  );
+};
 
 /** One role of a model: fits or not, and why; the word opens the model's page at that level. */
 function Fit({ fit, href }: { fit: Schemas["Fit"] | undefined; href: string }) {

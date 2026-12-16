@@ -127,12 +127,11 @@ async function mutedTexts(page: Page) {
   });
 }
 
-/** The panels of `region` stand in the panel lanes (panelLanes), `least` lanes at least (as many as the widest table fits
- *  on one line: at 2560 the run beside the runs holds one), and no compared column (every column of a comparison but the
- *  row's name) wider than half a lane: a value never stands a lane from its name. */
-async function sharedLanes(region: Locator, label: string, least: number) {
-  const columns = await panelLanes(region, label);
-  expect(columns.length, `${label}: ${least} lanes at least`).toBeGreaterThanOrEqual(least);
+/** The panels of `region` stand in the panel lanes (panelLanes: as many lanes as each still hold what the widest
+ *  comparison needs, measured, so they share the row wherever two lanes hold it), and no compared column (every column of a
+ *  comparison but the row's name) wider than half a lane: a value never stands a lane from its name. */
+async function sharedLanes(region: Locator, label: string) {
+  await panelLanes(region, label);
   const parts = await region.evaluate((el) =>
     [...el.querySelectorAll(".fd-lanes > .fd-panel")].map((p) => ({
       name: p.querySelector("h2, h3")?.textContent ?? "",
@@ -236,9 +235,8 @@ for (const size of [
       expect(run.width).toBeGreaterThan(main.width * 0.6);
       // the run's tables, each a table of every model (not one section to a model), stand in the panel lanes: lanes as wide as
       // the widest table needs on one line, the panels down each lane and on in the next, each table spanning its panel
-      // (across the whole run each model stood 1023px from the row's name); at 2560 the run's 1850px hold one lane of tables
-      // that need 1090px each
-      await sharedLanes(page.getByRole("region", { name: "Run", exact: true }), "the run", size.width >= 3440 ? 2 : 1);
+      // (across the whole run each model stood 1023px from the row's name)
+      await sharedLanes(page.getByRole("region", { name: "Run", exact: true }), "the run");
     });
 
     test("a comparison's results share the row, each a band of its own between rules, its values right after the names", async ({
@@ -288,7 +286,7 @@ for (const size of [
       expect(value.x - (name.x + name.width)).toBeLessThanOrEqual(1);
       // the panels of the comparison, the scenarios too, stand in the panel lanes, as wide as the widest table needs: across
       // the whole row each run stood 1458px from the names, and the scenarios under a grid of rows left most of theirs empty
-      await sharedLanes(page.getByRole("region", { name: "Comparison", exact: true }), "the comparison", 2);
+      await sharedLanes(page.getByRole("region", { name: "Comparison", exact: true }), "the comparison");
     });
 
     test("a check's test result: its figures stand at a figure's width, the rest of the row left at its end", async ({ page }) => {

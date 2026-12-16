@@ -523,7 +523,7 @@ describe("a run", () => {
     await renderPage(["1"]);
     expect(screen.getAllByText("does not fit").length).toBe(2);
     // the worker needs the tool calls, the main role the tool calls and the short dialogs: each names what it falls short in
-    const reasons = ["below 80: Tool calls 50", "below 80: Tool calls 50, Short dialogs 62.5"].map((text) => screen.getAllByText(sentence(text)));
+    const reasons = ["below 80: Tool calls 50", "below 80: Tool calls 50 · Short dialogs 62.5"].map((text) => screen.getAllByText(sentence(text)));
     expect(reasons.map((found) => found.length)).toEqual([1, 1]);
     // the reason is a sentence of its own under the verdict, so it breaks in balance as every sentence does
     for (const [reason] of reasons) expect(reason.tagName).toBe("P");
@@ -532,8 +532,13 @@ describe("a run", () => {
   it("keeps each number of a reason whole and on the line of the word before it, so a score never starts a line alone or breaks", async () => {
     mockApi();
     await renderPage(["1"]);
-    const [reason] = screen.getAllByText(sentence("below 80: Tool calls 50, Short dialogs 62.5"));
-    expect(reason.textContent).toBe("below\u00a080: Tool calls\u00a050, Short dialogs\u00a062.5");
+    const [reason] = screen.getAllByText(sentence("below 80: Tool calls 50 · Short dialogs 62.5"));
+    expect(reason.textContent).toBe("below\u00a080: Tool calls\u00a050 · Short dialogs\u00a062.5");
+    // the categories it lists are whole parts: a tight column breaks the reason between them, never inside one
+    expect([...reason.querySelectorAll(".fd-parts > .fd-whole")].map((p) => p.textContent?.replace(/^ · /, ""))).toEqual([
+      "below\u00a080: Tool calls\u00a050",
+      "Short dialogs\u00a062.5",
+    ]);
     // each number is a piece that never breaks: a cell that breaks its text anywhere breaks it before or after a number
     expect([...reason.querySelectorAll(".fd-nowrap")].map((n) => n.textContent)).toEqual(["80", "50", "62.5"]);
     const { container } = render(<p>{reasonText("every category reaches 80; weakest Change requests 100")}</p>);
@@ -542,6 +547,10 @@ describe("a run", () => {
     const plain = render(<p>{reasonText("not rated: no scenarios ran for Tool calls")}</p>).container;
     expect(plain.textContent).toBe("not rated: no scenarios ran for Tool calls");
     expect(plain.querySelector(".fd-nowrap")).toBeNull();
+    // a list of one has nothing to break between
+    expect(plain.querySelector(".fd-parts")).toBeNull();
+    const many = render(<p>{reasonText("not rated: no scenarios ran for Memory, Read/write marks")}</p>).container;
+    expect([...many.querySelectorAll(".fd-parts > .fd-whole")]).toHaveLength(2);
   });
 
   it("shows 'not rated' for a role without a verdict", async () => {
