@@ -6,7 +6,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { headAction, liveStream, test } from "./fixtures";
 import { load } from "./layout-support";
-import { axeFaults, expect, layoutFaults, OPENERS, openCount, openerName, openLayer, scrolledClear, selectOptionFaults, sideScroll } from "./ui-check";
+import { axeFaults, expect, fillFaults, layoutFaults, OPENERS, openCount, openerName, openLayer, scrolledClear, selectOptionFaults, sideScroll } from "./ui-check";
 
 /** A dialog of a page: the name of the button that opens it, or what opens it when that is not a button. */
 type DialogOpener = RegExp | { name: string; open: (page: Page) => Promise<void> };
@@ -178,6 +178,7 @@ for (const { slug, hash, dialogs = [] } of PAGES) {
       const axe = await axeFaults(page, layer);
       const faults = [
         ...(await layoutFaults(page, layer)),
+        ...(await fillFaults(page, layer)),
         ...(layer ? [] : await sideScroll(page)),
         ...axe.filter((f) => !seen.has(f)),
         ...(await selectOptionFaults(page, layer)),

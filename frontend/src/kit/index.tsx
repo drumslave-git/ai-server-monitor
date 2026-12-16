@@ -1923,7 +1923,7 @@ export function Field({
   aside?: ReactNode;
   children: ReactNode;
 } & Place) {
-  const cls = "fd-field";
+  const cls = cx("fd-field", where.span === "all" && "fd-field-all");
   const name = (
     <span className="fd-field-label">
       {label}
@@ -3025,9 +3025,10 @@ export function Approval({
  *  column is never narrower than its longest part, kit.css): a tight table with a text stays one line a row
  *  though this column does not keep its one line (it is two lines a row only for the other columns, or where the row does
  *  not hold the text's 20rem even so).
- *  grow: in a table with no text column (figures: a model's calls, tokens and speed by server and model), this column takes
- *  the rest of the row where the cells stand on one line, so the table spans its place and its figures stand at the row's
- *  end, instead of the row ending in an empty cell. In a table whose texts stand on lines of their own under the facts
+ *  grow: in a table with no text column (figures: a model's calls, tokens and speed by server and model), the table spans its
+ *  place where the cells stand on one line, instead of the row ending in an empty cell, and the room is shared: this column
+ *  and the figures' each take their share of what is spare, by what they hold, so a name never runs a window's width of
+ *  empty before its figures. In a table whose texts stand on lines of their own under the facts
  *  (crowded, two lines a row: the rules at 1280) it takes the rest of the facts' line, and the other facts keep their rooms
  *  where the line holds them, so the facts span the row and stand at the same places in every list. The column that holds
  *  the row's words (its name) grows; never a number. */

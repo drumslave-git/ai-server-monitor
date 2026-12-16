@@ -251,6 +251,73 @@ export function layoutFaults(page: Page, scope: string | null, atEnd = false) {
   );
 }
 
+/** The page fills its place: no part of a row is left empty at the end of it, and no stretch of a row lies empty between
+ *  one thing and the next. Two measurements, in `scope` or the whole page, one line each:
+ *  - field grids (`.fd-form-cols`, `.fd-form`): every row of the grid's direct children (a field, a wide field, a part that is
+ *    no field) ends at the grid's right edge, to the pixel (1px: the browser lays out in fractions of one), so a group of fewer
+ *    fields than a row holds shares the row and no cells stand at the left with the rest of the row empty;
+ *  - tables whose rows' names grow (`table[data-rooms]`, TableColumn grow): between the content of the growing cell (the name)
+ *    and the content of the next one on the same line lies no more than a third of the table's width (1/3: the number to
+ *    veto; the room is shared, so at 3440 the Models page has about a tenth of the table between its name and the first
+ *    figure, where the name used to run on for six tenths before its figures; a short name in a column that a long one widens
+ *    leaves its column's share, a quarter or so). */
+export function fillFaults(page: Page, scope: string | null) {
+  return page.evaluate((scope) => {
+    const root = scope ? document.querySelector(scope) : document.body;
+    if (!root) return [];
+    const faults: string[] = [];
+    const label = (el: Element) => el.closest("[aria-label]")?.getAttribute("aria-label") || el.closest("section")?.querySelector("h2, h3")?.textContent || el.className;
+    for (const grid of root.querySelectorAll<HTMLElement>(".fd-form-cols, .fd-form")) {
+      if (!grid.checkVisibility()) continue;
+      const box = grid.getBoundingClientRect();
+      const end = box.right - (parseFloat(getComputedStyle(grid).paddingRight) || 0);
+      const rows: { top: number; right: number }[] = [];
+      for (const child of grid.children) {
+        if (!child.checkVisibility()) continue;
+        const r = child.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1) continue;
+        const row = rows.find((x) => Math.abs(x.top - r.top) < r.height / 2);
+        if (row) row.right = Math.max(row.right, r.right);
+        else rows.push({ top: r.top, right: r.right });
+      }
+      for (const row of rows)
+        if (end - row.right > 1) faults.push(`fill: a row of the fields of "${label(grid)}" ends ${Math.round(end - row.right)}px short of its right edge (${Math.round(box.width)}px wide)`);
+    }
+    // where the content of a cell lies: the box of its text and of what it holds
+    const content = (cell: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      const boxes = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+      for (const el of cell.querySelectorAll("*")) {
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden" && /^(INPUT|SELECT|BUTTON|SVG|IMG)$/i.test(el.tagName)) boxes.push(r);
+      }
+      return boxes.length ? { left: Math.min(...boxes.map((r) => r.left)), right: Math.max(...boxes.map((r) => r.right)) } : null;
+    };
+    for (const table of root.querySelectorAll<HTMLTableElement>("table[data-rooms]")) {
+      if (!table.checkVisibility()) continue;
+      const width = table.getBoundingClientRect().width;
+      const grow = [...(table.tHead?.rows[0]?.cells ?? [])].findIndex((th) => th.classList.contains("fd-th-grow"));
+      if (grow < 0) continue;
+      for (const tr of table.querySelectorAll("tbody > tr")) {
+        const cell = tr.children[grow];
+        const at = cell && cell.checkVisibility() ? content(cell) : null;
+        if (!at) continue;
+        // the next cell with content on the same line: the cells of a stacked row lie under each other, and that is no run
+        const here = cell.getBoundingClientRect();
+        for (const next of [...tr.children].slice(grow + 1)) {
+          const to = next.checkVisibility() ? content(next) : null;
+          if (!to) continue;
+          if (next.getBoundingClientRect().top < here.bottom - 1 && to.left - at.right > width / 3)
+            faults.push(`fill: a run of ${Math.round(to.left - at.right)}px lies empty between "${(cell.textContent ?? "").trim().slice(0, 20)}" and "${(next.textContent ?? "").trim().slice(0, 20)}" in a table ${Math.round(width)}px wide (${label(table)})`);
+          break;
+        }
+      }
+    }
+    return [...new Set(faults)];
+  }, scope);
+}
+
 /** What a scroll brings into view stops clear of what is pinned over the page: `target` scrolled to the window's top (as a
  *  link to it, a "scroll to" or a focus does) comes to rest below the sticky head, and scrolled to the window's foot above
  *  the phone's bottom bar. The page scrolls under both on purpose, but a thing it brought into view and left under them is

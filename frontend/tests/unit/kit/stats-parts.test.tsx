@@ -205,10 +205,15 @@ describe("Table grow", () => {
     expect(calls).not.toHaveClass("fd-th-grow");
   });
 
-  it("takes the rest of the row where the cells stand on one line, and no empty cell ends the row", () => {
+  it("spans its place where the cells stand on one line and shares the room with the figures, and no empty cell ends the row", () => {
     expect(kit).toContain(
-      ".fd-table-wrap:not([data-tight], [data-measure]) > .fd-table:not(:has(td.fd-cut, td.fd-fill)) th.fd-th-grow { width: 100%; }",
+      ".fd-table-wrap:not([data-tight], [data-measure]) > .fd-table[data-rooms]:not(:has(td.fd-cut, td.fd-fill)) { width: 100%; }",
     );
+    // the figures' columns are no fixed measure here: they take their share of the spare room too
+    expect(kit).toContain(
+      ".fd-table-wrap:not([data-tight], [data-measure]) > .fd-table[data-rooms]:not(:has(td.fd-cut, td.fd-fill)) th.fd-th-number { width: auto; }",
+    );
+    expect(kit).not.toContain("th.fd-th-grow { width: 100%; }");
     expect(kit).toContain(".fd-table:not(.fd-table-fit, :has(td.fd-cut, td.fd-fill, th.fd-th-grow)) tr::after { content: \"\"; display: table-cell; width: 100%; }");
     expect(readme).toMatch(/gives the column of its rows' names `grow`/);
   });

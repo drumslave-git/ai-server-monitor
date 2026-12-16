@@ -603,11 +603,13 @@ describe("the assist column and columns inside a column", () => {
     );
   });
 
-  it("the field grid packs its fields from its start, one gap apart, and a control fills its cell", () => {
+  it("the field grid's rows run from its left edge to its right: the cells of a row share it, and a control fills its cell", () => {
+    // wrapping cells of at least --field-min that grow, so a group of fewer fields than its row holds shares the row
     expect(kit).toContain(
-      ":is(.fd-form-cols, .fd-form) { grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--field-min)), 1fr)); }",
+      ":is(.fd-form-cols, .fd-form) { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-5) var(--space-6); }",
     );
-    // no share of the row between two fields: the rule that spread a group's fields over its row is gone
+    expect(kit).toContain(":is(.fd-form-cols, .fd-form) > * { flex: 1 1 var(--field-min); min-width: 0; }");
+    expect(kit).not.toContain("grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--field-min))");
     expect(kit).not.toContain("--field-share");
     expect(kit).toContain(
       ':is(.fd-form-cols, .fd-form) .fd-field > :is(.fd-input, .fd-select):not([type="number"]),',
@@ -1430,20 +1432,18 @@ describe("a field", () => {
     }
   });
 
-  it("is a cell of the field grid: as many cells to a row as fit at --field-min, all of one width, packed from the start, a part that is no field across the row", () => {
-    // the fields of a short group stand next to each other: the rest of the row is at its end, not between them
-    expect(kit).toContain(
-      ":is(.fd-form-cols, .fd-form) { grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--field-min)), 1fr)); }",
-    );
+  it("is a cell of the field grid: as many cells to a row as fit at --field-min, the cells of a row sharing it, a part that is no field a row of its own", () => {
+    // the fields of a short group share the row: no cells at the left with the rest of the row empty
+    expect(kit).toContain(":is(.fd-form-cols, .fd-form) > * { flex: 1 1 var(--field-min); min-width: 0; }");
     expect(kit).not.toContain("--fd-form-cells");
     expect(kit).not.toContain("--field-max");
     expect(tokens).not.toContain("--field-max");
     expect(tokens).toContain("--field-min: 24rem;");
     expect(kit).toContain(
-      ".fd-form-cols > :not(.fd-field) { grid-column: 1 / -1; }",
+      ".fd-form-cols > :not(.fd-field), :is(.fd-form-cols, .fd-form) > .fd-field-all { flex-basis: 100%; }",
     );
     expect(read("README.md")).toContain(
-      "as many cells as fit at `--field-min`",
+      "as many cells as fit at `--field-min` each, and the cells of a row share",
     );
   });
 });

@@ -598,8 +598,8 @@ for (const { width, height } of WINDOWS) {
       }
 
       // the fields of a group stand next to each other from the grid's start, one gap apart: the first row's fields are
-      // one column wide each, the first at the grid's left edge; a grid of as many fields as its row holds, or more, fills
-      // that row to its right edge, and a shorter one leaves the rest of the row at its end, never between two fields
+      // one width each, the first at the grid's left edge, and the row runs to the grid's right edge (the cells of a row share
+      // it: a group of fewer fields than its row holds is no few cells at the left with the rest of the row empty)
       for (const hash of [
         "#/settings/general",
         "#/settings/llm",
@@ -620,9 +620,6 @@ for (const { width, height } of WINDOWS) {
                   ? Math.min(...cells.map((c) => c.top))
                   : 0;
                 const first = cells.filter((c) => Math.abs(c.top - top) < 1);
-                const columns = getComputedStyle(g)
-                  .gridTemplateColumns.split(" ")
-                  .filter(Boolean);
                 const gap = parseFloat(getComputedStyle(g).columnGap);
                 const row = first.slice().sort((a, b) => a.left - b.left);
                 return {
@@ -637,8 +634,6 @@ for (const { width, height } of WINDOWS) {
                     ? Math.max(...first.map((c) => c.right))
                     : null,
                   fields: cells.length,
-                  columns: columns.length,
-                  column: parseFloat(columns[0] ?? "0"),
                   // a field of FormWide takes the whole row by the rule: it is no column's width
                   widths: first
                     .map((c) => c.width)
@@ -658,15 +653,14 @@ for (const { width, height } of WINDOWS) {
               Math.abs(room),
               `${hash} ${r.label}: two fields of a row are one gap apart`,
             ).toBeLessThanOrEqual(1);
-          if (r.fields >= r.columns)
+          expect(
+            Math.abs(r.right - r.last),
+            `${hash} ${r.label}: the first row ends at ${r.last}, the grid at ${r.right}`,
+          ).toBeLessThanOrEqual(1);
+          if (r.widths.length)
             expect(
-              Math.abs(r.right - r.last),
-              `${hash} ${r.label}: the first row ends at ${r.last}, the grid at ${r.right}`,
-            ).toBeLessThanOrEqual(1);
-          for (const w of r.widths)
-            expect(
-              Math.abs(w - r.column),
-              `${hash} ${r.label}: a field is one column wide`,
+              Math.max(...r.widths) - Math.min(...r.widths),
+              `${hash} ${r.label}: the fields of a row are one width`,
             ).toBeLessThanOrEqual(1);
         }
       }

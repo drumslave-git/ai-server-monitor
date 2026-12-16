@@ -445,13 +445,12 @@ for (const size of [
                 .map((c) => c.right),
             ),
             fields: fields.length,
-            columns: getComputedStyle(g).gridTemplateColumns.split(" ").filter(Boolean).length,
           };
         }),
       );
-      // a group with as many fields as its row holds, or more, fills that row; a shorter one packs its fields at the start
+      // the fields of a group's first row share it, however many they are: they reach its right edge
       for (const [i, g] of grids.entries())
-        if (g.fields && g.fields >= g.columns)
+        if (g.fields)
           expect(
             Math.abs(g.right - g.last),
             `group ${i}: its fields reach its right edge`,

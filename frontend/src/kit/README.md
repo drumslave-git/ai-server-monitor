@@ -381,11 +381,13 @@ more as the "more actions" menu) share one line, the meta under it.
   Messages, its test after the Telegram group, and what the bot is the section's line over the form, never a note inside
   a group); an MCP server's tests stay in its card, at the foot of its Connection group.
   Every form has one pattern, the field grid (`FormCols`, `FormGrid`): a cell is a field, its label over its control and
-  its help under it, at every width. A row has as many cells as fit at `--field-min` each, all of one width, and the
-  fields stand next to each other from the grid's start, one gap apart, the rows of a grid keeping one column line: a
-  group of fewer fields than its row holds leaves the rest of the row at its end, never a share of it between two fields
-  (two fields of a panel as wide as the window stood 700px apart at 3440, each control at the left of its half). A
-  control fills its cell (an input, a select, a text box), a number keeps the number measure.
+  its help under it, at every width. A row has as many cells as fit at `--field-min` each, and the cells of a row share
+  it: every row runs from the grid's left edge to its right, so a group of fewer fields than its row holds is not a few
+  cells at the left with the rest of the row empty (two fields of a panel as wide as the window are half a row each, and a
+  group of one field is the whole row, at 3440 and at 1280). The full rows have cells of one width; the last row, of fewer
+  cells, shares its row among them. A control fills its cell (an input, a select, a text box), a number keeps the number
+  measure. The fill check of `ui-check.ts` (`fillFaults`) measures it in every state of every page: a row of a field grid
+  that ends short of the grid's right edge is a fault.
   A field of `FormWide` (a text box, JSON, a list) and any part that is no field (a group of buttons, a group in a group,
   a list of entries) takes the whole row. The fields of an entry of a short list in a form stand side by side on one
   line, each label over its control, sharing the line from a number's measure up (`flex="1 1 var(--measure-number)"`),
@@ -431,8 +433,11 @@ more as the "more actions" menu) share one line, the meta under it.
   last column and the rest of the row is an empty cell, the head's rule (and a sticky head's band) running to the row's
   end, so short figures are not spread across a wide row. A table of figures that stands alone in its place (the Models
   page: a row per server and model, its calls, tokens and speed) gives the column of its rows' names `grow`
-  (`TableColumn`): that column takes the rest of the row instead, so the table spans its place and the figures fill the
-  rest of the row after it, still each as wide as what it holds and right-aligned. A number column never grows. `Table` measures the table at its content's width and
+  (`TableColumn`): the table spans its place and the room is shared, the name's column and the figures' columns each as wide as
+  what it holds plus its share of the spare room (the table's own sharing, by what each holds), the figures right-aligned in
+  theirs, so a name never runs a window's width of empty before its figures (at 3440 the Models table's name stood 2100px
+  from its first figure). The fill check of `ui-check.ts` fails a row whose name and the next cell on its line lie more than
+  a third of the table's width apart (`fillFaults`). `Table` measures the table at its content's width and
   holds each column at that width, so a cell that wraps inside (a paragraph, a clamp) is not squeezed. A paragraph in a
   cell (a model's error under its name) wraps at the control measure rather than stretch the row. A cut line (`Td cut`)
   takes the rest of the row itself. All this holds only where it fits: where the cells on one line add up to more than its

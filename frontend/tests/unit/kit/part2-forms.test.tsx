@@ -191,6 +191,22 @@ describe("Field", () => {
     expect(screen.getByText("Not a number")).toHaveClass("fd-field-error");
   });
 
+  it("marks a field that takes the whole row (span all) for the field grid, which gives it a row of its own", () => {
+    const { container } = render(
+      <FormGrid>
+        <Field label="name">
+          <Input defaultValue="x" />
+        </Field>
+        <Field label="notes" span="all">
+          <Input defaultValue="y" />
+        </Field>
+      </FormGrid>,
+    );
+    const [name, notes] = [...container.querySelectorAll(".fd-field")];
+    expect(name).not.toHaveClass("fd-field-all");
+    expect(notes).toHaveClass("fd-field-all");
+  });
+
   it("marks a required field with a star in the error colour, which its name is read without", () => {
     render(
       <Field label="name" required>

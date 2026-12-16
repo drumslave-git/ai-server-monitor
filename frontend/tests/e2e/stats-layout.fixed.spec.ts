@@ -219,11 +219,11 @@ test("Models at 3440: the table fills its pane, the chart beside or under it, no
   const pane = table.locator("xpath=ancestor::*[contains(@class,'fd-pane')][1]");
   const [t, p] = [await box(table), await box(pane)];
   expect(t.width, "the table takes its pane's width").toBeGreaterThanOrEqual(p.width - 64);
-  // its columns span it (no empty cell ends the row): the server and model column takes the rest, the last number column
-  // ends at the table's right edge
+  // its columns span it (no empty cell ends the row): the room is shared, the server and model column takes no more than half
+  // of it, the last number column ends at the table's right edge
   const [first, last] = [await box(table.locator("thead th").first()), await box(table.locator("thead th").last())];
   expect(Math.abs(last.x + last.width - (t.x + t.width)), "the last column ends at the table's edge").toBeLessThanOrEqual(2);
-  expect(first.width, "the server and model column takes the rest of the row").toBeGreaterThan(t.width / 2);
+  expect(first.width, "the figures share the row with the server and model column").toBeLessThan(t.width / 2);
   await expect(page.getByRole("heading", { name: "Speed" })).toBeVisible();
   expect(await noSideScroll(page)).toBe(true);
   // each number ends where its column's name ends, in the model's row and in a purpose's
@@ -297,7 +297,7 @@ test("Models at 390: the period picker fits, a wide table scrolls in its pane, n
   expect(await noSideScroll(page)).toBe(true);
 });
 
-test("Settings at 3440: a server's model table spans its panel, its model column taking the rest", async ({ page }) => {
+test("Settings at 3440: a server's model table spans its panel, its model column sharing the room with the figures", async ({ page }) => {
   await page.setViewportSize({ width: 3440, height: 1440 });
   await page.goto("/#/settings/servers");
   const tables = page.locator("main table");
@@ -308,7 +308,7 @@ test("Settings at 3440: a server's model table spans its panel, its model column
   await expect(models).toBeVisible();
   const [t, first, last] = [await box(models), await box(models.locator("thead th").first()), await box(models.locator("thead th").last())];
   expect(Math.abs(last.x + last.width - (t.x + t.width)), "the last column ends at the table's edge").toBeLessThanOrEqual(2);
-  expect(first.width, "the model column takes the rest of the row").toBeGreaterThan(t.width / 2);
+  expect(first.width, "the figures share the row with the model column").toBeLessThan(t.width / 2);
   expect(await noSideScroll(page)).toBe(true);
 });
 
