@@ -91,7 +91,7 @@ export function MetricChart({ label, unit = "", points, warn, crit, min, max }: 
       <figcaption className="fd-chart-title">{title}</figcaption>
       <div className="fd-chart-plot">
         <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 320, height: 176 }}>
-          <LineChart data={data} margin={{ top: room.top, right: 20, bottom: 0, left: 0 }}>
+          <LineChart data={data} margin={{ top: room.top, right: 20, bottom: 0, left: 0 }} accessibilityLayer={false}>
             <CartesianGrid className="fd-chart-grid" vertical={false} />
             <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={format} tickLine={false} minTickGap={32} tick={timeTick} height={room.band} tickSize={0} tickMargin={room.gap} />
             <YAxis domain={[min ?? "auto", max ?? "auto"]} tickFormatter={(v: number) => metricText(v, unit)} tickLine={false} tick={tick} width="auto" />
@@ -152,8 +152,9 @@ function ChartTip({ active, payload, label, unit, digits, lines }: { active?: bo
 
 /** A line chart of readings over time (recharts): `points` in seconds from the start, one line per entry of `lines`, the
  *  values in `unit` (appended to the numbers). The scale runs from 0 to `max` (a known ceiling such as 100 %; without it, to the
- *  highest reading). Colours come from the tokens (tones). A figure to assistive tech: `label` names it. Hover, focus or touch
- *  shows the values at that moment. */
+ *  highest reading). Colours come from the tokens (tones). A figure to assistive tech: `label` names it. Hover or touch
+ *  shows the values at that moment, never the focus (ASM-68): recharts' accessibility layer, which takes the chart into the
+ *  Tab order and shows them for the focus, is off (the figure is one image to assistive tech). */
 export function Chart({ label, points, lines, unit, max, digits = 0 }: { label: string; points: ChartPoint[]; lines: ChartLine[]; unit: string; max?: number; digits?: number }) {
   const room = chartRoom();
   return (
@@ -161,7 +162,7 @@ export function Chart({ label, points, lines, unit, max, digits = 0 }: { label: 
       <figcaption className="fd-chart-title">{label}</figcaption>
       <div className="fd-chart-plot">
         <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 320, height: 176 }}>
-          <LineChart data={points} margin={{ top: room.top, right: 20, bottom: 0, left: 0 }}>
+          <LineChart data={points} margin={{ top: room.top, right: 20, bottom: 0, left: 0 }} accessibilityLayer={false}>
             <CartesianGrid className="fd-chart-grid" vertical={false} />
             <XAxis dataKey="t" type="number" domain={[0, "dataMax"]} tickFormatter={clock} tickLine={false} minTickGap={24} tick={timeTick} height={room.band} tickSize={0} tickMargin={room.gap} />
             <YAxis domain={[0, max ?? "auto"]} tickFormatter={(v: number) => `${v.toFixed(digits)}${unit}`} tickLine={false} tick={tick} width="auto" />

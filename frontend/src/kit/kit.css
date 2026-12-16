@@ -1759,7 +1759,8 @@ dialog.fd-sheet > .fd-dialog-body > h2 { position: sticky; top: calc(-1 * var(--
 .fd-btn-icon.fd-btn-small:has(.fd-btn-count) { padding: 0 var(--space-2); }
 .fd-btn-count { font: 500 0.9375rem var(--font-mono); font-variant-numeric: tabular-nums; }
 
-/* Hint: the name of an icon button, shown on hover, focus or long press, above it (below where there is no room) */
+/* Hint: the name of an icon button, shown on hover or long press (never for the focus: hover.ts), above it (below where
+   there is no room) */
 .fd-hint, .fd-trim-tip { max-width: 320px; margin: 0; padding: var(--space-1) var(--space-2); border: 1px solid var(--line-strong); background: var(--panel); color: var(--text); font: 400 0.9375rem/1.375rem var(--font-mono); pointer-events: none; }
 /* the hint of a head button that shows its icon alone (Button, LinkButton; in a main part narrower than L, the main action on
    a phone): its word, from the attribute; where the button shows its word it has none */

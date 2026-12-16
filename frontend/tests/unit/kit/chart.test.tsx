@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Chart, type ChartLine, type ChartPoint } from "../../../src/kit/metrics";
+import { Chart, MetricChart, type ChartLine, type ChartPoint } from "../../../src/kit/metrics";
 
 const LINES: ChartLine[] = [
   { key: "gpu", label: "GPU busy", tone: "ok" },
@@ -28,6 +28,20 @@ beforeEach(() => {
   );
 });
 afterEach(() => vi.unstubAllGlobals());
+
+describe("a chart's values show on hover only (ASM-68)", () => {
+  it("neither chart takes the focus, so no focus can show its tooltip: recharts' accessibility layer is off", () => {
+    const { container } = render(
+      <>
+        <Chart label="Load" points={POINTS} lines={LINES} unit="%" max={100} />
+        <MetricChart label="used" unit="%" points={[[0, 10], [60, 20]]} min={0} max={100} />
+      </>,
+    );
+    expect(container.querySelectorAll(".recharts-surface")).toHaveLength(2);
+    // (recharts gives its tooltip box tabindex -1: out of the Tab order)
+    expect(container.querySelector("[tabindex]:not([tabindex^=\"-\"])")).toBeNull();
+  });
+});
 
 describe("Chart", () => {
   it("is a figure named by its title and its lines, with a plain HTML key", () => {

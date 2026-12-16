@@ -1,6 +1,7 @@
 // The tooltip of trimmed text: where a text is cut by its width (text-overflow: ellipsis) or after its last shown line
 // (-webkit-line-clamp), pointing at it
-// (mouse or pen, after a short rest) or moving the keyboard focus onto it shows the whole text.
+// (mouse or pen, after a short rest) shows the whole text. The focus never does: a tooltip shows only while the pointer
+// is on what it belongs to (ASM-68, as the hints of hover.ts).
 // One controller for the whole page, mounted by Shell: a part that trims its text needs nothing but the
 // CSS ellipsis, and nothing is listed here, so a text added later is covered the moment it is cut.
 // A touch screen gets no tooltip: there is no pointer to rest on it, and a long press is already the
@@ -58,14 +59,6 @@ function cutAbove(target: EventTarget | null): HTMLElement | null {
   return null;
 }
 
-/** The cut text of a focused control: the control itself, or the first cut text inside it. */
-function cutWithin(focused: EventTarget | null): HTMLElement | null {
-  if (!(focused instanceof Element)) return null;
-  if (isCut(focused)) return focused as HTMLElement;
-  for (const el of focused.querySelectorAll("*")) if (isCut(el)) return el as HTMLElement;
-  return null;
-}
-
 export function TrimTips() {
   const tip = useRef<HTMLDivElement>(null);
 
@@ -102,13 +95,6 @@ export function TrimTips() {
       current = el;
       if (el) timer = window.setTimeout(() => show(el), REST_MS);
     };
-    // keyboard focus only: a click that focuses a link is not a reason to cover its neighbours
-    const onFocus = (e: FocusEvent) => {
-      hide();
-      const target = e.target instanceof Element && e.target.matches(":focus-visible") ? e.target : null;
-      const el = cutWithin(target);
-      if (el) show(el);
-    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") hide();
     };
@@ -116,7 +102,6 @@ export function TrimTips() {
     document.addEventListener("pointerover", onOver);
     document.addEventListener("pointerdown", hide, true);
     document.addEventListener("scroll", hide, true);
-    document.addEventListener("focusin", onFocus);
     document.addEventListener("focusout", hide);
     document.addEventListener("keydown", onKey);
     window.addEventListener("blur", hide);
@@ -125,7 +110,6 @@ export function TrimTips() {
       document.removeEventListener("pointerover", onOver);
       document.removeEventListener("pointerdown", hide, true);
       document.removeEventListener("scroll", hide, true);
-      document.removeEventListener("focusin", onFocus);
       document.removeEventListener("focusout", hide);
       document.removeEventListener("keydown", onKey);
       window.removeEventListener("blur", hide);

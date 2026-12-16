@@ -52,12 +52,15 @@ import {
   type TextareaHTMLAttributes,
 } from "react";
 import { GLYPHS, SPRITE, type IconName } from "./icons";
+import { hintsOnHoverOnly } from "./hover";
 import { TrimTips } from "./trimtips";
 export type { IconName } from "./icons";
 
-// Interest invokers (a hint shown on hover, focus or long press) are native in Chromium 149+;
+// Interest invokers (a hint shown on hover or long press) are native in Chromium 149+;
 // elsewhere the interestfor polyfill adds them. It is loaded only where they are missing.
 if (typeof HTMLButtonElement !== "undefined" && !("interestForElement" in HTMLButtonElement.prototype)) void import("interestfor");
+// a hint shows only while the pointer is on its control, never for the focus (hover.ts)
+if (typeof document !== "undefined") hintsOnHoverOnly(document);
 
 /** ok = fine or on, warn = warning or waiting, crit = critical or failed, info = info or running, off = nothing to say. */
 export type Tone = "ok" | "warn" | "crit" | "info" | "off";
@@ -1632,7 +1635,7 @@ const InHead = createContext(false);
 /** A button of a page head with an icon and a word shows its icon alone where the head is narrow, so the head's buttons stand
  *  beside the title on every page alike: one that is not the page's main action (gallery, compare runs) under 1024px, the
  *  main action (new check, save) on a phone, under 761px. Its word stays its name and, where it is not shown, its hint on
- *  hover, focus or long press, as an IconButton's (kit.css). Anywhere else it keeps its word. */
+ *  hover or long press, as an IconButton's (kit.css). Anywhere else it keeps its word. */
 function useHeadWord(icon: IconName | undefined, variant: ButtonLook["variant"], children: ReactNode) {
   const inHead = useContext(InHead);
   const hintId = useId();
@@ -1703,8 +1706,8 @@ export function LinkButton({ variant, block, icon, children, ...rest }: ButtonLo
 }
 
 /** A button that shows only an icon: for actions repeated on every item or standing in a toolbar
- *  (run, copy, delete, test, select all). label is its name, read out and shown as a hint on hover,
- *  focus or long press; hint, when given, is a longer hint shown instead (the name stays label).
+ *  (run, copy, delete, test, select all). label is its name, read out and shown as a hint on hover
+ *  or long press, never for the focus (hover.ts); hint, when given, is a longer hint shown instead (the name stays label).
  *  count: a number shown beside the icon (how many it acts on). small: for a row or a code block. */
 export function IconButton({
   icon,

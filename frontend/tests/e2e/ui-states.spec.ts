@@ -198,3 +198,37 @@ for (const { slug, hash, dialogs = [] } of PAGES) {
     });
   });
 }
+
+/** Longer than a browser waits before it shows a hint (interest-delay-start, which the kit leaves at the browser's own). */
+const HINT_DELAY_MS = 1000;
+
+/** The hints shown whose control the pointer is not on: a hint shows on hover only, never for the focus (ASM-68). */
+const hintsWithoutPointer = async (page: Page) => {
+  await page.waitForTimeout(HINT_DELAY_MS);
+  return page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>(".fd-hint:popover-open")]
+      .filter((hint) => !document.querySelector(`[interestfor="${hint.id}"]`)?.matches(":hover"))
+      .map((hint) => hint.textContent ?? ""),
+  );
+};
+
+test("a hint shows on hover only: not after a click once the pointer has gone, not for a dialog's focus, not for Tab", async ({ page }) => {
+  await liveStream(page);
+  await load(page, "#/chat/new");
+  const message = page.getByRole("textbox", { name: "Message" });
+  // the chat's send, clicked (the focus stays on it), the pointer then away from it
+  await message.fill("how full is the disk?");
+  await page.getByRole("button", { name: "send" }).click();
+  await page.mouse.move(1, 1);
+  expect(await hintsWithoutPointer(page), "after the send button was clicked").toEqual([]);
+  // the keyboard: Tab from the message onto the composer's buttons
+  await message.focus();
+  await page.keyboard.press("Tab");
+  expect(await hintsWithoutPointer(page), "after Tab").toEqual([]);
+  // a dialog that gives the focus to its close button: the conversation's numbers in a sheet (where they are not drawn beside it)
+  await load(page, "#/chat/s-disk");
+  await page.getByRole("button", { name: /^context used/ }).click();
+  await expect(page.locator("dialog[open]").getByRole("button", { name: "close" })).toBeFocused();
+  await page.mouse.move(1, 1);
+  expect(await hintsWithoutPointer(page), "after the sheet opened").toEqual([]);
+});

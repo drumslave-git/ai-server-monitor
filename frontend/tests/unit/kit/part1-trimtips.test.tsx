@@ -274,8 +274,8 @@ describe("TrimTips: the pointer", () => {
   });
 });
 
-describe("TrimTips: the keyboard", () => {
-  it("shows the tooltip at once when focus lands on a cut control", () => {
+describe("TrimTips: the focus never shows it (a tooltip shows on hover only, ASM-68)", () => {
+  it("keyboard focus on a cut control shows nothing, nor on the cut text inside a focused link", () => {
     const { getByRole } = render(
       <>
         <TrimTips />
@@ -289,47 +289,22 @@ describe("TrimTips: the keyboard", () => {
         >
           A button with long words
         </button>
-      </>,
-    );
-    act(() => getByRole("button").focus());
-    expect(showPopover).toHaveBeenCalledTimes(1);
-    expect(tipBox()).toHaveTextContent("A button with long words");
-  });
-
-  it("shows the cut text inside a focused control (a link whose title is cut)", () => {
-    const { getByRole } = render(
-      <>
-        <TrimTips />
         <a href="#/chat/1">
           <span>icon</span>
           <Cut text="A conversation title that is cut" />
         </a>
       </>,
     );
+    // (the stub answers :focus-visible for the focused element: this is the keyboard's focus)
+    act(() => getByRole("button").focus());
+    act(() => void vi.advanceTimersByTime(1000));
     act(() => getByRole("link").focus());
-    expect(tipBox()).toHaveTextContent("A conversation title that is cut");
-  });
-
-  it("shows nothing when the focused control has no cut text", () => {
-    const { getByRole } = render(
-      <>
-        <TrimTips />
-        <a href="#/x">
-          <Cut text="fits" fits />
-        </a>
-      </>,
-    );
-    act(() => getByRole("link").focus());
+    act(() => void vi.advanceTimersByTime(1000));
     expect(showPopover).not.toHaveBeenCalled();
   });
 
-  it("shows nothing when focus came from a click (not focus-visible)", () => {
-    vi.mocked(Element.prototype.matches).mockImplementation(function (this: Element, selector: string) {
-      if (selector === ":focus-visible") return false;
-      if (selector === ":popover-open") return shown.has(this);
-      return originalMatches.call(this, selector);
-    });
-    const { getByRole } = render(
+  it("a tip the pointer showed closes when the focus leaves, as before", () => {
+    const { getByRole, getByTestId } = render(
       <>
         <TrimTips />
         <a href="#/x">
@@ -338,19 +313,8 @@ describe("TrimTips: the keyboard", () => {
       </>,
     );
     act(() => getByRole("link").focus());
-    expect(showPopover).not.toHaveBeenCalled();
-  });
-
-  it("closes when focus leaves", () => {
-    const { getByRole } = render(
-      <>
-        <TrimTips />
-        <a href="#/x">
-          <Cut text="long text" />
-        </a>
-      </>,
-    );
-    act(() => getByRole("link").focus());
+    over(getByTestId("cut"));
+    rest();
     expect(shown.has(tipBox())).toBe(true);
     act(() => getByRole("link").blur());
     expect(shown.has(tipBox())).toBe(false);
