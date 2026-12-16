@@ -43,6 +43,11 @@ const TICK_LINE_EM = 1.4;
 /** The gap between the plot and the time scale's numbers (the marks between them are off, so their length, tickSize, is 0). */
 const TICK_GAP = 4;
 
+/** What a chart's drawing is to the reader: no focus stop (recharts' accessibility layer showed a value's tooltip on the
+ *  focus, ASM-68) and no image of its own: the figure round it is the image, named by its title. Without the layer's role
+ *  recharts' bare svg read as a second image inside it. */
+const DRAWING = { accessibilityLayer: false, role: "presentation" } as const;
+
 /** The room the plot leaves for its numbers, in px, from the size of one line of them. The value scale's top and bottom numbers
  *  stand centred on the plot's top and foot: the top margin is half a line (the foot one falls in the time scale's band, under
  *  the plot, which is the gap and one line). */
@@ -91,7 +96,7 @@ export function MetricChart({ label, unit = "", points, warn, crit, min, max }: 
       <figcaption className="fd-chart-title">{title}</figcaption>
       <div className="fd-chart-plot">
         <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 320, height: 176 }}>
-          <LineChart data={data} margin={{ top: room.top, right: 20, bottom: 0, left: 0 }} accessibilityLayer={false}>
+          <LineChart data={data} margin={{ top: room.top, right: 20, bottom: 0, left: 0 }} {...DRAWING}>
             <CartesianGrid className="fd-chart-grid" vertical={false} />
             <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={format} tickLine={false} minTickGap={32} tick={timeTick} height={room.band} tickSize={0} tickMargin={room.gap} />
             <YAxis domain={[min ?? "auto", max ?? "auto"]} tickFormatter={(v: number) => metricText(v, unit)} tickLine={false} tick={tick} width="auto" />
@@ -162,7 +167,7 @@ export function Chart({ label, points, lines, unit, max, digits = 0 }: { label: 
       <figcaption className="fd-chart-title">{label}</figcaption>
       <div className="fd-chart-plot">
         <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 320, height: 176 }}>
-          <LineChart data={points} margin={{ top: room.top, right: 20, bottom: 0, left: 0 }} accessibilityLayer={false}>
+          <LineChart data={points} margin={{ top: room.top, right: 20, bottom: 0, left: 0 }} {...DRAWING}>
             <CartesianGrid className="fd-chart-grid" vertical={false} />
             <XAxis dataKey="t" type="number" domain={[0, "dataMax"]} tickFormatter={clock} tickLine={false} minTickGap={24} tick={timeTick} height={room.band} tickSize={0} tickMargin={room.gap} />
             <YAxis domain={[0, max ?? "auto"]} tickFormatter={(v: number) => `${v.toFixed(digits)}${unit}`} tickLine={false} tick={tick} width="auto" />

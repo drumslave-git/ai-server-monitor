@@ -40,6 +40,8 @@ describe("a chart's values show on hover only (ASM-68)", () => {
     expect(container.querySelectorAll(".recharts-surface")).toHaveLength(2);
     // (recharts gives its tooltip box tabindex -1: out of the Tab order)
     expect(container.querySelector("[tabindex]:not([tabindex^=\"-\"])")).toBeNull();
+    // the drawing is no image of its own inside the figure, which is the image (a bare svg reads as one)
+    expect([...container.querySelectorAll(".recharts-surface")].map((svg) => svg.getAttribute("role"))).toEqual(["presentation", "presentation"]);
   });
 });
 
