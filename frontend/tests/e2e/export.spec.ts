@@ -73,28 +73,22 @@ test("the comparison has its save links in its head; picking other results is th
   await noSidewaysScroll(page);
 });
 
-/** The two save buttons are off, whole, side by side and say why in their title. */
-const checkOff = async (head: Locator, why: string) => {
-  const json = head.getByRole("button", { name: "JSON" });
-  const pdf = head.getByRole("button", { name: "PDF" });
-  for (const off of [json, pdf]) {
-    await expect(off).toBeVisible();
-    await expect(off).toBeDisabled();
-    await expect(off).toHaveAttribute("title", why);
+/** A run that goes has no way to save it at all: no JSON, no PDF, no "save as" (not disabled: gone). */
+const checkGone = async (head: Locator) => {
+  for (const name of ["JSON", "PDF"]) {
+    await expect(head.getByRole("button", { name })).toHaveCount(0);
+    await expect(head.getByRole("link", { name })).toHaveCount(0);
   }
-  await expect(head.getByRole("link", { name: "JSON" })).toHaveCount(0);
-  const first = (await json.boundingBox())!;
-  const second = (await pdf.boundingBox())!;
-  expect(Math.abs(first.y - second.y), "the two buttons stand on one line").toBeLessThan(8);
+  await expect(head.getByText("save as")).toHaveCount(0);
 };
 
-test("a run that goes cannot be saved: the buttons are off and say why", async ({ page, network }) => {
+test("a run that goes cannot be saved: the save row is not there", async ({ page, network }) => {
   network.use(...routes());
   await page.goto("/#/benchmarks/2");
   const heading = page.getByRole("heading", { name: "Run #2" });
   await expect(heading).toBeVisible();
   const head = heading.locator("xpath=ancestor::section[1]");
-  await checkOff(head, "A run can be saved once it has finished or been stopped.");
+  await checkGone(head);
   await noSidewaysScroll(page);
 });
 
@@ -105,7 +99,7 @@ test("a comparison with a result whose run goes cannot be saved either", async (
   const heading = page.getByRole("heading", { name: "Results side by side" });
   await expect(heading).toBeVisible();
   const head = heading.locator("xpath=ancestor::div[contains(@class,'fd-panel-head')][1]");
-  await checkOff(head, "A comparison can be saved once every run in it has finished or been stopped.");
+  await checkGone(head);
   await noSidewaysScroll(page);
 });
 
