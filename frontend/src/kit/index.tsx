@@ -3867,20 +3867,21 @@ export function Rich({ html }: { html: string }) {
 }
 
 /** Cards under each other, with room between them so each stands apart. */
-/** Whether the head of a card (its first part) is wholly in view: inside every box that scrolls it, below the room its
- *  scroll margin keeps for a sticky head, and inside the window. A box with no size (not laid out) is not in view. */
+/** Whether the head of a card (its first part) is wholly in view: inside every box that scrolls it, below the room that
+ *  box's scroll padding keeps for a sticky head, and inside the window below the page's own (the root's). A box with no
+ *  size (not laid out) is not in view. */
 function headInView(card: HTMLElement): boolean {
   const head = (card.firstElementChild as HTMLElement | null) ?? card;
   const box = head.getBoundingClientRect();
   if (box.height === 0) return false;
-  const margin = parseFloat(getComputedStyle(card).scrollMarginTop) || 0;
+  const padding = (el: Element) => parseFloat(getComputedStyle(el).scrollPaddingTop) || 0;
   for (let p = card.parentElement; p; p = p.parentElement) {
     const overflow = getComputedStyle(p).overflowY;
     if (overflow !== "auto" && overflow !== "scroll") continue;
     const room = p.getBoundingClientRect();
-    if (box.top - margin < room.top || box.bottom > room.bottom) return false;
+    if (box.top < room.top + padding(p) || box.bottom > room.bottom) return false;
   }
-  return box.top - margin >= 0 && box.bottom <= window.innerHeight;
+  return box.top >= padding(document.documentElement) && box.bottom <= window.innerHeight;
 }
 
 export function Cards({ children }: { children: ReactNode }) {

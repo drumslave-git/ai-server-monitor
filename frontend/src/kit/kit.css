@@ -1558,6 +1558,8 @@ dialog.fd-sheet > .fd-dialog-body > h2 { position: sticky; top: calc(-1 * var(--
   .fd-rail .fd-auto { gap: var(--space-2); padding-block: 10px; }
   /* (positioned: a visually hidden element inside (.fd-sr is absolute, e.g. the announcement of a sortable list on a page without panes) belongs to the scroller, not to the document, whose height it would grow) */
   .fd-main { position: relative; overflow-y: auto; scroll-timeline: --fd-page block; }
+  /* the sticky head lies over main's scroll: what is scrolled into view stops below it */
+  .fd-main { scroll-padding-top: var(--head-compact); }
   .fd-main > :not(.fd-panes) { flex-shrink: 0; }
   .fd-main:has(> .fd-panes) { overflow: hidden; scroll-timeline: none; timeline-scope: --fd-page; }
   /* sticky offsets count from inside the scroller's padding: pull the head up to its edge */
@@ -1690,6 +1692,10 @@ dialog.fd-sheet > .fd-dialog-body > h2 { position: sticky; top: calc(-1 * var(--
 .fd-pane-jump-at { flex: none; padding: var(--space-3) var(--space-5); border-top: 1px solid var(--line); background: var(--panel); }
 
 /* Page head that stays at the top of what scrolls; it turns compact while the content scrolls under it */
+/* what is pinned in the head is not scrolled by the scroller's padding that keeps room for it (scroll-padding-top, below): a button
+   of the stuck head lies inside that room, and a focus or a scroll to it would move the page for nothing, and the head's
+   compaction with it */
+.fd-head-sticky * { scroll-margin-top: calc(-1 * var(--head-compact)); }
 .fd-head-sticky { position: sticky; top: 0; z-index: 3; margin: 0 calc(-1 * var(--fd-main-x)); padding: var(--fd-main-y) var(--fd-main-x) var(--space-4); border-bottom: 1px solid transparent; background: var(--bg) radial-gradient(var(--grid-dot) 1px, transparent 1px) 0 0 / 22px 22px fixed; interpolate-size: allow-keywords; }
 /* first in the main part, it reaches its top edge (a notice above it keeps it under the notice) */
 .fd-main > .fd-head-sticky:first-child { margin-top: calc(-1 * var(--fd-main-y)); }
@@ -1883,6 +1889,9 @@ dialog.fd-sheet > .fd-dialog-body > h2 { position: sticky; top: calc(-1 * var(--
 
 @media (max-width: 1023px) {
   .fd { padding-bottom: calc(var(--bottom-bar) + env(safe-area-inset-bottom)); }
+  /* what the page scrolls into view at its foot comes to rest above the bar, not under it */
+  html { scroll-padding-bottom: calc(var(--bottom-bar) + env(safe-area-inset-bottom)); }
+  .fd-bottom * { scroll-margin-bottom: calc(-1 * (var(--bottom-bar) + env(safe-area-inset-bottom))); }
   .fd-rail .fd-nav { display: none; }
   /* four whole items in view (three on a window of 360px or less); the strip comes to rest on an item's edge, so no word is
      ever cut at the window's edge. The items reach the window's edges (no padding at the sides, no scroll padding): with a
@@ -1956,10 +1965,9 @@ dialog.fd-sheet > .fd-dialog-body > h2 { position: sticky; top: calc(-1 * var(--
      beside the title on every page alike, never on a row of their own on one page and beside the title on the next */
   .fd-head .fd-head-acts > .fd-btn.fd-btn-head-main { position: relative; width: var(--control); padding-inline: 0; }
   .fd-btn-head-main > .fd-btn-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  /* the card or panel a link points at comes to rest below the page head, which stays at the top of the page here:
-     the head as it is once the page has scrolled (compact), one row of the title (1.125rem at line-height 0.88)
-     or its buttons, whichever is taller, its padding and its line */
-  .fd-card-focus, .fd-panel-focus { scroll-margin-top: calc(max(0.99rem, var(--control)) + 2 * var(--space-3) + 1px); }
+  /* the page head stays at the top of the page here: whatever the page scrolls into view (the card or panel a link points
+     at, a thing a link, a key or a focus brings in) comes to rest below it, not under it */
+  html { scroll-padding-top: var(--head-compact); }
 }
 
 /* A tablet (761 to 1023px): the rail beside main left a 768px window 499px of main, too narrow for a table, which stacked

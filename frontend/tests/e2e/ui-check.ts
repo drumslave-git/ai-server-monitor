@@ -251,6 +251,38 @@ export function layoutFaults(page: Page, scope: string | null, atEnd = false) {
   );
 }
 
+/** What a scroll brings into view stops clear of what is pinned over the page: `target` scrolled to the window's top (as a
+ *  link to it, a "scroll to" or a focus does) comes to rest below the sticky head, and scrolled to the window's foot above
+ *  the phone's bottom bar. The page scrolls under both on purpose, but a thing it brought into view and left under them is
+ *  one the owner cannot see or press. A target in the pinned parts themselves, or one the page cannot scroll that far (at
+ *  the page's start or end), is left out. The pinned parts are found as `layoutFaults` finds them. */
+export function scrolledClear(target: Locator) {
+  return target.evaluate((el) => {
+    const W = window.innerWidth;
+    const H = window.innerHeight;
+    let top = 0;
+    let foot = H;
+    for (const p of document.querySelectorAll("body *")) {
+      const pos = getComputedStyle(p).position;
+      if ((pos !== "fixed" && pos !== "sticky") || p.contains(el) || el.contains(p)) continue;
+      if (!p.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+      const r = p.getBoundingClientRect();
+      if (r.width < W / 2 || r.height === 0) continue;
+      if (r.top <= 1 && r.bottom < H / 2) top = Math.max(top, r.bottom);
+      else if (r.bottom >= H - 1 && r.top > H / 2) foot = Math.min(foot, r.top);
+    }
+    const out: string[] = [];
+    const label = `${el.tagName.toLowerCase()} ${JSON.stringify((el.getAttribute("aria-label") || el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 30))}`;
+    el.scrollIntoView({ block: "start" });
+    const a = el.getBoundingClientRect();
+    if (a.top < top - 1) out.push(`${label} scrolled to the top lies ${Math.round(top - a.top)}px under the sticky head`);
+    el.scrollIntoView({ block: "end" });
+    const b = el.getBoundingClientRect();
+    if (b.bottom > foot + 1) out.push(`${label} scrolled to the foot lies ${Math.round(b.bottom - foot)}px under the bottom bar`);
+    return out;
+  });
+}
+
 /** The page never scrolls sideways, and no pane in it does (a table or a code block scrolls inside itself). A table scrolls
  *  inside itself only where it does not fit: one that reaches past its place by any part of a pixel while it fits at its
  *  narrowest shows a scroll bar for nothing (a run's Models and Verdict tables, three models with room to spare: ASM-67).

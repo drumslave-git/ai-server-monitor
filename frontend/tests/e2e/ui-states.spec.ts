@@ -6,7 +6,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { headAction, liveStream, test } from "./fixtures";
 import { load } from "./layout-support";
-import { axeFaults, expect, layoutFaults, OPENERS, openCount, openerName, openLayer, selectOptionFaults, sideScroll } from "./ui-check";
+import { axeFaults, expect, layoutFaults, OPENERS, openCount, openerName, openLayer, scrolledClear, selectOptionFaults, sideScroll } from "./ui-check";
 
 /** A dialog of a page: the name of the button that opens it, or what opens it when that is not a button. */
 type DialogOpener = RegExp | { name: string; open: (page: Page) => Promise<void> };
@@ -112,7 +112,10 @@ const slugOf = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replac
 /** Opens the page and calls `look` in its default state, then in each open state: each shown opener opened in turn (its
  *  layer, a dialog or a popover, passed when it has one) and shut again (Escape, else the opener again, else the page
  *  loaded anew), then each dialog the page names. */
-async function eachState(page: Page, hash: string, dialogs: DialogOpener[], look: (state: string, layer: string | null) => Promise<void>) {
+async function eachState(page: Page, hash: string, dialogs: DialogOpener[], look: (state: string, layer: string | null) => Promise<void>,
+  /** Told what is wrong with an opener's place once the page scrolled it into view (ui-check.ts `scrolledClear`). */
+  reach?: (found: string[]) => void,
+) {
   await liveStream(page);
   await load(page, hash);
   await still(page);
@@ -131,6 +134,7 @@ async function eachState(page: Page, hash: string, dialogs: DialogOpener[], look
     const name = await openerName(opener);
     // brought to the top of its pane first: the click scrolls an opener out of view only as far as it must, and how far
     // depends on what covered it at that moment, so each state is seen from one place
+    if (reach) reach(await scrolledClear(opener));
     await opener.evaluate((el) => el.scrollIntoView({ block: "start" }));
     await opener.click();
     await expect.poll(() => openCount(page), { message: `the opener ${JSON.stringify(name)} opens something` }).toBeGreaterThan(base);
@@ -189,7 +193,7 @@ for (const { slug, hash, dialogs = [] } of PAGES) {
         await still(page);
       }
       found.push(...faults.map((f) => `${state}: ${f}`));
-    });
+    }, (faults) => found.push(...faults.map((f) => `scrolled into view: ${f}`)));
     expect(found).toEqual([]);
   });
 

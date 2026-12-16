@@ -237,7 +237,7 @@ test.describe("Chat, thinking", () => {
     const ys: number[] = [];
     for (const item of order) {
       await item.scrollIntoViewIfNeeded();
-      ys.push(await item.evaluate((el) => el.getBoundingClientRect().top + (el.closest(".fd-pane-scroll")?.scrollTop ?? 0)));
+      ys.push(await item.evaluate((el) => el.getBoundingClientRect().top + (el.closest(".fd-pane-scroll")?.scrollTop ?? 0) + window.scrollY));
     }
     for (let i = 1; i < ys.length; i++) expect(ys[i], `item ${i} stands below item ${i - 1}`).toBeGreaterThan(ys[i - 1]);
     // the second thinking fold stands as far under the tool above it as the first stands under its label

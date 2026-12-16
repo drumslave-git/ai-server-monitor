@@ -259,6 +259,11 @@ the pages are the bottom bar, so main has the whole width of the window: at 768p
 stay a table. On a tablet every page of the bottom bar is in view and the panes still scroll each on their own; on a
 phone the page scrolls, the band goes up with it and the bar scrolls sideways, a soft edge on the side that has more
 pages (the scroll shadows of a table that scrolls sideways).
+What the pinned chrome covers, the scroller keeps clear (`scroll-padding`, never a margin on one element): the page's scroller
+(the root on a phone, `Main` otherwise) keeps `--head-compact` (the sticky head once compact) free at its top, and the root keeps
+the bottom bar's height free at its foot below 1024px. A link, a key, a focus or `scrollIntoView` that brings a thing in
+therefore leaves it below the head and above the bar, on every page; ui-states.spec.ts scrolls every opener to the window's top
+and foot and fails one that lies under either (`scrolledClear`).
 
 **Measures** (tokens in `tokens.css`). Content fills `Main` at every width: no table, pane, form, panel or text stops at
 a width of its own, so a wide window shows more, never a strip of content beside an empty half. Prose keeps a reading

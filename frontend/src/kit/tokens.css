@@ -70,6 +70,10 @@
   --bottom-bar: 64px;
   /* how far the content scrolls while a sticky page header turns compact */
   --head-shrink: 64px;
+  /* the sticky page head once the page has scrolled (compact): one row of the title (1.125rem at line-height 0.88) or its
+     buttons, whichever is taller, its padding and its line. What the page scrolls into view stops this far from the
+     scroller's top (scroll-padding-top), so the head never covers it */
+  --head-compact: calc(max(0.99rem, var(--control)) + 2 * var(--space-3) + 1px);
   --font-display: "Big Shoulders", "Arial Narrow", sans-serif;
   --font-sans: "IBM Plex Sans", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
