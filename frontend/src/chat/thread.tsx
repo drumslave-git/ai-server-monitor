@@ -449,7 +449,7 @@ function AssistantMessage({
                   </Text>
                 )}
                 {t.preview && (
-                  <Code wrap fill lines={TOOL_BOX_LINES}>
+                  <Code wrap lines={TOOL_BOX_LINES}>
                     {t.preview}
                   </Code>
                 )}

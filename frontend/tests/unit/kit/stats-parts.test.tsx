@@ -129,8 +129,12 @@ describe("MeterButton", () => {
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 
-  it("draws its empty cells in the line colour, apart from the button they stand on", () => {
+  it("draws its empty cells in the line colour, apart from the button they stand on, and every empty cell with a strong outline (3 : 1)", () => {
     expect(kit).toMatch(/\.fd-meter-btn \{[^}]*--cell-empty: var\(--line\);/);
+    expect(kit).toMatch(/^\.fd-cell \{[^}]*box-shadow: inset 0 0 0 1px var\(--line-strong\);/m);
+    // a filled, planned or marker cell draws its own edge (or none)
+    for (const own of ["fd-cell-ok", "fd-cell-warn", "fd-cell-crit", "fd-cell-info", "fd-cell-text", "fd-cell-next", "fd-cell-now"])
+      expect(kit, own).toMatch(new RegExp(`^\\.${own} \\{[^}]*box-shadow:`, "m"));
   });
 
   it("keeps the room of its widest words, its words at its start, drawn by nothing a reader or a screen reader meets", () => {

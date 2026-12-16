@@ -47,8 +47,8 @@ describe("Code boxes scroll inside whole lines", () => {
     expect(log.style.maxHeight).toBe("");
   });
 
-  it("a test's log is as wide as its place, not as its longest line (at 3440 it stood half the width of its panel: lane 6 shots)", () => {
+  it("a test's log is a plain Code box, which is as wide as its place (kit.css; ui-check.ts measures it)", () => {
     const { container } = render(<TestLog steps={[{ t: 0, text: "connecting" }]} />);
-    expect(container.querySelector("pre.fd-code")).toHaveClass("fd-code-fill");
+    expect(container.querySelector("pre.fd-code")).not.toHaveClass("fd-code-fill");
   });
 });

@@ -13,6 +13,8 @@ import {
   makeSettingsDoc,
 } from "../../mocks/fixtures/settings";
 import { server } from "../../mocks/server";
+import { installDialogBehaviour } from "../kit/part1-support";
+import { removeEntry } from "./support";
 
 type Seen = { path: string; body: unknown };
 
@@ -84,7 +86,9 @@ function withMasks(value: unknown, key = ""): JsonObject {
 const scrollTo = vi.fn();
 const scrollIntoView = vi.fn();
 
+let dialogs: ReturnType<typeof installDialogBehaviour>;
 beforeEach(() => {
+  dialogs = installDialogBehaviour();
   scrollTo.mockClear();
   scrollIntoView.mockClear();
   vi.stubGlobal("scrollTo", scrollTo);
@@ -96,6 +100,7 @@ beforeEach(() => {
   document.documentElement.style.fontSize = "";
 });
 afterEach(() => {
+  dialogs.remove();
   history.replaceState(null, "", "#");
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -1137,7 +1142,7 @@ describe("the scripts section", () => {
     expect(
       screen.getByLabelText(/^value/, { selector: "input" }),
     ).toHaveAttribute("placeholder", "Saved — type to replace");
-    await user.click(screen.getAllByRole("button", { name: /remove/ })[0]);
+    await removeEntry(user, screen.getAllByRole("button", { name: /remove/ })[0]);
     await user.click(save());
     await screen.findByText("Saved and applied.");
     expect((api.puts[0] as { scripts: JsonObject }).scripts).toEqual({
@@ -1738,7 +1743,8 @@ describe("other sections", () => {
   it("removes a server from its row and saves the rest", async () => {
     const api = mockApi();
     const { user } = await open("#/settings/mcp", "MCP servers");
-    await user.click(
+    await removeEntry(
+      user,
       screen.getByRole("button", { name: "remove test-server" }),
     );
     expect(
@@ -2301,7 +2307,7 @@ describe("the roles and the server list", () => {
   it("leaves the picks alone when a server is deleted: the pick says it is not in the list", async () => {
     mockApi();
     const { user } = await open("#/settings/servers", "LLM servers");
-    await user.click(screen.getAllByRole("button", { name: /remove/ })[0]);
+    await removeEntry(user, screen.getAllByRole("button", { name: /remove/ })[0]);
     await user.click(link("main model"));
     await screen.findByRole("heading", { name: "Main model" });
     expect(

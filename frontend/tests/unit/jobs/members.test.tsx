@@ -246,7 +246,7 @@ describe("adding a job to a summary", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "add job" }));
     const dialog = screen.getByRole("dialog", { name: "Add a job to Example daily" });
     const group = (label: string) => within(within(dialog).getByRole("region", { name: label }));
-    expect(within(dialog).getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["other", "script", "test", "no prefix"]);
+    expect(within(dialog).getAllByRole("region").map((r) => r.querySelector("h3")?.textContent)).toEqual(["other", "script", "test", "no prefix"]);
     expect(group("test").getAllByRole("button").map((b) => b.textContent)).toEqual([
       expect.stringContaining("Solo check"),
       expect.stringContaining("Fresh check"),

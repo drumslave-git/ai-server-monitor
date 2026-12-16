@@ -1375,9 +1375,11 @@ export function Picker({
         </div>
         <div className="fd-picker">
           {shown.length === 0 && <div className="fd-empty">{groups.some((g) => g.items.length) ? "Nothing matches." : empty}</div>}
-          {shown.map((g) => (
-            <section key={g.label} className="fd-picker-group" aria-label={g.label}>
-              <h3 className="fd-picker-head">{g.label}</h3>
+          {shown.map((g, i) => (
+            <section key={g.label} className="fd-picker-group" aria-labelledby={`${filterId}-g${i}`}>
+              <h3 id={`${filterId}-g${i}`} className="fd-picker-head">
+                {g.label}
+              </h3>
               <div className="fd-list">
                 {g.items.map((it) => (
                   <div key={it.value} className="fd-item">
@@ -2654,7 +2656,6 @@ export function Axis({ labels, ...where }: { labels: ReactNode[] } & Place) {
 export function Code({
   inline,
   wrap,
-  fill,
   comment,
   maxHeight,
   lines,
@@ -2663,9 +2664,6 @@ export function Code({
 }: {
   inline?: boolean;
   wrap?: boolean;
-  /** As wide as its place, not as its longest line: a box that stands alone in a row of its own (a tool call's arguments
-   *  and result in a chat), so short JSON is no narrow strip at the left of a wide pane. */
-  fill?: boolean;
   comment?: ReactNode;
   /** Scroll inside this height (px). */
   maxHeight?: number;
@@ -2678,7 +2676,6 @@ export function Code({
     "fd-code",
     inline && "fd-code-inline",
     wrap && "fd-code-wrap",
-    fill && "fd-code-fill",
     (maxHeight !== undefined || lines !== undefined) && "fd-code-scroll",
     lines !== undefined && "fd-code-lines",
   );
@@ -4215,7 +4212,7 @@ export function Text({
 }
 
 /** An address (a URL) as text: where its line ends it breaks after one of its separators (: / . ? & =, not inside "://"),
- *  not inside a name or a number ("http://host-a:" over "11434/v1" in a phone's facts, not "http://host-a:11" over
+ *  not inside a name or a number, and not at a hyphen (each piece is a box of its own, which the browser does not break at "-") ("http://host-a:" over "11434/v1" in a phone's facts, not "http://host-a:11" over
  *  "434/v1"); only a part longer than the whole line breaks inside itself. */
 export function Address({ children }: { children: string }) {
   const parts = children.split(/(?<=[:/.?&=])(?!\/)/);
@@ -4224,7 +4221,7 @@ export function Address({ children }: { children: string }) {
       {parts.map((part, i) => (
         <Fragment key={i}>
           {i > 0 && <wbr />}
-          {part}
+          <span>{part}</span>
         </Fragment>
       ))}
     </span>

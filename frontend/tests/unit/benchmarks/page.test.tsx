@@ -24,6 +24,7 @@ import {
   makeLevelsRun,
   makeMixedRun,
   makeModel,
+  makeNotRatedRun,
   makeRun,
   makeRunningRun,
   makeScenariosComparison,
@@ -430,23 +431,31 @@ describe("a new run", () => {
     expect(screen.getByText(/A model fits a role when every category the role needs reaches the pass score/)).toBeInTheDocument();
     const row = screen.getByRole("cell", { name: "main" }).closest("tr")!;
     // the categories it needs are parts, a dot between two on one line
-    expect(row.querySelectorAll("td")[1]).toHaveTextContent(/^Tool calls · Short dialogs$/);
-    expect([...row.querySelectorAll("td:nth-child(2) .fd-whole")].map((p) => p.textContent?.replace(" · ", ""))).toEqual(["Tool calls", "Short dialogs"]);
+    expect(row.querySelectorAll("td")[1]).toHaveTextContent(/^Short dialogs · Long dialogs · Tool calls · Memory · Read\/write marks · Summary$/);
+    expect([...row.querySelectorAll("td:nth-child(2) .fd-whole")].map((p) => p.textContent?.replace(" · ", ""))).toEqual([
+      "Short dialogs",
+      "Long dialogs",
+      "Tool calls",
+      "Memory",
+      "Read/write marks",
+      "Summary",
+    ]);
     const judged = screen.getByRole("cell", { name: "Short dialogs" }).closest("tr")!;
     expect(within(judged).getByText("checks and the judge")).toBeInTheDocument();
     // the chat role that files change requests is named so, and its category is "Change requests" (not the decision model)
     const filing = screen.getByRole("cell", { name: "change filing" }).closest("tr")!;
     expect(within(filing).getByText("Change requests")).toBeInTheDocument();
+    expect(within(filing).getByText("Prompt cards")).toBeInTheDocument();
     expect(screen.getAllByRole("cell", { name: "decision model" }).length).toBeGreaterThan(0);
   });
 
   it("leaves a retired category without cases out of the categories table", async () => {
-    const setup = makeSetup();
-    setup.categories.push({ id: "topic", label: "Retired checks", scenarios: 0, judged: false, played_as: "chat" });
-    mockApi({ setup });
+    // the topic checks are retired: the backend lists the category with no scenarios
+    expect(makeSetup().categories.find((c) => c.id === "topic")).toMatchObject({ label: "Topic checks", scenarios: 0 });
+    mockApi();
     await renderPage(["new"]);
     expect(screen.getByRole("cell", { name: "Short dialogs" })).toBeInTheDocument();
-    expect(screen.queryByRole("cell", { name: "Retired checks" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("cell", { name: "Topic checks" })).not.toBeInTheDocument();
   });
 });
 
@@ -486,16 +495,13 @@ describe("a run", () => {
     expect(screen.queryByRole("link", { name: "PDF" })).not.toBeInTheDocument();
   });
 
-  it("cannot save a run while it goes: the buttons are off and say why", async () => {
+  it("offers no save of a run while it goes: no JSON, no PDF, no \"save as\"", async () => {
     mockApi();
     await renderPage(["2"]);
     expect(screen.queryByRole("link", { name: "JSON" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "PDF" })).not.toBeInTheDocument();
-    for (const name of ["JSON", "PDF"]) {
-      const off = screen.getByRole("button", { name });
-      expect(off).toBeDisabled();
-      expect(off).toHaveAttribute("title", "A run can be saved once it has finished or been stopped.");
-    }
+    for (const name of ["JSON", "PDF"]) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    expect(screen.queryByText("save as")).not.toBeInTheDocument();
   });
 
   it("puts what the run is doing now on a line over the models' table, naming the model, not in a column of it", async () => {
@@ -545,6 +551,16 @@ describe("a run", () => {
     expect(screen.getByText("not rated: no scenarios ran for Tool calls")).toBeInTheDocument();
   });
 
+  it("shows a role the backend did not rate (a category without scenarios) as 'not rated' with its words, beside the rated ones", async () => {
+    mockApi({ runs: [makeNotRatedRun()] });
+    await renderPage(["10"]);
+    const verdict = panelOf("Verdict");
+    expect(rowCells(verdict, "main")[1]).toHaveTextContent(/^not rated/);
+    expect(rowCells(verdict, "main")[1]).toHaveTextContent("not rated: no scenarios ran for Memory");
+    expect(rowCells(verdict, "worker")[1]).toHaveTextContent(/^fits/);
+    expect(rowCells(verdict, "change filing")[1]).toHaveTextContent(/^fits/);
+  });
+
   it("has a column of scores per model, rows per category, marked against the pass score", async () => {
     mockApi();
     await renderPage(["1"]);
@@ -554,7 +570,7 @@ describe("a run", () => {
   });
 
   it("shows '—' for a category a model has no score in", async () => {
-    mockApi({ runs: [makeRun({ models: [makeModel({ scores: { tools: 70 } }), makeModel({ id: 12, scores: { tools: 70, decisions: 95 } })] })] });
+    mockApi({ runs: [makeRun({ models: [makeModel({ scores: { tools: 70 } }), makeModel({ id: 12, scores: { tools: 70, decision: 95 } })] })] });
     await renderPage(["1"]);
     const row = screen.getByRole("cell", { name: "Change requests" }).closest("tr")!;
     expect(within(row).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Change requests", "—", "95"]);
@@ -1125,7 +1141,7 @@ describe("compare results", () => {
     expect(within(pickRow("test-large")).getByRole("link", { name: "gpu" })).toHaveAttribute("href", "#/settings/servers/gpu");
     // a decision model says so; played on a server that is gone, it has its address
     const tiny = pickRow("test-tiny (decision model)");
-    expect(within(tiny).getByText("http://old-llm.test:8080/v1")).toBeInTheDocument();
+    expect(within(tiny).getByText((_, el) => el?.classList.contains("fd-address") === true && el.textContent === "http://old-llm.test:8080/v1")).toBeInTheDocument();
     expect(within(tiny).queryByRole("link", { name: /settings/ })).not.toBeInTheDocument();
     // the one result of a model: its run is a link to it, and its facts stand under their columns' names
     expect(within(tiny).getByRole("link", { name: "run #4" })).toHaveAttribute("href", "#/benchmarks/4/42");
@@ -1313,7 +1329,7 @@ describe("compare results", () => {
     expect(screen.getByRole("button", { name: "PDF" })).toBeEnabled();
   });
 
-  it("cannot save a comparison while the run of one of its results goes", async () => {
+  it("offers no save of a comparison while the run of one of its results goes", async () => {
     mockApi();
     const first = makeComparison();
     const running = makeRunningRun();
@@ -1321,10 +1337,8 @@ describe("compare results", () => {
     await renderPage([COMPARE, "11,21"]);
     await screen.findByRole("heading", { name: "Results side by side" });
     expect(screen.queryByRole("link", { name: "JSON" })).not.toBeInTheDocument();
-    for (const name of ["JSON", "PDF"]) {
-      expect(screen.getByRole("button", { name })).toBeDisabled();
-      expect(screen.getByRole("button", { name })).toHaveAttribute("title", "A comparison can be saved once every run in it has finished or been stopped.");
-    }
+    for (const name of ["JSON", "PDF"]) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    expect(screen.queryByText("save as")).not.toBeInTheDocument();
     // the way to the picker stays open while the saves are not
     expect(screen.getByRole("link", { name: "compare results" })).toHaveAttribute("href", "#/benchmarks/compare");
   });

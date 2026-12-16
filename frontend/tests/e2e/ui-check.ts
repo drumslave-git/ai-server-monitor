@@ -44,6 +44,8 @@ export const openerName = (opener: Locator) =>
  *    above what is pinned at its foot (the phone's bottom bar);
  *  - "under the bottom bar": with the page scrolled to its end (`atEnd`), a line or control lies under what is pinned at the
  *    window's foot;
+ *  - "narrow code": a block of code (`Code`) is narrower than the place it stands in (not a Command, whose buttons stand right
+ *    after its text, nor the markdown prose's pre);
  *  - "cut": a line of text reaches by more than 1px past the nearest box above it that does not show what overflows it
  *    (on each axis on its own), that box clips (overflow hidden or clip; one that scrolls shows the rest by scrolling) and
  *    does not cut on purpose (text-overflow: ellipsis sideways, a line clamp at the foot, at the foot of a box a
@@ -232,6 +234,17 @@ export function layoutFaults(page: Page, scope: string | null, atEnd = false) {
           if (footBars.some((bar) => bar.contains(item.el))) continue;
           if (item.box.bottom > foot + 1 && item.box.top < H) faults.push(`under the bottom bar: ${item.what}`);
         }
+      // narrow code: a block of code (Code) is as wide as its place; a Command with buttons beside it and the markdown prose's
+      // pre are as wide as their longest line, and the box inside a Command is its flex item
+      for (const pre of root.querySelectorAll<HTMLElement>("pre.fd-code")) {
+        if (pre.closest(".fd-command, .fd-md") || !pre.checkVisibility()) continue;
+        const parent = pre.parentElement;
+        if (!parent) continue;
+        const ps = getComputedStyle(parent);
+        const room = parent.clientWidth - parseFloat(ps.paddingLeft) - parseFloat(ps.paddingRight);
+        const width = pre.getBoundingClientRect().width;
+        if (room > 0 && width < room - 1) faults.push(`narrow code: ${name(pre)} is ${Math.round(width)}px of its place's ${Math.round(room)}px`);
+      }
       return [...new Set(faults)];
     },
     { scope, atEnd },

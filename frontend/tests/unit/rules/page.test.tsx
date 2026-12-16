@@ -439,7 +439,8 @@ describe("a new rule", () => {
     const view = open("#/rules/new?check=test%3Agone");
     expect(await screen.findByText("Drafted in the chat: nothing is saved until you save it.")).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "name" })).toHaveValue("Pause on battery");
-    // a check that is not in the list stands as its slug
+    // a check that is not in the list stands as its slug (the list is in first: before it, every check is "not in it")
+    await screen.findByRole("option", { name: "Disk usage" });
     expect(screen.getByRole("combobox", { name: /^check/ })).toHaveDisplayValue("test:gone");
     expect(screen.getByRole("checkbox", { name: "critical" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "warning" })).not.toBeChecked();

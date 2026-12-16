@@ -52,7 +52,7 @@ export function ToolArguments({ args }: { args: unknown }) {
   const text = callArguments(args);
   if (!text) return null;
   return (
-    <Code wrap fill lines={TOOL_BOX_LINES} comment="arguments">
+    <Code wrap lines={TOOL_BOX_LINES} comment="arguments">
       {text}
     </Code>
   );

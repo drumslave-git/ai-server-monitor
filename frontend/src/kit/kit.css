@@ -211,20 +211,22 @@ a.fd-link.fd-counter { padding-block: 6px; padding-left: 6px; margin-block: -6px
 
 /* Cells: schedule strips and meters */
 .fd-cells { display: flex; align-items: center; gap: 3px; min-width: 0; }
-.fd-cell { flex: 1; height: var(--cell); background: var(--cell-empty, var(--raised)); }
+/* an empty cell is drawn with an outline in the strong line colour, so it reads against the page and the panel (3 : 1, dark and
+   light; the fill alone is the raised colour or the line colour, 1.1 to 1.9 : 1): the cell is a place that can be filled */
+.fd-cell { flex: 1; height: var(--cell); background: var(--cell-empty, var(--raised)); box-shadow: inset 0 0 0 1px var(--line-strong); }
 /* a selected row is drawn in the empty cells' colour: there they take the line colour, or a strip in it would vanish */
 .fd-item-on, .fd-row[aria-current="true"], .fd-table tr[aria-selected="true"] { --cell-empty: var(--line); }
 .fd-cell-ok { background: var(--ok); box-shadow: inset 0 0 0 1px var(--fill-edge); }
 .fd-cell-warn { background: var(--warn); box-shadow: inset 0 0 0 1px var(--fill-edge); }
 .fd-cell-crit { background: var(--crit); box-shadow: inset 0 0 0 1px var(--fill-edge); }
 .fd-cell-info { background: var(--info); box-shadow: inset 0 0 0 1px var(--fill-edge); }
-.fd-cell-text { background: var(--text); }
+.fd-cell-text { background: var(--text); box-shadow: none; }
 /* a planned run: a hollow cell with a solid outline in the text colour (dashed is the look of what cannot be used). The outline is
    2px where a cell is about 9 px wide or more and 1px on a narrower strip (a phone, the 24-hour preview of a schedule), where 2px
    would leave too thin a hollow to read as one: the strip is the container, its cell count (--fd-cells-n) gives a cell's width */
 .fd-cells-planned { container-type: inline-size; }
 .fd-cell-next { background: transparent; box-shadow: inset 0 0 0 clamp(1px, round(down, 100cqi / var(--fd-cells-n, 1) / 6, 1px), 2px) var(--text); }
-.fd-cell-now { flex: none; width: 2px; height: calc(var(--cell) + 14px); background: var(--text); }
+.fd-cell-now { flex: none; width: 2px; height: calc(var(--cell) + 14px); background: var(--text); box-shadow: none; }
 .fd-cells-sm { --cell: 10px; gap: 2px; }
 .fd-cells-lg { --cell: 40px; }
 .fd-cells-fixed .fd-cell { flex: none; width: var(--cell); }
@@ -287,12 +289,12 @@ a.fd-link.fd-counter { padding-block: 6px; padding-left: 6px; margin-block: -6px
 /* Code */
 .fd-code { margin: 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--line); background: var(--bg); color: var(--text); font: 400 0.9375rem/1.375rem var(--font-mono); white-space: pre; overflow-x: auto; }
 .fd-code-inline { display: inline; padding: 1px 6px; white-space: normal; overflow-wrap: anywhere; }
-/* a block of code (a command, an output, a traceback) is as wide as its longest line, so its buttons stand right after it,
-   never across an empty box; a line longer than its place scrolls sideways */
-.fd-code:not(.fd-code-inline), .fd-md pre { width: fit-content; max-width: 100%; }
-/* fill (Code): a box with no buttons beside it, in a row of its own (a tool call's arguments and result), is as wide as its
-   place: as wide as its longest line it was a strip of short JSON at the left of a 1400px pane at 3440 */
-.fd-code-fill:not(.fd-code-inline) { width: 100%; }
+/* a block of code (a command, an output, a traceback, a tool call's arguments and result) is as wide as its place, as every
+   part is (README.md, "Measures"): at 3440 a box as wide as its longest line was a strip of short JSON at the left of a 1400px
+   pane. A line longer than its place wraps or scrolls sideways. A Command with buttons beside it (.fd-command) is as wide as
+   its longest line, so its buttons stand right after it; so is the markdown prose's pre. */
+.fd-code:not(.fd-code-inline) { width: 100%; max-width: 100%; }
+.fd-md pre { width: fit-content; max-width: 100%; }
 
 /* Measures (README.md, "Measures"): text fills its place, as every part does. A one-line control keeps the control measure
    and a number the number measure, alone (a filter over a list) or in a form's field grid: a field's cell takes its share of
@@ -856,7 +858,8 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
 
 /* Button that deletes for good */
 .fd-btn-danger { border-color: var(--crit-text); color: var(--crit-text); }
-.fd-btn-danger:hover { border-color: var(--crit-text); background: var(--crit); color: var(--on-fill); }
+/* hovered: a tint of the critical colour, never a filled red block (a delete button beside a form's save read as the page's loudest part) */
+.fd-btn-danger:hover { border-color: var(--crit-text); background: color-mix(in srgb, var(--crit) 18%, var(--panel)); color: var(--crit-text); }
 /* one that cannot be pressed has the plain disabled look (dashed), not the red of one that can */
 .fd-btn-danger:is([disabled], [aria-disabled="true"]), .fd-btn-danger:is([disabled], [aria-disabled="true"]):hover { border-color: var(--line-strong); background: var(--panel); color: var(--text); }
 
@@ -922,6 +925,8 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
 .fd-msg-wide { width: 100%; max-width: 100%; }
 .fd-msg-wide .fd-msg-body { align-self: stretch; min-width: 0; }
 
+/* an address's piece: one box, so the line breaks between pieces (at a <wbr> after a separator) and not at a hyphen inside one */
+.fd-address > span { display: inline-block; max-width: 100%; overflow-wrap: anywhere; vertical-align: top; }
 /* Text whole: a name that breaks between itself and the next, not at its hyphens; one longer than its place wraps inside it */
 .fd-whole { display: inline-block; max-width: 100%; overflow-wrap: anywhere; vertical-align: top; }
 /* Parts: the line breaks only between parts, and a dot stands only between two parts on one line. Every part keeps a room of
@@ -1673,6 +1678,9 @@ dialog.fd-sheet > .fd-dialog-body > h2 { position: sticky; top: calc(-1 * var(--
    pulls it to the start of a line, and the browser's scroll anchoring does not move it when a part above the view changes
    size (that move would read as the owner scrolling up). On a phone the page scrolls: the thread's parts are no anchor. */
 .fd-pane-thread, .fd-pane-thread > .fd-pane-scroll { overflow-anchor: none; }
+/* the first message of a thread (its "you" label) stands one step further from the head than a panel's first row does: the label is
+   a small line of text and sat close under the head's rule at 1280 and 3440 */
+.fd-pane-thread > .fd-pane-scroll > .fd-panel-pad:first-child { padding-block-start: var(--space-6); }
 /* "jump to latest" (scrolled up while an answer streams in) stands at the end of a row of its own at the top of the foot:
    while it shows, the thread's view ends above it (the foot is that much taller), so it covers no line of the thread; on a
    phone the foot sticks to the screen's foot with it. A thread with no foot has the row alone at the pane's foot, drawn as

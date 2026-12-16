@@ -9,6 +9,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Json, JsonObject, JsonSchema } from "../../../src/api";
 import { defaultFor, humanize, ObjectFields, resolve, type FormContext, type Slots } from "../../../src/components/SchemaForm";
 import { server } from "../../mocks/server";
+import { installDialogBehaviour } from "../kit/part1-support";
+import { removeEntry } from "./support";
+
+let dialogs: ReturnType<typeof installDialogBehaviour>;
+beforeEach(() => {
+  dialogs = installDialogBehaviour();
+});
+afterEach(() => dialogs.remove());
 
 type Rig = { value: Json; emitted: Json[] };
 
@@ -749,8 +757,8 @@ describe("list of objects", () => {
     expect(toggle("bravo")).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByText("on")).toBeInTheDocument();
     expect(screen.getByText("off")).toBeInTheDocument();
-    expect(screen.getByText("http://a.test")).toBeInTheDocument();
-    expect(screen.getByText("http://b.test")).toBeInTheDocument();
+    expect(screen.getByText((_, el) => el?.classList.contains("fd-address") === true && el.textContent === "http://a.test")).toBeInTheDocument();
+    expect(screen.getByText((_, el) => el?.classList.contains("fd-address") === true && el.textContent === "http://b.test")).toBeInTheDocument();
   });
 
   it("names an entry without a name by its place, and shows no status when it has no switch", () => {
@@ -787,15 +795,26 @@ describe("list of objects", () => {
 
   it("removes an entry", async () => {
     const { rig, user } = setup({ servers: schema }, { servers: [alpha, bravo] });
-    await user.click(screen.getAllByRole("button", { name: "remove" })[0]);
+    await removeEntry(user, screen.getAllByRole("button", { name: "remove" })[0]);
     expect(rig.value).toEqual({ servers: [bravo] });
     expect(screen.queryByRole("button", { name: "alpha" })).not.toBeInTheDocument();
+  });
+
+  it("asks before it removes an entry, naming it; cancel keeps it", async () => {
+    const { rig, user } = setup({ servers: schema }, { servers: [alpha, bravo] });
+    await user.click(screen.getAllByRole("button", { name: "remove" })[0]);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Remove alpha?");
+    expect(rig.value).toEqual({ servers: [alpha, bravo] });
+    await user.click(within(dialog).getByRole("button", { name: "cancel" }));
+    expect(rig.value).toEqual({ servers: [alpha, bravo] });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("keeps the other cards as they were when one is removed (an entry's card state goes with the entry)", async () => {
     const { user } = setup({ servers: schema }, { servers: [alpha, bravo] });
     await user.click(toggle("bravo"));
-    await user.click(screen.getAllByRole("button", { name: "remove" })[0]);
+    await removeEntry(user, screen.getAllByRole("button", { name: "remove" })[0]);
     expect(toggle("bravo")).toHaveAttribute("aria-expanded", "true");
   });
 

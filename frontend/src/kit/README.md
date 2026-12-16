@@ -280,9 +280,8 @@ The kit applies them by itself: an input or a select that stands alone (a filter
 its label and its help do, so a field is one block of one width, and a number keeps the number measure; a text box and
 an editor fill their cell. A text box is as tall as its
 text (three lines at least, 24 at most, then it scrolls). A block of code (`Code`, a `pre` in `Prose`, a `HostCommand`,
-an output, a traceback) is as wide as its longest line, like the text it holds, so its buttons stand right after it and
-never across an empty box (a box with no buttons, alone in its row, a tool row's arguments and result, is `Code fill`:
-as wide as its place); a line longer than its place scrolls sideways. Names and values (`KeyValue`, a run's facts) are
+an output, a traceback) is as wide as its place, as every part is (a `Command` with buttons beside it is as wide as its longest line, so its
+buttons stand right after it and never across an empty box); a line longer than its place scrolls sideways. Names and values (`KeyValue`, a run's facts) are
 pairs, a name and its value on one line, each pair as wide as it is: the pairs follow each other on the line, a regular
 gap apart, as many as the box holds, so a run's facts read as one sentence across a wide panel; in a box under 26rem
 the pairs are the rows of a table, the names in a column and each value beside its name. No paragraph anywhere ends on

@@ -219,6 +219,15 @@ describe("Picker", () => {
     expect(screen.getByText("yesterday")).toBeInTheDocument();
   });
 
+  it("names each group's region by its heading (aria-labelledby), not by a second copy of the text", () => {
+    setup();
+    const region = screen.getByRole("region", { name: "Chats" });
+    const head = within(region).getByRole("heading", { level: 3, name: "Chats" });
+    expect(region).not.toHaveAttribute("aria-label");
+    expect(region).toHaveAttribute("aria-labelledby", head.id);
+    expect(head.id).not.toBe("");
+  });
+
   it("uses the filter label it is given", () => {
     setup({ filterLabel: "search chats" });
     expect(screen.getByRole("searchbox", { name: "search chats" })).toBeInTheDocument();

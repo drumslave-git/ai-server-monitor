@@ -4,7 +4,7 @@ import { McpToolPicker, McpToolSummary, mcpTools } from "./McpTools";
 import { listedModels, ServerModels } from "./ServerModels";
 import { TestLog, TestRunning, useTestSteps } from "./TestSteps";
 import { api, type ConnectionTestResult, type Json, type JsonObject, type JsonSchema } from "../api";
-import { Actions, Address, Button, Card, Cards, Column, ErrorText, Field as KitField, FieldError, FormGrid, FormGroup, FormGroups, FormWide, IconButton, Inline, Input, Joined, Pad, Panel, Segmented, Select, Status, Switch, Table, TestLine, Td, Text, Textarea } from "../kit";
+import { Actions, Address, Button, Card, Cards, Column, Confirm, ErrorText, Field as KitField, FieldError, FormGrid, FormGroup, FormGroups, FormWide, IconButton, Inline, Input, Joined, Pad, Panel, Segmented, Select, Status, Switch, Table, TestLine, Td, Text, Textarea } from "../kit";
 
 /* Renders a form from the backend's pydantic JSON schema, so every setting the backend
    defines shows up here without UI changes. Field help comes from `description`.
@@ -570,7 +570,10 @@ function ListOfObjects({ title, spec, item, value, onChange, path, ctx, inset }:
                 reveal={added === keys.current[i] || failed}
                 focus={ctx.focusEntry !== undefined && fields.name === ctx.focusEntry}
                 aside={
-                  <IconButton small icon="remove" label="remove" onClick={() => {
+                  <RemoveEntry
+                    name={fields.name ? String(fields.name) : `#${i + 1}`}
+                    label="remove"
+                    onRemove={() => {
                       keys.current.splice(i, 1);
                       onChange(list.filter((_, j) => j !== i));
                     }}
@@ -638,6 +641,22 @@ function ListOfObjects({ title, spec, item, value, onChange, path, ctx, inset }:
  *  (an address) taking the rest of the row, and its remove button at the row's end. The entry's name opens its form, a panel
  *  under the table with the title of the entry; the entry just added, one with an error and the one a link points at open
  *  at once. */
+/** The remove button of an entry that has a name of its own (a server of a list): it asks first, since the entry takes its
+ *  fields (a server's key, its models) with it; the form still holds the old list until it is saved, so discard brings it back. */
+function RemoveEntry({ name, label, onRemove }: { name: string; label: string; onRemove: () => void }) {
+  const [asking, setAsking] = useState(false);
+  return (
+    <>
+      <IconButton small icon="remove" label={label} onClick={() => setAsking(true)} />
+      {asking && (
+        <Confirm title={`Remove ${name}?`} confirm="remove" onConfirm={onRemove} onClose={() => setAsking(false)}>
+          <Text block>It goes with all its settings. It is gone for good once the form is saved; discard brings it back until then.</Text>
+        </Confirm>
+      )}
+    </>
+  );
+}
+
 function EntryTable({ title, spec, item, table, list, keys, added, add, none, path, ctx, update, remove }: {
   title: string;
   spec: JsonSchema;
@@ -721,7 +740,7 @@ function EntryTable({ title, spec, item, table, list, keys, added, add, none, pa
                       key === "" ? (
                         <Td key="">
                           <Actions>
-                            <IconButton small icon="remove" label={`remove ${nameOf(entry, i)}`} onClick={() => remove(i)} />
+                            <RemoveEntry name={nameOf(entry, i)} label={`remove ${nameOf(entry, i)}`} onRemove={() => remove(i)} />
                           </Actions>
                         </Td>
                       ) : (

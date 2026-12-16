@@ -91,4 +91,8 @@ describe("Chat layout", () => {
   it("the thread's head has the panel's own inset (the messages start at the pane's start, not at a measure's edge)", () => {
     expect(kit).not.toMatch(/\.fd-pane-thread > \.fd-panel-head \{ padding-inline/);
   });
+
+  it("the first message of a thread stands one step (--space-6) further from the head than a panel's first row (e2e measures the picture)", () => {
+    expect(kit).toMatch(/\.fd-pane-thread > \.fd-pane-scroll > \.fd-panel-pad:first-child \{ padding-block-start: var\(--space-6\); \}/);
+  });
 });

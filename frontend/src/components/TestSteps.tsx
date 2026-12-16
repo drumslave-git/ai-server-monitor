@@ -35,14 +35,14 @@ export function TestRunning({ label, steps, started }: { label: string; steps: T
 
 /** Every step of the test, with the seconds since it started: open until it is closed. A test logs a handful of steps, so
  *  the log shows them all, with no scroll box of its own: on a phone, where its lines wrap, ten lines held three of five
- *  steps and a box that scrolled inside the page. It is as wide as its place, as the tool boxes of a chat are (Code fill):
+ *  steps and a box that scrolled inside the page. It is as wide as its place, as the tool boxes of a chat are (every Code box):
  *  as wide as its longest line, at 3440 it stood half the width of the Test connection panel. */
 export function TestLog({ steps }: { steps: TestStep[] }) {
   const [open, setOpen] = useState(true);
   if (steps.length === 0) return null;
   return (
     <Fold inline title="log" meta={`${steps.length} ${steps.length === 1 ? "step" : "steps"}`} open={open} onToggle={setOpen}>
-      <Code wrap fill>{steps.map((s) => `+${s.t.toFixed(1)} s  ${s.text}`).join("\n")}</Code>
+      <Code wrap>{steps.map((s) => `+${s.t.toFixed(1)} s  ${s.text}`).join("\n")}</Code>
     </Fold>
   );
 }

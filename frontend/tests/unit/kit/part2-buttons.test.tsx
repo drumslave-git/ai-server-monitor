@@ -387,3 +387,13 @@ describe("IconLink", () => {
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("the danger button", () => {
+  it("is outlined and, hovered, tinted: the fill of the pane's own colour is mixed with the danger colour, never a solid red block", () => {
+    const kit = readFileSync(resolve(process.cwd(), "src/kit/kit.css"), "utf8");
+    const rule = kit.match(/\.fd-btn-danger:hover\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(rule).toContain("color-mix(in srgb, var(--crit) 18%, var(--panel))");
+    expect(rule).toContain("color: var(--crit-text)");
+    expect(rule).not.toMatch(/background:\s*var\(--crit\)\s*;/);
+  });
+});

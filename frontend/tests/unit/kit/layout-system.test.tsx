@@ -876,31 +876,27 @@ describe("the measures", () => {
     expect(read("README.md")).toMatch(/a number keeps the number measure/);
   });
 
-  it("a block of code is as wide as its longest line, so its buttons stand right after it; a longer line scrolls sideways", () => {
-    expect(kit).toContain(
-      ".fd-code:not(.fd-code-inline), .fd-md pre { width: fit-content; max-width: 100%; }",
-    );
-    expect(kit).not.toContain(
-      ".fd-code:not(.fd-code-inline), .fd-md pre { width: 100%; }",
-    );
-    expect(kit).not.toContain("min-width: min(100%, var(--measure-prose))");
-    expect(read("README.md")).toContain("as wide as its longest line");
+  // (the width is measured in a browser: ui-check.ts "narrow code" finds a Code box narrower than its place in every open
+  // state; this pins the rule's words)
+  it("a block of code is as wide as its place; a Command with buttons beside it, and the markdown prose's pre, as wide as their longest line", () => {
+    expect(kit).toContain(".fd-code:not(.fd-code-inline) { width: 100%; max-width: 100%; }");
+    expect(kit).toContain(".fd-md pre { width: fit-content; max-width: 100%; }");
+    expect(kit).toContain(".fd-command > .fd-code { flex: 1 1 auto; width: auto;");
+    expect(kit).not.toContain("fd-code-fill");
+    expect(read("README.md")).toContain("a `Command` with buttons beside it is as wide as its longest line");
   });
 
-  it("Code fill is as wide as its place: a box in a row of its own (a tool call's arguments and result in a chat)", () => {
+  it("Code takes no fill prop: every box fills its place", () => {
     const { container } = render(
       <>
-        <Code fill wrap lines={5} comment="arguments">
+        <Code wrap lines={5} comment="arguments">
           {'{"id": 7}'}
         </Code>
         <Code>echo hi</Code>
       </>,
     );
-    const [filled, plain] = Array.from(container.querySelectorAll("pre"));
-    expect(filled).toHaveClass("fd-code", "fd-code-fill", "fd-code-wrap", "fd-code-lines");
-    expect(plain).not.toHaveClass("fd-code-fill");
-    expect(kit).toContain(".fd-code-fill:not(.fd-code-inline) { width: 100%; }");
-    expect(read("README.md")).toMatch(/`fill`: as wide as its place/);
+    for (const pre of Array.from(container.querySelectorAll("pre"))) expect(pre.className).not.toContain("fd-code-fill");
+    expect(container.querySelector("pre")).toHaveClass("fd-code", "fd-code-wrap", "fd-code-lines");
   });
 
   it('Column measure="prose" keeps a column to a line of prose', () => {
@@ -1893,6 +1889,13 @@ describe("Address", () => {
       else pieces[pieces.length - 1] += n.textContent;
     });
     expect(pieces).toEqual(["http://", "host-a.", "lan:", "11434/", "v1/", "chat?", "x=", "1&", "y=", "2"]);
+  });
+
+  it("each piece is a box of its own, so a hyphen inside a name is no place for a line to break", () => {
+    const { container } = render(<Address>{"http://host-a.lan:11434/v1"}</Address>);
+    const boxes = Array.from(container.querySelectorAll(".fd-address > span"));
+    expect(boxes.map((b) => b.textContent)).toEqual(["http://", "host-a.", "lan:", "11434/", "v1"]);
+    expect(kit).toContain(".fd-address > span { display: inline-block; max-width: 100%; overflow-wrap: anywhere;");
   });
 
   it("an address with no separator is one piece", () => {
