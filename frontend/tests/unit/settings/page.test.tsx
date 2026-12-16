@@ -2315,3 +2315,32 @@ describe("the roles and the server list", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("MCP servers: one form open at a time (ASM-64)", () => {
+  it("opening a server's form closes the one that was open, and its edits stay in the form", async () => {
+    mockApi();
+    const { user } = await open("#/settings/mcp", "MCP servers");
+    await user.click(screen.getByRole("button", { name: "test-server" }));
+    expect(expanded("test-server")).toBe("true");
+    await user.clear(field("url"));
+    await user.type(field("url"), "http://mcp-c.test/mcp");
+    await user.click(screen.getByRole("button", { name: "second-server" }));
+    expect(expanded("second-server")).toBe("true");
+    expect(expanded("test-server")).toBe("false");
+    expect(screen.getAllByLabelText(/^url/, { selector: "input,textarea,select" })).toHaveLength(1);
+    // closed is not discarded: the typed address is there when the form opens again, and the page still has a change to save
+    await user.click(screen.getByRole("button", { name: "test-server" }));
+    expect(expanded("second-server")).toBe("false");
+    expect(field("url")).toHaveValue("http://mcp-c.test/mcp");
+    expect(off(save())).toBe(false);
+  });
+
+  it("LLM servers keep the rule they had: two forms may stay open", async () => {
+    mockApi();
+    const { user } = await open("#/settings/servers", "LLM servers");
+    await user.click(screen.getByRole("button", { name: "gpu" }));
+    await user.click(screen.getByRole("button", { name: "cloud" }));
+    expect(expanded("gpu")).toBe("true");
+    expect(expanded("cloud")).toBe("true");
+  });
+});

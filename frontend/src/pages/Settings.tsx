@@ -424,7 +424,8 @@ export function SettingsPage() {
     focusEntry,
     // the servers are a table: its facts in columns, the address taking the rest of the row, the buttons last; a server's form opens under it
     tables: {
-      "mcp.servers": { columns: ["enabled", "name", "transport", "auth", "url"], text: "url" },
+      // one MCP server's form open at a time (ASM-64)
+      "mcp.servers": { columns: ["enabled", "name", "transport", "auth", "url"], text: "url", oneOpen: true },
       "servers.servers": { columns: ["name", "pause_during_benchmarks", "base_url"], text: "base_url" },
     },
     // a server that signs in with OAuth has no bearer token (its headers stay: a server may want both);

@@ -80,8 +80,9 @@ export type FormContext = {
   /** A list of objects (by its path) that is a table on the page instead of cards: `columns` are the fields that stand in
    *  a column each, in this order (a boolean as on / off; `name` opens the entry's form under the table); `text` is the one
    *  of them that takes the rest of the row (Td fill), so the table spans its panel as every table of records does and the
-   *  buttons stand last, at the row's end. */
-  tables?: Record<string, { columns: string[]; text?: string }>;
+   *  buttons stand last, at the row's end. `oneOpen`: at most one entry's form is open; opening one closes the one that was
+   *  (its edits stay in the form until it is saved or discarded, as with close). */
+  tables?: Record<string, { columns: string[]; text?: string; oneOpen?: boolean }>;
   /** A text field (by its path) whose value is one of these options, picked in a select: a role's server and model, which
    *  name an entry of Settings → LLM servers. `empty` is what the select says for the empty value (whose value an empty
    *  field takes); a value that is not one of the options stays, marked as not in the list. */
@@ -661,7 +662,7 @@ function EntryTable({ title, spec, item, table, list, keys, added, add, none, pa
   title: string;
   spec: JsonSchema;
   item: JsonSchema;
-  table: { columns: string[]; text?: string };
+  table: { columns: string[]; text?: string; oneOpen?: boolean };
   list: Json[];
   keys: number[];
   added: number | null;
@@ -680,7 +681,10 @@ function EntryTable({ title, spec, item, table, list, keys, added, add, none, pa
   const wanted = list.flatMap((_, i) => (keys[i] === added || failed(i) || keys[i] === focused ? [keys[i]] : []));
   const wantedKey = wanted.join();
   useEffect(() => {
-    if (wanted.length > 0) setShown((now) => new Set([...now, ...wanted]));
+    if (wanted.length === 0) return;
+    // one open at a time: the entry just added (the owner's last act), else the one a link points at, else the first with an error
+    const one = wanted.find((key) => key === added) ?? wanted.find((key) => key === focused) ?? wanted[0];
+    setShown((now) => (table.oneOpen ? new Set([one]) : new Set([...now, ...wanted])));
   }, [wantedKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const scrolled = useRef<number | undefined>(undefined);
   useEffect(() => {
@@ -693,7 +697,7 @@ function EntryTable({ title, spec, item, table, list, keys, added, add, none, pa
     document.getElementById(`${id}-${focused}`)?.scrollIntoView({ block: "start" });
   }, [focused, shown, id]);
   const toggle = (key: number, open: boolean) => setShown((now) => {
-    const next = new Set(now);
+    const next = new Set(open && table.oneOpen ? [] : now);
     if (open) next.add(key);
     else next.delete(key);
     return next;
