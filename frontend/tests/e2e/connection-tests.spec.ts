@@ -178,7 +178,7 @@ test.describe("Settings, the log of a test", () => {
     const result = group.getByText(/^Model replied/);
     await expect(result).toBeVisible();
     const log = logOf(group);
-    await expect(log.getByText("6 steps")).toBeVisible();
+    await expect(log.getByText("7 steps")).toBeVisible();
     const lines = log.locator("pre");
     await expect(lines).toContainText("+1.4 s The model called bash");
     await expect(lines).toContainText(LONG_STEP);

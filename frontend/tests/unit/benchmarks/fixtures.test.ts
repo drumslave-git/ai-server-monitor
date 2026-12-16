@@ -14,7 +14,9 @@ import {
   makeMixedRun,
   makeRun,
   makeRunningRun,
+  makeNotRatedRun,
   makeSetup,
+  verdictOf,
   type Run,
 } from "../../mocks/fixtures/benchmarks";
 
@@ -30,6 +32,7 @@ const runs: [string, Run][] = [
   ["makeAttemptsRun", makeAttemptsRun()],
   ["makeAttemptsRunWithSpread", makeAttemptsRunWithSpread()],
   ["makeHardwareRun", makeHardwareRun()],
+  ["makeNotRatedRun", makeNotRatedRun()],
 ];
 
 /** What a verdict's words say of the scores: the categories it names with their scores, and whether it says "weakest". */
@@ -44,6 +47,58 @@ function read(reason: string, pass: number) {
 }
 
 describe("the benchmark fixtures", () => {
+  // lane 6 review round 3: the mock had a category "decisions" and a role of it alone, where the backend's `score.ROLES` has
+  // decision = (decision, cards) and a main role of six categories
+  it("set up the roles and categories of the backend (score.ROLES, score.LABELS, scenarios.CATEGORIES)", () => {
+    expect(setup.roles.map((r) => [r.id, r.played_as, r.categories])).toEqual([
+      ["worker", "chat", ["tools"]],
+      ["main", "chat", ["dialog_short", "dialog_long", "tools", "memory", "marks", "summary"]],
+      ["decision", "chat", ["decision", "cards"]],
+      ["decision_model", "decision", ["decide_domain", "decide_job", "decide_marks", "decide_sort"]],
+    ]);
+    expect(setup.categories.map((c) => [c.id, c.label])).toEqual([
+      ["topic", "Topic checks"],
+      ["summary", "Summary"],
+      ["dialog_short", "Short dialogs"],
+      ["dialog_long", "Long dialogs"],
+      ["tools", "Tool calls"],
+      ["cards", "Prompt cards"],
+      ["marks", "Read/write marks"],
+      ["decision", "Change requests"],
+      ["memory", "Memory"],
+      ["decide_domain", "Chat domain pick"],
+      ["decide_job", "Job domain pick"],
+      ["decide_marks", "Command labels"],
+      ["decide_sort", "Tool sorting"],
+    ]);
+    expect(setup.categories.filter((c) => c.judged).map((c) => c.id)).toEqual(["dialog_short", "dialog_long"]);
+  });
+
+  it("rate every role of the kind of model, as the backend does: a role whose categories did not all run is not rated, never left out", () => {
+    expect(verdictOf({ tools: 90 })).toEqual({
+      worker: { fits: true, reason: "every category reaches 80; weakest Tool calls 90" },
+      main: { fits: null, reason: "not rated: no scenarios ran for Short dialogs, Long dialogs, Memory, Read/write marks, Summary" },
+      decision: { fits: null, reason: "not rated: no scenarios ran for Change requests, Prompt cards" },
+    });
+    expect(verdictOf({ decide_domain: 90, decide_marks: 70 })).toEqual({
+      decision_model: { fits: null, reason: "not rated: no scenarios ran for Job domain pick, Tool sorting" },
+    });
+    for (const [name, run] of runs) {
+      for (const m of run.models) {
+        for (const l of m.levels.filter((l) => l.verdict)) {
+          const roles = m.role === "decision" ? ["decision_model"] : ["worker", "main", "decision"];
+          expect(Object.keys(l.verdict!), `${name} ${m.model} · ${l.level}`).toEqual(roles);
+        }
+      }
+    }
+  });
+
+  it("have a run with a role not rated, worded as the backend words it", () => {
+    const [level] = makeNotRatedRun().models[0].levels;
+    expect(level.verdict!.main).toEqual({ fits: null, reason: "not rated: no scenarios ran for Memory" });
+    expect(level.verdict!.worker.fits).toBe(true);
+  });
+
   const levels = runs.flatMap(([name, run]) =>
     run.models.flatMap((m) => m.levels.filter((l) => l.verdict && l.scores).map((l) => [`${name} ${m.model} · ${l.level}`, run.pass_score, l] as const)),
   );

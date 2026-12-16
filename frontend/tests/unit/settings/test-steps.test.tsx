@@ -225,7 +225,7 @@ describe("the Settings page", () => {
     await user.click(screen.getByRole("button", { name: "test connection" }));
     const group = screen.getByRole("region", { name: "Test connection" });
     expect(await within(group).findByText(/^Model replied/)).toBeInTheDocument();
-    expect(within(group).getByText("5 steps")).toBeInTheDocument();
+    expect(within(group).getByText("6 steps")).toBeInTheDocument();
     expect(logText(group)).toContain("+1.4 s  The model called bash");
   });
 
@@ -238,6 +238,8 @@ describe("the Settings page", () => {
     const group = screen.getByRole("region", { name: "Test connection" });
     expect(await within(group).findByText(/^Model replied/)).toBeInTheDocument();
     expect(logText(group)).toContain("Asking llm.test:11434 for its models");
+    // the step the backend adds once the server listed its models (llm/check.py): the count, and whether the model is among them
+    expect(logText(group)).toContain("It lists 4 models, test-main among them");
     expect(logText(group)).toContain("Asking test-main to run `echo check-ab12cd` with the bash tool");
   });
 

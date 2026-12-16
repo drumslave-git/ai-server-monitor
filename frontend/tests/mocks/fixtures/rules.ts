@@ -114,36 +114,59 @@ export function firingsList(now = nowSeconds()): FiringItem[] {
   return [...last, older].sort((a, b) => b.ts - a.ts);
 }
 
-/** The run the mocked rule test reads (the disk check's newest run): a warning, its battery at 42 %, discharging. */
+type SamplePerf = { label: string; value: number | null; uom: string };
+type SampleFinding = { severity: string; title: string; detail: string; evidence?: string[] };
+
+/** The run the mocked rule test reads (the disk check's newest run): a warning, its battery at 42 %, discharging; the UPS
+ *  does not know its charge time while it discharges (a Nagios "U": a performance value without a number). */
 export function sampleRun(now = nowSeconds()) {
   return {
     id: 31,
     status: "warn",
     started: now - 700,
     summary: "DISK WARNING - 91% used, the UPS on battery and discharging",
-    perf: [{ label: "battery", value: 42, uom: "%" }],
+    perf: [
+      { label: "battery", value: 42, uom: "%" },
+      { label: "charge_time", value: null, uom: "s" },
+    ] as SamplePerf[],
     output: "DISK WARNING - 91% used\nups: on battery, 42 %, discharging",
-    findings: [{ severity: "warn", title: "Disk almost full", detail: "/data at 91 %" }],
+    findings: [{ severity: "warn", title: "Disk almost full", detail: "/data at 91 %" }] as SampleFinding[],
   };
 }
 
 type RuleTestBody = { check_slug: string; conditions?: RuleItem["conditions"]; actions?: RuleItem["actions"] };
 type Sample = ReturnType<typeof sampleRun>;
+// The server's words and rules, copied from rules/engine.py and rules/schemas.py: the mock answers the rule test as the
+// server does, so what a test or a shot shows of it is what the app shows.
 const OPS: Record<string, (a: number, b: number) => boolean> = { "<": (a, b) => a < b, "<=": (a, b) => a <= b, "=": (a, b) => a === b, "!=": (a, b) => a !== b, ">=": (a, b) => a >= b, ">": (a, b) => a > b };
 const PLACEHOLDER = /(?<!\$)\{(check|status|summary|findings|output|perf\.[^{}]+)\}/g;
 const ENV_OF: Record<string, string> = { check: "ASM_CHECK", status: "ASM_STATUS", summary: "ASM_SUMMARY", findings: "ASM_FINDINGS", output: "ASM_OUTPUT" };
+const COMMAND_LIMIT = 4000;
+const TOO_LONG = `with the references to the values the command is longer than ${COMMAND_LIMIT} characters`;
 
-/** A condition against the sample run, with what the run had, as the server's `holds` words it (rules/engine.py). */
+/** A text as Python's repr() writes it (the server words a label or a text so, `{x!r}`): in single quotes, in double quotes
+ *  when it has a single quote and no double one. */
+const pyRepr = (text: string) => {
+  const quote = text.includes("'") && !text.includes('"') ? '"' : "'";
+  const body = text.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t");
+  return quote + (quote === "'" ? body.replace(/'/g, "\\'") : body) + quote;
+};
+/** A number as `number_text` writes it: 45.0 → "45", 12.5 → "12.5". */
+const numberText = (n: number) => String(n);
+
+/** A condition against the sample run, with what the run had, as the server's `holds` words it. */
 function holds(c: RuleItem["conditions"][number], run: Sample): { holds: boolean; detail: string } {
   if (c.kind === "status") return { holds: c.statuses.includes(run.status as never), detail: `status is ${run.status}` };
   if (c.kind === "perf") {
     const item = run.perf.find((p) => p.label === c.label);
-    if (!item) return { holds: false, detail: `no performance value '${c.label}'` };
-    return { holds: OPS[c.op](item.value, c.value), detail: `${c.label} = ${item.value}${item.uom}` };
+    if (!item) return { holds: false, detail: `no performance value ${pyRepr(c.label)}` };
+    if (item.value === null) return { holds: false, detail: `${c.label} has no number` };
+    return { holds: OPS[c.op](item.value, c.value), detail: `${c.label} = ${numberText(item.value)}${item.uom || ""}` };
   }
-  const text = c.source === "summary" ? run.summary : c.source === "output" ? run.output : run.findings.map((f) => `${f.title}\n${f.detail}`).join("\n");
+  const text =
+    c.source === "summary" ? run.summary : c.source === "output" ? run.output : run.findings.flatMap((f) => [f.title || "", f.detail || "", ...(f.evidence ?? [])]).join("\n");
   const found = text.toLowerCase().includes(c.text.toLowerCase());
-  return { holds: c.op === "contains" ? found : !found, detail: `${c.source} ${found ? "contains" : "does not contain"} '${c.text}'` };
+  return { holds: c.op === "contains" ? found : !found, detail: `${c.source} ${found ? "contains" : "does not contain"} ${pyRepr(c.text)}` };
 }
 
 /** A placeholder's value in the sample run, or why it has none (the server's MissingValue). */
@@ -152,11 +175,11 @@ function valueOf(name: string, run: Sample, slug: string): string {
   if (name === "status") return run.status;
   if (name === "summary") return run.summary;
   if (name === "output") return run.output;
-  if (name === "findings") return run.findings.map((f) => `${f.severity.toUpperCase()}: ${f.title} — ${f.detail}`).join("\n");
+  if (name === "findings") return run.findings.map((f) => `${f.severity.toUpperCase()}: ${f.title}${f.detail ? ` — ${f.detail}` : ""}`).join("\n");
   const label = name.slice("perf.".length);
   const item = run.perf.find((p) => p.label === label);
-  if (!item) throw new Error(`the run has no performance value '${label}'`);
-  return String(item.value);
+  if (!item || item.value === null) throw new Error(`the run has no performance value ${pyRepr(label)}`);
+  return numberText(item.value);
 }
 
 /** An MCP call's arguments with the placeholders filled in their strings (the server's `fill_args`). */
@@ -167,23 +190,112 @@ function fillArgs(value: unknown, fill: (text: string) => string): unknown {
   return value;
 }
 
+const HEREDOC = /<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([^\s;&|<>()'"]+))/y;
+const COMMENT_AFTER = " \t\n;&|()";
+
+/** How the shell reads the command at each position in `wanted` (the server's `_quote_states`, line for line): "none"
+ *  (outside quotes), "double", "single" or "heredoc". */
+function quoteStates(template: string, wanted: Set<number>): Map<number, string> {
+  const states = new Map<number, string>();
+  let state = "none";
+  const pending: [string, boolean][] = [];
+  let body: [string, boolean] | null = null;
+  const outer: [string, string][] = [];
+  let i = 0;
+  const n = template.length;
+  const move = (to: number, as: string) => {
+    for (let k = i; k < to; k++) if (wanted.has(k)) states.set(k, as);
+  };
+  while (i < n) {
+    if (body !== null) {
+      let end = template.indexOf("\n", i);
+      end = end < 0 ? n : end;
+      move(end, "heredoc");
+      const line = template.slice(i, end);
+      if ((body[1] ? line.replace(/^\t+/, "") : line) === body[0]) body = pending.shift() ?? null;
+      i = end + 1;
+      continue;
+    }
+    const c = template[i];
+    let step = 1;
+    if (state === "single") {
+      if (c === "'") {
+        move(i + 1, state);
+        state = "none";
+      }
+    } else if (c === "\\") step = 2;
+    else if (c === "$" && template.startsWith("$(", i)) {
+      outer.push([state, "("]);
+      state = "none";
+      step = 2;
+    } else if (c === "`") {
+      if (state === "none" && outer.length && outer[outer.length - 1][1] === "`") state = outer.pop()![0];
+      else {
+        outer.push([state, "`"]);
+        state = "none";
+      }
+    } else if (c === '"') {
+      move(i + 1, state);
+      state = state === "double" ? "none" : "double";
+    } else if (state === "double") {
+      // inside double quotes nothing else opens or closes
+    } else if (c === "(") outer.push([state, "("]);
+    else if (c === ")") {
+      if (outer.length && outer[outer.length - 1][1] === "(") state = outer.pop()![0];
+    } else if (c === "'") {
+      move(i + 1, state);
+      state = "single";
+    } else if (c === "#" && (i === 0 || COMMENT_AFTER.includes(template[i - 1]))) {
+      const end = template.indexOf("\n", i);
+      step = (end < 0 ? n : end) - i;
+    } else if (c === "\n" && pending.length) body = pending.shift()!;
+    else if (c === "<" && template.startsWith("<<", i) && !template.startsWith("<<<", i)) {
+      HEREDOC.lastIndex = i;
+      const m = HEREDOC.exec(template);
+      if (m) {
+        const [, strip, single, double, bare] = m;
+        pending.push([[single, double, bare].find((d) => d !== undefined)!, Boolean(strip)]);
+        step = m[0].length;
+      } else step = 2;
+    }
+    move(i + step, state);
+    i += step;
+  }
+  return states;
+}
+
+/** A rule's host command as it runs and the variables its references name (the server's `host_command`): each placeholder a
+ *  reference to its variable (ASM_PERF_<n> counting the labels from 1), `"${VAR}"` outside quotes, `${VAR}` inside double
+ *  quotes and in a heredoc, `'"${VAR}"'` inside single quotes. */
+function hostCommand(command: string, run: Sample, slug: string): [string, Map<string, string>] {
+  const found = [...command.matchAll(PLACEHOLDER)];
+  const states = quoteStates(command, new Set(found.map((m) => m.index!)));
+  const env = new Map<string, string>();
+  const labels = new Map<string, string>();
+  const text = command.replace(PLACEHOLDER, (_, name: string, at: number) => {
+    if (name.startsWith("perf.") && !labels.has(name)) labels.set(name, `ASM_PERF_${labels.size + 1}`);
+    const variable = labels.get(name) ?? ENV_OF[name];
+    env.set(variable, valueOf(name, run, slug));
+    const ref = `\${${variable}}`;
+    const state = states.get(at);
+    return state === "double" || state === "heredoc" ? ref : state === "single" ? `'"${ref}"'` : `"${ref}"`;
+  });
+  return [text, env];
+}
+
 /** What an action would send or run with the sample run, as the server's `preview` gives it: a message filled, a host
- *  command with each placeholder a reference to its variable (ASM_PERF_<n> counting the labels from 1) and the variables
- *  after it, an MCP call's arguments as JSON. The mock writes every reference as `"${VAR}"`: it does not read the quotes. */
+ *  command as it runs with its variables after it (and why it would not run when it is longer than the host command takes),
+ *  an MCP call's arguments as JSON. */
 function previewOf(action: RuleItem["actions"][number], run: Sample, slug: string): RuleTestAnswer["actions"][number] {
   const fill = (text: string) => text.replace(PLACEHOLDER, (_, name: string) => valueOf(name, run, slug));
   try {
     if (action.kind === "telegram") return { kind: action.kind, text: fill(action.text), error: null };
     if (action.kind === "host_command") {
-      const env = new Map<string, string>();
-      const labels = new Map<string, string>();
-      const command = action.command.replace(PLACEHOLDER, (_, name: string) => {
-        if (name.startsWith("perf.") && !labels.has(name)) labels.set(name, `ASM_PERF_${labels.size + 1}`);
-        const variable = labels.get(name) ?? ENV_OF[name];
-        env.set(variable, valueOf(name, run, slug));
-        return `"\${${variable}}"`;
-      });
-      return { kind: action.kind, text: command + [...env].map(([k, v]) => `\n\n${k}=${v}`).join(""), error: null };
+      const [command, env] = hostCommand(action.command, run, slug);
+      const text = command + [...env].map(([k, v]) => `\n\n${k}=${v}`).join("");
+      // Python's len() counts characters, not UTF-16 units
+      if ([...command].length > COMMAND_LIMIT) return { kind: action.kind, text, error: TOO_LONG };
+      return { kind: action.kind, text, error: null };
     }
     if (action.kind === "mcp_call") return { kind: action.kind, text: JSON.stringify(fillArgs(action.arguments, fill)), error: null };
     return { kind: action.kind, text: null, error: null };

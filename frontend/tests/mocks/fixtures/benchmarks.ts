@@ -12,6 +12,40 @@ export type BackendList = ApiResponse<"/api/benchmarks/backends">;
 
 const nowSeconds = () => Math.floor(mockNow() / 1000);
 
+/** The backend's categories, roles and their words, copied: `scenarios.CATEGORIES` and `DECIDE_CATEGORIES` in their order,
+ *  `score.LABELS`, `score.ROLES` with `ROLE_TEXT`, and `DECISION_MODEL` with its text. The scenario counts are those of the
+ *  scenario files (the topic checks are retired: no scenarios). */
+const CATEGORIES = [
+  ["topic", "Topic checks", 0],
+  ["summary", "Summary", 5],
+  ["dialog_short", "Short dialogs", 2],
+  ["dialog_long", "Long dialogs", 1],
+  ["tools", "Tool calls", 4],
+  ["cards", "Prompt cards", 2],
+  ["marks", "Read/write marks", 2],
+  ["decision", "Change requests", 3],
+  ["memory", "Memory", 3],
+] as const;
+const DECIDE_CATEGORIES = [
+  ["decide_domain", "Chat domain pick", 14],
+  ["decide_job", "Job domain pick", 12],
+  ["decide_marks", "Command labels", 17],
+  ["decide_sort", "Tool sorting", 10],
+] as const;
+const JUDGED = new Set(["dialog_short", "dialog_long"]);
+export const ROLES: Record<"worker" | "main" | "decision", string[]> = {
+  worker: ["tools"],
+  main: ["dialog_short", "dialog_long", "tools", "memory", "marks", "summary"],
+  decision: ["decision", "cards"],
+};
+const ROLE_TEXT = {
+  worker: "runs sub-tasks",
+  main: "talks to the owner, keeps notes, writes the summaries",
+  decision: "files change requests and asks before acting",
+};
+const DECISION_MODEL_TEXT = "makes the small yes/no and pick-one calls";
+const LABELS: Record<string, string> = Object.fromEntries([...CATEGORIES, ...DECIDE_CATEGORIES].map(([id, label]) => [id, label]));
+
 export function makeSetup(over: Partial<Setup> = {}): Setup {
   return {
     judge_server: "gpu",
@@ -24,17 +58,12 @@ export function makeSetup(over: Partial<Setup> = {}): Setup {
     default_attempts: 3,
     max_attempts: 10,
     categories: [
-      { id: "tools", label: "Tool calls", scenarios: 4, judged: false, played_as: "chat" },
-      { id: "dialog_short", label: "Short dialogs", scenarios: 3, judged: true, played_as: "chat" },
-      { id: "decisions", label: "Change requests", scenarios: 2, judged: false, played_as: "chat" },
-      { id: "decide_domain", label: "Chat domain pick", scenarios: 14, judged: false, played_as: "decision" },
-      { id: "decide_marks", label: "Command labels", scenarios: 17, judged: false, played_as: "decision" },
+      ...CATEGORIES.map(([id, label, scenarios]) => ({ id, label, scenarios, judged: JUDGED.has(id), played_as: "chat" as const })),
+      ...DECIDE_CATEGORIES.map(([id, label, scenarios]) => ({ id, label, scenarios, judged: false, played_as: "decision" as const })),
     ],
     roles: [
-      { id: "worker", text: "Runs the jobs: reads output, calls tools, summarises.", categories: ["tools"], played_as: "chat" },
-      { id: "main", text: "Talks to the owner and uses tools.", categories: ["tools", "dialog_short"], played_as: "chat" },
-      { id: "decision", text: "Files change requests and asks before acting.", categories: ["decisions"], played_as: "chat" },
-      { id: "decision_model", text: "Makes the small calls: domain picks, command labels.", categories: ["decide_domain", "decide_marks"], played_as: "decision" },
+      ...(["worker", "main", "decision"] as const).map((id) => ({ id, text: ROLE_TEXT[id], categories: ROLES[id], played_as: "chat" as const })),
+      { id: "decision_model", text: DECISION_MODEL_TEXT, categories: DECIDE_CATEGORIES.map(([id]) => id), played_as: "decision" },
     ],
     ...over,
   };
@@ -57,20 +86,36 @@ export function makeBackends(): BackendList {
   };
 }
 
-/** A role's verdict as the backend words it (`score.fit`): the categories under the pass score, lowest first, or the weakest
- *  of them all; each score as Python's `:g` writes it (84.0 → 84, 91.7 → 91.7). */
-export function fitOf(needs: string[], scores: Record<string, number>, pass = 80): { fits: boolean; reason: string } {
-  const label = (id: string) => makeSetup().categories.find((c) => c.id === id)!.label;
+/** A number as Python's `:g` writes it (84.0 → 84, 91.7 → 91.7): six significant digits, no trailing zeros. */
+const g = (n: number) => String(Number(n.toPrecision(6)));
+
+export type Fit = { fits: boolean | null; reason: string };
+
+/** A role's verdict as the backend words it (`score.fit`): "not rated" with the categories no scenario ran for, else the
+ *  categories under the pass score, lowest first, or the weakest of them all (the first of the lowest, as Python's min()). */
+export function fitOf(needs: readonly string[], scores: Record<string, number>, pass = 80): Fit {
+  const missing = needs.filter((c) => !(c in scores));
+  if (missing.length) return { fits: null, reason: `not rated: no scenarios ran for ${missing.map((c) => LABELS[c]).join(", ")}` };
   const short = needs.filter((c) => scores[c] < pass).sort((a, b) => scores[a] - scores[b]);
-  if (short.length) return { fits: false, reason: `below ${pass}: ${short.map((c) => `${label(c)} ${scores[c]}`).join(", ")}` };
+  if (short.length) return { fits: false, reason: `below ${pass}: ${short.map((c) => `${LABELS[c]} ${g(scores[c])}`).join(", ")}` };
   const low = needs.reduce((a, c) => (scores[c] < scores[a] ? c : a));
-  return { fits: true, reason: `every category reaches ${pass}; weakest ${label(low)} ${scores[low]}` };
+  return { fits: true, reason: `every category reaches ${pass}; weakest ${LABELS[low]} ${g(scores[low])}` };
 }
 
-/** Every role's verdict for these scores, as the backend gives them (the roles of the kind of model the scores are of). */
-export function verdictOf(scores: Record<string, number>, pass = 80): Record<string, { fits: boolean; reason: string }> {
-  const roles = makeSetup().roles.filter((r) => r.categories.every((c) => c in scores));
-  return Object.fromEntries(roles.map((r) => [r.id, fitOf(r.categories, scores, pass)]));
+/** Every role's verdict, as the backend gives it (`score.verdict` / `decision_verdict`): a chat model gets each of `ROLES`, a
+ *  decision model (scores of the decide_* categories) the one role decision_model; a role whose categories did not all run is
+ *  "not rated", never left out. */
+export function verdictOf(scores: Record<string, number>, pass = 80): Record<string, Fit> {
+  if (Object.keys(scores).some((c) => c.startsWith("decide_"))) {
+    return { decision_model: fitOf(DECIDE_CATEGORIES.map(([id]) => id), scores, pass) };
+  }
+  return Object.fromEntries(Object.entries(ROLES).map(([role, needs]) => [role, fitOf(needs, scores, pass)]));
+}
+
+/** A chat model's category scores: every category its roles need, these given and the rest at 80 or over. */
+export function chatScores(given: Record<string, number>, rest = 88): Record<string, number> {
+  const all = [...new Set(Object.values(ROLES).flat())];
+  return Object.fromEntries(all.map((c) => [c, given[c] ?? rest]));
 }
 
 export type LevelRun = Schemas["LevelRun"];
@@ -80,14 +125,21 @@ export type LevelName = NonNullable<LevelRun["level"]>;
  *  scores / speed / verdict all null (a model not started) gives it no level at all. */
 type OneLevel = Pick<LevelRun, "scores" | "speed" | "verdict" | "invalid" | "summary"> & { level: LevelRun["level"] };
 
+/** The scores of the two chat models of a run: the large one fits every role, the small one falls short in the tool calls
+ *  and the short dialogs (so the worker and the main role do not fit it), and reaches the rest. */
+const LARGE = { summary: 88.2, dialog_short: 84.0, dialog_long: 86.5, tools: 91.7, cards: 92, marks: 90, decision: 100, memory: 95 };
+const SMALL = { summary: 82.4, dialog_short: 62.5, dialog_long: 81, tools: 50, cards: 85, marks: 80, decision: 80, memory: 85 };
+/** A decision model's: one category short. */
+const DECIDER = { decide_domain: 92.9, decide_job: 88.9, decide_marks: 64.7, decide_sort: 83.3 };
+
 export function makeLevel(over: Partial<LevelRun> = {}): LevelRun {
   return {
     id: 110,
     position: 1,
     level: "auto",
-    scores: { tools: 91.7, dialog_short: 84.0, decisions: 100 },
+    scores: LARGE,
     speed: { tokens_per_s: 42.5, ttft_ms: 380, wall_s: 312.4, requests: 28, completion_tokens: 6100 },
-    verdict: verdictOf({ tools: 91.7, dialog_short: 84.0, decisions: 100 }),
+    verdict: verdictOf(LARGE),
     invalid: null,
     left_out: 0,
     summary: { score: 91.9, pass_rate: 75, median_s: 12.4, tokens_out: 6100, reasoning_chars: 0, empty: 0, limit: 0, failed: 0, attempts: 1 },
@@ -146,9 +198,9 @@ export function makeRun(over: Partial<Run> = {}): Run {
         id: 12,
         position: 2,
         model: "test-small",
-        scores: { tools: 50, dialog_short: 62.5, decisions: 80 },
+        scores: SMALL,
         speed: { tokens_per_s: 118, ttft_ms: 90, wall_s: 64, requests: 30, completion_tokens: 5200 },
-        verdict: verdictOf({ tools: 50, dialog_short: 62.5, decisions: 80 }),
+        verdict: verdictOf(SMALL),
       }),
     ],
     ...over,
@@ -182,9 +234,9 @@ export function makeMixedRun(): Run {
         model: "test-tiny",
         role: "decision",
         invalid: 1,
-        scores: { decide_domain: 92.9, decide_marks: 64.7 },
+        scores: DECIDER,
         speed: { tokens_per_s: 160, ttft_ms: 60, wall_s: 21, requests: 31, completion_tokens: 900 },
-        verdict: verdictOf({ decide_domain: 92.9, decide_marks: 64.7 }),
+        verdict: verdictOf(DECIDER),
       }),
     ],
   });
@@ -203,6 +255,13 @@ export function makeFailedRun(): Run {
     error: "RuntimeError: backend went away",
     models: [makeModel({ id: 31, run_id: 3, status: "failed", error: "the judge gave no rating", scores: { tools: 70 }, speed: null, verdict: null })],
   });
+}
+
+/** A run played while one category had no scenarios (Memory): the main role, which needs it, is not rated, as the backend
+ *  words it; the worker and the change filing are rated. */
+export function makeNotRatedRun(): Run {
+  const { memory: _memory, ...scores } = LARGE;
+  return makeRun({ id: 10, models: [makeModel({ id: 101, run_id: 10, scores, verdict: verdictOf(scores) })] });
 }
 
 export function makeDetail(over: Partial<ModelDetail> = {}): ModelDetail {
@@ -302,7 +361,7 @@ export function makeDecisionDetail(): ModelDetail {
 /** A run played at three thinking levels: the big model at all of them (the high one cut off and empty), a small one that does
  *  not think, played once. */
 export function makeLevelsRun(): Run {
-  const score = (s: number) => ({ tools: s, dialog_short: s, decisions: s });
+  const score = (s: number) => chatScores({}, s);
   const speed = (tps: number, wall: number) => ({ tokens_per_s: tps, ttft_ms: 300, wall_s: wall, requests: 30, completion_tokens: 4000 });
   return makeRun({
     id: 6,
@@ -360,7 +419,7 @@ export function makeLevelsDetail(): ModelDetail {
 
 /** A run whose scenarios were played three times: the numbers are medians, with the lowest and highest beside them. */
 export function makeAttemptsRun(): Run {
-  const score = (s: number) => ({ tools: s, dialog_short: s, decisions: s });
+  const score = (s: number) => chatScores({}, s);
   return makeRun({
     id: 7,
     attempts: 3,
@@ -384,7 +443,7 @@ export function makeAttemptsRunWithSpread(): Run {
   const run = makeAttemptsRun();
   const level = run.models[0].levels[0];
   level.spread = {
-    scores: { tools: [55, 95], dialog_short: [60, 90], decisions: [70, 80] },
+    scores: { ...Object.fromEntries(Object.keys(level.scores!).map((c) => [c, [70, 80] as [number, number]])), tools: [55, 95], dialog_short: [60, 90] },
     tokens_per_s: [38, 47.1],
     ttft_ms: [350, 410],
   };

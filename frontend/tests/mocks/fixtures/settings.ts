@@ -451,8 +451,10 @@ export function llmTestStepsOf(llm: JsonObject, profile = "main"): TestStep[] {
   const servers = (((llm.servers ?? {}) as JsonObject).servers ?? []) as JsonObject[];
   const base = String(servers.find((s) => s.name === name)?.base_url ?? name);
   const model = String(llm.model ?? llm.judge_model ?? "");
+  const listed = llmServerTestOk.details?.models as string[];
   return [
     { t: 0, text: `Asking ${hostOf(base)} for its models` },
+    { t: 0.1, text: `It lists ${listed.length} models, ${model} ${listed.includes(model) ? "among them" : "not among them"}` },
     { t: 0.2, text: `Asking ${model} to run \`echo check-ab12cd\` with the bash tool, as a real ${profile === "main" ? "chat" : "worker"} run asks` },
     { t: 1.4, text: "The model called bash" },
     { t: 1.5, text: "bash printed: check-ab12cd" },
