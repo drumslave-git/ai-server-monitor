@@ -540,8 +540,29 @@ describe("names with a text each", () => {
     const group = within(screen.getByRole("group", { name: "query" }));
     await user.click(group.getByRole("button", { name: "add" }));
     expect(rig.value).toEqual({ query: { limit: "10", query_1: "" } });
-    await user.click(group.getAllByRole("button", { name: "remove" })[0]);
+    await removeEntry(user, group.getAllByRole("button", { name: "remove" })[0]);
     expect(rig.value).toEqual({ query: { query_1: "" } });
+  });
+
+  it("asks before it removes a row that has a name or a value, naming it; cancel keeps it", async () => {
+    const { rig, user } = setup({ query: schema }, { query: { limit: "10" } });
+    await user.click(within(screen.getByRole("group", { name: "query" })).getByRole("button", { name: "remove" }));
+    const ask = await screen.findByRole("dialog");
+    expect(ask).toHaveTextContent("Remove limit?");
+    await user.click(within(ask).getByRole("button", { name: "cancel" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(rig.value).toEqual({ query: { limit: "10" } });
+  });
+
+  it("removes a blank row (no name, no value) at once, with no question", async () => {
+    const { rig, user } = setup({ query: schema }, { query: { limit: "10" } });
+    const group = within(screen.getByRole("group", { name: "query" }));
+    await user.click(group.getByRole("button", { name: "add" }));
+    await user.clear(group.getAllByPlaceholderText("name")[1]);
+    await user.click(group.getAllByRole("button", { name: "remove" })[1]);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(group.getAllByPlaceholderText("name")).toHaveLength(1);
+    expect(rig.value).toEqual({ query: { limit: "10" } });
   });
 
   it("removes a row with an icon button (it fits beside the two inputs on a phone), still named remove", () => {
@@ -610,7 +631,7 @@ describe("names with a text each", () => {
     const group = within(screen.getByRole("group", { name: "query" }));
     await user.clear(group.getAllByPlaceholderText("name")[1]);
     await user.type(group.getAllByPlaceholderText("name")[1], "a");
-    await user.click(group.getAllByRole("button", { name: "remove" })[0]);
+    await removeEntry(user, group.getAllByRole("button", { name: "remove" })[0]);
     expect(rig.value).toEqual({ query: { a: "2" } });
     expect(group.getAllByPlaceholderText("name")).toHaveLength(1);
   });
@@ -711,9 +732,19 @@ describe("optional group", () => {
     expect(screen.queryByText("Not configured.")).not.toBeInTheDocument();
     await user.type(byLabel("host"), "2");
     expect(rig.value).toEqual({ proxy: { host: "localhost2", port: 8080 } });
-    await user.click(screen.getByRole("button", { name: "remove" }));
+    await removeEntry(user, screen.getByRole("button", { name: "remove" }));
     expect(rig.value).toEqual({ proxy: null });
     expect(screen.getByText("Not configured.")).toBeInTheDocument();
+  });
+
+  it("asks before it removes a configured group, naming it; cancel keeps it", async () => {
+    const { rig, user } = setup({ proxy: schema }, { proxy: { host: "h", port: 1 } });
+    await user.click(screen.getByRole("button", { name: "remove" }));
+    const ask = await screen.findByRole("dialog");
+    expect(ask).toHaveTextContent("Remove Proxy?");
+    await user.click(within(ask).getByRole("button", { name: "cancel" }));
+    expect(rig.value).toEqual({ proxy: { host: "h", port: 1 } });
+    expect(byLabel("host")).toHaveValue("h");
   });
 
   it("shows its error", () => {
@@ -932,8 +963,24 @@ describe("list of objects", () => {
       await user.type(screen.getAllByLabelText("name")[0], "2");
       expect(rig.value).toEqual({ outer: { headers: [{ name: "X-Tenant2", value: "acme" }, rows[1]] } });
       expect(screen.getAllByLabelText("value")[1]).toHaveAttribute("placeholder", "Saved — type to replace");
-      await user.click(screen.getAllByRole("button", { name: "remove" })[0]);
+      await removeEntry(user, screen.getAllByRole("button", { name: "remove" })[0]);
       expect(rig.value).toEqual({ outer: { headers: [rows[1]] } });
+    });
+
+    it("asks before it removes a line with text in it, naming it by that text; cancel keeps it", async () => {
+      const { rig, user } = setup({ outer }, { outer: { headers: rows } });
+      await user.click(screen.getAllByRole("button", { name: "remove" })[1]);
+      const ask = await screen.findByRole("dialog");
+      expect(ask).toHaveTextContent("Remove X-Key?");
+      await user.click(within(ask).getByRole("button", { name: "cancel" }));
+      expect(rig.value).toEqual({ outer: { headers: rows } });
+    });
+
+    it("removes a blank line (nothing typed into it) at once", async () => {
+      const { rig, user } = setup({ outer }, { outer: { headers: [rows[0], { name: "", value: "" }] } });
+      await user.click(screen.getAllByRole("button", { name: "remove" })[1]);
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(rig.value).toEqual({ outer: { headers: [rows[0]] } });
     });
 
     it("says the server's error for an entry's field under its line", () => {

@@ -1,10 +1,11 @@
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMcpSignIn } from "./McpSignIn";
 import { McpToolPicker, McpToolSummary, mcpTools } from "./McpTools";
+import { RemoveEntry } from "./RemoveEntry";
 import { listedModels, ServerModels } from "./ServerModels";
 import { TestLog, TestRunning, useTestSteps } from "./TestSteps";
 import { api, type ConnectionTestResult, type Json, type JsonObject, type JsonSchema } from "../api";
-import { Actions, Address, Button, Card, Cards, Column, Confirm, ErrorText, Field as KitField, FieldError, FormGrid, FormGroup, FormGroups, FormWide, IconButton, Inline, Input, Joined, Pad, Panel, Segmented, Select, Status, Switch, Table, TestLine, Td, Text, Textarea } from "../kit";
+import { Actions, Address, Button, Card, Cards, Column, ErrorText, Field as KitField, FieldError, FormGrid, FormGroup, FormGroups, FormWide, IconButton, Inline, Input, Joined, Pad, Panel, Segmented, Select, Status, Switch, Table, TestLine, Td, Text, Textarea } from "../kit";
 
 /* Renders a form from the backend's pydantic JSON schema, so every setting the backend
    defines shows up here without UI changes. Field help comes from `description`.
@@ -492,7 +493,7 @@ function OptionalGroup({ title, spec, inner, value, onChange, path, ctx, inset }
           inset={inset}
           actions={
             enabled ? (
-              <IconButton icon="remove" label="remove" onClick={() => onChange(null)} />
+              <RemoveEntry name={title} label="remove" onRemove={() => onChange(null)} />
             ) : (
               <Button onClick={() => onChange(defaultFor({ ...inner, default: undefined }, ctx.defs))}>configure</Button>
             )
@@ -572,6 +573,7 @@ function ListOfObjects({ title, spec, item, value, onChange, path, ctx, inset }:
                 focus={ctx.focusEntry !== undefined && fields.name === ctx.focusEntry}
                 aside={
                   <RemoveEntry
+                    small
                     name={fields.name ? String(fields.name) : `#${i + 1}`}
                     label="remove"
                     onRemove={() => {
@@ -642,22 +644,6 @@ function ListOfObjects({ title, spec, item, value, onChange, path, ctx, inset }:
  *  (an address) taking the rest of the row, and its remove button at the row's end. The entry's name opens its form, a panel
  *  under the table with the title of the entry; the entry just added, one with an error and the one a link points at open
  *  at once. */
-/** The remove button of an entry that has a name of its own (a server of a list): it asks first, since the entry takes its
- *  fields (a server's key, its models) with it; the form still holds the old list until it is saved, so discard brings it back. */
-function RemoveEntry({ name, label, onRemove }: { name: string; label: string; onRemove: () => void }) {
-  const [asking, setAsking] = useState(false);
-  return (
-    <>
-      <IconButton small icon="remove" label={label} onClick={() => setAsking(true)} />
-      {asking && (
-        <Confirm title={`Remove ${name}?`} confirm="remove" onConfirm={onRemove} onClose={() => setAsking(false)}>
-          <Text block>It goes with all its settings. It is gone for good once the form is saved; discard brings it back until then.</Text>
-        </Confirm>
-      )}
-    </>
-  );
-}
-
 function EntryTable({ title, spec, item, table, list, keys, added, add, none, path, ctx, update, remove }: {
   title: string;
   spec: JsonSchema;
@@ -744,7 +730,7 @@ function EntryTable({ title, spec, item, table, list, keys, added, add, none, pa
                       key === "" ? (
                         <Td key="">
                           <Actions>
-                            <RemoveEntry name={nameOf(entry, i)} label={`remove ${nameOf(entry, i)}`} onRemove={() => remove(i)} />
+                            <RemoveEntry small name={nameOf(entry, i)} label={`remove ${nameOf(entry, i)}`} onRemove={() => remove(i)} />
                           </Actions>
                         </Td>
                       ) : (
@@ -788,6 +774,8 @@ function EntryLine({ item, value, onChange, onRemove, path, ctx }: {
   // (which stack once their box is narrower than their measures), never beside fields that stand under each other, so a
   // stored secret keeps its clear button beside its input and remove is never mistaken for it
   const measures = fields.map(([, prop]) => (kindOf(prop, ctx.defs).kind === "secret" ? "var(--measure-control)" : "var(--measure-number)"));
+  // a line is named by the first text typed into it (a secret is not shown); a blank line has no name and goes at once
+  const lineName = fields.map(([key, prop]) => (kindOf(prop, ctx.defs).kind === "secret" ? "" : String(obj[key] ?? "").trim())).find(Boolean);
   const room = measures.length ? `calc(${measures.join(" + ")} + ${measures.length - 1} * var(--space-2))` : "0px";
   return (
     <Column gap={1}>
@@ -816,7 +804,7 @@ function EntryLine({ item, value, onChange, onRemove, path, ctx }: {
             );
           })}
         </Inline>
-        <IconButton icon="remove" label="remove" toEnd onClick={onRemove} />
+        <RemoveEntry toEnd name={lineName} label="remove" onRemove={onRemove} />
       </Inline>
       {errors.map((e) => <FieldError key={e}>{e}</FieldError>)}
     </Column>
@@ -1006,7 +994,7 @@ function KeyValueInput({ value, onChange }: { value: Record<string, string>; onC
           <Joined width="100%">
             <Input value={k} invalid={clash(k)} placeholder="name" onChange={(e) => set(rows.map((r, j) => (j === i ? [e.target.value, r[1]] : r)))} />
             <Input value={v} placeholder="value" onChange={(e) => set(rows.map((r, j) => (j === i ? [r[0], e.target.value] : r)))} />
-            <IconButton icon="remove" label="remove" onClick={() => set(rows.filter((_, j) => j !== i))} />
+            <RemoveEntry name={k.trim() || v.trim() || undefined} label="remove" onRemove={() => set(rows.filter((_, j) => j !== i))} />
           </Joined>
           {clash(k) && <FieldError>Name already used</FieldError>}
         </Column>

@@ -13,6 +13,7 @@ import {
   AttachmentRow,
   Cols,
   Composer,
+  Confirm,
   Empty,
   ErrorText,
   IconButton,
@@ -120,8 +121,9 @@ export function ChatPage() {
   const explain = (request: ExplainRequest) =>
     conversation.start("/api/chat/explain", { run_id: request.runId, finding: request.finding }, request.finding === null ? "Explain this run" : "Explain this finding");
 
+  // the conversation the owner is asked about (its delete button was pressed): the kit's Confirm names it
+  const [asking, setAsking] = useState<{ id: string; title: string } | null>(null);
   const remove = async (id: string) => {
-    if (!confirm("Delete this conversation?")) return;
     await api.del(`/api/chat/sessions/${id}`);
     sessions.reload();
     if (id === routeId) location.hash = "#/chat/new";
@@ -277,7 +279,7 @@ export function ChatPage() {
                       {`${s.messages} ${s.messages === 1 ? "message" : "messages"}`}
                     </Parts>
                   }
-                  action={<IconButton small icon="remove" label={`Delete conversation: ${s.title || "Untitled"}`} onClick={() => void remove(s.id)} />}
+                  action={<IconButton small icon="remove" label={`Delete conversation: ${s.title || "Untitled"}`} onClick={() => setAsking({ id: s.id, title: s.title || "Untitled" })} />}
                 />
               ))}
             </List>
@@ -300,6 +302,11 @@ export function ChatPage() {
         <Sheet title="Numbers" onClose={() => setSheet(false)}>
           <ChatNumbers turns={turns} />
         </Sheet>
+      )}
+      {asking && (
+        <Confirm title={`Delete the conversation ${asking.title}?`} confirm="delete" onConfirm={() => void remove(asking.id)} onClose={() => setAsking(null)}>
+          Its messages are gone for good.
+        </Confirm>
       )}
     </>
   );

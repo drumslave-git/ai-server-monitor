@@ -4,9 +4,17 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Json, JsonObject } from "../../../src/api";
 import { listedModels, ServerModels } from "../../../src/components/ServerModels";
+import { installDialogBehaviour } from "../kit/part1-support";
+import { removeEntry } from "./support";
+
+let dialogs: ReturnType<typeof installDialogBehaviour>;
+beforeEach(() => {
+  dialogs = installDialogBehaviour();
+});
+afterEach(() => dialogs.remove());
 
 type Rig = { value: JsonObject };
 
@@ -106,10 +114,21 @@ describe("ServerModels", () => {
 
   it("removes a model from the ones in use; a listed one stays offered", async () => {
     const { rig, user } = setup(["big"]);
-    await user.click(screen.getByRole("button", { name: "remove big" }));
+    await removeEntry(user, screen.getByRole("button", { name: "remove big" }));
     expect(modelsOf(rig).map((m) => m.name)).toEqual(["nosize"]);
     expect(screen.queryByRole("button", { name: "remove big" })).not.toBeInTheDocument();
     expect(screen.getByLabelText("Context size of big")).toHaveValue(null);
+  });
+
+  it("asks before it removes a model, naming it; cancel keeps it", async () => {
+    const { rig, user } = setup(["big"]);
+    await user.click(screen.getByRole("button", { name: "remove big" }));
+    const ask = await screen.findByRole("dialog");
+    expect(ask).toHaveTextContent("Remove big?");
+    expect(modelsOf(rig).map((m) => m.name)).toEqual(["big", "nosize"]);
+    await user.click(within(ask).getByRole("button", { name: "cancel" }));
+    expect(modelsOf(rig).map((m) => m.name)).toEqual(["big", "nosize"]);
+    expect(screen.getByRole("button", { name: "remove big" })).toBeInTheDocument();
   });
 
   it("adds a model by its name, with the button or Enter, but not one already in use", async () => {

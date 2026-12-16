@@ -14,6 +14,7 @@ import {
   Checkbox,
   Clamp,
   Cols,
+  Confirm,
   Counter,
   Counters,
   Dialog,
@@ -473,38 +474,46 @@ function DomainEdit({
         ? api.put(`/api/mcp/domains/${domain.id}`, { name: trimmed, description })
         : api.post<Domain>("/api/mcp/domains", { name: trimmed, description }).then((d) => onCreated?.(d)),
     );
+  const [asking, setAsking] = useState(false);
   const remove = () => {
-    if (!domain || !confirm(`Delete the domain "${domain.name}"?${domain.tools ? ` Its ${domain.tools} tools are sorted again at the next listing.` : ""}`)) return;
-    run(api.del(`/api/mcp/domains/${domain.id}`));
+    if (domain) run(api.del(`/api/mcp/domains/${domain.id}`));
   };
+  // the question stands beside the dialog, not in it: a dialog's close event reaches the dialogs it stands in (React's tree)
   return (
-    <Dialog title={domain ? `Domain ${domain.name}` : "New domain"} onClose={onClose}>
-        <Field
-          label="name"
-          help={problem ? undefined : <Parts>{"Lowercase letters, digits and hyphens"}{length}</Parts>}
-          error={problem ? <Parts>{problem}{length}</Parts> : undefined}
-        >
-          <Input value={name} maxLength={NAME_MAX} onChange={(e) => setName(e.target.value)} invalid={problem !== null} autoFocus />
-        </Field>
-        <Field label="description" help={domain ? undefined : "One line; the chat's model reads it to pick the domain."}>
-          <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What a person can ask about there" />
-        </Field>
-        {error && <ErrorText>{error}</ErrorText>}
-        <DialogActions
-          start={
-            domain && (
-              <Button variant="danger" onClick={remove} disabled={busy || domain.used_by.length > 0} title={domain.used_by.length ? `Used by ${domain.used_by.map((j) => j.name).join(", ")}` : undefined}>
-                delete domain
-              </Button>
-            )
-          }
-        >
-          <Button onClick={onClose}>cancel</Button>
-          <Button variant="primary" onClick={save} disabled={!valid || busy}>
-            {domain ? "save" : "create and move"}
-          </Button>
-        </DialogActions>
-    </Dialog>
+    <>
+      <Dialog title={domain ? `Domain ${domain.name}` : "New domain"} onClose={onClose}>
+          <Field
+            label="name"
+            help={problem ? undefined : <Parts>{"Lowercase letters, digits and hyphens"}{length}</Parts>}
+            error={problem ? <Parts>{problem}{length}</Parts> : undefined}
+          >
+            <Input value={name} maxLength={NAME_MAX} onChange={(e) => setName(e.target.value)} invalid={problem !== null} autoFocus />
+          </Field>
+          <Field label="description" help={domain ? undefined : "One line; the chat's model reads it to pick the domain."}>
+            <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What a person can ask about there" />
+          </Field>
+          {error && <ErrorText>{error}</ErrorText>}
+          <DialogActions
+            start={
+              domain && (
+                <Button variant="danger" onClick={() => setAsking(true)} disabled={busy || domain.used_by.length > 0} title={domain.used_by.length ? `Used by ${domain.used_by.map((j) => j.name).join(", ")}` : undefined}>
+                  delete domain
+                </Button>
+              )
+            }
+          >
+            <Button onClick={onClose}>cancel</Button>
+            <Button variant="primary" onClick={save} disabled={!valid || busy}>
+              {domain ? "save" : "create and move"}
+            </Button>
+          </DialogActions>
+      </Dialog>
+      {asking && domain && (
+        <Confirm title={`Delete the domain ${domain.name}?`} confirm="delete" onConfirm={remove} onClose={() => setAsking(false)}>
+          {domain.tools ? `Its ${domain.tools} tools are sorted again at the next listing.` : "It has no tools."}
+        </Confirm>
+      )}
+    </>
   );
 }
 

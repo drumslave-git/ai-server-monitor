@@ -2188,7 +2188,7 @@ describe("the LLM servers section", () => {
     const { user } = await servers();
     const form = await openGpu(user);
     await user.click(form.getByRole("checkbox", { name: "test-main reads images" }));
-    await user.click(form.getByRole("button", { name: "remove test-worker" }));
+    await removeEntry(user, form.getByRole("button", { name: "remove test-worker" }));
     await user.click(save());
     await screen.findByText("Saved and applied.");
     const models = gpuOf(api.puts[0]).models as JsonObject[];

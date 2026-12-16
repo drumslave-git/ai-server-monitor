@@ -9,6 +9,11 @@ import { mockApi, openAll, panel, renderLoaded, row, setupBrowser, waitForLoads 
 
 setupBrowser();
 
+/** Answers the question a delete asks (the topmost dialog's "delete"). */
+const answer = async (user: ReturnType<typeof userEvent.setup>) => {
+  const open = screen.getAllByRole("dialog");
+  await user.click(within(open[open.length - 1]).getByRole("button", { name: "delete" }));
+};
 const dialog = (name: string) => within(screen.getByRole("dialog", { name }));
 const nameBox = (d: ReturnType<typeof dialog>) => d.getByRole("textbox", { name: /^name/ });
 const descriptionBox = (d: ReturnType<typeof dialog>) => d.getByRole("textbox", { name: /^description/ });
@@ -144,24 +149,24 @@ describe("Domain dialog: rename or describe", () => {
 describe("Domain dialog: delete", () => {
   it("asks first, naming the domain and what happens to its tools, and does nothing on no", async () => {
     const api = mockApi();
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal("confirm", confirm);
     await renderLoaded();
     const user = userEvent.setup();
     await user.click(panel("storage").getByRole("button", { name: "Rename or describe storage" }));
     await user.click(dialog("Domain storage").getByRole("button", { name: "delete domain" }));
-    expect(confirm).toHaveBeenCalledWith('Delete the domain "storage"? Its 2 tools are sorted again at the next listing.');
+    const ask = await screen.findByRole("dialog", { name: "Delete the domain storage?" });
+    expect(ask).toHaveTextContent("Its 2 tools are sorted again at the next listing.");
+    await userEvent.setup().click(within(ask).getByRole("button", { name: "cancel" }));
     expect(api.seen).toEqual([]);
     expect(screen.getByRole("dialog", { name: "Domain storage" })).toBeInTheDocument();
   });
 
   it("deletes the domain on yes, closes the dialog and loads the page again", async () => {
     const api = mockApi();
-    vi.stubGlobal("confirm", vi.fn(() => true));
     await renderLoaded();
     const user = userEvent.setup();
     await user.click(panel("storage").getByRole("button", { name: "Rename or describe storage" }));
     await user.click(dialog("Domain storage").getByRole("button", { name: "delete domain" }));
+    await answer(user);
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(api.seen).toEqual([{ method: "DELETE", path: "/api/mcp/domains/2", body: undefined }]);
     expect(api.loads).toBe(2);
@@ -169,13 +174,11 @@ describe("Domain dialog: delete", () => {
 
   it("leaves out the tools sentence for a domain without tools", async () => {
     mockApi();
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal("confirm", confirm);
     await renderLoaded();
     const user = userEvent.setup();
     await user.click(panel("idle").getByRole("button", { name: "Rename or describe idle" }));
     await user.click(dialog("Domain idle").getByRole("button", { name: "delete domain" }));
-    expect(confirm).toHaveBeenCalledWith('Delete the domain "idle"?');
+    expect(await screen.findByRole("dialog", { name: "Delete the domain idle?" })).not.toHaveTextContent("tools are sorted");
   });
 
   it("cannot delete a domain a job uses, and says which jobs", async () => {
@@ -199,12 +202,12 @@ describe("Domain dialog: delete", () => {
 
   it("shows the server's message when the delete is refused", async () => {
     mockApi();
-    vi.stubGlobal("confirm", vi.fn(() => true));
     server.use(http.delete("/api/mcp/domains/:id", () => HttpResponse.json({ detail: "Used by job example-job" }, { status: 409 })));
     await renderLoaded();
     const user = userEvent.setup();
     await user.click(panel("storage").getByRole("button", { name: "Rename or describe storage" }));
     await user.click(dialog("Domain storage").getByRole("button", { name: "delete domain" }));
+    await answer(user);
     expect(await dialog("Domain storage").findByText("Used by job example-job")).toBeInTheDocument();
   });
 });

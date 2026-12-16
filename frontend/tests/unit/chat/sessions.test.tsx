@@ -4,14 +4,18 @@ import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LONG_TITLE, sessionList } from "../../mocks/fixtures/chat";
 import { server } from "../../mocks/server";
+import { installDialogBehaviour } from "../kit/part1-support";
 import { renderChat } from "./render";
 
 const list = () => screen.getByRole("navigation", { name: "Conversations" });
 
+let dialogs: ReturnType<typeof installDialogBehaviour>;
 beforeEach(() => {
-  vi.stubGlobal("confirm", vi.fn(() => true));
+  dialogs = installDialogBehaviour();
 });
 afterEach(() => {
+  dialogs.remove();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   history.replaceState(null, "", "#/");
 });
@@ -146,12 +150,12 @@ describe("deleting a conversation", () => {
 
   it("asks first, and cancelling keeps the conversation and sends nothing", async () => {
     const user = userEvent.setup();
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal("confirm", confirm);
     const deleted = track();
     renderChat();
     await user.click(await screen.findByRole("button", { name: "Delete conversation: Example disk usage" }));
-    expect(confirm).toHaveBeenCalledWith("Delete this conversation?");
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Delete the conversation Example disk usage?");
+    await user.click(within(dialog).getByRole("button", { name: "cancel" }));
     expect(deleted).toEqual([]);
     expect(within(list()).getByRole("link", { name: /Example disk usage/ })).toBeInTheDocument();
   });
@@ -161,6 +165,7 @@ describe("deleting a conversation", () => {
     const deleted = track();
     renderChat();
     await user.click(await screen.findByRole("button", { name: "Delete conversation: Example backup question" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "delete" }));
     expect(deleted).toEqual(["s-telegram"]);
     await waitFor(() => expect(within(list()).queryByRole("link", { name: /Example backup question/ })).not.toBeInTheDocument());
     expect(within(list()).getByRole("link", { name: /Example disk usage/ })).toBeInTheDocument();
@@ -172,6 +177,7 @@ describe("deleting a conversation", () => {
     renderChat("#/chat/s-disk");
     await screen.findByText("What is using the disk on host-a?");
     await user.click(await screen.findByRole("button", { name: "Delete conversation: Example disk usage" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "delete" }));
     expect(deleted).toEqual(["s-disk"]);
     await waitFor(() => expect(location.hash).toBe("#/chat/new"));
     await waitFor(() => expect(screen.queryByText("What is using the disk on host-a?")).not.toBeInTheDocument());
@@ -183,6 +189,7 @@ describe("deleting a conversation", () => {
     renderChat("#/chat/s-disk");
     await screen.findByText("What is using the disk on host-a?");
     await user.click(await screen.findByRole("button", { name: "Delete conversation: Example backup question" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "delete" }));
     await waitFor(() => expect(within(list()).queryByRole("link", { name: /Example backup question/ })).not.toBeInTheDocument());
     expect(location.hash).toBe("#/chat/s-disk");
     expect(screen.getByText("What is using the disk on host-a?")).toBeInTheDocument();

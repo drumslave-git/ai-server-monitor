@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { type ConnectionTestResult, type Json, type JsonObject } from "../api";
+import { RemoveEntry } from "./RemoveEntry";
 import { Actions, Button, Checkbox, IconButton, Inline, Input, Pad, Panel, Select, Status, Table, Td, Text, Tr } from "../kit";
 
 /* The models of one LLM server (Settings → LLM servers): the ones the app uses, each with the context size the owner typed
@@ -81,7 +82,7 @@ export function ServerModels({ value, listed, loading, onRefresh, onChange }: {
         <Td>
           {model && (
             <Actions>
-              <IconButton small icon="remove" label={`remove ${name}`} onClick={() => remove(name)} />
+              <RemoveEntry small name={name} label={`remove ${name}`} onRemove={() => remove(name)} />
             </Actions>
           )}
         </Td>
