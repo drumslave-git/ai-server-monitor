@@ -251,7 +251,13 @@ export function layoutFaults(page: Page, scope: string | null, atEnd = false) {
   );
 }
 
-/** The page never scrolls sideways, and no pane in it does (a table or a code block scrolls inside itself). */
+/** The page never scrolls sideways, and no pane in it does (a table or a code block scrolls inside itself). A table scrolls
+ *  inside itself only where it does not fit: one that reaches past its place by any part of a pixel while it fits at its
+ *  narrowest shows a scroll bar for nothing (a run's Models and Verdict tables, three models with room to spare: ASM-67).
+ *  Measured by its geometry, to the 64th of a pixel the browser lays out in (scrollWidth and clientWidth are whole pixels,
+ *  and headless Chromium draws no scroll bar to look at). Its narrowest: the table at no width, its own least width kept,
+ *  without the column widths the kit's measure set (`--fd-th-aligned`, `--fd-th-fit`: those come from the place and would
+ *  only say it again). */
 export function sideScroll(page: Page) {
   return page.evaluate(() => {
     const out: string[] = [];
@@ -260,6 +266,30 @@ export function sideScroll(page: Page) {
     for (const el of document.querySelectorAll<HTMLElement>("main, .fd-pane-scroll"))
       if (el.scrollWidth > el.clientWidth + 1)
         out.push(`${el.tagName.toLowerCase()}.${el.className} scrolls sideways: ${el.scrollWidth} > ${el.clientWidth}`);
+    for (const wrap of document.querySelectorAll<HTMLElement>(".fd-table-wrap")) {
+      const table = wrap.querySelector<HTMLElement>(":scope > table");
+      if (!table || wrap.clientWidth <= 0) continue;
+      const s = getComputedStyle(wrap);
+      const box = wrap.getBoundingClientRect();
+      // its place as the kit measures it (placeOf): its box less its sides, from where its content starts
+      const padding = [parseFloat(s.paddingLeft) || 0, parseFloat(s.paddingRight) || 0];
+      const place = box.width - (wrap.offsetWidth - wrap.clientWidth) - padding[0] - padding[1];
+      const start = box.left + wrap.clientLeft + padding[0];
+      if (table.getBoundingClientRect().right <= start + place) continue;
+      const heads = [...table.querySelectorAll<HTMLElement>(":scope > thead > tr > th")];
+      const kept = heads.map((th) => [th.style.getPropertyValue("--fd-th-aligned"), th.style.getPropertyValue("--fd-th-fit")]);
+      const width = table.style.width;
+      heads.forEach((th) => (th.style.removeProperty("--fd-th-aligned"), th.style.removeProperty("--fd-th-fit")));
+      table.style.width = "0px";
+      const least = table.getBoundingClientRect().width;
+      table.style.width = width;
+      heads.forEach((th, i) => {
+        if (kept[i][0]) th.style.setProperty("--fd-th-aligned", kept[i][0]);
+        if (kept[i][1]) th.style.setProperty("--fd-th-fit", kept[i][1]);
+      });
+      if (least <= place)
+        out.push(`a table scrolls sideways though it fits: ${table.getBoundingClientRect().width} > ${place} (at its narrowest ${least}), in "${wrap.closest(".fd-panel")?.querySelector("h2, h3")?.textContent ?? ""}"`);
+    }
     return out;
   });
 }

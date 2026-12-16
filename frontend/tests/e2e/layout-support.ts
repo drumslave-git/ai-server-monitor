@@ -2,6 +2,7 @@
 // layout specs open, the width class main has at each, and the checks that hold on any page.
 import type { Locator, Page } from "@playwright/test";
 import { expect } from "./fixtures";
+import { sideScroll } from "./ui-check";
 
 /** A phone, a small laptop, two laptops, a desktop, a large desktop and an ultra-wide one. */
 export const WINDOWS = [
@@ -333,21 +334,9 @@ export async function panelLanes(region: Locator, label: string) {
   return columns;
 }
 
-/** The page never scrolls sideways. */
+/** The page never scrolls sideways, nor a pane in it, nor a table that fits its place: the one rule of ui-check `sideScroll`. */
 export async function noSideScroll(page: Page) {
-  const { scroll, client, panes } = await page.evaluate(() => ({
-    scroll: document.documentElement.scrollWidth,
-    client: document.documentElement.clientWidth,
-    // a pane scrolls up and down only: nothing in it is wider than it (a table or a code block that is scrolls inside itself)
-    panes: [...document.querySelectorAll<HTMLElement>("main, .fd-pane-scroll")]
-      .filter((el) => el.scrollWidth > el.clientWidth + 1)
-      .map(
-        (el) =>
-          `${el.tagName.toLowerCase()}.${el.className}: ${el.scrollWidth} > ${el.clientWidth}`,
-      ),
-  }));
-  expect(scroll).toBeLessThanOrEqual(client);
-  expect(panes, "no pane scrolls sideways").toEqual([]);
+  expect(await sideScroll(page), "nothing scrolls sideways").toEqual([]);
 }
 
 /** One scroller names the page's scroll timeline, which the page head compacts on (README.md, "Columns"). */

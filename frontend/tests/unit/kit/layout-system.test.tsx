@@ -2498,6 +2498,13 @@ describe("a table in a place of 640px or more", () => {
           return this.classList.contains("fd-table-wrap") ? boxWidth : 0;
         },
       );
+      // as in a browser, the box's whole width rounded (Table reads a place as the box's exact width less its scroll bar,
+      // offsetWidth - clientWidth): it follows whatever box each test stubs
+      vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(
+        function (this: HTMLElement) {
+          return Math.round(this.getBoundingClientRect().width);
+        },
+      );
       const real = window.getComputedStyle.bind(window);
       vi.spyOn(window, "getComputedStyle").mockImplementation(
         (el: Element, pseudo?: string | null) => {
@@ -3591,7 +3598,8 @@ describe("a table in a place of 640px or more", () => {
           if (this.classList.contains("fd-col-assist")) return { width: 702 } as DOMRect;
           if (this.classList.contains("fd-col")) return { width: 1250 } as DOMRect;
           if (this.classList.contains("fd-panel")) return { width: 1202 } as DOMRect;
-          if (this.classList.contains("fd-table-wrap")) return { width: 700 } as DOMRect;
+          // the runs' table in its 700px; the run's in its 1200px
+          if (this.classList.contains("fd-table-wrap")) return { width: this.closest(".fd-col-assist") ? 700 : boxWidth } as DOMRect;
           return { width: this.tagName === "TH" ? (OWN[this.textContent ?? ""] ?? 0) : 0 } as DOMRect;
         });
         const { container } = render(
@@ -3628,7 +3636,8 @@ describe("a table in a place of 640px or more", () => {
           if (this.classList.contains("fd-col-assist")) return { width: 384 } as DOMRect;
           if (this.classList.contains("fd-col")) return { width: 1250 } as DOMRect;
           if (this.classList.contains("fd-panel")) return { width: 1202 } as DOMRect;
-          if (this.classList.contains("fd-table-wrap")) return { width: 700 } as DOMRect;
+          // the runs' table in its 700px; the run's in its 1200px
+          if (this.classList.contains("fd-table-wrap")) return { width: this.closest(".fd-col-assist") ? 700 : boxWidth } as DOMRect;
           return { width: this.tagName === "TH" ? (OWN[this.textContent ?? ""] ?? 0) : 0 } as DOMRect;
         });
         const { container } = render(

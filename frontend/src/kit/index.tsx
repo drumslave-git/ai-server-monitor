@@ -3058,6 +3058,20 @@ type Fitted = { box: HTMLDivElement; table: Element; card: HTMLElement | null };
 /** The tables that stand their columns under each other (Table `columnsWith`), by their key. */
 const columnGroups = new Map<string, Set<Fitted>>();
 
+/** The width a table's wrap gives its table, as laid out (to the 64th of a pixel): its box less its sides (a scroll bar, a
+ *  border, its padding). clientWidth is rounded to a whole pixel, and a table only a fraction of a pixel wider than its place
+ *  scrolls sideways: the Models and Verdict tables of a run with three models showed a scroll bar with room to spare (ASM-67).
+ *  Every measure of a table's place is this one. */
+function placeOf(box: HTMLElement): number {
+  const s = getComputedStyle(box);
+  return box.getBoundingClientRect().width - (box.offsetWidth - box.clientWidth) - (parseFloat(s.paddingLeft) || 0) - (parseFloat(s.paddingRight) || 0);
+}
+
+/** How far a width printed by getComputedStyle (a grid's tracks: "294.328px" for 294.328125) may be off: less than the least
+ *  step a browser lays out in (1/64 px in Chromium, 1/60 px in Firefox), so a sum of them past its place by one such step
+ *  still counts. */
+const PRINTED = 0.01;
+
 /** Measures tables and sets what the measure says; all of them are one group (`columnsWith`) or one table alone.
  *  One line: in a place of 640px or more kit.css stands every cell of a table on one line. Each table is laid out at its
  *  content's width (`data-measure`) and every column is held at that width (--fd-th-fit), in a group at the widest of it in
@@ -3095,8 +3109,12 @@ function fitTables(all: Fitted[]) {
   // and its facts' columns, each at least as wide as what it holds at its narrowest, add up to more than it
   const tracks = (table: Element) =>
     getComputedStyle(table).getPropertyValue("grid-template-columns").split(" ").reduce((sum, w) => sum + (parseFloat(w) || 0), 0);
+  // (to the 64th of a pixel, as laid out: a fraction of a pixel past the place is a scroll bar)
   const over = () =>
-    all.some(({ box, table }) => table.getBoundingClientRect().width > box.clientWidth + 0.5 || (box.getAttribute("data-crowded") === "line" && tracks(table) > box.clientWidth + 0.5));
+    all.some(({ box, table }) => {
+      const place = placeOf(box);
+      return table.getBoundingClientRect().width > place || (box.getAttribute("data-crowded") === "line" && tracks(table) > place + PRINTED);
+    });
   const count = heads[0]?.length ?? 0;
   const same = heads.every((ths) => ths.length === count);
   // the tables whose columns stand under each other: the group, or each table alone where their columns differ
@@ -3284,7 +3302,7 @@ function sizeLanes(all: Fitted[]) {
       const width = panel.getBoundingClientRect().width;
       // (a table hidden in a closed fold has no width and asks for nothing)
       for (const box of panel.querySelectorAll<HTMLElement>(".fd-table-wrap[data-need]"))
-        if (box.clientWidth > 0 && box.querySelector(":scope > table.fd-table-fit")) needs.push((parseFloat(box.getAttribute("data-need") ?? "") || 0) + width - box.clientWidth);
+        if (box.clientWidth > 0 && box.querySelector(":scope > table.fd-table-fit")) needs.push((parseFloat(box.getAttribute("data-need") ?? "") || 0) + width - placeOf(box));
     }
     // (the lanes' room as laid out, to the 64th of a pixel: a whole-pixel room rounded up could make the lanes a fraction
     // wider than their room, and one fewer would stand; the gap between two; and how many they can be: as many as panels,
@@ -3354,7 +3372,7 @@ function stackAssists(all: Fitted[]) {
         const panel = box.closest<HTMLElement>(".fd-panel") ?? box;
         const lanes = panel.closest<HTMLElement>(".fd-lanes");
         const place = (lanes && column.contains(lanes) ? lanes : panel).getBoundingClientRect().width;
-        lead = Math.max(lead, (parseFloat(box.getAttribute("data-need") ?? "") || 0) + panel.getBoundingClientRect().width - box.clientWidth + width - place);
+        lead = Math.max(lead, (parseFloat(box.getAttribute("data-need") ?? "") || 0) + panel.getBoundingClientRect().width - placeOf(box) + width - place);
       }
     }
     const stacked = given > 0 && lead > 0 && Math.ceil(lead) > row - gap - Math.min(given, (row - gap) / 2) + 0.5;
@@ -3396,7 +3414,7 @@ function compareShares(all: Fitted[], heads: HTMLElement[][], set: number[]) {
   const sizes = set.map((t) => {
     const el = all[t].table as HTMLElement;
     const [width, minWidth] = [el.style.width, el.style.minWidth];
-    const row = Math.max(all[t].box.clientWidth, parseFloat(getComputedStyle(el).minWidth) || 0);
+    const row = Math.max(placeOf(all[t].box), parseFloat(getComputedStyle(el).minWidth) || 0);
     el.style.minWidth = "0px";
     el.style.width = "0px";
     const least = heads[t].map((th) => th.getBoundingClientRect().width);
@@ -3461,7 +3479,7 @@ function keepOneLine(all: Fitted[], heads: HTMLElement[][], one: number[][], set
     const was = el.style.width;
     el.style.width = "0px";
     const widths = heads[t].map((th) => th.getBoundingClientRect().width);
-    const left = box.clientWidth - el.getBoundingClientRect().width;
+    const left = placeOf(box) - el.getBoundingClientRect().width;
     el.style.width = was;
     return { widths, left };
   });

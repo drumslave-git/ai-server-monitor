@@ -57,6 +57,8 @@ const PAGES: { slug: string; hash: string; route?: RegExp; dialogs?: DialogOpene
   { slug: "benchmarks", hash: "#/benchmarks" },
   { slug: "benchmark-new", hash: "#/benchmarks/new" },
   { slug: "benchmark-run", hash: "#/benchmarks/1", route: /^\/benchmarks\/\d+$/, dialogs: [/^delete run$/] },
+  // a run that goes: three models, one done, one being judged, one waiting (its tables scrolled sideways with room to spare)
+  { slug: "benchmark-run-running", hash: "#/benchmarks/2", route: /^\/benchmarks\/\d+$/ },
   { slug: "benchmark-model", hash: "#/benchmarks/2/21", route: /^\/benchmarks\/\d+\/\d+$/ },
   { slug: "compare", hash: "#/benchmarks/compare" },
   { slug: "compare-results", hash: "#/benchmarks/compare/11,21", route: /^\/benchmarks\/compare\/\d+(,\d+)+$/ },
