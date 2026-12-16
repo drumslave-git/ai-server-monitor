@@ -3089,7 +3089,8 @@ const PRINTED = 0.01;
  *  but the text are then at least as wide as the widest of them (--fd-th-aligned), unless that makes a table wider than
  *  its place. Under 640px the cells wrap as the table shares
  *  its width, and a group's columns are aligned the same way; a comparison wider than its place so gets "names" (kit.css
- *  stands each row's name on a line over its values), a table of records that stacks only where it must (Table stack
+ *  stands each row's name on a line over its values; "values" where its texts side by side do not fit, `stackValues`: the
+ *  values stand under each other), a table of records that stacks only where it must (Table stack
  *  "over", which kit.css keeps a table under 640px) "stack".
  *  A stickyHead table's card grows with a wider table (kit.css: its border goes round the whole table), so its wrap is as
  *  wide as the table and never shows the overflow: for the measure the card is held to its place (min-width 0, put back at
@@ -3255,10 +3256,12 @@ function fitTables(all: Fitted[]) {
       for (const set of sets) compareShares(all, heads, set);
       // a comparison wider than its place as a table even so, its values at their least beside the row's name: each row's
       // name takes a line over its values, which share the width (`data-crowded="names"`, kit.css); one that fits stays a
-      // table
+      // table. A comparison with a text among its values that do not fit side by side stands them under each other too
+      // (`stackValues`)
       if (over()) {
         unset("--fd-th-fit");
         for (const { box } of all) box.setAttribute("data-crowded", "names");
+        stackValues(all, heads);
       }
     } else if (stacksOver && text.size > 0) {
       // a table of records that stacks only where it must (Table stack "over"), with a text: a place under 640px holds no
@@ -3278,6 +3281,34 @@ function fitTables(all: Fitted[]) {
   }
   all.forEach(({ card }, i) => {
     if (card) card.style.minWidth = held[i];
+  });
+}
+
+/** A comparison (Table fit) in "names" (its row's name over its values, sharing the width) whose values include a text (a
+ *  `p` in a compared cell, a verdict's reason): the values stand under each other (`data-crowded="values"`, kit.css) where
+ *  they do not fit side by side. Each such table's compared columns are measured with the texts on one line
+ *  (`data-measure="text"`, kit.css), the table at its content's width; the share of a column is as wide as the widest of
+ *  them, so the row needs that many times the widest column (its cells' padding is in it); where that is more than the
+ *  table's place the table's rows stand their values under each other. A table of the same group with no text keeps "names". */
+function stackValues(all: Fitted[], heads: HTMLElement[][]) {
+  all.forEach(({ box, table }, t) => {
+    const n = heads[t].length - 1;
+    if (n < 1 || !table.querySelector(":scope > tbody > tr > td:not(:first-child) p")) return;
+    const el = table as HTMLElement;
+    const [width, minWidth] = [el.style.width, el.style.minWidth];
+    const measuring = box.getAttribute("data-measure");
+    const crowded = box.getAttribute("data-crowded");
+    box.removeAttribute("data-crowded");
+    el.style.minWidth = "0px";
+    el.style.width = "max-content";
+    box.setAttribute("data-measure", "text");
+    const widest = Math.max(...heads[t].slice(1).map((th) => th.getBoundingClientRect().width));
+    if (measuring === null) box.removeAttribute("data-measure");
+    else box.setAttribute("data-measure", measuring);
+    el.style.width = width;
+    el.style.minWidth = minWidth;
+    if (crowded !== null) box.setAttribute("data-crowded", crowded);
+    if (n * widest > placeOf(box)) box.setAttribute("data-crowded", "values");
   });
 }
 

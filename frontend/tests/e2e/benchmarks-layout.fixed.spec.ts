@@ -164,12 +164,16 @@ for (const width of WIDTHS) {
       // at every width the columns of all the tables stand under each other, and the models' columns are as wide as each other
       // (equal shares of what the name leaves of the row), so a row's values read across at one spacing, and the table spans
       // its place
+      // (a table whose values stand under each other, data-crowded="values", has no columns: its head is a list)
+      const under = await Promise.all(tables.map((t) => t.locator("xpath=..").evaluate((w) => w.getAttribute("data-crowded") === "values")));
+      const first = under.indexOf(false);
       for (const [i, cols] of columns.entries()) {
+        if (under[i]) continue;
         expect(cols, `${titles[i]}: the name and a column to test-large at three levels and test-small`).toHaveLength(5);
         for (const [j, [left, w]] of cols.entries()) {
           // (from each table's own start: the tables stand in lanes side by side)
-          expect(Math.abs(left - cols[0][0] - (columns[0][j][0] - columns[0][0][0])), `${titles[i]}: column ${j + 1} starts where the first table's does`).toBeLessThanOrEqual(1);
-          expect(Math.abs(w - columns[0][j][1]), `${titles[i]}: column ${j + 1} as wide as the first table's`).toBeLessThanOrEqual(1);
+          expect(Math.abs(left - cols[0][0] - (columns[first][j][0] - columns[first][0][0])), `${titles[i]}: column ${j + 1} starts where the first table's does`).toBeLessThanOrEqual(1);
+          expect(Math.abs(w - columns[first][j][1]), `${titles[i]}: column ${j + 1} as wide as the first table's`).toBeLessThanOrEqual(1);
         }
         for (const [j, [, w]] of cols.entries())
           if (j > 1) expect(Math.abs(w - cols[1][1]), `${titles[i]}: model column ${j} as wide as the first model's`).toBeLessThanOrEqual(1);

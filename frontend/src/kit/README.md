@@ -247,7 +247,7 @@ the window: main is the window less the rail (212px) and the padding (56px).
 
 | class | main is | what changes |
 |---|---|---|
-| S | under 640px | one column; tables of records stack, a comparison stays a table: where it does not fit so, each row's name over its values, which share the width |
+| S | under 640px | one column; tables of records stack, a comparison stays a table: where it does not fit so, each row's name over its values, which share the width, or, with a text among them wider than the place side by side, under each other |
 | M | 640 to 1023px | one column; sections become a select |
 | L | 1024 to 1439px | a list or a table beside its detail |
 | XL | 1440 to 2239px | a lead column and an assist column side by side |
@@ -532,6 +532,11 @@ more as the "more actions" menu) share one line, the meta under it.
   so two or three models (a check's value and its limits) are read side by side at a glance; at 390px the row's name beside
   them left one model and a sliver of the next behind a sideways scroll, and blocks of a name over each value were no
   table to read across. A check's numbers are such a comparison: each row one figure with its value, its limits and its range.
+  Where a comparison has a text among its values (a verdict's reason, a `p` in a compared cell) and those values on one line side by
+  side (the compared columns as wide as the widest of them, summed: `data-measure="text"`) are wider than its place, the values
+  do not share the width either (four levels of a reason in 390px made cells of 450px, a word a line): each row's values stand
+  under each other (`data-crowded="values"`, set by `stackValues`), each on a line of its own under the row's name with its
+  column's name before it, so every value keeps the whole width; a comparison of the same group with no text keeps its columns.
   The panels of comparisons of one page (a benchmark run, runs compared, a model's levels) stand in the *panel lanes*
   (`PanelLanes` in a bare pane): as many columns as each still hold what the widest comparison among them needs to stand
   its cells on one line (Table measures it, a verdict's reason whole), one where none does, 40rem at least and never more

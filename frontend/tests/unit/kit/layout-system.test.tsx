@@ -2245,23 +2245,23 @@ describe("the rules of the last review", () => {
     // by the measure (Table sets data-crowded="names"), not by the place's width: one that fits is a table at every width
     expect(block).not.toContain("@container");
     expect(read("index.tsx")).toContain('box.setAttribute("data-crowded", "names")');
-    expect(block).toContain(".fd-table-wrap[data-crowded=\"names\"] > table.fd-table.fd-table-fit { display: block; min-width: 0 !important; }");
+    expect(block).toContain(".fd-table-wrap:is([data-crowded=\"names\"], [data-crowded=\"values\"]) > table.fd-table.fd-table-fit { display: block; min-width: 0 !important; }");
     expect(block).toContain(
-      ".fd-table-wrap[data-crowded=\"names\"] > table.fd-table.fd-table-fit tr { display: grid; grid-template-columns: repeat(var(--fd-compared, 1), minmax(0, 1fr)); }",
+      ".fd-table-wrap:is([data-crowded=\"names\"], [data-crowded=\"values\"]) > table.fd-table.fd-table-fit tr { display: grid; grid-template-columns: repeat(var(--fd-compared, 1), minmax(0, 1fr)); }",
     );
     // the name takes the whole first line, no longer standing still at the start; the head has no row name
     expect(block).toContain(
-      ".fd-table-wrap[data-crowded=\"names\"] > table.fd-table.fd-table-fit :is(th, td):first-child { grid-column: 1 / -1; position: static; background: none; padding-inline: var(--space-1); }",
+      ".fd-table-wrap:is([data-crowded=\"names\"], [data-crowded=\"values\"]) > table.fd-table.fd-table-fit :is(th, td):first-child { grid-column: 1 / -1; position: static; background: none; padding-inline: var(--space-1); }",
     );
     // four things compared at 390 are 89px each: a cell keeps 4px at each side and a status's lamp stands 4px from its word,
     // so "running" stands whole beside its lamp; a status word never breaks inside itself, whatever the cell breaks
     expect(block).toContain("overflow-wrap: anywhere; padding-inline: var(--space-1); }");
-    expect(block).toContain(".fd-table-wrap[data-crowded=\"names\"] > table.fd-table.fd-table-fit .fd-status { gap: var(--space-1); }");
+    expect(block).toContain(".fd-table-wrap:is([data-crowded=\"names\"], [data-crowded=\"values\"]) > table.fd-table.fd-table-fit .fd-status { gap: var(--space-1); }");
     expect(kit).toContain(".fd-status { overflow-wrap: normal; }");
-    expect(block).toContain(".fd-table-wrap[data-crowded=\"names\"] > table.fd-table.fd-table-fit thead th:first-child { display: none; }");
+    expect(block).toContain(".fd-table-wrap:is([data-crowded=\"names\"], [data-crowded=\"values\"]) > table.fd-table.fd-table-fit thead th:first-child { display: none; }");
     // the column widths Table measured for a row of one line do not hold here, nor a number head's measure: a cell is as
     // wide as its column of the row's grid
-    expect(block).toContain(".fd-table-wrap[data-crowded=\"names\"] > table.fd-table.fd-table-fit :is(th, td) { width: auto; min-width: 0 !important;");
+    expect(block).toContain(".fd-table-wrap:is([data-crowded=\"names\"], [data-crowded=\"values\"]) > table.fd-table.fd-table-fit :is(th, td) { width: auto; min-width: 0 !important;");
     // after the comparison's own rules, so these win
     expect(start).toBeGreaterThan(kit.indexOf(".fd-table-fit :is(th, td):first-child { position: sticky;"));
     // no comparison stacks into blocks any more
@@ -2281,7 +2281,7 @@ describe("the rules of the last review", () => {
     expect((plain.querySelector("table") as HTMLElement).style.getPropertyValue("--fd-compared")).toBe("");
     expect(read("README.md")).toContain("In a place under 640px (a phone, a narrow pane) a comparison is a table as anywhere where its values at their least");
     expect(read("README.md")).toContain(
-      "| S | under 640px | one column; tables of records stack, a comparison stays a table: where it does not fit so, each row's name over its values, which share the width |",
+      "| S | under 640px | one column; tables of records stack, a comparison stays a table: where it does not fit so, each row's name over its values, which share the width, or, with a text among them wider than the place side by side, under each other |",
     );
   });
 
@@ -2712,6 +2712,60 @@ describe("a table in a place of 640px or more", () => {
       const narrow = render(compare);
       expect(narrow.container.querySelector(".fd-table-wrap")).toHaveAttribute("data-crowded", "names");
       expect(fits(narrow.container)).toEqual([["", "", ""]]);
+    });
+
+    it("a comparison with a text among its values stands them under each other where they do not fit side by side (a verdict's reason on a phone)", () => {
+      // the compared columns' width with their texts on one line (`data-measure="text"`); the other measures as the shared stub
+      let text = 400;
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+        function (this: Element) {
+          if (this.tagName === "TABLE") return { width: tableWidth } as DOMRect;
+          const measure = this.closest(".fd-table-wrap")?.getAttribute("data-measure");
+          const own: Record<string, number> = { "": 90, "run a": measure === "text" ? text : 100, "run b": measure === "text" ? text : 100 };
+          return { width: this.tagName === "TH" ? (own[this.textContent ?? ""] ?? 0) : 0 } as DOMRect;
+        },
+      );
+      const compare = (reason: boolean) => (
+        <Table fit head={["", "run a", "run b"]}>
+          <tbody>
+            <Tr>
+              <Td wrap>reason</Td>
+              <Td wrap>{reason ? <p>The answer was cut off by the output limit.</p> : "98 %"}</Td>
+              <Td wrap>{reason ? <p>The answer was whole and right.</p> : "100 %"}</Td>
+            </Tr>
+          </tbody>
+        </Table>
+      );
+      oneLine = "";
+      // wider than its place as a table (700 in 600) and the two texts on one line (2 x 400) wider than the place: under each other
+      boxWidth = 600;
+      tableWidth = 700;
+      const long = render(compare(true));
+      expect(long.container.querySelector(".fd-table-wrap")).toHaveAttribute("data-crowded", "values");
+      // the measure leaves nothing behind
+      expect(long.container.querySelector(".fd-table-wrap")).not.toHaveAttribute("data-measure");
+      long.unmount();
+      // the texts fit side by side (2 x 250 in 600): the values share the width as before
+      text = 250;
+      const fit = render(compare(true));
+      expect(fit.container.querySelector(".fd-table-wrap")).toHaveAttribute("data-crowded", "names");
+      fit.unmount();
+      // no text among the values (the columns are as wide as that, 400 each on one line, but a figure wraps): names
+      text = 400;
+      const plain = render(compare(false));
+      expect(plain.container.querySelector(".fd-table-wrap")).toHaveAttribute("data-crowded", "names");
+      plain.unmount();
+      // a comparison that fits its place as a table stays one, a text or not
+      tableWidth = 600;
+      const table = render(compare(true));
+      expect(table.container.querySelector(".fd-table-wrap")).not.toHaveAttribute("data-crowded");
+      table.unmount();
+      // kit.css stands each value on a line of its own under the row's name, its column's name before it; Table names them
+      expect(kit).toContain('.fd-table-wrap[data-crowded="values"] > table.fd-table.fd-table-fit td:not(:first-child)::before {');
+      expect(kit).toContain('.fd-table-wrap[data-crowded="values"] > table.fd-table.fd-table-fit tr { grid-template-columns: minmax(0, 1fr); }');
+      expect(kit).toContain('td:nth-child(2)::before { content: var(--fd-l2, none); }');
+      expect(kit).toContain('.fd-table-wrap[data-measure="text"] > .fd-table-fit :is(th, td):not(:first-child) p { white-space: nowrap; max-inline-size: none; }');
+      expect(read("README.md")).toContain('(`data-crowded="values"`, set by `stackValues`)');
     });
 
     it("holds compared figures (a check's value and its limits) at a figure's width in a wide row, the rest of the row left at its end", () => {

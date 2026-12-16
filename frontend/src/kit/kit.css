@@ -1359,17 +1359,17 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
    one and a sliver behind a sideways scroll. The head has no row name: the names stand over their values. A comparison that
    fits as a table is one at every width (a check's six numbers in the 570px of the Workbench's lead at 1280 stood as a name
    over a strip of values, though they fit beside it) */
-.fd-table-wrap[data-crowded="names"] > table.fd-table.fd-table-fit { display: block; min-width: 0 !important; }
-.fd-table-wrap[data-crowded="names"] > table.fd-table.fd-table-fit > :is(thead, tbody) { display: block; }
-.fd-table-wrap[data-crowded="names"] > table.fd-table.fd-table-fit tr { display: grid; grid-template-columns: repeat(var(--fd-compared, 1), minmax(0, 1fr)); }
-.fd-table-wrap[data-crowded="names"] > table.fd-table.fd-table-fit tbody tr { border-top: 1px solid var(--line); }
+.fd-table-wrap:is([data-crowded="names"], [data-crowded="values"]) > table.fd-table.fd-table-fit { display: block; min-width: 0 !important; }
+.fd-table-wrap:is([data-crowded="names"], [data-crowded="values"]) > table.fd-table.fd-table-fit > :is(thead, tbody) { display: block; }
+.fd-table-wrap:is([data-crowded="names"], [data-crowded="values"]) > table.fd-table.fd-table-fit tr { display: grid; grid-template-columns: repeat(var(--fd-compared, 1), minmax(0, 1fr)); }
+.fd-table-wrap:is([data-crowded="names"], [data-crowded="values"]) > table.fd-table.fd-table-fit tbody tr { border-top: 1px solid var(--line); }
 /* a cell is as wide as its column of the row's grid: a number's head keeps no measure of its own there (its 10rem made
    the five heads of a check's numbers 800px in a 316px place, the table scrolling sideways) */
-.fd-table-wrap[data-crowded="names"] > table.fd-table.fd-table-fit :is(th, td) { width: auto; min-width: 0 !important; border-top: 0; white-space: normal; overflow-wrap: anywhere; padding-inline: var(--space-1); }
-.fd-table-wrap[data-crowded="names"] > table.fd-table.fd-table-fit :is(th, td):first-child { grid-column: 1 / -1; position: static; background: none; padding-inline: var(--space-1); }
+.fd-table-wrap:is([data-crowded="names"], [data-crowded="values"]) > table.fd-table.fd-table-fit :is(th, td) { width: auto; min-width: 0 !important; border-top: 0; white-space: normal; overflow-wrap: anywhere; padding-inline: var(--space-1); }
+.fd-table-wrap:is([data-crowded="names"], [data-crowded="values"]) > table.fd-table.fd-table-fit :is(th, td):first-child { grid-column: 1 / -1; position: static; background: none; padding-inline: var(--space-1); }
 /* in a panel the row keeps the inset of a table in a panel, less its cells' 4px, so the first and last cell's text stand
    20px off the border, where the panel's title stands (at 4px they stood against the border, under a title 20px in) */
-.fd-panel > .fd-table-wrap[data-crowded="names"] > table.fd-table.fd-table-fit tr { padding-inline: calc(var(--space-5) - var(--space-1)); }
+.fd-panel > .fd-table-wrap:is([data-crowded="names"], [data-crowded="values"]) > table.fd-table.fd-table-fit tr { padding-inline: calc(var(--space-5) - var(--space-1)); }
 /* what a comparison's compared columns need on one line (`data-measure="values"`, Table: compareShares) is their values': a
    sentence in a cell (a verdict's reason) and an address wrap in whatever room the values leave and are not measured. At
    1280 a reason on one line held each result's column at 420px and left a scenario's title 80px, a word a line */
@@ -1378,12 +1378,36 @@ dialog.fd-dialog, dialog.fd-dialog * { box-sizing: border-box; }
 .fd-table-wrap[data-measure="values"] > .fd-table-fit th { width: auto; min-width: 0; }
 /* the columns of four things compared at 390 are 89px: a cell keeps 4px at each side and a status's lamp stands 4px from
    its word, so a status of seven letters ("running", "stopped") stands whole beside its lamp */
-.fd-table-wrap[data-crowded="names"] > table.fd-table.fd-table-fit .fd-status { gap: var(--space-1); }
-.fd-table-wrap[data-crowded="names"] > table.fd-table.fd-table-fit thead th:first-child { display: none; }
-.fd-table-wrap[data-crowded="names"] > table.fd-table.fd-table-fit td:first-child { padding-bottom: 0; font-weight: 600; }
-.fd-table-wrap[data-crowded="names"] > table.fd-table.fd-table-fit td:first-child:not(:only-child) + td { border-inline-start: 0; }
-.fd-table-wrap[data-crowded="names"] > table.fd-table.fd-table-fit th:nth-child(2) { border-inline-start: 0; }
-.fd-table-wrap[data-crowded="names"] > table.fd-table.fd-table-fit tr.fd-group, .fd-table-wrap[data-crowded="names"] > table.fd-table.fd-table-fit tr[aria-selected="true"] { background: var(--raised); }
+.fd-table-wrap:is([data-crowded="names"], [data-crowded="values"]) > table.fd-table.fd-table-fit .fd-status { gap: var(--space-1); }
+.fd-table-wrap:is([data-crowded="names"], [data-crowded="values"]) > table.fd-table.fd-table-fit thead th:first-child { display: none; }
+.fd-table-wrap:is([data-crowded="names"], [data-crowded="values"]) > table.fd-table.fd-table-fit td:first-child { padding-bottom: 0; font-weight: 600; }
+.fd-table-wrap:is([data-crowded="names"], [data-crowded="values"]) > table.fd-table.fd-table-fit td:first-child:not(:only-child) + td { border-inline-start: 0; }
+.fd-table-wrap:is([data-crowded="names"], [data-crowded="values"]) > table.fd-table.fd-table-fit th:nth-child(2) { border-inline-start: 0; }
+.fd-table-wrap:is([data-crowded="names"], [data-crowded="values"]) > table.fd-table.fd-table-fit tr.fd-group, .fd-table-wrap:is([data-crowded="names"], [data-crowded="values"]) > table.fd-table.fd-table-fit tr[aria-selected="true"] { background: var(--raised); }
+
+/* ... and where a comparison has a text among its values (a verdict's reason: a `p` in a cell) whose values on one line
+   side by side are wider than the place (Table measures them, `data-measure="text"`: the compared columns as wide as the
+   widest of them, summed), the values do not share the width either, a word a line: they stand under each other
+   (`data-crowded="values"`), each on a line of its own under the row's name, its column's name before it (--fd-l2 ...
+   --fd-l12, which Table sets, as a stacked row names its cells), so every value keeps the whole width. The head stands
+   over the rows as a list of the things compared, one on a line (what a name links to, a level's page, stays a link) */
+.fd-table-wrap[data-crowded="values"] > table.fd-table.fd-table-fit tr { grid-template-columns: minmax(0, 1fr); }
+.fd-table-wrap[data-crowded="values"] > table.fd-table.fd-table-fit td:not(:first-child) { border-inline-start: 0; padding-block: 0 var(--space-1); }
+.fd-table-wrap[data-crowded="values"] > table.fd-table.fd-table-fit td:not(:first-child)::before { display: block; font-weight: 600; color: var(--text); }
+.fd-table-wrap[data-crowded="values"] > table.fd-table.fd-table-fit td:nth-child(2)::before { content: var(--fd-l2, none); }
+.fd-table-wrap[data-crowded="values"] > table.fd-table.fd-table-fit td:nth-child(3)::before { content: var(--fd-l3, none); }
+.fd-table-wrap[data-crowded="values"] > table.fd-table.fd-table-fit td:nth-child(4)::before { content: var(--fd-l4, none); }
+.fd-table-wrap[data-crowded="values"] > table.fd-table.fd-table-fit td:nth-child(5)::before { content: var(--fd-l5, none); }
+.fd-table-wrap[data-crowded="values"] > table.fd-table.fd-table-fit td:nth-child(6)::before { content: var(--fd-l6, none); }
+.fd-table-wrap[data-crowded="values"] > table.fd-table.fd-table-fit td:nth-child(7)::before { content: var(--fd-l7, none); }
+.fd-table-wrap[data-crowded="values"] > table.fd-table.fd-table-fit td:nth-child(8)::before { content: var(--fd-l8, none); }
+.fd-table-wrap[data-crowded="values"] > table.fd-table.fd-table-fit td:nth-child(9)::before { content: var(--fd-l9, none); }
+.fd-table-wrap[data-crowded="values"] > table.fd-table.fd-table-fit td:nth-child(10)::before { content: var(--fd-l10, none); }
+.fd-table-wrap[data-crowded="values"] > table.fd-table.fd-table-fit td:nth-child(11)::before { content: var(--fd-l11, none); }
+.fd-table-wrap[data-crowded="values"] > table.fd-table.fd-table-fit td:nth-child(12)::before { content: var(--fd-l12, none); }
+/* a comparison's texts on one line (`data-measure="text"`, Table: stackValues): the sentences stand whole beside each other */
+.fd-table-wrap[data-measure="text"] > .fd-table-fit :is(th, td):not(:first-child) p { white-space: nowrap; max-inline-size: none; }
+.fd-table-wrap[data-measure="text"] > .fd-table-fit th { width: auto; min-width: 0; }
 
 /* Spacing and alignment a layout component is asked for (last, so they win over the component's own) */
 .fd-gap-0 { gap: 0; }

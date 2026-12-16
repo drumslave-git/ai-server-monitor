@@ -47,9 +47,31 @@ test("the run keeps a row per model and level short and inside the window", asyn
   network.use(...routes());
   await page.goto("/#/benchmarks/6");
   await expect(page.getByRole("heading", { name: "Levels" })).toBeVisible();
+  const view = page.viewportSize()!;
   for (const table of await page.getByRole("table").all()) {
+    // a comparison whose texts do not fit side by side stands its values under each other (data-crowded="values"): each value
+    // on a line of its own under the row's name, whole and inside the window
+    const stacked = (await table.locator("xpath=ancestor::div[contains(@class, 'fd-table-wrap')][1]").getAttribute("data-crowded")) === "values";
     for (const row of await table.locator("tbody tr").all()) {
-      expect((await row.boundingBox())!.height, "a row stays short").toBeLessThan(450);
+      if (!stacked) {
+        expect((await row.boundingBox())!.height, "a row stays short").toBeLessThan(450);
+        continue;
+      }
+      const cells = await row.locator("td").evaluateAll((tds) =>
+        tds.map((td) => {
+          const r = td.getBoundingClientRect();
+          return { x: r.left, right: r.right, top: r.top, bottom: r.bottom, cut: td.scrollWidth > td.clientWidth + 1 };
+        }),
+      );
+      for (const [i, cell] of cells.entries()) {
+        expect(cell.cut, "a stacked value is not cut").toBe(false);
+        expect(cell.x, "a stacked value starts inside the window").toBeGreaterThanOrEqual(0);
+        expect(cell.right, "a stacked value ends inside the window").toBeLessThanOrEqual(view.width);
+        if (i > 0) {
+          expect(cell.top, "values stand under each other").toBeGreaterThanOrEqual(cells[i - 1].bottom - 1);
+          expect(cell.x, "values stand at one x").toBeCloseTo(cells[1].x, 0);
+        }
+      }
     }
   }
   await noSidewaysScroll(page);

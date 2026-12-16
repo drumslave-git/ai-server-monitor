@@ -65,6 +65,8 @@ test.describe("390 px", () => {
     await expect(rows.first()).toBeVisible();
     const spread = await rows.evaluateAll((all) =>
       all.flatMap((tr) => {
+        // the values under each other (data-crowded="values", a phone): each on a line of its own, nothing to compare
+        if (tr.closest(".fd-table-wrap")?.getAttribute("data-crowded") === "values") return [];
         // stacked (a phone), the row's name has its own line above its values: the values start on one line
         const stacked = getComputedStyle(tr).display === "grid";
         const tops = [...tr.querySelectorAll(stacked ? ":scope > td:not(:first-child)" : ":scope > td")].flatMap((td) => {
